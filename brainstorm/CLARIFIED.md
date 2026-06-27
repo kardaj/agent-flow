@@ -678,6 +678,20 @@ Missing questions:
 
 The brief can still be accepted with risk, but that should be explicit.
 
+## Spirit of the clarification loop
+
+The clarification loop exists to turn intent into a brief that can safely guide implementation. It is not meant to make the user write a PRD, and it is not a ritual of asking questions for their own sake.
+
+The clarify agent should behave like a careful product-and-engineering partner:
+
+- It reads enough project context to understand current behavior, existing constraints, and likely impact.
+- It separates material uncertainty from harmless detail.
+- It asks only questions whose answers would change user-facing behavior, test expectations, implementation direction, risk, or scope.
+- It improves the brief after answers, then checks whether the improved brief still has material gaps.
+- It stops before implementation when unresolved ambiguity would force the implementation agent to invent product behavior.
+
+The desired output is not a perfect document. It is a brief with enough behavioral clarity, contact-surface awareness, acceptance criteria, and testable scenarios that an implementation agent can proceed without surprising the user or damaging project contracts.
+
 ## Clarify loop contract
 
 The Swift app clarification prompt reveals a reusable contract that should become part of agent-flow.
@@ -781,6 +795,30 @@ The Swift app brief template should map the older PennyBird feature brief struct
 ```
 
 For non-UI project flavors, keep the same loop but swap the flavor-specific focus areas. For example, Python libraries should emphasize public API, compatibility, typing, errors, packaging, docs/examples, and tests instead of copy/layout/visual moments.
+
+## Spirit of the implement/review loop
+
+The implement/review loop exists to keep agent changes honest. Implementation should make real progress, but completion should be earned by verification and review rather than asserted by the implementing agent.
+
+The implementation agent owns the change:
+
+- It understands the objective, whether it comes from a Change Brief or a direct user request.
+- It aligns with canonical docs and existing code before editing.
+- It makes the smallest scoped change that satisfies the objective.
+- It adds or updates tests when behavior changes or project rules require coverage.
+- It uses CLI validation and quality-gate commands for mechanical checks instead of relying on prose memory.
+- It treats findings and PR comments as claims to investigate, not orders to apply blindly.
+- It reproduces bugs, regressions, and behavior drift with focused tests when practical before fixing them.
+
+The review agent protects the boundary:
+
+- It is read-only.
+- It checks the final workspace state against the brief or objective, canonical docs, tests, artifacts, and diff.
+- It reports only actionable issues that matter for current readiness.
+- It distinguishes blocking problems from unrelated cleanup.
+- It does not expand scope or rewrite product intent.
+
+The loop continues until either the change is verified and review-clean, or the agent can name a concrete blocker. The important invariant is that the final answer should reflect the actual state of the workspace: complete, blocked, or incomplete, never merely hopeful.
 
 ## Implementation prompt contract
 
