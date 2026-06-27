@@ -73,6 +73,7 @@ changes/
 
 prompts/
   agent-flow-clarify.md          # rendered/generated project prompt
+  agent-flow-review-brief.md     # rendered/generated project prompt
   agent-flow-implement.md        # rendered/generated project prompt
   agent-flow-review.md           # rendered/generated project prompt
 
@@ -83,6 +84,7 @@ AGENTS.md                       # includes an Agent Workflow nudge to read imple
   templates/
     prompts/
       clarify.md.j2
+      review-brief.md.j2
       implement.md.j2
       review.md.j2
     partials/
@@ -246,6 +248,7 @@ The first CLI should optimize for predictable filesystem state, not magic.
 agent-flow init
 agent-flow new <slug>
 agent-flow clarify <slug>
+agent-flow review-brief <slug>
 agent-flow start <slug>
 agent-flow status
 agent-flow finish
@@ -259,6 +262,7 @@ Command responsibilities:
 - `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a draft brief at `changes/briefs/<seq>-<slug>.md`.
 - `clarify`: Run or print the clarification gate for the selected brief. For an existing brief, the first clarify pass is read-only and returns only a gap review/questions. Later passes may update the brief after the user answers or explicitly accepts assumptions.
+- `review-brief`: Run a read-only brief quality review against the brief, canonical docs, flavor contact surfaces, and configured checklists. Its findings feed back into clarification questions; it does not implement.
 - `start`: Set `started_at`, copy the brief to `changes/current/CHANGE.md`, create `WORKBOOK.md`, and optionally record branch metadata if Git integration is enabled.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
 - `finish`: Move `changes/current/` to `changes/done/<seq>-<slug>/`, write `SUMMARY.md`, mark the brief done, and clear current.
@@ -281,6 +285,7 @@ agent-flow paths [--json]
 agent-flow current [--json]
 agent-flow validate [--all] [--json]
 agent-flow validate brief <path-or-id> [--json]
+agent-flow validate brief-review <path-or-id> [--json]
 agent-flow validate workbook [--json]
 agent-flow validate artifacts [--json]
 agent-flow render prompts
@@ -319,6 +324,8 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 - behavioral test scenarios exist when behavior changes
 - open questions are either empty or explicitly allowed for risky implementation
 - visual moments are well-formed for UI scenarios when configured
+
+`validate brief-review` should check whether a brief has passed the configured read-only brief review gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
 
 ### Workbook validation
 
@@ -442,6 +449,15 @@ source = "docs/testing.md"
 heading = "Test Scenario Quality Checklist"
 inject_into = ["review"]
 required_for_changed_tests = true
+
+[brief_review]
+enabled = true
+required_before_start = true
+prompt_path = "prompts/agent-flow-review-brief.md"
+
+[brief_review.checklists.background_jobs]
+applies_when_surfaces_include = ["background-jobs", "celery", "task-orchestration"]
+required_decisions = ["task name", "queue", "trigger", "idempotency", "retry behavior", "failure behavior", "observability"]
 
 [review.diff]
 base_branch = "develop"
@@ -590,6 +606,7 @@ For example, one generic `clarify.md.j2` can render differently for `swift-app`,
 Rendered prompts should be copied into the visible project `prompts/` directory, not hidden under `.agent-flow/`. The default rendered files are:
 
 - `prompts/agent-flow-clarify.md`
+- `prompts/agent-flow-review-brief.md`
 - `prompts/agent-flow-implement.md`
 - `prompts/agent-flow-review.md`
 
@@ -611,6 +628,7 @@ Flavor-specific sections should add only the parts that truly vary, such as Swif
 Example source prompts should live outside this overview so `CLARIFIED.md` stays readable:
 
 - [Generic implementation workflow partial](example-prompts/partials/implementation-workflow.md)
+- [Python backend brief review prompt example](example-prompts/agent-flow-review-brief.python-backend.md)
 - [Swift app implement prompt example](example-prompts/agent-flow-implement.swift-app.md)
 - [Swift app review prompt example](example-prompts/agent-flow-review.swift-app.md)
 - [Python backend implement prompt example](example-prompts/agent-flow-implement.python-backend.md)
@@ -749,6 +767,52 @@ or:
 ```md
 ## Clarification Complete
 ```
+
+Before marking clarification complete, the clarify loop may run a read-only brief review gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent.
+
+## Brief review prompt contract
+
+The brief review prompt is a quality gate for the Change Brief itself. It runs before implementation, after the clarification agent believes no material gaps remain.
+
+Its job is not to rewrite the brief. Its job is to ask: "Could a strong implementation agent execute this without inventing important behavior or violating project contracts?"
+
+The brief reviewer should inspect:
+
+- the Change Brief
+- configured canonical docs
+- project flavor and enabled contact surfaces
+- configured brief-quality checklists
+- nearby implementation or tests when needed to detect current-behavior conflicts
+
+The review should look for:
+
+- contradictions inside the brief
+- conflicts between the brief and canonical docs
+- missing acceptance criteria
+- missing or weak behavioral test scenarios
+- unresolved open questions disguised as implementation notes
+- contact surfaces named by the change but not specified enough to implement
+- hidden operational details required by the flavor, such as task names, queues, migrations, permissions, API contracts, error behavior, background job idempotency, copy/layout choices, or public API compatibility
+- non-goals that conflict with desired behavior
+- implementation notes that over-constrain the solution without clarifying behavior
+
+Output should be compact and actionable:
+
+```md
+## Brief Findings
+
+## Clarification Questions To Ask
+
+## Readiness
+```
+
+`Readiness` should be one of:
+
+- `ready`: no material brief gaps found
+- `needs clarification`: material questions remain
+- `conflicted`: the brief conflicts with canonical docs or itself
+
+The clarify agent consumes this review. If the review reports `needs clarification` or `conflicted`, the clarify agent should ask the user the smallest useful set of follow-up questions and update the brief after answers.
 
 ## Swift app clarify specialization
 
@@ -892,11 +956,12 @@ Build the smallest useful version:
 
 1. `agent-flow init` creates config, templates, prompts, `changes/briefs`, `changes/current`, and `changes/done`.
 2. `agent-flow new <slug>` creates a draft Change Brief with the next four-digit sequence prefix.
-3. `agent-flow status` validates config and active change state.
-4. `agent-flow start <slug>` moves one brief into `changes/current`.
-5. `agent-flow finish` archives current into `changes/done/<seq>-<slug>`.
-6. Project flavors provide contact surface checklists.
-7. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
+3. `agent-flow review-brief <slug>` can run a read-only brief quality gate before implementation.
+4. `agent-flow status` validates config and active change state.
+5. `agent-flow start <slug>` moves one brief into `changes/current`.
+6. `agent-flow finish` archives current into `changes/done/<seq>-<slug>`.
+7. Project flavors provide contact surface checklists.
+8. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
 
 ## Open decisions
 
@@ -912,6 +977,7 @@ Build the smallest useful version:
 - Change brief files and archived change folders use four-digit sequence prefixes.
 - Clarification is iterative and must stop when material user-facing or implementation-shaping questions remain.
 - Existing briefs get a read-only first clarify pass.
+- A read-only brief review gate can run before implementation and feed findings back into clarification.
 - Codex does not have repo-shared project-level slash commands; use direct invocation or repo-specific skills instead.
 
 ## Current recommendation
