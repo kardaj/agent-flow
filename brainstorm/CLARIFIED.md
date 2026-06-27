@@ -2,13 +2,13 @@
 
 ## One-line definition
 
-`agent-flow` is a Python library and CLI for managing agentic coding changes as durable project artifacts: one Change Brief, one active workspace, one implementation workbook, one archived outcome.
+`agent-flow` is a Python library and CLI for managing agentic coding workflows: durable managed changes with a Change Brief, active workspace, optional workbook, and archive; plus lightweight ad hoc implementation/review loops for direct objectives and PR diffs.
 
 ## Core thesis
 
 The library should not be a project-management system, prompt collection, or PRD generator. It should manage the control surface around agent work so that vague intent becomes a clarified, reviewable, implementable, and archived change.
 
-The central idea is: a Change Brief is the control surface for agent work.
+The central idea is: a Change Brief is the control surface for managed agent work.
 
 The second central idea is: clarification should be organized around critical contact surfaces, because those are where an agent is most likely to cause expensive damage.
 
@@ -30,14 +30,23 @@ The prompt design principle is: prompts are for powerful frontier models. They s
 
 ## Core nouns
 
-- Change Brief: The stable, human-readable contract for one change. It describes the goal, context, constraints, contact surfaces, acceptance criteria, and review checklist.
-- Workbook: The agent's execution memory for one active change. It records discoveries, decisions, failed paths, test results, follow-ups, and workflow learnings.
+- Managed Change: A durable workflow with a Change Brief, lifecycle state, active workspace, configured evidence, and archived outcome.
+- Ad Hoc Task: A direct objective, PR check, or diff review that can use the same prompts and quality gates without creating a durable Change Brief workflow.
+- Change Brief: The stable, human-readable contract for one managed change. It describes the goal, context, constraints, contact surfaces, acceptance criteria, and review checklist.
+- Workbook: The agent's execution memory for one active managed change, when configured. It records discoveries, decisions, failed paths, test results, follow-ups, and workflow learnings.
 - Contact Surface: A part of the system where a change can alter behavior, contracts, data, user experience, deployment, or maintenance risk.
 - Project Flavor: A preset that defines the default contact surfaces and clarification checklist for a project type, such as `swift-app`, `web-app`, `python-backend`, or `python-lib`.
 - Prompt Template: A reusable prompt with shared contracts and flavor-specific sections rendered from project config, canonical docs, contact surfaces, and adapter settings. Templates should stay lean where the CLI can provide mechanical checks.
 - Adapter: A generated integration for a specific agent tool, such as Codex or Claude. Adapters consume the agent-flow model but do not own it.
 
 ## Lifecycle
+
+`agent-flow` supports two operating modes:
+
+- Managed change: a durable brief-backed workflow using `changes/briefs`, `changes/current`, and `changes/done`.
+- Ad hoc task: a direct implementation, review, PR update check, or diff quality gate that uses rendered prompts and CLI affordances without creating durable change artifacts.
+
+Only managed changes require a Change Brief. Ad hoc tasks may still use canonical docs, quality gates, and rendered prompts, but they do not claim a sequence number or archive unless promoted into a managed change.
 
 The durable file lifecycle is small:
 
@@ -59,13 +68,15 @@ Each durable state should be explicit in frontmatter so the CLI can automate wit
 
 Use visible project artifacts for change work and rendered prompts, and hidden project machinery for templates/config.
 
+This generated project layout must be compatible with running `agent-flow init` inside the `agent-flow` repository itself. The library's built-in templates, prompt examples, and default assets must live inside the Python package, not in top-level `changes/`, `prompts/`, or `.agent-flow/` paths that `init` owns for the target project.
+
 ```txt
 changes/
   briefs/
     0001-add-notification-settings.md   # versioned backlog/ready briefs
   current/                       # gitignored working area for exactly one active change
     CHANGE.md
-    WORKBOOK.md
+    WORKBOOK.md                  # present when required by managed workflow config
     notes/
   done/
     0001-add-notification-settings/
@@ -149,6 +160,8 @@ contact_surfaces:
 
 ## Non-goals
 
+## Accepted assumptions / risks
+
 ## Critical contact surfaces
 
 ## Acceptance criteria
@@ -158,9 +171,28 @@ contact_surfaces:
 ## Review checklist
 ```
 
+The generic Change Brief shape is conceptual. Rendered brief templates may use flavor-specific headings, but they should map those headings to canonical semantic slots for validation.
+
+Canonical slots:
+
+- `request`
+- `current_behavior`
+- `desired_behavior`
+- `context`
+- `non_goals`
+- `contact_surfaces`
+- `acceptance_criteria`
+- `behavioral_test_scenarios`
+- `open_questions`
+- `accepted_assumptions`
+- `implementation_notes`
+- `review_checklist`
+
+For example, a Swift app brief may use `Request`, `Current Behavior`, `Desired Behavior`, `Copy`, and `Design And Layout`; validation should treat those as flavor-specific headings mapped to the same canonical slots, not as a separate incompatible brief format.
+
 ## Workbook shape
 
-The workbook should be summarized working memory, not a transcript.
+The workbook should be summarized working memory, not a transcript. Workbooks are required for managed changes when configured, and not required for ad hoc tasks unless the project explicitly enables them.
 
 ```md
 # Workbook
@@ -187,6 +219,25 @@ The workbook should be summarized working memory, not a transcript.
 ```
 
 ## Contact surface presets
+
+Contact surfaces should have canonical IDs and display labels. Frontmatter and config should use IDs only; prompts may render display labels and aliases for humans. This keeps validation stable even when different project flavors use different language for the same surface.
+
+Example IDs:
+
+```txt
+ui
+navigation
+persistence
+api
+background_jobs
+notifications
+analytics
+auth
+observability
+configuration
+public_api
+packaging
+```
 
 ### Swift app
 
@@ -269,7 +320,7 @@ Command responsibilities:
 - `clarify`: Run the clarify agent loop for a brief or raw request. The loop may update the brief after the read-only first pass and may run a read-only `review-brief` quality gate before declaring clarification complete.
 - `implement`: Run the implementation agent loop for a brief or direct objective. The loop may run an external read-only implementation review gate before declaring completion.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
-- `finish`: Move `changes/current/` to `changes/done/<seq>-<slug>/`, move/remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, mark the brief done, and clear current.
+- `finish`: Finish the single current managed change. Move `changes/current/` to `changes/done/<seq>-<slug>/`, move/remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, mark the brief done, and clear current. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
@@ -321,12 +372,12 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 - filename uses `<seq>-<slug>.md` with the configured digit count
 - frontmatter id, sequence, slug, status, flavor, and timestamps are coherent
 - sequence is unique across durable registries: a completed sequence should not remain in both `changes/briefs` and `changes/done`
-- required sections exist for the project flavor
+- required canonical slots exist for the project flavor, even when rendered under flavor-specific heading names
 - configured canonical docs are referenced or injected by the rendered prompt
 - critical contact surfaces are declared
 - acceptance criteria are present and testable
 - behavioral test scenarios exist when behavior changes
-- open questions are either empty or explicitly allowed for risky implementation
+- open questions contain no material blockers; explicitly accepted assumptions or risks are recorded separately
 - visual moments are well-formed for UI scenarios when configured
 
 `validate brief-review` should check whether a brief has passed the configured read-only brief review gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
@@ -372,6 +423,7 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 
 - missing rendered prompts
 - stale rendered prompts relative to templates/config
+- package asset paths colliding with generated project paths
 - missing AGENTS.md workflow instruction when enabled
 - missing or unreadable canonical docs
 - missing embedded checklist heading
@@ -392,6 +444,13 @@ agent_flow/
   brief.py           # create/update/validate briefs
   workflow.py        # lifecycle transitions
   flavors.py         # contact surface presets
+  assets/
+    templates/
+      prompts/
+      partials/
+      briefs/
+    examples/
+      prompts/
   adapters/
     codex.py
     claude.py
@@ -399,6 +458,8 @@ agent_flow/
 ```
 
 The CLI should be thin. The workflow rules should live in importable Python functions so project-specific scripts can call them later.
+
+Built-in assets should be copied or rendered from `agent_flow/assets/` into the target project's generated paths during `init`, `install`, or `upgrade`. The source repo may keep brainstorm notes under `brainstorm/`, but package-owned defaults should not live in top-level generated output paths.
 
 Example library API:
 
@@ -427,6 +488,8 @@ current_dir = "changes/current"
 done_dir = "changes/done"
 sequence_digits = 4
 start_launches_agent = true
+workbook_required_for_managed_changes = true
+workbook_required_for_ad_hoc_tasks = false
 
 [canonical_docs.architecture]
 paths = ["ARCHITECTURE.md"]
@@ -461,7 +524,7 @@ required_before_start = true
 prompt_path = "prompts/agent-flow-review-brief.md"
 
 [brief_review.checklists.background_jobs]
-applies_when_surfaces_include = ["background-jobs", "celery", "task-orchestration"]
+applies_when_surfaces_include = ["background_jobs"]
 required_decisions = ["task name", "queue", "trigger", "idempotency", "retry behavior", "failure behavior", "observability"]
 
 [review.diff]
@@ -477,6 +540,34 @@ on_unavailable = "block"
 
 [surfaces]
 enabled = ["ui", "navigation", "persistence", "api", "analytics"]
+
+[surfaces.catalog.ui]
+label = "UI"
+aliases = ["screens", "views", "components"]
+
+[surfaces.catalog.navigation]
+label = "Navigation"
+aliases = ["routing", "flow", "screen flow"]
+
+[surfaces.catalog.api]
+label = "API contracts"
+aliases = ["network calls", "api shape", "http endpoints"]
+
+[surfaces.catalog.persistence]
+label = "Persistence"
+aliases = ["database", "schema", "migrations", "storage"]
+
+[surfaces.catalog.background_jobs]
+label = "Background jobs"
+aliases = ["background tasks", "celery", "task orchestration", "task-orchestration"]
+
+[surfaces.catalog.notifications]
+label = "Notifications"
+aliases = ["push notifications", "local notifications"]
+
+[surfaces.catalog.analytics]
+label = "Analytics"
+aliases = ["events", "metrics"]
 
 [templates]
 engine = "jinja"
@@ -703,7 +794,7 @@ Missing questions:
 3. What verification is expected?
 ```
 
-The brief can still be accepted with risk, but that should be explicit.
+Clarification can proceed with explicitly accepted assumptions or risks, but not with unresolved material blockers. Accepted assumptions should be recorded in the brief separately from `Open Questions`.
 
 ## Spirit of the clarification loop
 
@@ -860,6 +951,8 @@ The Swift app brief template should map the older PennyBird feature brief struct
 
 ## Open Questions
 
+## Accepted Assumptions / Risks
+
 ## High-Level Implementation Notes
 
 ## Acceptance Criteria
@@ -969,7 +1062,7 @@ Build the smallest useful version:
 4. `agent-flow start <brief>` creates the branch when needed, prepares `changes/current`, and can launch the configured agent in implement mode.
 5. `agent-flow implement <brief-or-objective>` runs the implementation loop and can run the read-only implementation review gate before reporting complete.
 6. `agent-flow status` validates config and active change state.
-7. `agent-flow finish <brief>` archives current into `changes/done/<seq>-<slug>` and removes the durable source brief from `changes/briefs`.
+7. `agent-flow finish` archives the current change into `changes/done/<seq>-<slug>` and removes the durable source brief from `changes/briefs`.
 8. Project flavors provide contact surface checklists.
 9. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
 
@@ -981,9 +1074,15 @@ Build the smallest useful version:
 ## Resolved decisions
 
 - `changes/current` is gitignored by default.
+- Managed changes use durable Change Brief artifacts; ad hoc tasks may use prompts and quality gates without a brief.
+- `finish` operates on the single current managed change only.
 - Versioned durable artifacts live in `changes/briefs/` and `changes/done/`.
 - Change brief files and archived change folders use four-digit sequence prefixes.
+- Workbooks are required for managed changes when configured, not for ad hoc tasks by default.
+- Brief validation is based on canonical semantic slots, with flavor-specific headings allowed.
+- Contact surfaces use canonical IDs in config/frontmatter and display labels in prompts.
 - Clarification is iterative and must stop when material user-facing or implementation-shaping questions remain.
+- Clarification may proceed with explicitly accepted assumptions or risks, but not with unresolved material blockers.
 - Existing briefs get a read-only first clarify pass.
 - Later clarify passes may edit the brief after user answers or explicitly accepted assumptions.
 - A read-only brief review gate can run before implementation and feed findings back into clarification.
