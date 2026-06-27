@@ -14,8 +14,7 @@ This partial is intended to be included in every rendered `agent-flow-implement.
 
 ## Completion Rule
 
-{% if quality_gate.required_after_code_changes %}
-If you made code changes, the work is not complete until a quality gate reports no findings.
+If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.
 
 The quality gate is a spawned review agent using `{{ review.diff.prompt_path }}` as {{ quality_gate.review_agent_model }} {{ quality_gate.review_agent_reasoning_effort }}. Spawn it without a full-history fork. Use this canned prompt and let `{{ review.diff.prompt_path }}` define the review logic:
 
@@ -32,9 +31,6 @@ When a Change Brief was provided, re-read it before every fix iteration in the q
 If the quality gate reports findings, handle them using the Finding Resolution Rule, rerun relevant verification, and run the quality gate again. Repeat until there are no findings.
 
 If the user asks you to run a quality gate, treat that as resuming this loop: spawn the review agent, handle its findings using the Finding Resolution Rule, and iterate until the quality gate reports no findings.
-{% else %}
-If you made code changes, the work is not complete until project-required verification has run or a concrete blocker is reported.
-{% endif %}
 
 ## Finding Resolution Rule
 

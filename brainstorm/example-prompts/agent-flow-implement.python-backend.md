@@ -34,7 +34,7 @@ Do not duplicate these documents in your response or implementation notes. Refer
 
 ## Completion Rule
 
-If you made code changes, the work is not complete until a quality gate reports no findings.
+If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.
 
 The quality gate is a spawned review agent using `{{review.diff.prompt_path}}` as GPT-5.5 high. Spawn it without a full-history fork. Use this canned prompt and let `{{review.diff.prompt_path}}` define the review logic:
 

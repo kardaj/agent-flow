@@ -142,7 +142,7 @@ Quality gates:
 - Fix valid findings yourself while staying within the brief scope.
 - Reject invalid, speculative, already-covered, or out-of-scope findings with a brief reason.
 - If a valid review finding identifies a bug, first try to reproduce it with a crisp test case before changing production code. If a pre-fix failing test is not practical, explain why in the workbook before fixing.
-- After any post-review file edit, including workbook-only edits, run another review/fix session when required by config.
+- After any post-review file edit other than workbook-only updates, run another review/fix session.
 - A completion-style final response is allowed only when the final review gate is fresh, or when the project config does not require review gates.
 
 Final response:

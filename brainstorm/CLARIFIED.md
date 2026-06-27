@@ -117,6 +117,8 @@ Prefer one active change at a time for the first version. Multiple active change
 
 `changes/current` should be gitignored by default. It is the live agent workspace and can contain noisy notes, partial workbook entries, screenshots, logs, and intermediate implementation context. Durable artifacts should become versioned when `finish` archives them under `changes/done/<seq>-<slug>/`.
 
+`finish` should not blindly version every file under `changes/current`. It should create a normalized archive using the configured archive policy: final `CHANGE.md`, required `WORKBOOK.md`, generated `SUMMARY.md`, and registered artifacts. Noisy scratch notes, raw logs, and unregistered temporary files should stay out of `changes/done/` by default.
+
 `changes/briefs/` should contain not-done durable briefs. `changes/done/` should contain completed archives. `finish` should move the durable brief out of `changes/briefs/` when it creates `changes/done/<seq>-<slug>/`, so the same sequence does not remain in both durable registries.
 
 Change brief files and archived change folders should use a four-digit sequence prefix:
@@ -316,11 +318,11 @@ Command responsibilities:
 
 - `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a draft brief at `changes/briefs/<seq>-<slug>.md`.
-- `start`: Prepare the active workflow for the brief. If the branch does not exist, create it using the configured Git policy; move/copy files into `changes/current/` if needed; set `started_at`; create `WORKBOOK.md`; record branch metadata; and, when a Codex adapter is configured, start a Codex chat/session in `implement <brief>` mode.
-- `clarify`: Run the clarify agent loop for a brief or raw request. The loop may update the brief after the read-only first pass and may run a read-only `review-brief` quality gate before declaring clarification complete.
-- `implement`: Run the implementation agent loop for a brief or direct objective. The loop may run an external read-only implementation review gate before declaring completion.
+- `start`: Prepare the active workflow for the brief. If the branch does not exist, create it using the configured Git policy; copy the brief into `changes/current/CHANGE.md` if needed; enforce any configured `brief_review.required_before_start` gate; set `started_at`; create `WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
+- `clarify`: Run the clarify agent loop for a brief or raw request. A raw request creates/promotes to a managed brief by default unless `--ad-hoc` is used. The loop may update the brief after the read-only first pass and may run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
+- `implement`: Run the implementation agent loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation review gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
-- `finish`: Finish the single current managed change. Move `changes/current/` to `changes/done/<seq>-<slug>/`, move/remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, mark the brief done, and clear current. If there is no current change, fail with a clear message.
+- `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
@@ -410,8 +412,8 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 
 `gate status` should be a mechanical freshness check, not a subjective judgment.
 
-- `QUALITY_GATE_NOT_REQUIRED`: no code-relevant files changed, or quality gates are disabled.
-- `QUALITY_GATE_REQUIRED`: source, tests, prompts, canonical docs, brief, workbook, artifacts, or project files changed after the last clean review.
+- `QUALITY_GATE_NOT_REQUIRED`: the implement loop made no changes, or changed only its workbook.
+- `QUALITY_GATE_REQUIRED`: the implement loop changed anything other than its workbook, and no clean review applies to the current file set.
 - `QUALITY_GATE_FRESH`: the latest clean review applies to the current workflow-relevant file set.
 - `QUALITY_GATE_BLOCKED`: a required review gate cannot run.
 
@@ -491,6 +493,10 @@ start_launches_agent = true
 workbook_required_for_managed_changes = true
 workbook_required_for_ad_hoc_tasks = false
 
+[archive]
+include = ["CHANGE.md", "WORKBOOK.md", "SUMMARY.md", "artifacts/**"]
+exclude = ["notes/tmp/**", "logs/raw/**", "*.scratch.md"]
+
 [canonical_docs.architecture]
 paths = ["ARCHITECTURE.md"]
 inject_into = ["clarify", "implement", "review"]
@@ -532,7 +538,6 @@ base_branch = "develop"
 prompt_path = "prompts/agent-flow-review.md"
 
 [quality_gate]
-required_after_code_changes = true
 review_agent_model = "gpt-5.5"
 review_agent_reasoning_effort = "high"
 mode = "diff-review"
@@ -584,7 +589,7 @@ implementation_prompt_path = "prompts/agent-flow-implement.md"
 enabled = true
 command = "codex"
 args = []
-mode = "exec"
+mode = "interactive"
 start_mode = "implement"
 skill_dir = ".agents/skills/agent-flow"
 install_global_prompts = false
@@ -618,11 +623,11 @@ For example, `agent-flow` should invoke `codex-kardaj` instead of `codex` in a p
 enabled = true
 command = "codex-kardaj"
 args = []
-mode = "exec"
+mode = "interactive"
 skill_dir = ".agents/skills/agent-flow"
 ```
 
-`mode = "exec"` means `agent-flow` invokes the configured Codex binary directly with rendered prompt/context, rather than relying on project-local slash commands.
+`mode = "interactive"` means `agent-flow` starts an interactive Codex chat/session with rendered prompt/context. `mode = "exec"` is available for non-interactive invocation and owns insertion of the adapter subcommand.
 
 Flavor names should describe the project shape rather than the language alone:
 
@@ -749,12 +754,13 @@ What `agent-flow` should not assume:
 - no `.codex/commands/` project command directory as a first-class Codex feature
 - no repo-shared custom prompt slash command mechanism
 
-So the Codex integration should support two paths:
+So the Codex integration should support three paths:
 
-1. Direct invocation: `agent-flow` renders the prompt and runs the configured command, such as `codex exec ...` or `codex-kardaj exec ...`.
-2. Repo skill: `agent-flow install codex` can generate a repo-specific skill in `.agents/skills/agent-flow/` that teaches Codex how to use the local `agent-flow` workflow.
+1. Interactive invocation: `agent-flow` renders the prompt/context and starts the configured Codex command in an interactive chat/session. This is the default for `start`, `clarify`, and `implement`.
+2. Non-interactive invocation: if a project configures `mode = "exec"`, `agent-flow` inserts the `exec` subcommand and runs something like `codex exec ...` or `codex-kardaj exec ...`. Additional configured `args` come after the adapter-owned subcommand.
+3. Repo skill: `agent-flow install codex` can generate a repo-specific skill in `.agents/skills/agent-flow/` that teaches Codex how to use the local `agent-flow` workflow.
 
-When `workflow.start_launches_agent = true` and `[adapters.codex]` is enabled, `agent-flow start <brief>` should launch the configured Codex command with the rendered implement prompt and active brief context. Conceptually this is `implement <brief>` mode, even if the underlying integration is direct invocation rather than a project-local slash command.
+When `workflow.start_launches_agent = true` and `[adapters.codex]` is enabled, `agent-flow start <brief>` should launch the configured Codex command interactively with the rendered implement prompt and active brief context. Conceptually this is `implement <brief>` mode, even if the underlying integration is not a project-local slash command.
 
 Global prompt installation can remain an optional personal convenience, but it should be off by default because custom prompts live in the user's Codex home, are deprecated, and are not shared through the repo.
 
@@ -868,7 +874,7 @@ or:
 ## Clarification Complete
 ```
 
-Before marking clarification complete, the clarify loop may run a read-only brief review gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent.
+Before marking clarification complete, the clarify loop may run a read-only brief review gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent. If `brief_review.required_before_start = true`, `start` should enforce a fresh ready brief review even if the clarify loop did not run it proactively.
 
 ## Brief review prompt contract
 
@@ -1001,7 +1007,7 @@ The PennyBird and Python backend implementation prompts have several reusable ru
 - Behavioral test scenarios in the brief are the test plan and must be accounted for before completion. Without a brief, changed behavior and edited tests should still be checked against canonical testing docs and configured review checklists.
 - Verification should be flavor-specific: Swift apps require focused tests, affected UI tests, required visual moments, and final build; Python libraries require API/typing/docs/examples/package checks; Python backends require contract/database/job/integration verification.
 - The workbook is required only when configured or when a brief workflow requires it.
-- If code changed and `quality_gate.required_after_code_changes = true`, completion requires a clean review gate.
+- If the implement loop changes anything other than its workbook, completion requires a clean review gate.
 - Findings from users, PR reviews, or quality gates should be investigated against code, tests, and canonical docs before changing code.
 - Bugs, regressions, and behavior drift should be reproduced with a focused test before fixing whenever practical; if reproduction fails, report the evidence rather than making speculative changes.
 - PR comment handling is a specialization of implementation: infer the active brief when one exists, otherwise infer the target from the PR/diff; classify comments; check them against canonical docs, code, tests, and any brief; and only edit when the comment improves alignment.
@@ -1064,7 +1070,7 @@ Build the smallest useful version:
 6. `agent-flow status` validates config and active change state.
 7. `agent-flow finish` archives the current change into `changes/done/<seq>-<slug>` and removes the durable source brief from `changes/briefs`.
 8. Project flavors provide contact surface checklists.
-9. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
+9. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex launches interactive sessions by default, can use `codex exec` when configured, and/or can install a repo skill; it does not rely on project-local slash commands.
 
 ## Open decisions
 
@@ -1076,6 +1082,8 @@ Build the smallest useful version:
 - `changes/current` is gitignored by default.
 - Managed changes use durable Change Brief artifacts; ad hoc tasks may use prompts and quality gates without a brief.
 - `finish` operates on the single current managed change only.
+- `start` copies the brief into `changes/current/CHANGE.md`; it does not move the source brief from `changes/briefs/`.
+- `finish` writes final done metadata to the archived `CHANGE.md`, then removes the source brief from `changes/briefs/`.
 - Versioned durable artifacts live in `changes/briefs/` and `changes/done/`.
 - Change brief files and archived change folders use four-digit sequence prefixes.
 - Workbooks are required for managed changes when configured, not for ad hoc tasks by default.
@@ -1086,6 +1094,11 @@ Build the smallest useful version:
 - Existing briefs get a read-only first clarify pass.
 - Later clarify passes may edit the brief after user answers or explicitly accepted assumptions.
 - A read-only brief review gate can run before implementation and feed findings back into clarification.
+- If configured, `start` enforces a fresh ready brief review before entering active implementation.
+- `clarify <raw-request>` creates/promotes to a managed brief by default; use ad hoc mode for non-durable clarification.
+- The implement loop always requires a quality gate after any non-workbook change.
+- Codex `start`, `clarify`, and `implement` launches are interactive by default.
+- `finish` creates a normalized archive from current using archive policy rather than blindly versioning noisy working files.
 - `start <brief>` creates the configured branch if needed, prepares `changes/current`, and can launch the configured Codex adapter in implement mode.
 - Codex does not have repo-shared project-level slash commands; use direct invocation or repo-specific skills instead.
 
