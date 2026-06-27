@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-flow"
+dynamic = ["version"]
+description = "A Python library and CLI for managing agentic coding workflows."
+authors = [{ name = "kardaj", email = "hi@kardaj.com" }]
+requires-python = ">=3.11"
+dependencies = [
+    "click",
+    "jinja2",
+    "tomli-w; python_version < '3.11'",
+]
+
+[project.scripts]
+agent-flow = "agent_flow.cli:main"
+
+[tool.hatch.version]
+path = "agent_flow/__init__.py"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+addopts = "--disable-warnings --black --ruff --mypy --cov=agent_flow --cov-report=term-missing --cov-fail-under=97 --no-cov-on-fail --dist=loadscope"
+
+[tool.black]
+line-length = 120
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E", # pycodestyle errors
+    "W", # pycodestyle warnings
+    "F", # pyflakes
+    "I", # isort
+    "C", # flake8-comprehensions
+    "B", # flake8-bugbear
+]
+ignore = [
+    "E501", # line too long, handled by black
+    "B904", # forces the use of 'raise EXCEPTION from e'
+    "B028", # forces the use warn with stacklevel 2+
+]
+
+[tool.coverage.report]
+omit = ["agent_flow/__init__.py"]
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "raise NotImplemented",
+]

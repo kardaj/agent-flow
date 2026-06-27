@@ -39,19 +39,21 @@ The prompt design principle is: prompts are for powerful frontier models. They s
 
 ## Lifecycle
 
-The useful state machine is small:
-
-```txt
-draft -> clarified -> active -> implemented -> reviewed -> done
-```
-
-The MVP can support a compressed version:
+The durable file lifecycle is small:
 
 ```txt
 draft -> clarified -> active -> done
 ```
 
-Each state should be explicit in frontmatter so the CLI can automate without parsing prose.
+`implemented` and `reviewed` are useful readiness markers, but they do not need to be durable lifecycle states in v1. They can be derived from validation, workbook evidence, artifacts, and quality-gate freshness while a change is `active`.
+
+The agent process around that lifecycle is:
+
+```txt
+clarify loop -> reviewed brief -> implement loop -> reviewed implementation
+```
+
+Each durable state should be explicit in frontmatter so the CLI can automate without parsing prose. Derived readiness should be reported by `agent-flow status`.
 
 ## Repository layout
 
@@ -104,6 +106,8 @@ Prefer one active change at a time for the first version. Multiple active change
 
 `changes/current` should be gitignored by default. It is the live agent workspace and can contain noisy notes, partial workbook entries, screenshots, logs, and intermediate implementation context. Durable artifacts should become versioned when `finish` archives them under `changes/done/<seq>-<slug>/`.
 
+`changes/briefs/` should contain not-done durable briefs. `changes/done/` should contain completed archives. `finish` should move the durable brief out of `changes/briefs/` when it creates `changes/done/<seq>-<slug>/`, so the same sequence does not remain in both durable registries.
+
 Change brief files and archived change folders should use a four-digit sequence prefix:
 
 ```txt
@@ -114,7 +118,7 @@ changes/done/0001-add-notification-settings/
 
 The sequence gives stable ordering independent of dates, branch names, or changing titles. The slug can be renamed before work starts if needed, but the sequence should remain stable.
 
-Sequence allocation should scan `changes/briefs/` and `changes/done/`, find existing four-digit prefixes, and choose the next integer. `changes/current/` should not allocate a new sequence; it inherits the sequence and slug of the active brief.
+Sequence allocation should scan `changes/briefs/` and `changes/done/`, find existing four-digit prefixes, and choose the next integer. `changes/current/` should not allocate a new sequence; it inherits the sequence and slug of the active brief. During active work, the sequence may appear in `changes/briefs/` and the gitignored `changes/current/`; after `finish`, it should appear only in `changes/done/`.
 
 ## Change Brief shape
 
@@ -247,9 +251,9 @@ The first CLI should optimize for predictable filesystem state, not magic.
 ```txt
 agent-flow init
 agent-flow new <slug>
-agent-flow clarify <slug>
-agent-flow review-brief <slug>
-agent-flow start <slug>
+agent-flow start <brief>
+agent-flow clarify [brief-or-request]
+agent-flow implement [brief-or-objective]
 agent-flow status
 agent-flow finish
 agent-flow install codex
@@ -261,15 +265,15 @@ Command responsibilities:
 
 - `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a draft brief at `changes/briefs/<seq>-<slug>.md`.
-- `clarify`: Run or print the clarification gate for the selected brief. For an existing brief, the first clarify pass is read-only and returns only a gap review/questions. Later passes may update the brief after the user answers or explicitly accepts assumptions.
-- `review-brief`: Run a read-only brief quality review against the brief, canonical docs, flavor contact surfaces, and configured checklists. Its findings feed back into clarification questions; it does not implement.
-- `start`: Set `started_at`, copy the brief to `changes/current/CHANGE.md`, create `WORKBOOK.md`, and optionally record branch metadata if Git integration is enabled.
+- `start`: Prepare the active workflow for the brief. If the branch does not exist, create it using the configured Git policy; move/copy files into `changes/current/` if needed; set `started_at`; create `WORKBOOK.md`; record branch metadata; and, when a Codex adapter is configured, start a Codex chat/session in `implement <brief>` mode.
+- `clarify`: Run the clarify agent loop for a brief or raw request. The loop may update the brief after the read-only first pass and may run a read-only `review-brief` quality gate before declaring clarification complete.
+- `implement`: Run the implementation agent loop for a brief or direct objective. The loop may run an external read-only implementation review gate before declaring completion.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
-- `finish`: Move `changes/current/` to `changes/done/<seq>-<slug>/`, write `SUMMARY.md`, mark the brief done, and clear current.
+- `finish`: Move `changes/current/` to `changes/done/<seq>-<slug>/`, move/remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, mark the brief done, and clear current.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
-`implement` can exist later as an adapter command, but it should not be the core lifecycle command because implementation happens inside Codex/Claude rather than inside the Python library.
+`start` and `finish` manage the project workflow. `start` is also the default handoff into implementation: it makes the workspace active and can launch the configured agent with the rendered implement prompt. `clarify` and `implement` manage agent loops. They can be called at any time with either a brief or a direct request, but the assumed full process is clarify the objective into a brief, review the brief, start the workflow, implement, review the implementation, then finish/archive.
 
 ## Agent-facing CLI affordances
 
@@ -316,7 +320,7 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 
 - filename uses `<seq>-<slug>.md` with the configured digit count
 - frontmatter id, sequence, slug, status, flavor, and timestamps are coherent
-- sequence is unique across `changes/briefs` and `changes/done`
+- sequence is unique across durable registries: a completed sequence should not remain in both `changes/briefs` and `changes/done`
 - required sections exist for the project flavor
 - configured canonical docs are referenced or injected by the rendered prompt
 - critical contact surfaces are declared
@@ -422,6 +426,7 @@ briefs_dir = "changes/briefs"
 current_dir = "changes/current"
 done_dir = "changes/done"
 sequence_digits = 4
+start_launches_agent = true
 
 [canonical_docs.architecture]
 paths = ["ARCHITECTURE.md"]
@@ -489,6 +494,7 @@ enabled = true
 command = "codex"
 args = []
 mode = "exec"
+start_mode = "implement"
 skill_dir = ".agents/skills/agent-flow"
 install_global_prompts = false
 global_prompts_dir = "~/.codex/prompts"
@@ -500,9 +506,10 @@ args = []
 commands_dir = ".claude/commands"
 
 [git]
-enabled = false
+enabled = true
 main_branch = "develop"
 branch_prefix = "change/"
+create_branch_on_start = true
 ```
 
 Adapter command names are project config, not hardcoded constants. A project can set `adapters.codex.command = "codex-kardaj"` if its local launcher, wrapper script, or environment-specific binary should be used instead of `codex`.
@@ -655,6 +662,8 @@ So the Codex integration should support two paths:
 
 1. Direct invocation: `agent-flow` renders the prompt and runs the configured command, such as `codex exec ...` or `codex-kardaj exec ...`.
 2. Repo skill: `agent-flow install codex` can generate a repo-specific skill in `.agents/skills/agent-flow/` that teaches Codex how to use the local `agent-flow` workflow.
+
+When `workflow.start_launches_agent = true` and `[adapters.codex]` is enabled, `agent-flow start <brief>` should launch the configured Codex command with the rendered implement prompt and active brief context. Conceptually this is `implement <brief>` mode, even if the underlying integration is direct invocation rather than a project-local slash command.
 
 Global prompt installation can remain an optional personal convenience, but it should be off by default because custom prompts live in the user's Codex home, are deprecated, and are not shared through the repo.
 
@@ -956,17 +965,16 @@ Build the smallest useful version:
 
 1. `agent-flow init` creates config, templates, prompts, `changes/briefs`, `changes/current`, and `changes/done`.
 2. `agent-flow new <slug>` creates a draft Change Brief with the next four-digit sequence prefix.
-3. `agent-flow review-brief <slug>` can run a read-only brief quality gate before implementation.
-4. `agent-flow status` validates config and active change state.
-5. `agent-flow start <slug>` moves one brief into `changes/current`.
-6. `agent-flow finish` archives current into `changes/done/<seq>-<slug>`.
-7. Project flavors provide contact surface checklists.
-8. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
+3. `agent-flow clarify <brief-or-request>` runs the clarification loop and can run the read-only brief review gate before marking the brief clarified.
+4. `agent-flow start <brief>` creates the branch when needed, prepares `changes/current`, and can launch the configured agent in implement mode.
+5. `agent-flow implement <brief-or-objective>` runs the implementation loop and can run the read-only implementation review gate before reporting complete.
+6. `agent-flow status` validates config and active change state.
+7. `agent-flow finish <brief>` archives current into `changes/done/<seq>-<slug>` and removes the durable source brief from `changes/briefs`.
+8. Project flavors provide contact surface checklists.
+9. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex uses direct `codex exec` invocation and/or a repo skill, not project-local slash commands.
 
 ## Open decisions
 
-- Should `clarify` directly edit the brief, or only print a checklist for the agent/user to apply?
-- Should `start` create branches in v1, or should branch operations be optional because git state mutation is risky?
 - Should `finish` merge branches, or should it only archive artifacts and leave GitHub/Git actions to the user?
 - Should project hooks be simple doc paths in config, or executable hook commands later?
 
@@ -977,9 +985,11 @@ Build the smallest useful version:
 - Change brief files and archived change folders use four-digit sequence prefixes.
 - Clarification is iterative and must stop when material user-facing or implementation-shaping questions remain.
 - Existing briefs get a read-only first clarify pass.
+- Later clarify passes may edit the brief after user answers or explicitly accepted assumptions.
 - A read-only brief review gate can run before implementation and feed findings back into clarification.
+- `start <brief>` creates the configured branch if needed, prepares `changes/current`, and can launch the configured Codex adapter in implement mode.
 - Codex does not have repo-shared project-level slash commands; use direct invocation or repo-specific skills instead.
 
 ## Current recommendation
 
-For v1, keep Git mutations optional and disabled by default. Focus on the filesystem workflow, brief/workbook lifecycle, project flavors, and adapter prompt generation. That gives the library a durable core before it starts orchestrating branches, PRs, or merges.
+For v1, keep Git mutation narrow: `start` may create the configured branch, but `finish` should archive artifacts and leave merge/PR completion as an explicit later decision. Focus on the workflow lifecycle, brief/workbook/archive handling, project flavors, and adapter prompt generation before orchestrating PR merges.
