@@ -405,7 +405,7 @@ The agent namespace should expose `status`, `paths`, `current`, `validate`, `ren
 - `clarify`: Run the clarify loop for the pointed-at brief or current change. If no brief is pointed at, create a new todo managed brief by default unless `--ad-hoc` is used. For an existing brief, the loop should read the brief and request, ask focused clarifying questions, then update that same brief from the answers rather than rewriting it immediately. It must run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
 - `implement`: Run the implementation loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation quality gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
 - `status`: Show the current change when present, durable brief status, brief validation, brief-review freshness, implementation-review freshness, verification status, and branch metadata when configured.
-- `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If there is no current change, fail with a clear message.
+- `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If Git integration is enabled and the caller is allowed to mutate Git/GitHub state, the archive changes must be recorded on the branch that will be merged. Then use `gh` to check for an open PR whose head branch is the current branch. If a PR exists, merge that PR after the archive artifacts are recorded. If no PR exists, merge the current branch into the configured trunk branch, such as `develop` or `main`. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command; when configured, also add or update the short AGENTS.md workflow instruction. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
@@ -678,14 +678,17 @@ commands_dir = ".claude/commands"
 
 [git]
 enabled = true
-main_branch = "develop"
+trunk_branch = "develop"
 branch_prefix = "change/"
 create_branch_on_start = true
+merge_on_finish = true
 ```
 
 Brief review requirements are workflow invariants, not configurable defaults. The config can point to prompts and checklists, but it should not expose `brief_review.enabled`, `required_before_clarification_complete`, or `required_before_start` toggles.
 
 Canonical docs should be named project-owned sources that prompts can reference and inject. A canonical doc entry can point to one or more files and declare which rendered prompts should receive it. Review checklists use the same idea but may target a full file or a heading inside a larger canonical doc.
+
+For v1, project-specific workflow context should be expressed as canonical docs and review checklists, not executable hooks. Executable lifecycle hooks can be reconsidered later if the docs/checklist model proves insufficient.
 
 For a standalone checklist file:
 
@@ -1040,7 +1043,7 @@ Build the smallest useful version:
 6. `agent-flow status` validates config, the current workspace when present, brief validation, and gate freshness.
 7. Minimal `agent-flow agent ...` mechanical commands exist for the workflows above: `status`, `paths`, `current`, `validate`, `render prompts`, `workbook`, `artifacts`, `gate`, and `doctor`, even if some are thin in v1.
 8. `agent-flow install codex` can install the Codex repo skill and AGENTS.md workflow nudge from rendered project prompts. Other adapter install commands can follow after the MVP unless they are cheap aliases over the same machinery.
-9. `agent-flow finish` archives the current change into `changes/done/<seq>-<slug>` and removes the durable source brief from `changes/briefs`.
+9. `agent-flow finish` archives the current change into `changes/done/<seq>-<slug>`, removes the durable source brief from `changes/briefs`, uses `gh` to merge an open PR for the current branch when one exists, and otherwise merges the branch into the configured trunk branch when Git integration and caller permissions allow it.
 10. Project flavors provide contact surface checklists.
 11. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex launches interactive sessions by default, can use `codex exec` when configured, and/or can install a repo skill; it does not rely on project-local slash commands.
 
@@ -1068,14 +1071,12 @@ Build the smallest useful version:
 - The implement loop requires a quality gate after any non-workbook change.
 - Codex `start`, `clarify`, and `implement` launches are interactive by default.
 - `finish` creates a normalized archive from current using archive policy rather than blindly versioning noisy working files.
+- `finish` records archive artifacts on the branch being merged, then uses `gh` to check for an open PR whose head branch is the current branch; if found, it merges that PR.
+- If `finish` finds no open PR and Git integration is enabled, it merges the current branch into the configured trunk branch when the caller is allowed to mutate Git state.
 - `start <brief>` creates the configured branch if needed and permitted by the caller's Git policy, prepares `changes/current`, and can launch the configured Codex adapter in implement mode.
 - Codex does not have repo-shared project-level slash commands; use direct invocation or repo-specific skills instead.
-
-### Open decisions
-
-- Should `finish` merge branches, or should it only archive artifacts and leave GitHub/Git actions to the user?
-- Should project hooks be simple doc paths in config, or executable hook commands later?
+- V1 project-specific workflow context is expressed as canonical docs and review checklists, not executable hooks.
 
 ### Current recommendation
 
-For v1, keep Git mutation narrow and permission-aware: `start` may create the configured branch only when Git integration is enabled and the caller is allowed to mutate Git state, but `finish` should archive artifacts and leave merge/PR completion as an explicit later decision. Focus on durable status, current workspace handling, brief/workbook/archive handling, project flavors, and adapter prompt generation before orchestrating PR merges.
+For v1, keep Git mutation narrow and permission-aware: `start` may create the configured branch only when Git integration is enabled and the caller is allowed to mutate Git state, and `finish` may merge only after it has archived the current change and confirmed the PR or trunk target. Focus on durable status, current workspace handling, brief/workbook/archive handling, project flavors, adapter prompt generation, and predictable finish behavior before adding broader release orchestration.
