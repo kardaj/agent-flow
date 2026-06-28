@@ -1,0 +1,342 @@
+"""Click command line interface for agent-flow."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import click
+
+from agent_flow.brief import resolve_brief_path, validate_brief
+from agent_flow.config import load_config
+from agent_flow.models import GateName
+from agent_flow.paths import discover_root
+from agent_flow.project import Project
+from agent_flow.workflow import (
+    artifacts_add,
+    artifacts_list,
+    artifacts_validate,
+    current,
+    doctor,
+    finish_change,
+    gate_status,
+    install_codex,
+    invalidate_gate,
+    launch_plan,
+    mark_gate_clean,
+    new_change,
+    paths_dict,
+    render_prompts,
+    start_change,
+    status,
+    validate_all,
+    validate_workbook,
+    workbook_append,
+)
+
+
+def main() -> None:
+    """Run the CLI."""
+
+    cli()
+
+
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+def cli() -> None:
+    """Manage agentic coding workflows."""
+
+
+@cli.command()
+@click.option("--name", default=None, help="Project display name.")
+@click.option(
+    "--flavor",
+    default="python-lib",
+    type=click.Choice(["swift-app", "web-app", "python-backend", "python-lib"]),
+    show_default=True,
+)
+@click.option("--agents-md/--no-agents-md", default=True, help="Update AGENTS.md with a workflow nudge.")
+def init(name: str | None, flavor: str, agents_md: bool) -> None:
+    """Initialize agent-flow in the current repository."""
+
+    project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+    click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
+    click.echo(f"Config: {project.config.paths.config}")
+    click.echo(f"Prompts: {project.config.paths.prompts}")
+
+
+@cli.command("new")
+@click.argument("slug")
+def new_command(slug: str) -> None:
+    """Create a todo Change Brief."""
+
+    config = _config()
+    path = new_change(config, slug)
+    click.echo(str(path))
+
+
+@cli.command()
+@click.argument("brief_or_request", required=False)
+@click.option("--ad-hoc", is_flag=True, help="Do not create a durable brief for raw requests.")
+def clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
+    """Prepare a clarification loop handoff."""
+
+    config = _config()
+    if ad_hoc:
+        click.echo(
+            json.dumps({"mode": "ad-hoc", "prompt_path": str(config.paths.prompts / "agent-flow-clarify.md")}, indent=2)
+        )
+        return
+    if not brief_or_request:
+        raise click.ClickException("provide a brief, slug, or raw request")
+    try:
+        brief_path = resolve_brief_path(config, brief_or_request)
+    except FileNotFoundError:
+        brief_path = new_change(config, brief_or_request)
+    result = validate_brief(config, brief_path)
+    click.echo(f"Clarification prompt: {config.paths.prompts / 'agent-flow-clarify.md'}")
+    click.echo(f"Brief: {brief_path}")
+    click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
+    click.echo("Clarification is not complete until a fresh ready brief quality gate is recorded.")
+
+
+@cli.command()
+@click.argument("brief")
+def start(brief: str) -> None:
+    """Start a reviewed managed change."""
+
+    try:
+        result = start_change(_config(), brief)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2))
+
+
+@cli.command()
+@click.argument("brief_or_objective", required=False)
+def implement(brief_or_objective: str | None) -> None:
+    """Prepare an implementation loop handoff."""
+
+    config = _config()
+    brief_path: Path | None = None
+    if brief_or_objective:
+        try:
+            brief_path = resolve_brief_path(config, brief_or_objective)
+        except FileNotFoundError:
+            brief_path = None
+    click.echo(json.dumps(launch_plan(config, "implement", brief_path), indent=2))
+    click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
+
+
+@cli.command("status")
+def status_command() -> None:
+    """Show workflow status."""
+
+    config = _config()
+    data = status(config)
+    click.echo(f"Project: {config.name} ({config.flavor})")
+    if data["current"]:
+        click.echo(f"Current: {data['current']['id']}")
+    else:
+        click.echo("Current: none")
+    click.echo(f"Briefs: {len(data['briefs'])}")
+    click.echo(f"Brief review gate: {data['checks']['brief_review_gate']['state']}")
+    click.echo(f"Implementation gate: {data['checks']['implementation_review_gate']['state']}")
+
+
+@cli.command()
+def finish() -> None:
+    """Archive the current managed change."""
+
+    try:
+        result = finish_change(_config())
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2))
+
+
+@cli.command()
+@click.argument("adapter", type=click.Choice(["codex"]))
+def install(adapter: str) -> None:
+    """Install adapter files."""
+
+    config = _config()
+    if adapter == "codex":
+        path = install_codex(config)
+        click.echo(str(path))
+
+
+@cli.command()
+def upgrade() -> None:
+    """Re-render project prompts from local templates."""
+
+    paths = render_prompts(_config())
+    for path in paths:
+        click.echo(str(path))
+
+
+@cli.group()
+def agent() -> None:
+    """Machine-readable commands for agents."""
+
+
+@agent.command("status")
+def agent_status() -> None:
+    """Print JSON workflow status."""
+
+    _json(status(_config()))
+
+
+@agent.command("paths")
+def agent_paths() -> None:
+    """Print JSON configured paths."""
+
+    _json(paths_dict(_config()))
+
+
+@agent.command("current")
+def agent_current() -> None:
+    """Print JSON current change metadata."""
+
+    _json(current(_config()) or {})
+
+
+@agent.group("validate")
+def agent_validate() -> None:
+    """Validation commands."""
+
+
+@agent_validate.command("all")
+def agent_validate_all() -> None:
+    """Validate all durable briefs."""
+
+    _json(validate_all(_config()).to_dict())
+
+
+@agent_validate.command("brief")
+@click.argument("brief")
+def agent_validate_brief(brief: str) -> None:
+    """Validate a Change Brief."""
+
+    config = _config()
+    _json(validate_brief(config, resolve_brief_path(config, brief)).to_dict())
+
+
+@agent_validate.command("brief-review")
+@click.argument("brief")
+def agent_validate_brief_review(brief: str) -> None:
+    """Validate brief review gate freshness."""
+
+    config = _config()
+    _json(gate_status(config, GateName.BRIEF_REVIEW.value, resolve_brief_path(config, brief)))
+
+
+@agent.group("render")
+def agent_render() -> None:
+    """Rendering commands."""
+
+
+@agent_render.command("prompts")
+def agent_render_prompts() -> None:
+    """Render prompts and print paths."""
+
+    _json({"prompts": [str(path) for path in render_prompts(_config())]})
+
+
+@agent.group("workbook")
+def agent_workbook() -> None:
+    """Workbook commands."""
+
+
+@agent_workbook.command("append")
+@click.option("--kind", required=True)
+@click.option("--title", required=True)
+@click.option("--body", default="")
+def agent_workbook_append(kind: str, title: str, body: str) -> None:
+    """Append a workbook entry."""
+
+    _json({"path": str(workbook_append(_config(), kind, title, body))})
+
+
+@agent_workbook.command("validate")
+def agent_workbook_validate() -> None:
+    """Validate the current workbook."""
+
+    _json(validate_workbook(_config()).to_dict())
+
+
+@agent.group("artifacts")
+def agent_artifacts() -> None:
+    """Artifact commands."""
+
+
+@agent_artifacts.command("add")
+@click.argument("path", type=click.Path(path_type=Path))
+@click.option("--kind", required=True)
+@click.option("--name", required=True)
+def agent_artifacts_add(path: Path, kind: str, name: str) -> None:
+    """Register an artifact."""
+
+    _json({"registry": str(artifacts_add(_config(), path, kind, name))})
+
+
+@agent_artifacts.command("list")
+def agent_artifacts_list() -> None:
+    """List registered artifacts."""
+
+    _json({"artifacts": artifacts_list(_config())})
+
+
+@agent_artifacts.command("validate")
+def agent_artifacts_validate() -> None:
+    """Validate registered artifacts."""
+
+    _json(artifacts_validate(_config()).to_dict())
+
+
+@agent.group("gate")
+def agent_gate() -> None:
+    """Quality-gate commands."""
+
+
+@agent_gate.command("status")
+@click.option("--gate", "gate_name", default=GateName.BRIEF_REVIEW.value)
+@click.option("--target", type=click.Path(path_type=Path), default=None)
+def agent_gate_status(gate_name: str, target: Path | None) -> None:
+    """Print quality-gate status."""
+
+    _json(gate_status(_config(), gate_name, target))
+
+
+@agent_gate.command("mark-clean")
+@click.option("--gate", "gate_name", default=GateName.BRIEF_REVIEW.value)
+@click.option("--target", type=click.Path(path_type=Path), required=True)
+@click.option("--review-agent-id", required=True)
+@click.option("--readiness", default="ready")
+def agent_gate_mark_clean(gate_name: str, target: Path, review_agent_id: str, readiness: str) -> None:
+    """Record a clean review gate."""
+
+    _json({"record": str(mark_gate_clean(_config(), gate_name, target, review_agent_id, readiness))})
+
+
+@agent_gate.command("invalidate")
+@click.option("--gate", "gate_name", default=GateName.BRIEF_REVIEW.value)
+@click.option("--reason", required=True)
+def agent_gate_invalidate(gate_name: str, reason: str) -> None:
+    """Invalidate a gate."""
+
+    _json({"record": str(invalidate_gate(_config(), gate_name, reason))})
+
+
+@agent.command("doctor")
+def agent_doctor() -> None:
+    """Print JSON setup diagnostics."""
+
+    _json(doctor(_config()).to_dict())
+
+
+def _config():
+    return load_config(discover_root())
+
+
+def _json(data: object) -> None:
+    click.echo(json.dumps(data, indent=2, sort_keys=True))

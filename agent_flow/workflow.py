@@ -1,0 +1,555 @@
+"""Workflow operations for agent-flow."""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import shutil
+from datetime import datetime
+from importlib import resources
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader
+
+from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
+from agent_flow.config import default_config_dict, load_config, write_config
+from agent_flow.flavors import surface_rows
+from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
+
+PROMPT_NAMES = ("clarify", "review-brief", "implement", "review")
+AGENTS_SNIPPET_HEADING = "## Agent Workflow"
+AGENTS_SNIPPET_BULLET = (
+    "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
+    "read and follow `prompts/agent-flow-implement.md`."
+)
+
+
+def init_project(
+    root: Path, *, name: str | None = None, flavor: str = "python-lib", update_agents_md: bool = True
+) -> ProjectConfig:
+    """Initialize agent-flow project files."""
+
+    project_name = name or root.name
+    data = default_config_dict(project_name, flavor)
+    data["instructions"]["update_agents_md"] = update_agents_md
+    paths = load_config(root).paths
+    write_config(paths.config, data)
+    config = load_config(root)
+    _copy_default_templates(config)
+    for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+    ensure_current_gitignored(config)
+    render_prompts(config)
+    if update_agents_md:
+        update_agents_md_instruction(config)
+    return config
+
+
+def render_prompts(config: ProjectConfig) -> list[Path]:
+    """Render project-local prompt files from templates and config."""
+
+    template_dir = config.paths.templates
+    env = Environment(
+        loader=FileSystemLoader(str(template_dir)), autoescape=False, trim_blocks=True, lstrip_blocks=True
+    )
+    config.paths.prompts.mkdir(parents=True, exist_ok=True)
+    rendered: list[Path] = []
+    for name in PROMPT_NAMES:
+        template_name = f"prompts/{name}.md.j2"
+        destination = config.paths.prompts / f"agent-flow-{name}.md"
+        template = env.get_template(template_name)
+        destination.write_text(template.render(**_prompt_context(config, mode=name)))
+        rendered.append(destination)
+    return rendered
+
+
+def status(config: ProjectConfig) -> dict[str, Any]:
+    """Return mechanical project status."""
+
+    current_change = current(config)
+    briefs = sorted(str(path.relative_to(config.paths.root)) for path in config.paths.briefs.glob("*.md"))
+    return {
+        "project": {"name": config.name, "flavor": config.flavor},
+        "paths": paths_dict(config),
+        "briefs": briefs,
+        "current": current_change,
+        "checks": {
+            "config_exists": config.paths.config.exists(),
+            "prompts_exist": all((config.paths.prompts / f"agent-flow-{name}.md").exists() for name in PROMPT_NAMES),
+            "current_gitignored": current_is_gitignored(config),
+            "brief_review_gate": gate_status(config, GateName.BRIEF_REVIEW.value, None),
+            "implementation_review_gate": gate_status(config, GateName.IMPLEMENTATION_REVIEW.value, None),
+        },
+    }
+
+
+def paths_dict(config: ProjectConfig) -> dict[str, str]:
+    """Return configured paths as strings."""
+
+    paths = config.paths
+    return {
+        "root": str(paths.root),
+        "config": str(paths.config),
+        "templates": str(paths.templates),
+        "prompts": str(paths.prompts),
+        "briefs": str(paths.briefs),
+        "current": str(paths.current),
+        "done": str(paths.done),
+        "agents_md": str(paths.agents_md),
+        "gates": str(paths.gate_dir),
+        "artifacts_registry": str(paths.artifacts_registry),
+    }
+
+
+def current(config: ProjectConfig) -> dict[str, Any] | None:
+    """Return the current managed change, if present."""
+
+    brief_path = config.paths.current / "CHANGE.md"
+    if not brief_path.exists():
+        return None
+    brief = read_brief(brief_path)
+    archive = config.paths.done / brief.id if brief.id else None
+    return {
+        "id": brief.id,
+        "sequence": brief.sequence,
+        "slug": brief.slug,
+        "brief_path": str(brief.path),
+        "workbook_path": str(config.paths.current / "WORKBOOK.md"),
+        "done_archive_target": str(archive) if archive else None,
+        "branch": brief.frontmatter.get("branch", ""),
+    }
+
+
+def new_change(config: ProjectConfig, slug: str) -> Path:
+    """Create a new durable todo brief."""
+
+    return create_brief(config, slug).path
+
+
+def start_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
+    """Prepare ``changes/current`` for a reviewed brief."""
+
+    if (config.paths.current / "CHANGE.md").exists():
+        raise RuntimeError("a current change already exists")
+
+    source = resolve_brief_path(config, brief_or_id)
+    validation = validate_brief(config, source)
+    if not validation.ok:
+        raise RuntimeError(f"brief validation failed: {json.dumps(validation.to_dict())}")
+
+    gate = gate_status(config, GateName.BRIEF_REVIEW.value, source)
+    if gate["state"] != GateState.FRESH.value:
+        raise RuntimeError("fresh ready brief quality gate is required before start")
+
+    brief = read_brief(source)
+    brief.frontmatter["started_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    brief.frontmatter.setdefault("branch", f"{config.branch_prefix}{brief.id}" if config.git_enabled else "")
+    write_brief(brief)
+
+    config.paths.current.mkdir(parents=True, exist_ok=True)
+    current_brief = config.paths.current / "CHANGE.md"
+    current_brief.write_text(format_current_brief(brief.frontmatter, brief.body))
+    if config.workbook_required_for_managed_changes:
+        _ensure_workbook(config)
+
+    return {
+        "current": current(config),
+        "source_brief": str(source),
+        "branch_action": "not_mutated",
+        "agent_launch": launch_plan(config, "implement", current_brief),
+    }
+
+
+def format_current_brief(frontmatter: dict[str, Any], body: str) -> str:
+    """Format the copied current brief."""
+
+    from agent_flow.brief import format_brief
+
+    return format_brief(frontmatter, body)
+
+
+def finish_change(config: ProjectConfig) -> dict[str, Any]:
+    """Archive the single current managed change and clear current."""
+
+    current_brief_path = config.paths.current / "CHANGE.md"
+    if not current_brief_path.exists():
+        raise RuntimeError("no current change exists")
+
+    brief = read_brief(current_brief_path)
+    archive_dir = config.paths.done / brief.id
+    if archive_dir.exists():
+        raise FileExistsError(f"archive already exists: {archive_dir}")
+    archive_dir.mkdir(parents=True, exist_ok=False)
+
+    brief.frontmatter["status"] = "done"
+    brief.frontmatter["finished_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    (archive_dir / "CHANGE.md").write_text(format_current_brief(brief.frontmatter, brief.body))
+    _write_summary(config, archive_dir, brief)
+    _archive_optional_files(config, archive_dir)
+
+    source_brief = config.paths.briefs / f"{brief.id}.md"
+    if source_brief.exists():
+        source_brief.unlink()
+
+    shutil.rmtree(config.paths.current)
+    config.paths.current.mkdir(parents=True, exist_ok=True)
+    return {"archive": str(archive_dir), "removed_source_brief": str(source_brief), "git_action": "not_mutated"}
+
+
+def install_codex(config: ProjectConfig) -> Path:
+    """Install a repo-local Codex skill for agent-flow."""
+
+    skill_dir = config.paths.root / config.codex_skill_dir
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_path = skill_dir / "SKILL.md"
+    skill_path.write_text(
+        "\n".join(
+            [
+                "# agent-flow",
+                "",
+                "Use this skill when working in a repository initialized with `agent-flow`.",
+                "",
+                "Before implementation, PR review work, or PR check fixes, read `prompts/agent-flow-implement.md`.",
+                "Use `agent-flow agent status`, `agent-flow agent paths`, and `agent-flow agent current` for mechanical state.",
+                "Use `agent-flow agent validate brief <path>` and the configured quality gates before changing workflow state.",
+                "",
+            ]
+        )
+    )
+    update_agents_md_instruction(config)
+    return skill_path
+
+
+def validate_all(config: ProjectConfig) -> ValidationResult:
+    """Validate all durable todo briefs."""
+
+    errors: list[ValidationMessage] = []
+    warnings: list[ValidationMessage] = []
+    seen_sequences: dict[int, Path] = {}
+    for path in sorted(config.paths.briefs.glob("*.md")):
+        brief = read_brief(path)
+        result = validate_brief(config, path)
+        errors.extend(result.errors)
+        warnings.extend(result.warnings)
+        if brief.sequence in seen_sequences:
+            errors.append(
+                ValidationMessage(
+                    "sequence_duplicate",
+                    f"sequence {brief.sequence} appears in {seen_sequences[brief.sequence]} and {path}",
+                    str(path),
+                )
+            )
+        seen_sequences[brief.sequence] = path
+    return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> dict[str, Any]:
+    """Return quality-gate freshness for a target."""
+
+    record_path = _gate_record_path(config, gate_name)
+    if not record_path.exists():
+        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": None}
+    record = json.loads(record_path.read_text())
+    if target and record.get("target_hash") != hash_file(target):
+        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": record}
+    if record.get("readiness") != "ready":
+        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": record}
+    return {"gate": gate_name, "state": GateState.FRESH.value, "record": record}
+
+
+def mark_gate_clean(
+    config: ProjectConfig, gate_name: str, target: Path, review_agent_id: str, readiness: str = "ready"
+) -> Path:
+    """Record a clean quality gate for a target file."""
+
+    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
+    record = {
+        "gate": gate_name,
+        "target": str(target),
+        "target_hash": hash_file(target),
+        "review_agent_id": review_agent_id,
+        "readiness": readiness,
+        "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    path = _gate_record_path(config, gate_name)
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def invalidate_gate(config: ProjectConfig, gate_name: str, reason: str) -> Path:
+    """Invalidate a quality gate."""
+
+    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
+    path = _gate_record_path(config, gate_name)
+    record = {
+        "gate": gate_name,
+        "readiness": "invalidated",
+        "reason": reason,
+        "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def workbook_append(config: ProjectConfig, kind: str, title: str, body: str = "") -> Path:
+    """Append a summarized workbook entry."""
+
+    workbook = _ensure_workbook(config)
+    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    entry = f"\n### {timestamp} - {kind}: {title}\n\n{body.rstrip()}\n"
+    with workbook.open("a") as file:
+        file.write(entry)
+    return workbook
+
+
+def validate_workbook(config: ProjectConfig) -> ValidationResult:
+    """Validate workbook presence for current managed work."""
+
+    current_change = current(config)
+    if not current_change:
+        return ValidationResult(ok=True)
+    workbook = Path(str(current_change["workbook_path"]))
+    if config.workbook_required_for_managed_changes and not workbook.exists():
+        return ValidationResult(
+            ok=False,
+            errors=[
+                ValidationMessage(
+                    "workbook_missing", "WORKBOOK.md is required for the current managed change", str(workbook)
+                )
+            ],
+        )
+    return ValidationResult(ok=True)
+
+
+def artifacts_list(config: ProjectConfig) -> list[dict[str, Any]]:
+    """Return registered artifacts."""
+
+    if not config.paths.artifacts_registry.exists():
+        return []
+    return json.loads(config.paths.artifacts_registry.read_text())
+
+
+def artifacts_add(config: ProjectConfig, path: Path, kind: str, name: str) -> Path:
+    """Register an artifact path."""
+
+    if not path.exists():
+        raise FileNotFoundError(path)
+    entries = artifacts_list(config)
+    entries.append({"path": str(path), "kind": kind, "name": name})
+    config.paths.artifacts_registry.parent.mkdir(parents=True, exist_ok=True)
+    config.paths.artifacts_registry.write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n")
+    return config.paths.artifacts_registry
+
+
+def artifacts_validate(config: ProjectConfig) -> ValidationResult:
+    """Validate registered artifact paths and names."""
+
+    errors: list[ValidationMessage] = []
+    for entry in artifacts_list(config):
+        path = Path(str(entry.get("path", "")))
+        name = str(entry.get("name", ""))
+        if not path.exists():
+            errors.append(ValidationMessage("artifact_missing", f"artifact does not exist: {path}", str(path)))
+        if "/" in name or "\\" in name or not name.strip():
+            errors.append(
+                ValidationMessage("artifact_name_invalid", f"artifact name is not filesystem-safe: {name}", str(path))
+            )
+    return ValidationResult(ok=not errors, errors=errors)
+
+
+def doctor(config: ProjectConfig) -> ValidationResult:
+    """Run project setup diagnostics."""
+
+    errors: list[ValidationMessage] = []
+    warnings: list[ValidationMessage] = []
+    if not config.paths.config.exists():
+        errors.append(ValidationMessage("config_missing", "missing .agent-flow/config.toml", str(config.paths.config)))
+    for name in PROMPT_NAMES:
+        path = config.paths.prompts / f"agent-flow-{name}.md"
+        if not path.exists():
+            errors.append(ValidationMessage("prompt_missing", f"missing rendered prompt: {path}", str(path)))
+    if not current_is_gitignored(config):
+        warnings.append(
+            ValidationMessage(
+                "current_not_gitignored", "changes/current is not ignored by .gitignore", str(config.paths.current)
+            )
+        )
+    return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def launch_plan(config: ProjectConfig, mode: str, brief_path: Path | None = None) -> dict[str, Any]:
+    """Return the configured adapter invocation without running it."""
+
+    if not config.codex_enabled:
+        return {"enabled": False}
+    args = list(config.codex_args)
+    if config.codex_mode == "exec":
+        args = ["exec", *args]
+    prompt_path = config.paths.prompts / f"agent-flow-{mode}.md"
+    return {
+        "enabled": config.start_launches_agent,
+        "adapter": "codex",
+        "command": config.codex_command,
+        "args": args,
+        "mode": config.codex_mode,
+        "prompt_path": str(prompt_path),
+        "brief_path": str(brief_path) if brief_path else None,
+        "executed": False,
+    }
+
+
+def ensure_current_gitignored(config: ProjectConfig) -> None:
+    """Ensure the current workspace is ignored by Git."""
+
+    gitignore = config.paths.root / ".gitignore"
+    ignore_value = str(config.paths.current.relative_to(config.paths.root)).rstrip("/") + "/"
+    if gitignore.exists():
+        lines = gitignore.read_text().splitlines()
+    else:
+        lines = []
+    if ignore_value not in lines:
+        lines.append(ignore_value)
+        gitignore.write_text("\n".join(lines).rstrip() + "\n")
+
+
+def current_is_gitignored(config: ProjectConfig) -> bool:
+    """Check whether the current workspace is listed in .gitignore."""
+
+    gitignore = config.paths.root / ".gitignore"
+    if not gitignore.exists():
+        return False
+    ignore_value = str(config.paths.current.relative_to(config.paths.root)).rstrip("/") + "/"
+    return ignore_value in gitignore.read_text().splitlines()
+
+
+def update_agents_md_instruction(config: ProjectConfig) -> None:
+    """Idempotently add or update the AGENTS.md workflow nudge."""
+
+    path = config.paths.agents_md
+    if path.exists():
+        text = path.read_text().rstrip()
+    else:
+        text = "# AGENTS.md instructions\n"
+    if AGENTS_SNIPPET_HEADING not in text:
+        path.write_text(f"{text.rstrip()}\n\n{AGENTS_SNIPPET_HEADING}\n\n{AGENTS_SNIPPET_BULLET}\n")
+        return
+
+    lines = text.splitlines()
+    output: list[str] = []
+    in_section = False
+    bullet_written = False
+    for line in lines:
+        if line.startswith("## ") and line == AGENTS_SNIPPET_HEADING:
+            in_section = True
+            output.append(line)
+            continue
+        if in_section and line.startswith("## "):
+            if not bullet_written:
+                output.extend(["", AGENTS_SNIPPET_BULLET, ""])
+                bullet_written = True
+            in_section = False
+        if in_section and "prompts/agent-flow-implement.md" in line:
+            if not bullet_written:
+                output.append(AGENTS_SNIPPET_BULLET)
+                bullet_written = True
+            continue
+        output.append(line)
+    if in_section and not bullet_written:
+        output.extend(["", AGENTS_SNIPPET_BULLET])
+    path.write_text("\n".join(output).rstrip() + "\n")
+
+
+def hash_file(path: Path) -> str:
+    """Hash file contents for freshness checks."""
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _copy_default_templates(config: ProjectConfig) -> None:
+    base = resources.files("agent_flow.assets.templates")
+    for relative, resource in _walk_resources(base):
+        if not resource.is_file() or not _is_template_asset(relative):
+            continue
+        destination = config.paths.templates / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not destination.exists():
+            destination.write_text(resource.read_text())
+
+
+def _walk_resources(resource: Traversable, prefix: Path | None = None) -> list[tuple[Path, Traversable]]:
+    resources_found: list[tuple[Path, Traversable]] = []
+    base = prefix or Path()
+    for child in resource.iterdir():
+        relative = base / child.name
+        resources_found.append((relative, child))
+        if child.is_dir():
+            resources_found.extend(_walk_resources(child, relative))
+    return resources_found
+
+
+def _is_template_asset(relative: Path) -> bool:
+    parts = set(relative.parts)
+    return "__pycache__" not in parts and relative.suffix in {".j2"}
+
+
+def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
+    return {
+        "project_name": config.name,
+        "project_flavor": config.flavor,
+        "mode": mode,
+        "paths": paths_dict(config),
+        "surfaces": surface_rows(config.enabled_surfaces),
+        "canonical_docs": config.raw.get("canonical_docs", {}),
+        "review": config.raw.get("review", {}),
+        "quality_gate": config.raw.get("quality_gate", {}),
+        "workflow": config.raw.get("workflow", {}),
+        "config": config,
+    }
+
+
+def _ensure_workbook(config: ProjectConfig) -> Path:
+    workbook = config.paths.current / "WORKBOOK.md"
+    if workbook.exists():
+        return workbook
+    template_path = config.paths.templates / "briefs" / "workbook.md.j2"
+    if template_path.exists():
+        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
+        text = env.get_template(template_path.name).render(config=config)
+    else:
+        text = "# Workbook\n\n## Current understanding\n\n## Decisions\n\n## Files and areas inspected\n\n## Implementation log\n\n## Verification\n\n## Follow-ups\n\n## Workflow learnings\n"
+    config.paths.current.mkdir(parents=True, exist_ok=True)
+    workbook.write_text(text)
+    return workbook
+
+
+def _write_summary(config: ProjectConfig, archive_dir: Path, brief: Any) -> None:
+    template_path = config.paths.templates / "briefs" / "summary.md.j2"
+    if template_path.exists():
+        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
+        text = env.get_template(template_path.name).render(config=config, brief=brief)
+    else:
+        text = f"# Summary\n\nArchived change `{brief.id}`.\n"
+    (archive_dir / "SUMMARY.md").write_text(text)
+
+
+def _archive_optional_files(config: ProjectConfig, archive_dir: Path) -> None:
+    for pattern in config.archive_include_if_exists:
+        source = config.paths.current / pattern
+        if source.exists() and source.is_file():
+            shutil.copy2(source, archive_dir / source.name)
+
+    artifacts_dir = config.paths.current / "artifacts"
+    if artifacts_dir.exists():
+        shutil.copytree(artifacts_dir, archive_dir / "artifacts")
+
+
+def _gate_record_path(config: ProjectConfig, gate_name: str) -> Path:
+    safe_name = gate_name.replace("/", "-")
+    return config.paths.gate_dir / f"{safe_name}.json"
+
+
+def _matches_any(path: Path, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(str(path), pattern) for pattern in patterns)

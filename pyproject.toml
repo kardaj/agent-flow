@@ -23,6 +23,12 @@ path = "agent_flow/__init__.py"
 [tool.hatch.metadata]
 allow-direct-references = true
 
+[tool.hatch.build.targets.wheel]
+packages = ["agent_flow"]
+
+[tool.hatch.build.targets.sdist]
+include = ["agent_flow", "brainstorm", "pyproject.toml"]
+
 [tool.pytest.ini_options]
 addopts = "--disable-warnings --black --ruff --mypy --cov=agent_flow --cov-report=term-missing --cov-fail-under=97 --no-cov-on-fail --dist=loadscope"
 

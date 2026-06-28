@@ -1,0 +1,339 @@
+"""Change Brief creation, parsing, and validation."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader
+
+from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR
+from agent_flow.models import BriefStatus, ChangeBrief, ProjectConfig, ValidationMessage, ValidationResult
+
+_FRONTMATTER_RE = re.compile(r"\A---\n(?P<frontmatter>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
+_HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*$", re.MULTILINE)
+_SEQ_RE = re.compile(r"^(?P<sequence>\d{4})-(?P<slug>.+?)(?:\.md)?$")
+
+
+def slugify(value: str) -> str:
+    """Create a filesystem-safe slug."""
+
+    slug = re.sub(r"[^a-zA-Z0-9]+", "-", value.strip().lower()).strip("-")
+    return re.sub(r"-+", "-", slug) or "change"
+
+
+def allocate_sequence(config: ProjectConfig) -> int:
+    """Allocate the next sequence from durable registries."""
+
+    sequences: set[int] = set()
+    for directory in (config.paths.briefs, config.paths.done):
+        if not directory.exists():
+            continue
+        for child in directory.iterdir():
+            match = _SEQ_RE.match(child.name)
+            if match:
+                sequences.add(int(match.group("sequence")))
+    return max(sequences, default=0) + 1
+
+
+def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
+    """Create a todo Change Brief from the configured template."""
+
+    normalized_slug = slugify(slug)
+    sequence = allocate_sequence(config)
+    sequence_text = f"{sequence:0{config.sequence_digits}d}"
+    change_id = f"{sequence_text}-{normalized_slug}"
+    path = config.paths.briefs / f"{change_id}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        raise FileExistsError(f"brief already exists: {path}")
+
+    frontmatter = {
+        "id": change_id,
+        "sequence": sequence,
+        "slug": normalized_slug,
+        "status": BriefStatus.TODO.value,
+        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "started_at": "",
+        "finished_at": "",
+        "branch": f"{config.branch_prefix}{change_id}" if config.git_enabled else "",
+        "project_flavor": config.flavor,
+        "contact_surfaces": config.enabled_surfaces,
+    }
+    body = _render_brief_body(config)
+    path.write_text(format_brief(frontmatter, body))
+    return read_brief(path)
+
+
+def read_brief(path: Path) -> ChangeBrief:
+    """Read a Change Brief from disk."""
+
+    text = path.read_text()
+    match = _FRONTMATTER_RE.match(text)
+    if not match:
+        return ChangeBrief(path=path, frontmatter={}, body=text)
+    return ChangeBrief(
+        path=path,
+        frontmatter=_parse_frontmatter(match.group("frontmatter")),
+        body=match.group("body"),
+    )
+
+
+def write_brief(brief: ChangeBrief) -> None:
+    """Write a parsed Change Brief back to disk."""
+
+    brief.path.write_text(format_brief(brief.frontmatter, brief.body))
+
+
+def format_brief(frontmatter: dict[str, Any], body: str) -> str:
+    """Format a Change Brief with a small YAML frontmatter subset."""
+
+    lines = ["---"]
+    for key, value in frontmatter.items():
+        if isinstance(value, list):
+            lines.append(f"{key}:")
+            for item in value:
+                lines.append(f"  - {item}")
+        elif value is None or value == "":
+            lines.append(f"{key}:")
+        else:
+            lines.append(f"{key}: {value}")
+    lines.append("---")
+    lines.append(body.rstrip())
+    return "\n".join(lines) + "\n"
+
+
+def validate_brief(config: ProjectConfig, path: Path) -> ValidationResult:
+    """Validate a Change Brief as an implementation contract."""
+
+    errors: list[ValidationMessage] = []
+    warnings: list[ValidationMessage] = []
+    if not path.exists():
+        return ValidationResult(
+            ok=False,
+            errors=[ValidationMessage("brief_missing", f"brief does not exist: {path}", str(path))],
+        )
+
+    brief = read_brief(path)
+    if not brief.frontmatter:
+        errors.append(ValidationMessage("frontmatter_missing", "brief is missing YAML frontmatter", str(path)))
+        return ValidationResult(ok=False, errors=errors, warnings=warnings)
+
+    _validate_frontmatter_identity(config, brief, errors)
+    _validate_required_sections(config, brief, errors)
+    _validate_surfaces(config, brief, errors, warnings)
+    _warn_empty_contract_sections(brief, warnings)
+
+    return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
+    """Resolve a brief id, slug, path, or current marker to a brief path."""
+
+    if not brief_or_id:
+        current = config.paths.current / "CHANGE.md"
+        if current.exists():
+            return current
+        raise FileNotFoundError("no brief provided and no current change exists")
+
+    candidate = Path(brief_or_id)
+    if candidate.exists():
+        return candidate
+
+    value = brief_or_id.removesuffix(".md")
+    durable_match = _find_durable_brief(config, value)
+    if durable_match:
+        return durable_match
+    current_match = _match_current_brief(config, brief_or_id)
+    if current_match:
+        return current_match
+    raise FileNotFoundError(f"could not resolve brief: {brief_or_id}")
+
+
+def section_text_by_heading(markdown: str) -> dict[str, str]:
+    """Return body sections keyed by lowercase level-two heading."""
+
+    matches = list(_HEADING_RE.finditer(markdown))
+    sections: dict[str, str] = {}
+    for index, match in enumerate(matches):
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(markdown)
+        sections[match.group("title").strip().lower()] = markdown[start:end].strip()
+    return sections
+
+
+def _render_brief_body(config: ProjectConfig) -> str:
+    template_path = config.paths.templates / "briefs" / "change.md.j2"
+    if template_path.exists():
+        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
+        return env.get_template(template_path.name).render(config=config)
+    return """# Change Brief
+
+## Request
+
+## Current Behavior
+
+## Desired Behavior
+
+## Context
+
+## Edge Cases
+
+## Behavioral Test Scenarios
+
+## Non-Goals
+
+## Open Questions
+
+## Accepted Assumptions / Risks
+
+## High-Level Implementation Notes
+
+## Acceptance Criteria
+
+## Review Checklist
+"""
+
+
+def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, errors: list[ValidationMessage]) -> None:
+    path = brief.path
+    sequence = brief.frontmatter.get("sequence")
+    slug = brief.frontmatter.get("slug")
+    expected_prefix = f"{int(sequence):0{config.sequence_digits}d}" if isinstance(sequence, int) else None
+    if not isinstance(sequence, int) or sequence < 1:
+        errors.append(
+            ValidationMessage("sequence_invalid", "frontmatter sequence must be a positive integer", str(path))
+        )
+    if not slug:
+        errors.append(ValidationMessage("slug_missing", "frontmatter slug is required", str(path)))
+    if expected_prefix and not path.stem.startswith(f"{expected_prefix}-") and path.name != "CHANGE.md":
+        errors.append(
+            ValidationMessage(
+                "filename_sequence_mismatch",
+                f"filename must start with {expected_prefix}- or be changes/current/CHANGE.md",
+                str(path),
+            )
+        )
+    expected_id = f"{expected_prefix}-{slug}" if expected_prefix and slug else None
+    if expected_id and brief.frontmatter.get("id") != expected_id:
+        errors.append(ValidationMessage("id_mismatch", f"frontmatter id should be {expected_id}", str(path)))
+    if brief.frontmatter.get("status") not in {BriefStatus.TODO.value, BriefStatus.DONE.value}:
+        errors.append(ValidationMessage("status_invalid", "status must be todo or done", str(path)))
+
+
+def _validate_required_sections(config: ProjectConfig, brief: ChangeBrief, errors: list[ValidationMessage]) -> None:
+    flavor = str(brief.frontmatter.get("project_flavor") or config.flavor)
+    for slot in _missing_required_slots(brief.body, flavor):
+        errors.append(
+            ValidationMessage("required_slot_missing", f"missing required canonical slot: {slot}", str(brief.path))
+        )
+
+
+def _validate_surfaces(
+    config: ProjectConfig,
+    brief: ChangeBrief,
+    errors: list[ValidationMessage],
+    warnings: list[ValidationMessage],
+) -> None:
+    surfaces = brief.frontmatter.get("contact_surfaces", [])
+    if not isinstance(surfaces, list) or not surfaces:
+        errors.append(
+            ValidationMessage(
+                "surfaces_missing",
+                "frontmatter contact_surfaces must list at least one surface",
+                str(brief.path),
+            )
+        )
+        return
+    known_surfaces = config.raw.get("surfaces", {}).get("catalog", {})
+    for surface in surfaces:
+        if surface not in known_surfaces:
+            warnings.append(
+                ValidationMessage("surface_unknown", f"unknown contact surface: {surface}", str(brief.path))
+            )
+
+
+def _warn_empty_contract_sections(brief: ChangeBrief, warnings: list[ValidationMessage]) -> None:
+    body_sections = section_text_by_heading(brief.body)
+    for title in ("Acceptance Criteria", "Behavioral Test Scenarios", "Review Checklist"):
+        text = body_sections.get(title.lower(), "").strip()
+        if not text:
+            warnings.append(ValidationMessage("section_empty", f"section is empty: {title}", str(brief.path)))
+
+
+def _find_durable_brief(config: ProjectConfig, value: str) -> Path | None:
+    for directory in (config.paths.briefs, config.paths.done):
+        match = _find_brief_in_directory(directory, value)
+        if match:
+            return match
+    return None
+
+
+def _find_brief_in_directory(directory: Path, value: str) -> Path | None:
+    if not directory.exists():
+        return None
+    for child in directory.iterdir():
+        if child.is_file() and child.stem in {value, f"{value}.md"}:
+            return child
+        if child.is_file() and child.stem.endswith(f"-{value}"):
+            return child
+        if child.is_dir() and child.name == value and (child / "CHANGE.md").exists():
+            return child / "CHANGE.md"
+    return None
+
+
+def _match_current_brief(config: ProjectConfig, brief_or_id: str) -> Path | None:
+    current = config.paths.current / "CHANGE.md"
+    if not current.exists():
+        return None
+    current_brief = read_brief(current)
+    if brief_or_id in {current_brief.id, current_brief.slug}:
+        return current
+    return None
+
+
+def _parse_frontmatter(text: str) -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    current_list_key: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        if not line:
+            continue
+        if current_list_key and line.startswith("  - "):
+            data[current_list_key].append(_parse_scalar(line[4:]))
+            continue
+        current_list_key = None
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if not value:
+            data[key] = []
+            current_list_key = key
+        else:
+            data[key] = _parse_scalar(value)
+    for key, value in list(data.items()):
+        if value == [] and key not in {"contact_surfaces"}:
+            data[key] = ""
+    return data
+
+
+def _parse_scalar(value: str) -> str | int | bool:
+    if value in {"true", "false"}:
+        return value == "true"
+    if value.isdigit():
+        return int(value)
+    return value.strip('"')
+
+
+def _missing_required_slots(body: str, flavor: str) -> list[str]:
+    headings = {match.group("title").strip().lower() for match in _HEADING_RE.finditer(body)}
+    missing: list[str] = []
+    for slot in REQUIRED_SLOTS_BY_FLAVOR.get(flavor, REQUIRED_SLOTS_BY_FLAVOR["python-lib"]):
+        aliases = CANONICAL_SLOT_HEADINGS.get(slot, ())
+        if not any(alias.lower() in headings for alias in aliases):
+            missing.append(slot)
+    return missing

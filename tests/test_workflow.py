@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from click.testing import CliRunner
+from pytest import MonkeyPatch
+
+from agent_flow.brief import read_brief, validate_brief
+from agent_flow.cli import cli
+from agent_flow.config import load_config
+from agent_flow.models import GateName
+from agent_flow.project import Project
+from agent_flow.workflow import gate_status, mark_gate_clean, start_change
+
+
+def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-backend")
+
+    assert project.config.paths.config.exists()
+    assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
+    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2").exists()
+    assert (tmp_path / "changes" / "briefs").is_dir()
+    assert (tmp_path / "changes" / "current").is_dir()
+    assert (tmp_path / "changes" / "done").is_dir()
+    assert "changes/current/" in (tmp_path / ".gitignore").read_text()
+    assert "prompts/agent-flow-implement.md" in (tmp_path / "AGENTS.md").read_text()
+
+
+def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    first = project.new_change("Add Public API")
+    second = project.new_change("Improve errors")
+
+    assert first.id == "0001-add-public-api"
+    assert second.id == "0002-improve-errors"
+    assert validate_brief(project.config, first.path).ok
+
+
+def test_start_requires_fresh_brief_gate(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+
+    result = gate_status(project.config, GateName.BRIEF_REVIEW.value, brief.path)
+
+    assert result["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_start_prepares_current_after_gate(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+
+    result = start_change(project.config, brief.id)
+    current_change = result["current"]
+    source = read_brief(brief.path)
+
+    assert current_change["id"] == brief.id
+    assert (tmp_path / "changes" / "current" / "CHANGE.md").exists()
+    assert (tmp_path / "changes" / "current" / "WORKBOOK.md").exists()
+    assert source.frontmatter["started_at"]
+
+
+def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    project.start(brief.id)
+
+    result = project.finish()
+    archive = Path(result["archive"])
+
+    assert (archive / "CHANGE.md").exists()
+    assert (archive / "WORKBOOK.md").exists()
+    assert (archive / "SUMMARY.md").exists()
+    assert not brief.path.exists()
+    assert not (tmp_path / "changes" / "current" / "CHANGE.md").exists()
+    assert read_brief(archive / "CHANGE.md").frontmatter["status"] == "done"
+
+
+def test_cli_agent_status_outputs_json(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["agent", "status"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert '"project"' in result.output
+
+
+def test_cli_new_uses_discovered_config(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["new", "Add thing"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    config = load_config(tmp_path)
+    assert (config.paths.briefs / "0001-add-thing.md").exists()

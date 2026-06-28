@@ -1,0 +1,189 @@
+"""Project flavors and canonical contact surfaces."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Surface:
+    """A canonical contact surface."""
+
+    id: str
+    label: str
+    aliases: tuple[str, ...] = ()
+
+
+SURFACE_CATALOG: dict[str, Surface] = {
+    "ui": Surface("ui", "UI", ("screens", "views", "components")),
+    "navigation": Surface("navigation", "Navigation", ("routing", "flow", "screen flow")),
+    "persistence": Surface("persistence", "Persistence", ("database", "schema", "migrations", "storage")),
+    "api": Surface("api", "API contracts", ("network calls", "api shape", "http endpoints")),
+    "background_jobs": Surface(
+        "background_jobs",
+        "Background jobs",
+        ("background tasks", "celery", "task orchestration", "task-orchestration"),
+    ),
+    "notifications": Surface("notifications", "Notifications", ("push notifications", "local notifications")),
+    "analytics": Surface("analytics", "Analytics", ("events", "metrics")),
+    "auth": Surface("auth", "Auth", ("authentication", "authorization", "permissions")),
+    "observability": Surface("observability", "Observability", ("logging", "metrics", "tracing", "alerts")),
+    "configuration": Surface("configuration", "Configuration", ("settings", "environment", "feature flags")),
+    "public_api": Surface("public_api", "Public API", ("library api", "exported api", "backward compatibility")),
+    "packaging": Surface("packaging", "Packaging", ("distribution", "versioning", "dependencies")),
+    "accessibility": Surface("accessibility", "Accessibility", ("a11y", "screen readers", "keyboard navigation")),
+    "localization": Surface("localization", "Localization", ("i18n", "translations", "locale behavior")),
+    "offline_behavior": Surface("offline_behavior", "Offline behavior", ("offline", "sync", "cache behavior")),
+    "permissions": Surface("permissions", "Permissions", ("entitlements", "access control", "capabilities")),
+    "state_ownership": Surface(
+        "state_ownership", "State ownership", ("state flow", "view model state", "client state")
+    ),
+    "external_integrations": Surface(
+        "external_integrations",
+        "External integrations",
+        ("third-party services", "webhooks", "external APIs"),
+    ),
+    "tests": Surface("tests", "Tests", ("test expectations", "test coverage", "verification")),
+}
+
+FLAVOR_SURFACES: dict[str, tuple[str, ...]] = {
+    "swift-app": (
+        "ui",
+        "navigation",
+        "state_ownership",
+        "persistence",
+        "api",
+        "offline_behavior",
+        "permissions",
+        "notifications",
+        "accessibility",
+        "localization",
+        "analytics",
+        "tests",
+    ),
+    "web-app": (
+        "ui",
+        "navigation",
+        "state_ownership",
+        "api",
+        "auth",
+        "persistence",
+        "configuration",
+        "analytics",
+        "accessibility",
+        "tests",
+    ),
+    "python-backend": (
+        "api",
+        "persistence",
+        "background_jobs",
+        "external_integrations",
+        "auth",
+        "observability",
+        "configuration",
+        "tests",
+    ),
+    "python-lib": (
+        "public_api",
+        "packaging",
+        "configuration",
+        "observability",
+        "tests",
+    ),
+}
+
+CANONICAL_SLOT_HEADINGS: dict[str, tuple[str, ...]] = {
+    "request": ("Request", "Goal"),
+    "current_behavior": ("Current Behavior",),
+    "desired_behavior": ("Desired Behavior",),
+    "copy": ("Copy",),
+    "design_layout": ("Design And Layout", "Design and Layout"),
+    "user_flows": ("User Flows",),
+    "edge_cases": ("Edge Cases",),
+    "context": ("Context",),
+    "non_goals": ("Non-Goals", "Non-goals"),
+    "contact_surfaces": ("Critical Contact Surfaces", "Critical contact surfaces"),
+    "acceptance_criteria": ("Acceptance Criteria", "Acceptance criteria"),
+    "behavioral_test_scenarios": ("Behavioral Test Scenarios",),
+    "open_questions": ("Open Questions",),
+    "accepted_assumptions": ("Accepted Assumptions / Risks", "Accepted assumptions / risks"),
+    "implementation_notes": ("Implementation Notes", "High-Level Implementation Notes", "Implementation notes"),
+    "review_checklist": ("Review Checklist", "Review checklist"),
+}
+
+REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
+    "swift-app": (
+        "request",
+        "current_behavior",
+        "desired_behavior",
+        "copy",
+        "design_layout",
+        "user_flows",
+        "edge_cases",
+        "behavioral_test_scenarios",
+        "non_goals",
+        "open_questions",
+        "accepted_assumptions",
+        "implementation_notes",
+        "acceptance_criteria",
+        "review_checklist",
+    ),
+    "web-app": (
+        "request",
+        "current_behavior",
+        "desired_behavior",
+        "user_flows",
+        "edge_cases",
+        "behavioral_test_scenarios",
+        "non_goals",
+        "open_questions",
+        "accepted_assumptions",
+        "implementation_notes",
+        "acceptance_criteria",
+        "review_checklist",
+    ),
+    "python-backend": (
+        "request",
+        "current_behavior",
+        "desired_behavior",
+        "context",
+        "edge_cases",
+        "behavioral_test_scenarios",
+        "non_goals",
+        "open_questions",
+        "accepted_assumptions",
+        "implementation_notes",
+        "acceptance_criteria",
+        "review_checklist",
+    ),
+    "python-lib": (
+        "request",
+        "current_behavior",
+        "desired_behavior",
+        "context",
+        "edge_cases",
+        "behavioral_test_scenarios",
+        "non_goals",
+        "open_questions",
+        "accepted_assumptions",
+        "implementation_notes",
+        "acceptance_criteria",
+        "review_checklist",
+    ),
+}
+
+
+def surface_rows(surface_ids: list[str] | tuple[str, ...]) -> list[dict[str, object]]:
+    """Return prompt-friendly surface metadata for known surface ids."""
+
+    return [
+        {"id": surface_id, "label": SURFACE_CATALOG[surface_id].label, "aliases": SURFACE_CATALOG[surface_id].aliases}
+        for surface_id in surface_ids
+        if surface_id in SURFACE_CATALOG
+    ]
+
+
+def default_surfaces_for_flavor(flavor: str) -> list[str]:
+    """Return enabled surfaces for a project flavor."""
+
+    return list(FLAVOR_SURFACES.get(flavor, FLAVOR_SURFACES["python-lib"]))

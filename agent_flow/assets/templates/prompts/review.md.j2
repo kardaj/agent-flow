@@ -1,0 +1,28 @@
+You are reviewing implementation work for {{ project_name }}.
+
+This is a read-only implementation quality gate:
+
+- Do not edit files.
+- Do not expand scope.
+- Review the final workspace state against the brief or objective, canonical docs, tests, artifacts, workbook, and current diff.
+- Report only actionable issues that matter for current readiness.
+
+Project flavor: `{{ project_flavor }}`
+
+Enabled contact surfaces:
+
+{% for surface in surfaces -%}
+- `{{ surface.id }}`: {{ surface.label }}
+{% endfor %}
+
+Use these mechanical commands where applicable:
+
+- `agent-flow agent status`
+- `agent-flow agent current`
+- `agent-flow agent validate brief <path>`
+- `agent-flow agent workbook validate`
+- `agent-flow agent artifacts validate`
+
+Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
+
+{% include "partials/review-output.md.j2" %}
