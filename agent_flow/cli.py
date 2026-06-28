@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import click
@@ -78,16 +79,15 @@ def new_command(slug: str) -> None:
 @click.argument("brief_or_request", required=False)
 @click.option("--ad-hoc", is_flag=True, help="Do not create a durable brief for raw requests.")
 def clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
-    """Prepare a clarification loop handoff."""
+    """Open a clarification loop."""
 
     config = _config()
     if ad_hoc:
-        click.echo(
-            json.dumps({"mode": "ad-hoc", "prompt_path": str(config.paths.prompts / "agent-flow-clarify.md")}, indent=2)
-        )
+        _launch_adapter(config, "clarify", objective=brief_or_request)
         return
     if not brief_or_request:
-        raise click.ClickException("provide a brief, slug, or raw request")
+        _launch_adapter(config, "clarify")
+        return
     try:
         brief_path = resolve_brief_path(config, brief_or_request)
     except FileNotFoundError:
@@ -97,6 +97,7 @@ def clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
     click.echo(f"Brief: {brief_path}")
     click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
     click.echo("Clarification is not complete until a fresh ready brief quality gate is recorded.")
+    _launch_adapter(config, "clarify", brief_path=brief_path)
 
 
 @cli.command()
@@ -340,3 +341,45 @@ def _config():
 
 def _json(data: object) -> None:
     click.echo(json.dumps(data, indent=2, sort_keys=True))
+
+
+def _launch_adapter(
+    config,
+    mode: str,
+    *,
+    brief_path: Path | None = None,
+    objective: str | None = None,
+) -> None:
+    plan = launch_plan(config, mode, brief_path)
+    if not plan.get("enabled"):
+        click.echo(json.dumps(plan, indent=2))
+        return
+
+    prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
+    command = [str(plan["command"]), *list(plan["args"]), prompt]
+    click.echo(f"Launching {plan['adapter']} {mode} session...")
+    try:
+        completed = subprocess.run(command, check=False)
+    except FileNotFoundError as exc:
+        raise click.ClickException(f"adapter command not found: {plan['command']}") from exc
+    if completed.returncode:
+        raise click.ClickException(f"adapter exited with status {completed.returncode}")
+
+
+def _launch_prompt(
+    config,
+    mode: str,
+    *,
+    brief_path: Path | None = None,
+    objective: str | None = None,
+) -> str:
+    prompt_path = config.paths.prompts / f"agent-flow-{mode}.md"
+    prompt = prompt_path.read_text() if prompt_path.exists() else ""
+    context_lines = ["", "## agent-flow invocation context", ""]
+    if brief_path:
+        context_lines.extend(["Mode: brief-targeted clarification", f"Change Brief: {brief_path}"])
+    elif objective:
+        context_lines.extend(["Mode: ad hoc clarification", f"Objective: {objective}"])
+    else:
+        context_lines.append("Mode: raw clarification chat. No Change Brief was provided.")
+    return prompt.rstrip() + "\n" + "\n".join(context_lines) + "\n"

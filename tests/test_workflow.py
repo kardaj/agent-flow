@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from click.testing import CliRunner
 from pytest import MonkeyPatch
@@ -127,3 +128,50 @@ def test_cli_new_uses_discovered_config(tmp_path: Path, monkeypatch: MonkeyPatch
     assert result.exit_code == 0
     config = load_config(tmp_path)
     assert (config.paths.briefs / "0001-add-thing.md").exists()
+
+
+def test_cli_clarify_without_argument_launches_raw_interactive_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], check: bool = False) -> Any:
+        calls.append(command)
+
+        class Completed:
+            returncode = 0
+
+        return Completed()
+
+    monkeypatch.setattr("agent_flow.cli.subprocess.run", fake_run)
+
+    result = CliRunner().invoke(cli, ["clarify"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert calls[0][0] == "codex"
+    assert "raw clarification chat" in calls[0][-1]
+    assert "No Change Brief was provided" in calls[0][-1]
+
+
+def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add thing")
+    monkeypatch.chdir(tmp_path)
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], check: bool = False) -> Any:
+        calls.append(command)
+
+        class Completed:
+            returncode = 0
+
+        return Completed()
+
+    monkeypatch.setattr("agent_flow.cli.subprocess.run", fake_run)
+
+    result = CliRunner().invoke(cli, ["clarify", str(brief.path)], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert calls[0][0] == "codex"
+    assert "brief-targeted clarification" in calls[0][-1]
+    assert str(brief.path) in calls[0][-1]
