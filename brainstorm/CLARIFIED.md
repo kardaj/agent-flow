@@ -1,10 +1,12 @@
 # agent-flow clarified
 
-## One-line definition
+## 1. Product contract
+
+### One-line definition
 
 `agent-flow` is a Python library and CLI for managing agentic coding workflows: durable managed changes with a Change Brief, active workspace, optional workbook, and archive; plus lightweight ad hoc implementation/review loops for direct objectives and PR diffs.
 
-## Core thesis
+### Core thesis
 
 The library should not be a project-management system, prompt collection, or PRD generator. It should manage the control surface around agent work so that vague intent becomes a clarified, reviewable, implementable, and archived change.
 
@@ -14,12 +16,12 @@ The second central idea is: clarification should be organized around critical co
 
 The prompt design principle is: prompts are for powerful frontier models. They should define contracts, priorities, invariants, required context, and stop conditions without over-prescribing judgment-heavy work. Mechanical precision should live in CLI commands whenever possible.
 
-## Primary users
+### Primary users
 
 - You, using Codex/Claude/Gemini-style agents across Swift apps, web apps, Python backends, and Python libraries.
 - A future teammate who needs to understand what an agent was asked to do, what it touched, what it learned, and how the result was verified.
 
-## Non-goals
+### Non-goals
 
 - Do not become Jira, Linear, or a milestone tracker.
 - Do not require every brief to become a full PRD.
@@ -28,7 +30,7 @@ The prompt design principle is: prompts are for powerful frontier models. They s
 - Do not hide meaningful project work inside `.agent-flow/`.
 - Do not make prompts brittle by encoding every small procedural step that can be handled by a CLI validation command.
 
-## Core nouns
+### Core nouns
 
 - Managed Change: A durable workflow with a Change Brief, lifecycle state, active workspace, configured evidence, and archived outcome.
 - Ad Hoc Task: A direct objective, PR check, or diff review that can use the same prompts and quality gates without creating a durable Change Brief workflow.
@@ -39,7 +41,9 @@ The prompt design principle is: prompts are for powerful frontier models. They s
 - Prompt Template: A reusable prompt with shared contracts and flavor-specific sections rendered from project config, canonical docs, contact surfaces, and adapter settings. Templates should stay lean where the CLI can provide mechanical checks.
 - Adapter: A generated integration for a specific agent tool, such as Codex or Claude. Adapters consume the agent-flow model but do not own it.
 
-## Lifecycle
+## 2. Workflow model
+
+### Operating modes
 
 `agent-flow` supports two operating modes:
 
@@ -47,6 +51,8 @@ The prompt design principle is: prompts are for powerful frontier models. They s
 - Ad hoc task: a direct implementation, review, PR update check, or diff quality gate that uses rendered prompts and CLI affordances without creating durable change artifacts.
 
 Only managed changes require a Change Brief. Ad hoc tasks may still use canonical docs, quality gates, and rendered prompts, but they do not claim a sequence number or archive unless promoted into a managed change.
+
+### Durable lifecycle
 
 The durable file lifecycle is small:
 
@@ -56,15 +62,15 @@ draft -> clarified -> active -> done
 
 `implemented` and `reviewed` are useful readiness markers, but they do not need to be durable lifecycle states in v1. They can be derived from validation, workbook evidence, artifacts, and quality-gate freshness while a change is `active`.
 
-The agent process around that lifecycle is:
+Each durable state should be explicit in frontmatter so the CLI can automate without parsing prose. Derived readiness should be reported by `agent-flow status`.
+
+### Agent loops and quality gates
+
+The agent process around the durable lifecycle is:
 
 ```txt
 clarify loop -> reviewed brief -> implement loop -> reviewed implementation
 ```
-
-Each durable state should be explicit in frontmatter so the CLI can automate without parsing prose. Derived readiness should be reported by `agent-flow status`.
-
-## Agent loops and quality gates
 
 `clarify` and `implement` are loops, not one-shot commands. Each loop has an owner agent that works to its best ability, a read-only quality gate that checks whether the result is good enough, a finishing condition based on a fresh clean review, and a retry path when the gate reports findings.
 
@@ -77,15 +83,21 @@ A loop is not complete because the owner agent believes it is complete. It is co
 
 For quality gates, `clean` means no blocking findings, no unresolved material questions, no conflicts with canonical docs or project rules, and no stale review relative to the current brief, objective, or file set. Review prompts express a clean result as `ready`; gate freshness commands express it as `QUALITY_GATE_FRESH`.
 
+### Finishing conditions
+
 `clarify` can mark `Clarification Complete` only when the brief has no unresolved material clarification gaps, accepted assumptions and risks are recorded separately from open questions, required canonical slots are present enough for implementation, and the latest brief quality gate is fresh and `ready`.
 
 If the brief review returns `needs clarification` or `conflicted`, the clarify loop must continue by asking focused questions or updating the brief from already-approved assumptions. It must not silently patch material product decisions.
+
+`start` must enforce a fresh `ready` brief quality gate before entering active implementation, even when a previously reviewed brief has changed since clarification completed.
 
 `implement` can report complete only when the full brief or objective has been implemented, required verification has run or concrete blockers are named, configured workbook and artifacts are current, and the latest implementation quality gate is fresh and clean after any non-workbook change.
 
 If the implementation review reports findings, the implement loop must investigate them, fix valid issues, rerun relevant verification, and rerun the quality gate until clean or blocked.
 
-## Repository layout
+## 3. Managed change state and artifacts
+
+### Generated repository layout
 
 Use visible project artifacts for change work and rendered prompts, and hidden project machinery for templates/config.
 
@@ -138,13 +150,17 @@ AGENTS.md                       # includes an Agent Workflow nudge to read imple
     claude/
 ```
 
+### Active and durable registries
+
 Prefer one active change at a time for the first version. Multiple active changes can come later if there is a real need.
 
 `changes/current` should be gitignored by default. It is the live agent workspace and can contain noisy notes, partial workbook entries, screenshots, logs, and intermediate implementation context. Durable artifacts should become versioned when `finish` archives them under `changes/done/<seq>-<slug>/`.
 
+`changes/briefs/` should contain not-done durable briefs. `changes/done/` should contain completed archives. `finish` should move the durable brief out of `changes/briefs/` when it creates `changes/done/<seq>-<slug>/`, so the same sequence does not remain in both durable registries.
+
 `finish` should not blindly version every file under `changes/current`. It should create a normalized archive using the configured archive policy: final `CHANGE.md`, generated `SUMMARY.md`, registered artifacts, and `WORKBOOK.md` when present or required. Noisy scratch notes, raw logs, and unregistered temporary files should stay out of `changes/done/` by default.
 
-`changes/briefs/` should contain not-done durable briefs. `changes/done/` should contain completed archives. `finish` should move the durable brief out of `changes/briefs/` when it creates `changes/done/<seq>-<slug>/`, so the same sequence does not remain in both durable registries.
+### Sequence allocation
 
 Change brief files and archived change folders should use a four-digit sequence prefix:
 
@@ -158,7 +174,9 @@ The sequence gives stable ordering independent of dates, branch names, or changi
 
 Sequence allocation should scan `changes/briefs/` and `changes/done/`, find existing four-digit prefixes, and choose the next integer. `changes/current/` should not allocate a new sequence; it inherits the sequence and slug of the active brief. During active work, the sequence may appear in `changes/briefs/` and the gitignored `changes/current/`; after `finish`, it should appear only in `changes/done/`.
 
-## Change Brief shape
+## 4. Brief, workbook, and artifact schemas
+
+### Change Brief shape
 
 The brief should be boring Markdown with small YAML frontmatter.
 
@@ -221,7 +239,7 @@ Canonical slots:
 
 For example, a Swift app brief may use `Request`, `Current Behavior`, `Desired Behavior`, `Copy`, and `Design And Layout`; validation should treat those as flavor-specific headings mapped to the same canonical slots, not as a separate incompatible brief format.
 
-## Workbook shape
+### Workbook shape
 
 The workbook should be summarized working memory, not a transcript. Workbooks are required for managed changes when configured, and not required for ad hoc tasks unless the project explicitly enables them.
 
@@ -249,7 +267,15 @@ The workbook should be summarized working memory, not a transcript. Workbooks ar
 - Suggested prompt improvement:
 ```
 
-## Contact surface presets
+### Artifact expectations
+
+Artifacts are non-source evidence associated with a change: screenshots and visual moments, generated data files, logs or build outputs worth preserving, benchmark or performance evidence, and exported API schemas or contract snapshots.
+
+Artifact validation should check that referenced files exist, paths are stable, visual moment names are filesystem-safe, generated data has source metadata, and archived artifacts are copied into `changes/done/<seq>-<slug>/` during `finish`.
+
+## 5. Contact surfaces and flavors
+
+### Contact surface model
 
 Contact surfaces should have canonical IDs and display labels. Frontmatter and config should use IDs only; prompts may render display labels and aliases for humans. This keeps validation stable even when different project flavors use different language for the same surface.
 
@@ -277,7 +303,17 @@ external_integrations
 tests
 ```
 
-### Swift app
+Flavor names should describe the project shape rather than the language alone:
+
+- `swift-app`
+- `web-app`
+- `python-backend`
+- `python-lib`
+- later: `cli-tool`, `monorepo-web-backend`, `mobile-app`, or project-local custom flavors
+
+### Flavor presets
+
+Swift app surfaces:
 
 - UI screens and SwiftUI/UIKit views
 - Navigation flow
@@ -292,7 +328,7 @@ tests
 - Analytics/events
 - Testing expectations
 
-### Web app
+Web app surfaces:
 
 - Routes/pages
 - Components/design system
@@ -307,7 +343,7 @@ tests
 - Accessibility/responsiveness
 - Tests
 
-### Python backend
+Python backend surfaces:
 
 - API shape/contracts
 - Database schema/migrations
@@ -321,7 +357,7 @@ tests
 - Data consistency
 - Tests
 
-### Python library
+Python library surfaces:
 
 - Public API
 - Backward compatibility
@@ -333,7 +369,9 @@ tests
 - Documentation/examples
 - Tests
 
-## CLI contract
+## 6. CLI and library contract
+
+### Command surfaces
 
 The first CLI should optimize for predictable filesystem state, not magic. Its primary human workflow commands are:
 
@@ -357,13 +395,13 @@ The same installed binary should expose two command surfaces:
 
 The agent namespace should expose `status`, `paths`, `current`, `validate`, `render`, `workbook`, `artifacts`, `gate`, and `doctor`. These commands should be stable, JSON-first, and safe to call from prompts without scraping prose. The MVP section defines the first implemented subset of this command surface.
 
-Command responsibilities:
+### Human workflow commands
 
 - `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a draft brief at `changes/briefs/<seq>-<slug>.md`.
 - `start`: Prepare the active workflow for the brief. If Git integration is enabled, the branch does not exist, and the caller is allowed to mutate Git state, create it using the configured Git policy; otherwise report the intended branch metadata without changing Git. Copy the brief into `changes/current/CHANGE.md` if needed; enforce a fresh `ready` brief quality gate; set `started_at`; create `WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
-- `clarify`: Run the clarify agent loop for a brief or raw request. A raw request creates/promotes to a managed brief by default unless `--ad-hoc` is used. The loop may update the brief after the read-only first pass and must run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
-- `implement`: Run the implementation agent loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation quality gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
+- `clarify`: Run the clarify loop for a brief or raw request. A raw request creates/promotes to a managed brief by default unless `--ad-hoc` is used. The loop may update the brief after the read-only first pass and must run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
+- `implement`: Run the implementation loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation quality gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
 - `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command; when configured, also add or update the short AGENTS.md workflow instruction. For Codex, this should not assume project-local slash commands exist.
@@ -371,7 +409,7 @@ Command responsibilities:
 
 `start` and `finish` manage the project workflow. `start` is also the default handoff into implementation: it makes the workspace active and can launch the configured agent with the rendered implement prompt. `clarify` and `implement` manage agent loops. They can be called at any time with either a brief or a direct request, but the assumed full process is clarify the objective into a reviewed brief, start the workflow with a freshness check, implement, review the implementation, then finish/archive.
 
-## Agent mechanical CLI
+### Agent mechanical CLI
 
 The agent CLI should make the workflow mechanically inspectable. Its job is not to be pleasant for humans; it should give agents stable paths, validation commands, structured status, and freshness checks so they do not have to infer workflow state from prose.
 
@@ -402,84 +440,29 @@ Canonical validation entrypoints should follow ownership: `agent validate brief`
 
 The user-land commands should default to concise human output. The agent namespace should default to machine-readable output and avoid interactive prompts, terminal styling dependencies, or prose that agents would need to parse. Human-friendly output can be added as an explicit option later, but prompt templates should use the mechanical namespace.
 
-### State and path discovery
-
-Agents should not guess where the active brief, workbook, prompts, screenshots, or archive folder live.
+Mechanical command responsibilities:
 
 - `agent status`: Report project flavor, active change, lifecycle state, current prompt files, missing required sections, dirty workflow state, and whether a quality gate is required.
 - `agent paths`: Print configured paths for `changes/briefs`, `changes/current`, `changes/done`, rendered prompts, AGENTS.md, canonical docs, review checklist sources, artifact roots, and screenshot roots.
 - `agent current`: Print the active change id, sequence, slug, brief path, current `CHANGE.md`, workbook path, and done archive target.
+- `agent validate brief`: Check filename, frontmatter coherence, unique sequence, required canonical slots, configured canonical docs, critical contact surfaces, testable acceptance criteria, behavioral test scenarios, open questions, accepted assumptions or risks, and visual moments when configured.
+- `agent validate brief-review`: Check whether a brief has passed the mandatory read-only brief quality gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
+- `agent workbook validate`: Check workbook existence when required, generated metadata when configured, changed behavior, verification, scenario coverage, screenshots, surprises, struggles, environment improvements, automation opportunities, follow-ups, acceptance criteria coverage, failed commands, and review-fix dispositions.
+- `agent artifacts validate`: Check referenced files, stable paths, filesystem-safe visual moment names, generated-data metadata, and archive copying during `finish`.
+- `agent gate status`: Mechanically report quality-gate freshness for both brief quality gates and implementation quality gates. Statuses are `QUALITY_GATE_REQUIRED`, `QUALITY_GATE_FRESH`, `QUALITY_GATE_NOT_REQUIRED`, and `QUALITY_GATE_BLOCKED`.
+- `agent gate mark-clean`: Record the review agent id, reviewed file hash, prompt path, review prompt hash, and timestamp. Any relevant file edit after that should invalidate the gate.
+- `agent doctor`: Catch missing rendered prompts, stale rendered prompts relative to templates/config, package asset paths colliding with generated project paths, missing AGENTS.md workflow instruction when enabled, missing or unreadable canonical docs, missing embedded checklist headings, inconsistent sequence prefixes, `changes/current` not ignored when configured to be ignored, unsupported adapter commands, and unavailable quality gate command/model when required.
 
-### Brief validation
-
-`agent validate brief` should check that a Change Brief is usable before implementation:
-
-- filename uses `<seq>-<slug>.md` with the configured digit count
-- frontmatter id, sequence, slug, status, flavor, and timestamps are coherent
-- sequence is unique across durable registries: a completed sequence should not remain in both `changes/briefs` and `changes/done`
-- required canonical slots exist for the project flavor, even when rendered under flavor-specific heading names
-- configured canonical docs are referenced or injected by the rendered prompt
-- critical contact surfaces are declared
-- acceptance criteria are present and testable
-- behavioral test scenarios exist when behavior changes
-- open questions contain no material blockers; explicitly accepted assumptions or risks are recorded separately
-- visual moments are well-formed for UI scenarios when configured
-
-`agent validate brief-review` should check whether a brief has passed the mandatory read-only brief quality gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
-
-### Workbook validation
-
-`agent workbook validate` should check that execution records are honest and useful, when the workflow requires a workbook:
-
-- workbook exists for the active change
-- latest entry has generated metadata when configured
-- changed behavior, verification, scenario coverage, screenshots, surprises, struggles, environment improvements, automation opportunities, and follow-ups are recorded
-- each acceptance criterion and behavioral test scenario is accounted for
-- unimplemented or unverified brief scope is not hidden as a follow-up
-- commands that failed or could not run are listed with reasons
-- review-fix entries include finding dispositions and rerun verification
-
-### Artifact validation
-
-`agent artifacts` commands should manage non-source evidence associated with the change:
-
-- screenshots and visual moments
-- generated data files
-- logs or build outputs worth preserving
-- benchmark or performance evidence
-- exported API schemas or contract snapshots
-
-`agent artifacts validate` should check that referenced files exist, paths are stable, visual moment names are filesystem-safe, generated data has source metadata, and archived artifacts are copied into `changes/done/<seq>-<slug>/` during `finish`.
-
-### Quality-gate freshness
-
-`agent gate status` should be a mechanical freshness check, not a subjective judgment. It should support both brief quality gates and implementation quality gates.
+Quality-gate statuses:
 
 - `QUALITY_GATE_REQUIRED`: no fresh clean review applies to a brief or file set that requires one.
 - `QUALITY_GATE_FRESH`: the latest clean review applies to the current brief or workflow-relevant file set.
 - `QUALITY_GATE_NOT_REQUIRED`: the requested gate does not apply to the current loop state, such as an implement loop that made no non-workbook changes.
 - `QUALITY_GATE_BLOCKED`: a required quality gate cannot run.
 
-`agent gate mark-clean` should record the review agent id, reviewed file hash, prompt path, review prompt hash, and timestamp. Any relevant file edit after that should invalidate the gate.
+### Python library shape
 
-### Doctor checks
-
-`agent doctor` should catch project setup problems:
-
-- missing rendered prompts
-- stale rendered prompts relative to templates/config
-- package asset paths colliding with generated project paths
-- missing AGENTS.md workflow instruction when enabled
-- missing or unreadable canonical docs
-- missing embedded checklist heading
-- inconsistent sequence prefixes
-- `changes/current` not ignored when configured to be ignored
-- unsupported adapter command
-- unavailable quality gate command/model, when required
-
-## Python library shape
-
-The package should expose a real library underneath the CLI.
+The package should expose a real library underneath the CLI. The CLI should be thin, and the workflow rules should live in importable Python functions so project-specific scripts can call them later.
 
 ```txt
 agent_flow/
@@ -502,8 +485,6 @@ agent_flow/
   cli.py
 ```
 
-The CLI should be thin. The workflow rules should live in importable Python functions so project-specific scripts can call them later.
-
 Built-in assets should be copied or rendered from `agent_flow/assets/` into the target project's generated paths during `init`, `install`, or `upgrade`. The source repo may keep brainstorm notes under `brainstorm/`, but package-owned defaults should not live in top-level generated output paths.
 
 Example library API:
@@ -519,7 +500,9 @@ project.start(brief.id)
 project.finish()
 ```
 
-## Config shape
+## 7. Configuration reference
+
+### Config shape
 
 ```toml
 [project]
@@ -698,35 +681,7 @@ branch_prefix = "change/"
 create_branch_on_start = true
 ```
 
-Adapter command names are project config, not hardcoded constants. A project can set `adapters.codex.command = "codex-kardaj"` if its local launcher, wrapper script, or environment-specific binary should be used instead of `codex`.
-
-If `agent-flow` invokes an agent process directly, it should resolve the executable from `[adapters.<name>]` and construct arguments according to the adapter mode:
-
-```txt
-interactive mode: configured command + configured args + rendered prompt/context
-exec mode: configured command + adapter-owned subcommand + configured args + rendered prompt/context
-```
-
-For example, `agent-flow` should invoke `codex-kardaj` instead of `codex` in a project with:
-
-```toml
-[adapters.codex]
-enabled = true
-command = "codex-kardaj"
-args = []
-mode = "interactive"
-skill_dir = ".agents/skills/agent-flow"
-```
-
-`mode = "interactive"` means `agent-flow` starts an interactive Codex chat/session with rendered prompt/context. `mode = "exec"` is available for non-interactive invocation; for Codex, `agent-flow` inserts `exec` before configured args, so projects do not need to put `exec` in `args`.
-
-Flavor names should describe the project shape rather than the language alone:
-
-- `swift-app`
-- `web-app`
-- `python-backend`
-- `python-lib`
-- later: `cli-tool`, `monorepo-web-backend`, `mobile-app`, or project-local custom flavors
+Brief review requirements are workflow invariants, not configurable defaults. The config can point to prompts and checklists, but it should not expose `brief_review.enabled`, `required_before_clarification_complete`, or `required_before_start` toggles.
 
 Canonical docs should be named project-owned sources that prompts can reference and inject. A canonical doc entry can point to one or more files and declare which rendered prompts should receive it. Review checklists use the same idea but may target a full file or a heading inside a larger canonical doc.
 
@@ -749,7 +704,31 @@ inject_into = ["review"]
 required_for_changed_tests = true
 ```
 
-## Prompt templating
+Adapter command names are project config, not hardcoded constants. A project can set `adapters.codex.command = "codex-kardaj"` if its local launcher, wrapper script, or environment-specific binary should be used instead of `codex`.
+
+If `agent-flow` invokes an agent process directly, it should resolve the executable from `[adapters.<name>]` and construct arguments according to the adapter mode:
+
+```txt
+interactive mode: configured command + configured args + rendered prompt/context
+exec mode: configured command + adapter-owned subcommand + configured args + rendered prompt/context
+```
+
+For example, `agent-flow` should invoke `codex-kardaj` instead of `codex` in a project with:
+
+```toml
+[adapters.codex]
+enabled = true
+command = "codex-kardaj"
+args = []
+mode = "interactive"
+skill_dir = ".agents/skills/agent-flow"
+```
+
+`mode = "interactive"` means `agent-flow` starts an interactive Codex chat/session with rendered prompt/context. `mode = "exec"` is available for non-interactive invocation; for Codex, `agent-flow` inserts `exec` before configured args, so projects do not need to put `exec` in `args`.
+
+## 8. Prompt system
+
+### Prompt templating
 
 The long PennyBird/Swift-app prompt should not be copied manually into every project. `agent-flow` should own generic templates and render project-local prompts from config.
 
@@ -778,24 +757,7 @@ Use CLI commands for:
 
 When a prompt needs mechanical precision, it should point to an `agent-flow agent` command rather than spell out fragile procedural detail. For example, prefer `Run agent-flow agent validate brief <path> and address blocking validation errors` over duplicating the full validation checklist inside every prompt.
 
-The template inputs should include:
-
-- project name
-- project flavor
-- canonical docs
-- review checklists
-- enabled contact surfaces
-- brief template sections
-- clarify loop rules
-- adapter command/config
-- project-specific wording overrides
-
-For example, one generic `clarify.md.j2` can render differently for `swift-app`, `python-backend`, `python-lib`, and `web-app`:
-
-- `swift-app`: emphasizes behavior docs, design docs, user-visible copy/layout, accessibility, navigation, persistence, UI test scenarios, and visual moments.
-- `web-app`: emphasizes routes/pages, components, design system, client/server boundaries, auth, forms, loading/error/empty states, responsiveness, accessibility, and browser-visible tests.
-- `python-backend`: emphasizes API contracts, database migrations, background jobs, idempotency, retries, auth, observability, configuration, and data consistency tests.
-- `python-lib`: emphasizes public API, backward compatibility, typing, error model, dependency policy, packaging/versioning, docs/examples, and unit/property tests.
+The template inputs should include project name, project flavor, canonical docs, review checklists, enabled contact surfaces, brief template sections, clarify loop rules, adapter command/config, and project-specific wording overrides.
 
 Rendered prompts should be copied into the visible project `prompts/` directory, not hidden under `.agent-flow/`. The default rendered files are:
 
@@ -806,18 +768,16 @@ Rendered prompts should be copied into the visible project `prompts/` directory,
 
 These files are the model-facing prompt surface that AGENTS.md, Codex skills, Claude commands, direct invocations, and humans can reference. The source of truth is still config plus templates. If a project needs custom behavior, prefer explicit config overrides or a project-local template override rather than editing generated prompts directly.
 
-Prompt templates should be composed from shared partials plus flavor-specific sections. Some behavior is universal across project types and should not be duplicated in every flavor prompt:
-
-- implementation workflow
-- completion rule
-- quality-gate loop
-- finding resolution
-- bug/regression/behavior-drift reproduction
-- PR update handling
-- operating principles
-- standard review output shape
+Prompt templates should be composed from shared partials plus flavor-specific sections. Some behavior is universal across project types and should not be duplicated in every flavor prompt: implementation workflow, completion rule, quality-gate loop, finding resolution, bug/regression/behavior-drift reproduction, PR update handling, operating principles, and standard review output shape.
 
 Flavor-specific sections should add only the parts that truly vary, such as Swift UI visual moments, Python backend authorization/query-efficiency checks, Python library public API compatibility, or web app route/component/accessibility checks.
+
+For example, one generic `clarify.md.j2` can render differently for `swift-app`, `python-backend`, `python-lib`, and `web-app`:
+
+- `swift-app`: emphasizes behavior docs, design docs, user-visible copy/layout, accessibility, navigation, persistence, UI test scenarios, and visual moments.
+- `web-app`: emphasizes routes/pages, components, design system, client/server boundaries, auth, forms, loading/error/empty states, responsiveness, accessibility, and browser-visible tests.
+- `python-backend`: emphasizes API contracts, database migrations, background jobs, idempotency, retries, auth, observability, configuration, and data consistency tests.
+- `python-lib`: emphasizes public API, backward compatibility, typing, error model, dependency policy, packaging/versioning, docs/examples, and unit/property tests.
 
 Example source prompts should live outside this overview so `CLARIFIED.md` stays readable:
 
@@ -828,50 +788,7 @@ Example source prompts should live outside this overview so `CLARIFIED.md` stays
 - [Python backend implement prompt example](example-prompts/agent-flow-implement.python-backend.md)
 - [Python backend diff quality gate example](example-prompts/agent-flow-review.python-backend.md)
 
-## Codex adapter reality
-
-Codex project config exists, but it is not a project-level command system.
-
-What Codex supports:
-
-- user-level config in `~/.codex/config.toml`
-- project-scoped config in `<repo>/.codex/config.toml` for trusted repos
-- project-local hooks/rules through `.codex/`
-- global custom prompt slash commands under `~/.codex/prompts/`, deprecated in favor of skills
-- repo-specific skills under `.agents/skills/`
-
-What `agent-flow` should not assume:
-
-- no `.codex/commands/` project command directory as a first-class Codex feature
-- no repo-shared custom prompt slash command mechanism
-
-So the Codex integration should support three paths:
-
-1. Interactive invocation: `agent-flow` renders the prompt/context and starts the configured Codex command in an interactive chat/session. This is the default for `start`, `clarify`, and `implement`.
-2. Non-interactive invocation: if a project configures `mode = "exec"`, `agent-flow` inserts the `exec` subcommand and runs something like `codex exec ...` or `codex-kardaj exec ...`. Additional configured `args` come after the adapter-owned subcommand.
-3. Repo skill: `agent-flow install codex` can generate a repo-specific skill in `.agents/skills/agent-flow/` that teaches Codex how to use the local `agent-flow` workflow.
-
-When `workflow.start_launches_agent = true` and `[adapters.codex]` is enabled, `agent-flow start <brief>` should launch the configured Codex command interactively with the rendered implement prompt and active brief context. Conceptually this is `implement <brief>` mode, even if the underlying integration is not a project-local slash command.
-
-Global prompt installation can remain an optional personal convenience, but it should be off by default because custom prompts live in the user's Codex home, are deprecated, and are not shared through the repo.
-
-## AGENTS.md integration
-
-`agent-flow init` or `agent-flow install codex` should be able to add a small durable instruction to the project `AGENTS.md`. This should nudge any agent in the repo toward the rendered prompts without depending on a tool-specific command system.
-
-Recommended snippet:
-
-```md
-## Agent Workflow
-
-- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`.
-```
-
-The instruction should be short and stable. It should not paste the full implementation prompt into `AGENTS.md`; the prompt belongs in `prompts/agent-flow-implement.md` so it can be regenerated from templates and reviewed as a normal project artifact.
-
-This update should be idempotent: create the `## Agent Workflow` section if missing, update the known `agent-flow` bullet if present, and leave unrelated AGENTS.md content alone.
-
-## Clarification gate
+### Clarify prompt contract
 
 The clarify step should produce its own readiness assessment before the mandatory brief quality gate, not just questions. This assessment helps decide whether to ask another clarification round, but it does not replace the read-only brief quality gate required before `Clarification Complete`.
 
@@ -893,23 +810,11 @@ Missing questions:
 
 Clarification can proceed with explicitly accepted assumptions or risks, but not with unresolved material blockers. Accepted assumptions should be recorded in the brief separately from `Open Questions`.
 
-## Spirit of the clarification loop
-
 The clarification loop exists to turn intent into a brief that can safely guide implementation. It is not meant to make the user write a PRD, and it is not a ritual of asking questions for their own sake.
 
-The clarify agent should behave like a careful product-and-engineering partner:
-
-- It reads enough project context to understand current behavior, existing constraints, and likely impact.
-- It separates material uncertainty from harmless detail.
-- It asks only questions whose answers would change user-facing behavior, test expectations, implementation direction, risk, or scope.
-- It improves the brief after answers, then checks whether the improved brief still has material gaps.
-- It stops before implementation when unresolved ambiguity would force the implementation agent to invent product behavior.
+The clarify agent should read enough project context to understand current behavior, existing constraints, and likely impact; separate material uncertainty from harmless detail; ask only questions whose answers would change user-facing behavior, test expectations, implementation direction, risk, or scope; improve the brief after answers; check whether the improved brief still has material gaps; and stop before implementation when unresolved ambiguity would force the implementation agent to invent product behavior.
 
 The desired output is not a perfect document. It is a brief with enough behavioral clarity, contact-surface awareness, acceptance criteria, and testable scenarios that an implementation agent can proceed without surprising the user or damaging project contracts.
-
-## Clarify loop contract
-
-The Swift app clarification prompt reveals a reusable contract that should become part of agent-flow.
 
 Clarification is not a one-shot rewrite. It is an iterative loop:
 
@@ -927,21 +832,9 @@ For existing briefs, the first clarify pass should always be read-only:
 - Do not mark open questions as resolved.
 - If no material gaps are found, ask for confirmation before updating.
 
-Material clarification gaps are questions that affect:
+Material clarification gaps are questions that affect user-facing behavior, visible UI states, edge cases, flows, behavioral test scenarios, high-level implementation direction, copy, labels, empty states, errors, confirmations, accessibility labels, or layout when visible UI changes are involved.
 
-- user-facing behavior
-- visible UI states, edge cases, or flows
-- behavioral test scenarios
-- high-level implementation direction
-- copy, labels, empty states, errors, confirmations, accessibility labels, or layout when visible UI changes are involved
-
-Non-material clarification topics should be deferred:
-
-- low-level code design
-- exact helper/function names
-- speculative refactors
-- detailed schema or persistence design unless the feature depends on it
-- brittle test implementation details
+Non-material clarification topics should be deferred: low-level code design, exact helper/function names, speculative refactors, detailed schema or persistence design unless the feature depends on it, and brittle test implementation details.
 
 The response format for unanswered clarification rounds should be stable:
 
@@ -967,31 +860,15 @@ or:
 
 Before marking clarification complete, the clarify loop must run a read-only brief quality gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent. `start` should enforce a fresh `ready` brief quality gate as a backstop in case the brief changed after clarification completed.
 
-## Brief review prompt contract
+### Brief quality gate prompt contract
 
 The brief review prompt is the mandatory quality gate for the Change Brief itself. The clarify loop runs it after the clarification agent believes no material gaps remain. `start` must enforce a fresh `ready` brief quality gate before entering active implementation, even when a previously reviewed brief has changed since clarification completed.
 
 Its job is not to rewrite the brief. Its job is to ask: "Could a strong implementation agent execute this without inventing important behavior or violating project contracts?"
 
-The brief reviewer should inspect:
+The brief reviewer should inspect the Change Brief, configured canonical docs, project flavor and enabled contact surfaces, configured brief-quality checklists, and nearby implementation or tests when needed to detect current-behavior conflicts.
 
-- the Change Brief
-- configured canonical docs
-- project flavor and enabled contact surfaces
-- configured brief-quality checklists
-- nearby implementation or tests when needed to detect current-behavior conflicts
-
-The review should look for:
-
-- contradictions inside the brief
-- conflicts between the brief and canonical docs
-- missing acceptance criteria
-- missing or weak behavioral test scenarios
-- unresolved open questions disguised as implementation notes
-- contact surfaces named by the change but not specified enough to implement
-- hidden operational details required by the flavor, such as task names, queues, migrations, permissions, API contracts, error behavior, background job idempotency, copy/layout choices, or public API compatibility
-- non-goals that conflict with desired behavior
-- implementation notes that over-constrain the solution without clarifying behavior
+The review should look for contradictions inside the brief, conflicts between the brief and canonical docs, missing acceptance criteria, missing or weak behavioral test scenarios, unresolved open questions disguised as implementation notes, underspecified named contact surfaces, hidden operational details required by the flavor, non-goals that conflict with desired behavior, and implementation notes that over-constrain the solution without clarifying behavior.
 
 Output should be compact and actionable:
 
@@ -1011,7 +888,7 @@ Output should be compact and actionable:
 
 The clarify agent consumes this review. If the review reports `needs clarification` or `conflicted`, the clarify agent should ask the user the smallest useful set of follow-up questions and update the brief after answers.
 
-## Swift app clarify specialization
+### Swift app clarify specialization
 
 The `swift-app` flavor should extend the generic clarify loop with PennyBird-style behavior-first review:
 
@@ -1059,38 +936,22 @@ The Swift app brief template should map the older PennyBird feature brief struct
 
 For non-UI project flavors, keep the same loop but swap the flavor-specific focus areas. For example, Python libraries should emphasize public API, compatibility, typing, errors, packaging, docs/examples, and tests instead of copy/layout/visual moments.
 
-## Spirit of the implement/review loop
+### Implementation prompt contract
 
 The implement/review loop exists to keep agent changes honest. Implementation should make real progress, but completion should be earned by verification and review rather than asserted by the implementing agent.
 
-The implementation agent owns the change:
+The implementation agent owns the change: it understands the objective, aligns with canonical docs and existing code before editing, makes the smallest scoped change that satisfies the objective, adds or updates tests when behavior changes or project rules require coverage, uses CLI validation and quality-gate commands for mechanical checks, treats findings and PR comments as claims to investigate, and reproduces bugs, regressions, and behavior drift with focused tests when practical before fixing them.
 
-- It understands the objective, whether it comes from a Change Brief or a direct user request.
-- It aligns with canonical docs and existing code before editing.
-- It makes the smallest scoped change that satisfies the objective.
-- It adds or updates tests when behavior changes or project rules require coverage.
-- It uses CLI validation and quality-gate commands for mechanical checks instead of relying on prose memory.
-- It treats findings and PR comments as claims to investigate, not orders to apply blindly.
-- It reproduces bugs, regressions, and behavior drift with focused tests when practical before fixing them.
-
-The review agent protects the boundary:
-
-- It is read-only.
-- It checks the final workspace state against the brief or objective, canonical docs, tests, artifacts, and diff.
-- It reports only actionable issues that matter for current readiness.
-- It distinguishes blocking problems from unrelated cleanup.
-- It does not expand scope or rewrite product intent.
+The review agent protects the boundary: it is read-only, checks the final workspace state against the brief or objective, canonical docs, tests, artifacts, and diff, reports only actionable issues that matter for current readiness, distinguishes blocking problems from unrelated cleanup, and does not expand scope or rewrite product intent.
 
 The loop continues until either the change is verified and the implementation review is `ready`, or the agent can name a concrete blocker. The important invariant is that the final answer should reflect the actual state of the workspace: complete, blocked, or incomplete, never merely hopeful.
 
-## Implementation prompt contract
-
-The implementation prompt should also be templated by flavor and project config. It must work in two modes:
+The implementation prompt should be templated by flavor and project config. It must work in two modes:
 
 - Brief-targeted mode: if a Change Brief path is provided, read it first and treat it as the target contract.
 - Objective-targeted mode: if no brief is provided, infer the target from the user request, current diff, PR context, and repository state, while still applying canonical docs and verification rules.
 
-The PennyBird and Python backend implementation prompts have several reusable rules that should become generic `agent-flow` behavior:
+Reusable generic implementation rules:
 
 - The agent must implement the full brief or stop as blocked; partial scope cannot be presented as complete.
 - The agent should read the objective, canonical docs, local instructions, relevant implementation, nearby tests, and the active workbook when present before editing.
@@ -1104,19 +965,9 @@ The PennyBird and Python backend implementation prompts have several reusable ru
 - PR comment handling is a specialization of implementation: infer the active brief when one exists, otherwise infer the target from the PR/diff; classify comments; check them against canonical docs, code, tests, and any brief; and only edit when the comment improves alignment.
 - Quality-gate invocation details are adapter/tooling dependent, but the completion invariant is generic: if the implement loop changes anything other than its workbook, completion requires a clean read-only implementation quality gate.
 
-The generic `implement.md.j2` should include shared partials for implementation workflow, completion rule, finding resolution, bug reproduction, PR update checks, and operating principles. It should then render flavor-specific sections from config:
+The generic `implement.md.j2` should include shared partials for implementation workflow, completion rule, finding resolution, bug reproduction, PR update checks, and operating principles. It should render project identity and flavor, canonical docs, active change brief path, workbook path and command when available, verification commands and required build prefixes, quality-gate policy, PR comment handling policy, finding resolution and bug reproduction policy, and flavor-specific implementation standards.
 
-- project identity and flavor
-- canonical docs to read or reference
-- active change brief path
-- workbook path and workbook command, if available
-- verification commands and required build prefixes
-- quality-gate policy
-- PR comment handling policy
-- finding resolution and bug reproduction policy
-- flavor-specific implementation standards
-
-## Review prompt contract
+### Implementation quality gate prompt contract
 
 Review prompts should be review-only and should be rendered from project flavor plus config. They must work with or without a brief:
 
@@ -1125,31 +976,56 @@ Review prompts should be review-only and should be rendered from project flavor 
 
 In both modes, the reviewer must not edit files or expand scope.
 
-The review contract should enforce:
+The review contract should enforce findings first ordered by severity; only actionable current-readiness issues in findings; pre-existing or unrelated hygiene in scope notes unless it blocks current readiness; missing acceptance criteria or unverified behavioral scenarios as blocking; configured review checklists as part of the contract; screenshot/visual evidence for UI-affecting changes when configured or named in the brief; honest workbook content when a workbook exists or is required; and `ready` only when there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
 
-- Findings first, ordered by severity.
-- Only actionable, current-readiness issues go in findings.
-- Pre-existing or unrelated hygiene belongs in scope notes unless it blocks current readiness.
-- Missing acceptance criteria or unverified behavioral scenarios are blocking.
-- Configured review checklists are part of the review contract. If `test_scenario_quality` is configured, new or edited tests should be checked against it.
-- For UI-affecting changes, screenshot/visual evidence is part of verification when configured or named in the brief.
-- If a workbook exists or is required by config, it must be honest: changed files, verification, scenario coverage, screenshots, surprises, struggles, environment improvements, automation opportunities, and follow-ups should be clear.
-- `ready` is allowed only when there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
+The generic `review.md.j2` should render project identity and flavor, canonical docs, configured review checklists, active change brief path if provided, diff base branch if operating without a brief, workbook path and validation command if available or required, screenshot artifact locations and visual-moment policy, test/build expectations, output format and readiness vocabulary, and flavor-specific code-quality criteria.
 
-The generic `review.md.j2` should render sections from config:
+## 9. Integrations
 
-- project identity and flavor
-- canonical docs to read or reference
-- configured review checklists and whether they are embedded under headings or standalone files
-- active change brief path, if provided
-- diff base branch, if operating without a brief
-- workbook path and validation command, if available or required
-- screenshot artifact locations and visual-moment policy
-- test/build expectations
-- output format and readiness vocabulary
-- flavor-specific code-quality criteria
+### Codex adapter reality
 
-## MVP
+Codex project config exists, but it is not a project-level command system.
+
+What Codex supports:
+
+- user-level config in `~/.codex/config.toml`
+- project-scoped config in `<repo>/.codex/config.toml` for trusted repos
+- project-local hooks/rules through `.codex/`
+- global custom prompt slash commands under `~/.codex/prompts/`, deprecated in favor of skills
+- repo-specific skills under `.agents/skills/`
+
+What `agent-flow` should not assume:
+
+- no `.codex/commands/` project command directory as a first-class Codex feature
+- no repo-shared custom prompt slash command mechanism
+
+So the Codex integration should support three paths:
+
+1. Interactive invocation: `agent-flow` renders the prompt/context and starts the configured Codex command in an interactive chat/session. This is the default for `start`, `clarify`, and `implement`.
+2. Non-interactive invocation: if a project configures `mode = "exec"`, `agent-flow` inserts the `exec` subcommand and runs something like `codex exec ...` or `codex-kardaj exec ...`. Additional configured `args` come after the adapter-owned subcommand.
+3. Repo skill: `agent-flow install codex` can generate a repo-specific skill in `.agents/skills/agent-flow/` that teaches Codex how to use the local `agent-flow` workflow.
+
+When `workflow.start_launches_agent = true` and `[adapters.codex]` is enabled, `agent-flow start <brief>` should launch the configured Codex command interactively with the rendered implement prompt and active brief context. Conceptually this is `implement <brief>` mode, even if the underlying integration is not a project-local slash command.
+
+Global prompt installation can remain an optional personal convenience, but it should be off by default because custom prompts live in the user's Codex home, are deprecated, and are not shared through the repo.
+
+### AGENTS.md integration
+
+`agent-flow init` or `agent-flow install codex` should be able to add a small durable instruction to the project `AGENTS.md`. This should nudge any agent in the repo toward the rendered prompts without depending on a tool-specific command system.
+
+Recommended snippet:
+
+```md
+## Agent Workflow
+
+- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`.
+```
+
+The instruction should be short and stable. It should not paste the full implementation prompt into `AGENTS.md`; the prompt belongs in `prompts/agent-flow-implement.md` so it can be regenerated from templates and reviewed as a normal project artifact.
+
+This update should be idempotent: create the `## Agent Workflow` section if missing, update the known `agent-flow` bullet if present, and leave unrelated AGENTS.md content alone.
+
+## 10. MVP
 
 Build the smallest useful version:
 
@@ -1165,12 +1041,9 @@ Build the smallest useful version:
 10. Project flavors provide contact surface checklists.
 11. Adapters render from the same underlying prompts, but each adapter uses the target tool's real integration surface. Codex launches interactive sessions by default, can use `codex exec` when configured, and/or can install a repo skill; it does not rely on project-local slash commands.
 
-## Open decisions
+## 11. Decisions
 
-- Should `finish` merge branches, or should it only archive artifacts and leave GitHub/Git actions to the user?
-- Should project hooks be simple doc paths in config, or executable hook commands later?
-
-## Resolved decisions
+### Resolved decisions
 
 - `changes/current` is gitignored by default.
 - Managed changes use durable Change Brief artifacts; ad hoc tasks may use prompts and quality gates without a brief.
@@ -1195,6 +1068,11 @@ Build the smallest useful version:
 - `start <brief>` creates the configured branch if needed and permitted by the caller's Git policy, prepares `changes/current`, and can launch the configured Codex adapter in implement mode.
 - Codex does not have repo-shared project-level slash commands; use direct invocation or repo-specific skills instead.
 
-## Current recommendation
+### Open decisions
+
+- Should `finish` merge branches, or should it only archive artifacts and leave GitHub/Git actions to the user?
+- Should project hooks be simple doc paths in config, or executable hook commands later?
+
+### Current recommendation
 
 For v1, keep Git mutation narrow and permission-aware: `start` may create the configured branch only when Git integration is enabled and the caller is allowed to mutate Git state, but `finish` should archive artifacts and leave merge/PR completion as an explicit later decision. Focus on the workflow lifecycle, brief/workbook/archive handling, project flavors, and adapter prompt generation before orchestrating PR merges.
