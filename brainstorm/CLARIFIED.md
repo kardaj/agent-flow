@@ -64,6 +64,27 @@ clarify loop -> reviewed brief -> implement loop -> reviewed implementation
 
 Each durable state should be explicit in frontmatter so the CLI can automate without parsing prose. Derived readiness should be reported by `agent-flow status`.
 
+## Agent loops and quality gates
+
+`clarify` and `implement` are loops, not one-shot commands. Each loop has an owner agent that works to its best ability, a read-only quality gate that checks whether the result is good enough, a finishing condition based on a fresh clean review, and a retry path when the gate reports findings.
+
+```txt
+clarify agent -> brief quality gate -> clarify agent resolves findings -> reviewed brief
+implement agent -> implementation quality gate -> implement agent resolves findings -> reviewed implementation
+```
+
+A loop is not complete because the owner agent believes it is complete. It is complete only when the required quality gate is fresh and clean, or when the agent reports a concrete blocker. This is core workflow behavior, not a configurable default.
+
+For quality gates, `clean` means no blocking findings, no unresolved material questions, no conflicts with canonical docs or project rules, and no stale review relative to the current brief, objective, or file set. Review prompts express a clean result as `ready`; gate freshness commands express it as `QUALITY_GATE_FRESH`.
+
+`clarify` can mark `Clarification Complete` only when the brief has no unresolved material clarification gaps, accepted assumptions and risks are recorded separately from open questions, required canonical slots are present enough for implementation, and the latest brief quality gate is fresh and `ready`.
+
+If the brief review returns `needs clarification` or `conflicted`, the clarify loop must continue by asking focused questions or updating the brief from already-approved assumptions. It must not silently patch material product decisions.
+
+`implement` can report complete only when the full brief or objective has been implemented, required verification has run or concrete blockers are named, configured workbook and artifacts are current, and the latest implementation quality gate is fresh and clean after any non-workbook change.
+
+If the implementation review reports findings, the implement loop must investigate them, fix valid issues, rerun relevant verification, and rerun the quality gate until clean or blocked.
+
 ## Repository layout
 
 Use visible project artifacts for change work and rendered prompts, and hidden project machinery for templates/config.
@@ -340,15 +361,15 @@ Command responsibilities:
 
 - `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a draft brief at `changes/briefs/<seq>-<slug>.md`.
-- `start`: Prepare the active workflow for the brief. If Git integration is enabled, the branch does not exist, and the caller is allowed to mutate Git state, create it using the configured Git policy; otherwise report the intended branch metadata without changing Git. Copy the brief into `changes/current/CHANGE.md` if needed; enforce any configured `brief_review.required_before_start` gate; set `started_at`; create `WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
-- `clarify`: Run the clarify agent loop for a brief or raw request. A raw request creates/promotes to a managed brief by default unless `--ad-hoc` is used. The loop may update the brief after the read-only first pass and may run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
-- `implement`: Run the implementation agent loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation review gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
+- `start`: Prepare the active workflow for the brief. If Git integration is enabled, the branch does not exist, and the caller is allowed to mutate Git state, create it using the configured Git policy; otherwise report the intended branch metadata without changing Git. Copy the brief into `changes/current/CHANGE.md` if needed; enforce a fresh `ready` brief quality gate; set `started_at`; create `WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
+- `clarify`: Run the clarify agent loop for a brief or raw request. A raw request creates/promotes to a managed brief by default unless `--ad-hoc` is used. The loop may update the brief after the read-only first pass and must run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
+- `implement`: Run the implementation agent loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation quality gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
 - `status`: Show the active change, state, missing fields, verification status, and branch metadata when configured.
 - `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command; when configured, also add or update the short AGENTS.md workflow instruction. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
-`start` and `finish` manage the project workflow. `start` is also the default handoff into implementation: it makes the workspace active and can launch the configured agent with the rendered implement prompt. `clarify` and `implement` manage agent loops. They can be called at any time with either a brief or a direct request, but the assumed full process is clarify the objective into a brief, review the brief, start the workflow, implement, review the implementation, then finish/archive.
+`start` and `finish` manage the project workflow. `start` is also the default handoff into implementation: it makes the workspace active and can launch the configured agent with the rendered implement prompt. `clarify` and `implement` manage agent loops. They can be called at any time with either a brief or a direct request, but the assumed full process is clarify the objective into a reviewed brief, start the workflow with a freshness check, implement, review the implementation, then finish/archive.
 
 ## Agent mechanical CLI
 
@@ -404,7 +425,7 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 - open questions contain no material blockers; explicitly accepted assumptions or risks are recorded separately
 - visual moments are well-formed for UI scenarios when configured
 
-`agent validate brief-review` should check whether a brief has passed the configured read-only brief review gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
+`agent validate brief-review` should check whether a brief has passed the mandatory read-only brief quality gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
 
 ### Workbook validation
 
@@ -432,12 +453,12 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 
 ### Quality-gate freshness
 
-`agent gate status` should be a mechanical freshness check, not a subjective judgment.
+`agent gate status` should be a mechanical freshness check, not a subjective judgment. It should support both brief quality gates and implementation quality gates.
 
-- `QUALITY_GATE_NOT_REQUIRED`: the implement loop made no changes, or changed only its workbook.
-- `QUALITY_GATE_REQUIRED`: the implement loop changed anything other than its workbook, and no clean review applies to the current file set.
-- `QUALITY_GATE_FRESH`: the latest clean review applies to the current workflow-relevant file set.
-- `QUALITY_GATE_BLOCKED`: a required review gate cannot run.
+- `QUALITY_GATE_REQUIRED`: no fresh clean review applies to a brief or file set that requires one.
+- `QUALITY_GATE_FRESH`: the latest clean review applies to the current brief or workflow-relevant file set.
+- `QUALITY_GATE_NOT_REQUIRED`: the requested gate does not apply to the current loop state, such as an implement loop that made no non-workbook changes.
+- `QUALITY_GATE_BLOCKED`: a required quality gate cannot run.
 
 `agent gate mark-clean` should record the review agent id, reviewed file hash, prompt path, review prompt hash, and timestamp. Any relevant file edit after that should invalidate the gate.
 
@@ -454,7 +475,7 @@ Agents should not guess where the active brief, workbook, prompts, screenshots, 
 - inconsistent sequence prefixes
 - `changes/current` not ignored when configured to be ignored
 - unsupported adapter command
-- unavailable review gate command/model, when required
+- unavailable quality gate command/model, when required
 
 ## Python library shape
 
@@ -548,8 +569,6 @@ inject_into = ["review"]
 required_for_changed_tests = true
 
 [brief_review]
-enabled = true
-required_before_start = true
 prompt_path = "prompts/agent-flow-review-brief.md"
 
 [brief_review.checklists.background_jobs]
@@ -854,7 +873,7 @@ This update should be idempotent: create the `## Agent Workflow` section if miss
 
 ## Clarification gate
 
-The clarify step should produce a readiness assessment, not just questions.
+The clarify step should produce its own readiness assessment before the mandatory brief quality gate, not just questions. This assessment helps decide whether to ask another clarification round, but it does not replace the read-only brief quality gate required before `Clarification Complete`.
 
 ```txt
 Clarification quality:
@@ -946,11 +965,11 @@ or:
 ## Clarification Complete
 ```
 
-Before marking clarification complete, the clarify loop may run a read-only brief review gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent. If `brief_review.required_before_start = true`, `start` should enforce a fresh ready brief review even if the clarify loop did not run it proactively.
+Before marking clarification complete, the clarify loop must run a read-only brief quality gate. This review should inspect the draft brief as an implementation contract and surface hidden gaps, contradictions, or missing contact-surface decisions. Any material review finding should be converted into another focused clarification round rather than being silently patched by the agent. `start` should enforce a fresh `ready` brief quality gate as a backstop in case the brief changed after clarification completed.
 
 ## Brief review prompt contract
 
-The brief review prompt is a quality gate for the Change Brief itself. The clarify loop may run it proactively after the clarification agent believes no material gaps remain. If `brief_review.required_before_start = true`, `start` must enforce a fresh ready brief review before entering active implementation, even when clarify did not run the gate proactively.
+The brief review prompt is the mandatory quality gate for the Change Brief itself. The clarify loop runs it after the clarification agent believes no material gaps remain. `start` must enforce a fresh `ready` brief quality gate before entering active implementation, even when a previously reviewed brief has changed since clarification completed.
 
 Its job is not to rewrite the brief. Its job is to ask: "Could a strong implementation agent execute this without inventing important behavior or violating project contracts?"
 
@@ -986,7 +1005,7 @@ Output should be compact and actionable:
 
 `Readiness` should be one of:
 
-- `ready`: no material brief gaps found
+- `ready`: no material brief gaps or material findings remain
 - `needs clarification`: material questions remain
 - `conflicted`: the brief conflicts with canonical docs or itself
 
@@ -1062,7 +1081,7 @@ The review agent protects the boundary:
 - It distinguishes blocking problems from unrelated cleanup.
 - It does not expand scope or rewrite product intent.
 
-The loop continues until either the change is verified and review-clean, or the agent can name a concrete blocker. The important invariant is that the final answer should reflect the actual state of the workspace: complete, blocked, or incomplete, never merely hopeful.
+The loop continues until either the change is verified and the implementation review is `ready`, or the agent can name a concrete blocker. The important invariant is that the final answer should reflect the actual state of the workspace: complete, blocked, or incomplete, never merely hopeful.
 
 ## Implementation prompt contract
 
@@ -1079,11 +1098,11 @@ The PennyBird and Python backend implementation prompts have several reusable ru
 - Behavioral test scenarios in the brief are the test plan and must be accounted for before completion. Without a brief, changed behavior and edited tests should still be checked against canonical testing docs and configured review checklists.
 - Verification should be flavor-specific: Swift apps require focused tests, affected UI tests, required visual moments, and final build; Python libraries require API/typing/docs/examples/package checks; Python backends require contract/database/job/integration verification.
 - The workbook is required only when configured or when a brief workflow requires it.
-- If the implement loop changes anything other than its workbook, completion requires a clean review gate.
+- If the implement loop changes anything other than its workbook, completion requires a clean quality gate.
 - Findings from users, PR reviews, or quality gates should be investigated against code, tests, and canonical docs before changing code.
 - Bugs, regressions, and behavior drift should be reproduced with a focused test before fixing whenever practical; if reproduction fails, report the evidence rather than making speculative changes.
 - PR comment handling is a specialization of implementation: infer the active brief when one exists, otherwise infer the target from the PR/diff; classify comments; check them against canonical docs, code, tests, and any brief; and only edit when the comment improves alignment.
-- Review-gate invocation details are adapter/tooling dependent, but the completion invariant is generic: if the implement loop changes anything other than its workbook, completion requires a clean read-only implementation review gate.
+- Quality-gate invocation details are adapter/tooling dependent, but the completion invariant is generic: if the implement loop changes anything other than its workbook, completion requires a clean read-only implementation quality gate.
 
 The generic `implement.md.j2` should include shared partials for implementation workflow, completion rule, finding resolution, bug reproduction, PR update checks, and operating principles. It should then render flavor-specific sections from config:
 
@@ -1092,7 +1111,7 @@ The generic `implement.md.j2` should include shared partials for implementation 
 - active change brief path
 - workbook path and workbook command, if available
 - verification commands and required build prefixes
-- review-gate policy
+- quality-gate policy
 - PR comment handling policy
 - finding resolution and bug reproduction policy
 - flavor-specific implementation standards
@@ -1136,9 +1155,9 @@ Build the smallest useful version:
 
 1. `agent-flow init` creates config, templates, prompts, `changes/briefs`, `changes/current`, and `changes/done`.
 2. `agent-flow new <slug>` creates a draft Change Brief with the next four-digit sequence prefix.
-3. `agent-flow clarify <brief-or-request>` runs the clarification loop and may run the read-only brief review gate proactively before marking the brief clarified.
-4. `agent-flow start <brief>` creates the branch only when needed, configured, and permitted by the caller's Git policy; prepares `changes/current`; enforces a fresh ready brief review when configured; and can launch the configured agent in implement mode.
-5. `agent-flow implement <brief-or-objective>` runs the implementation loop and must run the read-only implementation review gate before reporting complete after any non-workbook change.
+3. `agent-flow clarify <brief-or-request>` runs the clarification loop and must pass a fresh `ready` brief quality gate before marking the brief clarified.
+4. `agent-flow start <brief>` creates the branch only when needed, configured, and permitted by the caller's Git policy; prepares `changes/current`; enforces a fresh `ready` brief quality gate backstop; and can launch the configured agent in implement mode.
+5. `agent-flow implement <brief-or-objective>` runs the implementation loop and must run the read-only implementation quality gate before reporting complete after any non-workbook change.
 6. `agent-flow status` validates config and active change state.
 7. Minimal `agent-flow agent ...` mechanical commands exist for the workflows above: `status`, `paths`, `current`, `validate`, `render prompts`, `workbook`, `artifacts`, `gate`, and `doctor`, even if some are thin in v1.
 8. `agent-flow install codex` can install the Codex repo skill and AGENTS.md workflow nudge from rendered project prompts. Other adapter install commands can follow after the MVP unless they are cheap aliases over the same machinery.
@@ -1167,10 +1186,10 @@ Build the smallest useful version:
 - Clarification may proceed with explicitly accepted assumptions or risks, but not with unresolved material blockers.
 - Existing briefs get a read-only first clarify pass.
 - Later clarify passes may edit the brief after user answers or explicitly accepted assumptions.
-- A read-only brief review gate can run before implementation and feed findings back into clarification.
-- If configured, `start` enforces a fresh ready brief review before entering active implementation.
+- A read-only brief quality gate is mandatory before clarification can complete, and its findings feed back into clarification.
+- `start` enforces a fresh `ready` brief quality gate before entering active implementation.
 - `clarify <raw-request>` creates/promotes to a managed brief by default; use ad hoc mode for non-durable clarification.
-- The implement loop always requires a quality gate after any non-workbook change.
+- The implement loop requires a quality gate after any non-workbook change.
 - Codex `start`, `clarify`, and `implement` launches are interactive by default.
 - `finish` creates a normalized archive from current using archive policy rather than blindly versioning noisy working files.
 - `start <brief>` creates the configured branch if needed and permitted by the caller's Git policy, prepares `changes/current`, and can launch the configured Codex adapter in implement mode.
