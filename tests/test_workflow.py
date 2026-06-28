@@ -10,7 +10,7 @@ from agent_flow.cli import cli
 from agent_flow.config import load_config
 from agent_flow.models import GateName
 from agent_flow.project import Project
-from agent_flow.workflow import gate_status, mark_gate_clean, start_change
+from agent_flow.workflow import gate_status, mark_gate_clean, start_change, update_agents_md_instruction
 
 
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
@@ -23,7 +23,35 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert (tmp_path / "changes" / "current").is_dir()
     assert (tmp_path / "changes" / "done").is_dir()
     assert "changes/current/" in (tmp_path / ".gitignore").read_text()
-    assert "prompts/agent-flow-implement.md" in (tmp_path / "AGENTS.md").read_text()
+    agents_md = (tmp_path / "AGENTS.md").read_text()
+    assert "# AGENTS.md instructions" not in agents_md
+    assert "<!-- agent-flow:start -->" in agents_md
+    assert "<!-- agent-flow:end -->" in agents_md
+    assert "prompts/agent-flow-implement.md" in agents_md
+
+
+def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text(
+        "# Existing Instructions\n\n"
+        "Keep this.\n\n"
+        "## Agent Workflow\n\n"
+        "- Old agent-flow instruction.\n\n"
+        "## Other Section\n\n"
+        "Keep this too.\n"
+    )
+
+    update_agents_md_instruction(project.config)
+    first_update = agents_md.read_text()
+    update_agents_md_instruction(project.config)
+
+    assert agents_md.read_text() == first_update
+    assert "# Existing Instructions" in first_update
+    assert "## Other Section" in first_update
+    assert "<!-- agent-flow:start -->" in first_update
+    assert "<!-- agent-flow:end -->" in first_update
+    assert "Old agent-flow instruction" not in first_update
 
 
 def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:

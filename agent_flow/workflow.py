@@ -25,6 +25,8 @@ AGENTS_SNIPPET_BULLET = (
     "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
     "read and follow `prompts/agent-flow-implement.md`."
 )
+AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
+AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
 
 
 def init_project(
@@ -429,37 +431,53 @@ def update_agents_md_instruction(config: ProjectConfig) -> None:
     """Idempotently add or update the AGENTS.md workflow nudge."""
 
     path = config.paths.agents_md
-    if path.exists():
-        text = path.read_text().rstrip()
-    else:
-        text = "# AGENTS.md instructions\n"
-    if AGENTS_SNIPPET_HEADING not in text:
-        path.write_text(f"{text.rstrip()}\n\n{AGENTS_SNIPPET_HEADING}\n\n{AGENTS_SNIPPET_BULLET}\n")
+    text = path.read_text().rstrip() if path.exists() else ""
+    block = _agents_md_managed_block()
+    if AGENTS_SNIPPET_START in text and AGENTS_SNIPPET_END in text:
+        path.write_text(_replace_marked_agents_block(text, block))
         return
 
-    lines = text.splitlines()
+    if AGENTS_SNIPPET_HEADING not in text:
+        prefix = f"{text.rstrip()}\n\n" if text.strip() else ""
+        path.write_text(f"{prefix}{block}\n")
+        return
+
+    path.write_text(_replace_legacy_agents_section(text, block))
+
+
+def _agents_md_managed_block() -> str:
+    return "\n".join(
+        [
+            AGENTS_SNIPPET_START,
+            AGENTS_SNIPPET_HEADING,
+            "",
+            AGENTS_SNIPPET_BULLET,
+            AGENTS_SNIPPET_END,
+        ]
+    )
+
+
+def _replace_marked_agents_block(text: str, block: str) -> str:
+    before, rest = text.split(AGENTS_SNIPPET_START, 1)
+    _, after = rest.split(AGENTS_SNIPPET_END, 1)
+    return f"{before.rstrip()}\n\n{block}{after.rstrip()}\n"
+
+
+def _replace_legacy_agents_section(text: str, block: str) -> str:
+    lines = text.rstrip().splitlines()
     output: list[str] = []
     in_section = False
-    bullet_written = False
     for line in lines:
         if line.startswith("## ") and line == AGENTS_SNIPPET_HEADING:
             in_section = True
-            output.append(line)
+            output.extend(block.splitlines())
             continue
         if in_section and line.startswith("## "):
-            if not bullet_written:
-                output.extend(["", AGENTS_SNIPPET_BULLET, ""])
-                bullet_written = True
             in_section = False
-        if in_section and "prompts/agent-flow-implement.md" in line:
-            if not bullet_written:
-                output.append(AGENTS_SNIPPET_BULLET)
-                bullet_written = True
+        if in_section:
             continue
         output.append(line)
-    if in_section and not bullet_written:
-        output.extend(["", AGENTS_SNIPPET_BULLET])
-    path.write_text("\n".join(output).rstrip() + "\n")
+    return "\n".join(output).rstrip() + "\n"
 
 
 def hash_file(path: Path) -> str:
