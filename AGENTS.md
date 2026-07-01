@@ -3,3 +3,13 @@
 
 - Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`.
 <!-- agent-flow:end -->
+
+## Testable Boundaries
+
+- Treat anything the application does not fully control as the outside world, including Git, network calls, clocks, filesystems outside the workflow contract, package indexes, subprocesses, and hosted services.
+- Put each outside-world concern behind a small, dedicated interface that describes the behavior the application needs instead of leaking transport, subprocess, SDK, or CLI details through workflow code.
+- Production code should use concrete adapters for those interfaces; tests should use the thinnest useful stateful fake that replaces side effects with in-memory behavior.
+- Share as much safe logic as possible between real adapters and fakes; keep the split at the actual side-effect boundary so tests exercise the same parsing, decisions, validation, and state transitions as production code whenever practical.
+- Fakes should model the external conditions the workflow cares about, such as existing and missing branches, command failures, unavailable tools, stale records, bad responses, partial failures, and timeout-like outcomes.
+- When a production failure reveals a new outside-world condition, encode that condition in the fake, write a focused failing test for the workflow behavior, then fix the implementation.
+- Keep fake behavior compact and executable; prefer extending the fake to document learned external behavior over scattering ad hoc monkeypatches through tests.

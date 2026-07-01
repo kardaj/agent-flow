@@ -6,12 +6,43 @@ from typing import Any
 from click.testing import CliRunner
 from pytest import MonkeyPatch
 
+from agent_flow.adapters.git import GitBranchMutation, GitCommandResult, SubprocessGitAdapter
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
 from agent_flow.config import load_config
 from agent_flow.models import GateName
 from agent_flow.project import Project
 from agent_flow.workflow import gate_status, mark_gate_clean, start_change, update_agents_md_instruction
+
+
+class FakeGitAdapter:
+    def __init__(self, branches: set[str] | None = None, current_branch: str = "main") -> None:
+        self.branches = branches or {current_branch}
+        self.current_branch = current_branch
+        self.calls: list[str] = []
+
+    def ensure_branch(self, branch: str) -> GitBranchMutation:
+        self.calls.append(branch)
+        previous_branch = self.current_branch
+        if self.current_branch == branch:
+            return GitBranchMutation("already_current", branch, previous_branch=previous_branch)
+        if branch in self.branches:
+            self.current_branch = branch
+            return GitBranchMutation("switched", branch, previous_branch=previous_branch)
+        self.branches.add(branch)
+        self.current_branch = branch
+        return GitBranchMutation("created", branch, previous_branch=previous_branch)
+
+
+class ObservingGitAdapter(FakeGitAdapter):
+    def __init__(self, source: Path) -> None:
+        super().__init__()
+        self.source = source
+        self.started_at_during_git_call: list[str] = []
+
+    def ensure_branch(self, branch: str) -> GitBranchMutation:
+        self.started_at_during_git_call.append(str(read_brief(self.source).frontmatter["started_at"]))
+        return super().ensure_branch(branch)
 
 
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
@@ -88,6 +119,110 @@ def test_start_prepares_current_after_gate(tmp_path: Path) -> None:
     assert (tmp_path / "changes" / "current" / "CHANGE.md").exists()
     assert (tmp_path / "changes" / "current" / "WORKBOOK.md").exists()
     assert source.frontmatter["started_at"]
+
+
+def test_start_creates_branch_before_workflow_file_mutations(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    git = ObservingGitAdapter(brief.path)
+
+    result = start_change(project.config, brief.id, git_adapter=git)
+    expected_branch = f"change/{brief.id}"
+
+    assert result["branch_action"] == "created"
+    assert result["git"]["previous_branch"] == "main"
+    assert git.current_branch == expected_branch
+    assert expected_branch in git.branches
+    assert git.started_at_during_git_call == [""]
+
+
+def test_start_switches_to_existing_branch(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+    expected_branch = f"change/{brief.id}"
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    git = FakeGitAdapter(branches={"main", expected_branch})
+
+    result = start_change(project.config, brief.id, git_adapter=git)
+
+    assert result["branch_action"] == "switched"
+    assert git.current_branch == expected_branch
+
+
+def test_start_skips_git_when_branch_creation_is_disabled(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    project.config.create_branch_on_start = False
+    brief = project.new_change("Add Public API")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    git = FakeGitAdapter()
+
+    result = start_change(project.config, brief.id, git_adapter=git)
+
+    assert result["branch_action"] == "not_mutated"
+    assert result["git"]["message"] == "branch creation on start disabled"
+    assert git.calls == []
+
+
+def test_subprocess_git_adapter_creates_missing_branch(tmp_path: Path) -> None:
+    branches = {"main"}
+    current = {"branch": "main"}
+    commands: list[list[str]] = []
+
+    def runner(command: list[str], cwd: Path) -> GitCommandResult:
+        commands.append(command)
+        assert cwd == tmp_path
+        if command == ["git", "branch", "--show-current"]:
+            return GitCommandResult(0, current["branch"])
+        if command == ["git", "rev-parse", "--verify", "--quiet", "refs/heads/change/test"]:
+            return GitCommandResult(0 if "change/test" in branches else 1)
+        if command == ["git", "switch", "-c", "change/test"]:
+            branches.add("change/test")
+            current["branch"] = "change/test"
+            return GitCommandResult(0)
+        return GitCommandResult(1, stderr="unexpected command")
+
+    mutation = SubprocessGitAdapter(tmp_path, runner=runner).ensure_branch("change/test")
+
+    assert mutation.action == "created"
+    assert mutation.previous_branch == "main"
+    assert current["branch"] == "change/test"
+    assert commands[-1] == ["git", "switch", "-c", "change/test"]
+
+
+def test_subprocess_git_adapter_reports_unavailable_repository(tmp_path: Path) -> None:
+    def runner(command: list[str], cwd: Path) -> GitCommandResult:
+        return GitCommandResult(128, stderr="not a git repository")
+
+    mutation = SubprocessGitAdapter(tmp_path, runner=runner).ensure_branch("change/test")
+
+    assert mutation.action == "unavailable"
+    assert mutation.message == "git repository unavailable"
+
+
+def test_subprocess_git_adapter_surfaces_switch_failures(tmp_path: Path) -> None:
+    def runner(command: list[str], cwd: Path) -> GitCommandResult:
+        if command == ["git", "branch", "--show-current"]:
+            return GitCommandResult(0, "main")
+        if command == ["git", "rev-parse", "--verify", "--quiet", "refs/heads/change/test"]:
+            return GitCommandResult(0)
+        return GitCommandResult(1, stderr="local changes would be overwritten")
+
+    try:
+        SubprocessGitAdapter(tmp_path, runner=runner).ensure_branch("change/test")
+    except RuntimeError as exc:
+        assert str(exc) == "local changes would be overwritten"
+    else:
+        raise AssertionError("expected switch failure")
+
+
+def test_subprocess_git_adapter_handles_missing_git_executable(tmp_path: Path) -> None:
+    def runner(command: list[str], cwd: Path) -> GitCommandResult:
+        raise FileNotFoundError
+
+    mutation = SubprocessGitAdapter(tmp_path, runner=runner).ensure_branch("change/test")
+
+    assert mutation.action == "unavailable"
 
 
 def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> None:

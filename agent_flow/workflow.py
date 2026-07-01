@@ -14,6 +14,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
 from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
 from agent_flow.config import default_config_dict, load_config, write_config
 from agent_flow.flavors import surface_rows
@@ -131,7 +132,7 @@ def new_change(config: ProjectConfig, slug: str) -> Path:
     return create_brief(config, slug).path
 
 
-def start_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
+def start_change(config: ProjectConfig, brief_or_id: str, git_adapter: GitAdapter | None = None) -> dict[str, Any]:
     """Prepare ``changes/current`` for a reviewed brief."""
 
     if (config.paths.current / "CHANGE.md").exists():
@@ -147,8 +148,11 @@ def start_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
         raise RuntimeError("fresh ready brief quality gate is required before start")
 
     brief = read_brief(source)
+    branch = _start_branch_name(config, brief.frontmatter)
+    branch_mutation = _ensure_start_branch(config, branch, git_adapter)
+
     brief.frontmatter["started_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-    brief.frontmatter.setdefault("branch", f"{config.branch_prefix}{brief.id}" if config.git_enabled else "")
+    brief.frontmatter["branch"] = branch
     write_brief(brief)
 
     config.paths.current.mkdir(parents=True, exist_ok=True)
@@ -160,9 +164,29 @@ def start_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
     return {
         "current": current(config),
         "source_brief": str(source),
-        "branch_action": "not_mutated",
+        "branch_action": branch_mutation.action,
+        "git": branch_mutation.to_dict(),
         "agent_launch": launch_plan(config, "implement", current_brief),
     }
+
+
+def _start_branch_name(config: ProjectConfig, frontmatter: dict[str, Any]) -> str:
+    if not config.git_enabled:
+        return ""
+    return str(frontmatter.get("branch") or f"{config.branch_prefix}{frontmatter['id']}")
+
+
+def _ensure_start_branch(
+    config: ProjectConfig, branch: str, git_adapter: GitAdapter | None = None
+) -> GitBranchMutation:
+    if not config.git_enabled:
+        return GitBranchMutation("not_mutated", branch, message="git integration disabled")
+    if not config.create_branch_on_start:
+        return GitBranchMutation("not_mutated", branch, message="branch creation on start disabled")
+    if not branch:
+        return GitBranchMutation("not_mutated", branch, message="no branch configured")
+    adapter = git_adapter or SubprocessGitAdapter(config.paths.root)
+    return adapter.ensure_branch(branch)
 
 
 def format_current_brief(frontmatter: dict[str, Any], body: str) -> str:
