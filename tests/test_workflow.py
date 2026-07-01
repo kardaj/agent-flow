@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from click.testing import CliRunner
 from pytest import MonkeyPatch
 
+from agent_flow.adapters.agent_cli import (
+    AgentCliCommandNotFoundError,
+    AgentCliInvocation,
+    AgentCliResult,
+    SubprocessAgentCliAdapter,
+)
 from agent_flow.adapters.git import GitBranchMutation, GitCommandResult, SubprocessGitAdapter
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
@@ -43,6 +48,20 @@ class ObservingGitAdapter(FakeGitAdapter):
     def ensure_branch(self, branch: str) -> GitBranchMutation:
         self.started_at_during_git_call.append(str(read_brief(self.source).frontmatter["started_at"]))
         return super().ensure_branch(branch)
+
+
+class FakeAgentCliAdapter:
+    invocations: list[AgentCliInvocation] = []
+
+    def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
+        self.invocations.append(invocation)
+        return AgentCliResult(0)
+
+
+def use_fake_agent_cli(monkeypatch: MonkeyPatch) -> list[AgentCliInvocation]:
+    FakeAgentCliAdapter.invocations = []
+    monkeypatch.setattr("agent_flow.cli.SubprocessAgentCliAdapter", FakeAgentCliAdapter)
+    return FakeAgentCliAdapter.invocations
 
 
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
@@ -225,6 +244,46 @@ def test_subprocess_git_adapter_handles_missing_git_executable(tmp_path: Path) -
     assert mutation.action == "unavailable"
 
 
+def test_agent_cli_invocation_builds_codex_command_line() -> None:
+    invocation = AgentCliInvocation("codex", "codex", [], "Prompt", "implement")
+
+    assert invocation.command_line() == ["codex", "Prompt"]
+
+
+def test_agent_cli_invocation_builds_claude_command_line() -> None:
+    invocation = AgentCliInvocation("claude", "claude", [], "Prompt", "clarify")
+
+    assert invocation.command_line() == ["claude", "Prompt"]
+
+
+def test_subprocess_agent_cli_adapter_uses_shared_command_line() -> None:
+    calls: list[list[str]] = []
+    invocation = AgentCliInvocation("codex", "codex", ["exec"], "Prompt", "implement")
+
+    def runner(command: list[str]) -> AgentCliResult:
+        calls.append(command)
+        return AgentCliResult(0)
+
+    result = SubprocessAgentCliAdapter(runner=runner).launch(invocation)
+
+    assert result.returncode == 0
+    assert calls == [invocation.command_line()]
+
+
+def test_subprocess_agent_cli_adapter_reports_missing_command() -> None:
+    invocation = AgentCliInvocation("claude", "claude", [], "Prompt", "implement")
+
+    def runner(command: list[str]) -> AgentCliResult:
+        raise FileNotFoundError
+
+    try:
+        SubprocessAgentCliAdapter(runner=runner).launch(invocation)
+    except AgentCliCommandNotFoundError as exc:
+        assert str(exc) == "adapter command not found: claude"
+    else:
+        raise AssertionError("expected missing command")
+
+
 def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
@@ -268,45 +327,54 @@ def test_cli_new_uses_discovered_config(tmp_path: Path, monkeypatch: MonkeyPatch
 def test_cli_clarify_without_argument_launches_raw_interactive_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
-    calls: list[list[str]] = []
-
-    def fake_run(command: list[str], check: bool = False) -> Any:
-        calls.append(command)
-
-        class Completed:
-            returncode = 0
-
-        return Completed()
-
-    monkeypatch.setattr("agent_flow.cli.subprocess.run", fake_run)
+    invocations = use_fake_agent_cli(monkeypatch)
 
     result = CliRunner().invoke(cli, ["clarify"], catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert calls[0][0] == "codex"
-    assert "raw clarification chat" in calls[0][-1]
-    assert "No Change Brief was provided" in calls[0][-1]
+    assert invocations[0].command == "codex"
+    assert "raw clarification chat" in invocations[0].prompt
+    assert "No Change Brief was provided" in invocations[0].prompt
 
 
 def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add thing")
     monkeypatch.chdir(tmp_path)
-    calls: list[list[str]] = []
-
-    def fake_run(command: list[str], check: bool = False) -> Any:
-        calls.append(command)
-
-        class Completed:
-            returncode = 0
-
-        return Completed()
-
-    monkeypatch.setattr("agent_flow.cli.subprocess.run", fake_run)
+    invocations = use_fake_agent_cli(monkeypatch)
 
     result = CliRunner().invoke(cli, ["clarify", str(brief.path)], catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert calls[0][0] == "codex"
-    assert "brief-targeted clarification" in calls[0][-1]
-    assert str(brief.path) in calls[0][-1]
+    assert invocations[0].command == "codex"
+    assert "brief-targeted clarification" in invocations[0].prompt
+    assert str(brief.path) in invocations[0].prompt
+
+
+def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add thing")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    project.start(brief.id)
+    monkeypatch.chdir(tmp_path)
+    invocations = use_fake_agent_cli(monkeypatch)
+
+    result = CliRunner().invoke(cli, ["implement"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert invocations[0].command == "codex"
+    assert "brief-targeted implementation" in invocations[0].prompt
+    assert str(tmp_path / "changes" / "current" / "CHANGE.md") in invocations[0].prompt
+
+
+def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    invocations = use_fake_agent_cli(monkeypatch)
+
+    result = CliRunner().invoke(cli, ["implement", "Fix the frobnicator"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert invocations[0].command == "codex"
+    assert "ad hoc implementation" in invocations[0].prompt
+    assert "Fix the frobnicator" in invocations[0].prompt
