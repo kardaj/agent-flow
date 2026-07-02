@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T12:00:14+02:00",
+  "review_agent_id": "codex-brief-review",
+  "target": "changes/briefs/0002-add-config-assistant.md",
+  "target_hash": "a17b7093733be484f44ccc6bc65219afd31f9960cfa516fd32d7b4a13726bcd7"
+}

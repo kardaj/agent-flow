@@ -2,10 +2,10 @@
 id: 0002-add-config-assistant
 sequence: 2
 slug: add-config-assistant
-status: todo
+status: done
 created_at: 2026-07-02T11:51:12+02:00
 started_at: 2026-07-02T12:05:46+02:00
-finished_at:
+finished_at: 2026-07-02T15:39:00+02:00
 branch: change/0002-add-config-assistant
 project_flavor: python-lib
 contact_surfaces:

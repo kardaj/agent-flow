@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T13:59:55+02:00",
+  "review_agent_id": "codex-implementation-review",
+  "target": "tests/test_workflow.py",
+  "target_hash": "a3649d9734f625bdfcaecbb309e5388321ce194e152ae9ecbed3038eeabe3303"
+}
