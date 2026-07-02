@@ -4,7 +4,7 @@ sequence: 4
 slug: independent-canned-quality-gate-prompts
 status: todo
 created_at: 2026-07-02T19:16:11+02:00
-started_at:
+started_at: 2026-07-02T19:44:37+02:00
 finished_at:
 branch: change/0004-independent-canned-quality-gate-prompts
 project_flavor: python-lib
