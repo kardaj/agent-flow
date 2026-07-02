@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -68,6 +69,31 @@ def use_fake_agent_cli(monkeypatch: MonkeyPatch) -> list[AgentCliInvocation]:
     return FakeAgentCliAdapter.invocations
 
 
+def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
+    path.write_text(
+        "\n".join(
+            [
+                "#!/usr/bin/env sh",
+                'if [ "$1" = "-c" ]; then',
+                '  case "$2" in',
+                '    *"print("*)',
+                f'      echo "{version}"',
+                "      exit 0",
+                "      ;;",
+                "  esac",
+                f"  if [ {1 if version_ok else 0} -eq 1 ]; then",
+                "    exit 0",
+                "  fi",
+                "  exit 1",
+                "fi",
+                'echo "$0 $*"',
+                "",
+            ]
+        )
+    )
+    path.chmod(0o755)
+
+
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
 
@@ -89,6 +115,36 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
 
 
+def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli,
+        ["init", "--name", "Example", "--flavor", "python-lib", "--no-agents-md"],
+        catch_exceptions=False,
+    )
+    status_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
+    pyproject = tomllib.loads((tmp_path / "pyproject.toml").read_text())
+    status_data = json.loads(status_result.stdout)
+
+    assert result.exit_code == 0
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert ".agent-flow/cli.sh agent status" in prompt
+    assert "agent-flow agent " not in prompt
+    assert pyproject["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
+    assert status_data["project"] == {"name": "Example", "flavor": "python-lib"}
+
+
 def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 
@@ -103,6 +159,44 @@ def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
 
     assert data["project"] == {"name": "Example", "flavor": "python-lib"}
     assert data["checks"]["config_exists"] is True
+
+
+def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=True)
+    write_fake_python(fake_bin / "python3", version="3.9.18", version_ok=False)
+
+    result = subprocess.run(
+        ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        env={"PATH": f"{fake_bin}:{os.environ['PATH']}"},
+        text=True,
+    )
+
+    assert "python3.11" in result.stdout
+    assert "agent-flow.pyz agent status" in result.stdout
+
+
+def test_embedded_cli_rejects_python_older_than_311(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    fake_python = tmp_path / "python3"
+    write_fake_python(fake_python, version="3.9.18", version_ok=False)
+
+    result = subprocess.run(
+        ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        env={"PYTHON": str(fake_python), "PATH": os.environ["PATH"]},
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "agent-flow requires Python 3.11 or newer" in result.stderr
+    assert "Python 3.9.18" in result.stderr
 
 
 def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path: Path) -> None:
