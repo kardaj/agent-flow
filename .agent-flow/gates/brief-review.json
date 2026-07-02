@@ -1,8 +1,0 @@
-{
-  "gate": "brief-review",
-  "readiness": "ready",
-  "recorded_at": "2026-06-30T07:25:03+02:00",
-  "review_agent_id": "codex-brief-review",
-  "target": "changes/briefs/0001-embedded-local-cli-install-modes.md",
-  "target_hash": "e7ff708835a8b7bc23d4cf0f6b5b1b633dcde6d11837cbb53f9957ecd9009f79"
-}
