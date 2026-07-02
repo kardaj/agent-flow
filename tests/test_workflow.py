@@ -473,6 +473,62 @@ def test_review_prompt_omits_checklist_instructions_when_unconfigured(tmp_path: 
     assert "Apply the configured checklist to every new or edited test scenario" not in review_prompt
 
 
+def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
+    implement_prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
+
+    assert "configured separate independent read-only review agent" in clarify_prompt
+    assert "canned prompt `prompts/agent-flow-review-brief.md`" in clarify_prompt
+    assert "using model `gpt-5.5` and reasoning effort `high`" in clarify_prompt
+    assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
+    assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in clarify_prompt
+    assert (
+        "convert material findings into focused clarification questions or explicit accepted assumptions"
+        in clarify_prompt
+    )
+    assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
+
+    assert "configured separate independent read-only review agent" in implement_prompt
+    assert "canned prompt `prompts/agent-flow-review.md`" in implement_prompt
+    assert "using model `gpt-5.5` and reasoning effort `high`" in implement_prompt
+    assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
+    assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in implement_prompt
+    assert "repeat the independent review/fix loop until the reviewer reports `ready`" in implement_prompt
+    assert "report a blocker and do not claim implementation completion or gate freshness" in implement_prompt
+
+
+def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(tmp_path: Path) -> None:
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[brief_review]",
+            'prompt_path = "custom/brief-review.md"',
+            "",
+            "[review.diff]",
+            'prompt_path = "custom/implementation-review.md"',
+            "",
+            "[quality_gate]",
+            'review_agent_model = "reviewer-model"',
+            'review_agent_reasoning_effort = "medium"',
+            "",
+        ],
+    )
+
+    sync_project(tmp_path)
+    clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
+    implement_prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
+
+    assert "canned prompt `custom/brief-review.md`" in clarify_prompt
+    assert "using model `reviewer-model` and reasoning effort `medium`" in clarify_prompt
+    assert "prompts/agent-flow-review-brief.md" not in clarify_prompt
+
+    assert "canned prompt `custom/implementation-review.md`" in implement_prompt
+    assert "using model `reviewer-model` and reasoning effort `medium`" in implement_prompt
+    assert "prompts/agent-flow-review.md" not in implement_prompt
+
+
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         "\n".join(
@@ -908,6 +964,9 @@ def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, mon
     assert invocations[0].command == "codex"
     assert "brief-targeted clarification" in invocations[0].prompt
     assert str(brief.path) in invocations[0].prompt
+    assert "canned prompt `prompts/agent-flow-review-brief.md`" in invocations[0].prompt
+    assert "configured separate independent read-only review agent" in invocations[0].prompt
+    assert "using model `gpt-5.5` and reasoning effort `high`" in invocations[0].prompt
 
 
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -924,6 +983,9 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     assert invocations[0].command == "codex"
     assert "brief-targeted implementation" in invocations[0].prompt
     assert str(tmp_path / "changes" / "current" / "CHANGE.md") in invocations[0].prompt
+    assert "canned prompt `prompts/agent-flow-review.md`" in invocations[0].prompt
+    assert "configured separate independent read-only review agent" in invocations[0].prompt
+    assert "using model `gpt-5.5` and reasoning effort `high`" in invocations[0].prompt
 
 
 def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:

@@ -33,6 +33,15 @@ If the implementation loop changes anything other than its workbook, the work is
 
 Use `.agent-flow/cli.sh agent gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
 
+Implementation quality-gate loop:
+
+1. Spawn or otherwise invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review.md` as the review contract, using model `gpt-5.5` and reasoning effort `high`.
+2. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the configured quality gate.
+3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
+4. Investigate each finding against the brief or objective, code, tests, and canonical docs. Fix valid findings with the smallest scoped change, rerun relevant verification, then repeat the independent review/fix loop until the reviewer reports `ready`.
+5. If a finding is invalid, already addressed, out of scope, or blocked, record the evidence in your response or workbook as appropriate rather than making speculative changes.
+6. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim implementation completion or gate freshness.
+
 ## Finding Resolution Rule
 
 When handling any finding or bug report from the user, a PR review, or the quality gate:

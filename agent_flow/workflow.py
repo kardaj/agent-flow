@@ -803,17 +803,19 @@ def _is_template_asset(relative: Path) -> bool:
 
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
+    effective_config = merge_default_config(default_config_dict(config.name, config.flavor), config.raw)
     return {
         "project_name": config.name,
         "project_flavor": config.flavor,
         "mode": mode,
         "paths": paths_dict(config),
         "surfaces": surface_rows(config.enabled_surfaces),
-        "canonical_docs": config.raw.get("canonical_docs", {}),
-        "test_review": config.raw.get("test_review", {}),
-        "review": config.raw.get("review", {}),
-        "quality_gate": config.raw.get("quality_gate", {}),
-        "workflow": config.raw.get("workflow", {}),
+        "brief_review": effective_config.get("brief_review", {}),
+        "canonical_docs": effective_config.get("canonical_docs", {}),
+        "test_review": effective_config.get("test_review", {}),
+        "review": effective_config.get("review", {}),
+        "quality_gate": effective_config.get("quality_gate", {}),
+        "workflow": effective_config.get("workflow", {}),
         "config": config,
     }
 
