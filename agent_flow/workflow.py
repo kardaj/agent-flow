@@ -10,13 +10,10 @@ import shutil
 import stat
 import tempfile
 import zipapp
+import zipfile
 from datetime import datetime
-from importlib import resources
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
-
-from jinja2 import Environment, FileSystemLoader
 
 from agent_flow import __version__
 from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
@@ -32,6 +29,14 @@ from agent_flow.config import (
 )
 from agent_flow.flavors import surface_rows
 from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
+from agent_flow.templates import (
+    PACKAGE_TEMPLATE_SOURCE,
+    local_template_names,
+    package_template_bytes,
+    package_template_names,
+    render_optional_template,
+    render_template,
+)
 
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
@@ -54,6 +59,7 @@ AGENTS_SNIPPET_MANAGED_NOTE = (
 AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
 AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
 _EMBEDDED_ARTIFACT_CACHE: Path | None = None
+_EMBEDDED_ARTIFACT_CACHE_KEY: str | None = None
 
 
 def init_project(
@@ -84,12 +90,16 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
 
     cached_artifact = _build_embedded_artifact()
     agent_flow_dir = root / ".agent-flow"
+    template_overrides = _collect_template_overrides(
+        agent_flow_dir / "templates", previous_artifact=agent_flow_dir / EMBEDDED_ARTIFACT_NAME
+    )
     if agent_flow_dir.exists():
         _reset_agent_flow_dir(agent_flow_dir)
+    agent_flow_dir.mkdir(parents=True, exist_ok=True)
 
     write_config(root / "agent-flow.config", sparse_config_dict(data))
     config = load_config(root)
-    _copy_default_templates(config)
+    _restore_template_overrides(config.paths.templates, template_overrides)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
     _install_embedded_artifact(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
@@ -115,22 +125,44 @@ def _read_existing_config(root: Path) -> dict[str, Any]:
 
 
 def render_prompts(config: ProjectConfig) -> list[Path]:
-    """Render project-local prompt files from templates and config."""
+    """Render project-local prompt files from package templates and local overrides."""
 
     _raise_for_prompt_config_validation(validate_prompt_config(config))
-    template_dir = config.paths.templates
-    env = Environment(
-        loader=FileSystemLoader(str(template_dir)), autoescape=False, trim_blocks=True, lstrip_blocks=True
-    )
     config.paths.prompts.mkdir(parents=True, exist_ok=True)
     rendered: list[Path] = []
     for name in PROMPT_NAMES:
         template_name = f"prompts/{name}.md.j2"
         destination = config.paths.prompts / f"agent-flow-{name}.md"
-        template = env.get_template(template_name)
-        destination.write_text(template.render(**_prompt_context(config, mode=name)))
+        destination.write_text(
+            render_template(config.paths.templates, template_name, _prompt_context(config, mode=name))
+        )
         rendered.append(destination)
     return rendered
+
+
+def template_sources(config: ProjectConfig) -> dict[str, Any]:
+    """Return machine-readable prompt and template source information."""
+
+    local_names = set(local_template_names(config.paths.templates))
+    package_names = set(package_template_names())
+    template_names = sorted(package_names | local_names)
+    prompt_destinations = {
+        f"prompts/{name}.md.j2": str(config.paths.prompts / f"agent-flow-{name}.md") for name in PROMPT_NAMES
+    }
+    return {
+        "default_source": PACKAGE_TEMPLATE_SOURCE,
+        "override_dir": str(config.paths.templates),
+        "override_dir_exists": config.paths.templates.exists(),
+        "templates": [
+            {
+                "name": name,
+                "source": "override" if name in local_names else "package",
+                "override": name in local_names,
+                "rendered_path": prompt_destinations.get(name),
+            }
+            for name in template_names
+        ],
+    }
 
 
 def status(config: ProjectConfig) -> dict[str, Any]:
@@ -618,19 +650,26 @@ def _install_embedded_artifact(source: Path, destination: Path) -> None:
 
 
 def _build_embedded_artifact() -> Path:
-    global _EMBEDDED_ARTIFACT_CACHE
-    if _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
-        return _EMBEDDED_ARTIFACT_CACHE
+    global _EMBEDDED_ARTIFACT_CACHE, _EMBEDDED_ARTIFACT_CACHE_KEY
     running_artifact = _running_embedded_artifact()
     if running_artifact:
-        cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{hash_file(running_artifact)[:12]}"
+        artifact_hash = hash_file(running_artifact)[:12]
+        cache_key = f"running:{artifact_hash}"
+        if _EMBEDDED_ARTIFACT_CACHE_KEY == cache_key and _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
+            return _EMBEDDED_ARTIFACT_CACHE
+        cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{artifact_hash}"
         cache_dir.mkdir(parents=True, exist_ok=True)
         target = cache_dir / EMBEDDED_ARTIFACT_NAME
         shutil.copy2(running_artifact, target)
         _EMBEDDED_ARTIFACT_CACHE = target
+        _EMBEDDED_ARTIFACT_CACHE_KEY = cache_key
         return target
 
-    cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{_embedded_source_hash()}"
+    source_hash = _embedded_source_hash()
+    cache_key = f"source:{source_hash}"
+    if _EMBEDDED_ARTIFACT_CACHE_KEY == cache_key and _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
+        return _EMBEDDED_ARTIFACT_CACHE
+    cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{source_hash}"
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / EMBEDDED_ARTIFACT_NAME
     with tempfile.TemporaryDirectory(prefix="agent-flow-zipapp-") as tmp:
@@ -654,6 +693,7 @@ def _build_embedded_artifact() -> Path:
         zipapp.create_archive(staging, built, interpreter="/usr/bin/env python3")
         shutil.copy2(built, target)
     _EMBEDDED_ARTIFACT_CACHE = target
+    _EMBEDDED_ARTIFACT_CACHE_KEY = cache_key
     return target
 
 
@@ -669,7 +709,7 @@ def _running_embedded_artifact() -> Path | None:
 def _embedded_source_hash() -> str:
     package_root = Path(__file__).parent
     digest = hashlib.sha256()
-    for path in sorted(package_root.rglob("*.py")):
+    for path in sorted(path for pattern in ("*.py", "*.j2") for path in package_root.rglob(pattern)):
         digest.update(str(path.relative_to(package_root)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()[:12]
@@ -775,31 +815,40 @@ def hash_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _copy_default_templates(config: ProjectConfig) -> None:
-    base = resources.files("agent_flow.assets.templates")
-    for relative, resource in _walk_resources(base):
-        if not resource.is_file() or not _is_template_asset(relative):
+def _collect_template_overrides(template_dir: Path, *, previous_artifact: Path | None = None) -> dict[Path, bytes]:
+    if not template_dir.exists():
+        return {}
+    overrides: dict[Path, bytes] = {}
+    for path in template_dir.rglob("*"):
+        if not path.is_file():
             continue
-        destination = config.paths.templates / relative
+        relative = path.relative_to(template_dir)
+        data = path.read_bytes()
+        if (
+            package_template_bytes(str(relative)) == data
+            or _embedded_template_bytes(previous_artifact, relative) == data
+        ):
+            continue
+        overrides[relative] = data
+    return overrides
+
+
+def _embedded_template_bytes(artifact: Path | None, relative: Path) -> bytes | None:
+    if artifact is None or not artifact.exists():
+        return None
+    archive_name = str(Path("agent_flow/assets/templates") / relative)
+    try:
+        with zipfile.ZipFile(artifact) as archive:
+            return archive.read(archive_name)
+    except (KeyError, FileNotFoundError, zipfile.BadZipFile):
+        return None
+
+
+def _restore_template_overrides(template_dir: Path, overrides: dict[Path, bytes]) -> None:
+    for relative, data in overrides.items():
+        destination = template_dir / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists():
-            destination.write_text(resource.read_text())
-
-
-def _walk_resources(resource: Traversable, prefix: Path | None = None) -> list[tuple[Path, Traversable]]:
-    resources_found: list[tuple[Path, Traversable]] = []
-    base = prefix or Path()
-    for child in resource.iterdir():
-        relative = base / child.name
-        resources_found.append((relative, child))
-        if child.is_dir():
-            resources_found.extend(_walk_resources(child, relative))
-    return resources_found
-
-
-def _is_template_asset(relative: Path) -> bool:
-    parts = set(relative.parts)
-    return "__pycache__" not in parts and relative.suffix in {".j2"}
+        destination.write_bytes(data)
 
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
@@ -830,11 +879,12 @@ def _ensure_workbook(config: ProjectConfig) -> Path:
     workbook = config.paths.current / "WORKBOOK.md"
     if workbook.exists():
         return workbook
-    template_path = config.paths.templates / "briefs" / "workbook.md.j2"
-    if template_path.exists():
-        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
-        text = env.get_template(template_path.name).render(config=config, agent_flow_cli_version=__version__)
-    else:
+    text = render_optional_template(
+        config.paths.templates,
+        "briefs/workbook.md.j2",
+        {"config": config, "agent_flow_cli_version": __version__},
+    )
+    if text is None:
         text = (
             f'---\nagent_flow_cli_version: "{__version__}"\n---\n'
             "# Workbook\n\n## Current understanding\n\n## Decisions\n\n## Files and areas inspected\n\n"
@@ -846,11 +896,8 @@ def _ensure_workbook(config: ProjectConfig) -> Path:
 
 
 def _write_summary(config: ProjectConfig, archive_dir: Path, brief: Any) -> None:
-    template_path = config.paths.templates / "briefs" / "summary.md.j2"
-    if template_path.exists():
-        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
-        text = env.get_template(template_path.name).render(config=config, brief=brief)
-    else:
+    text = render_optional_template(config.paths.templates, "briefs/summary.md.j2", {"config": config, "brief": brief})
+    if text is None:
         text = f"# Summary\n\nArchived change `{brief.id}`.\n"
     (archive_dir / "SUMMARY.md").write_text(text)
 

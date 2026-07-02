@@ -690,8 +690,13 @@ def config_help() -> dict[str, Any]:
         "do_not_edit_directly": [
             "prompts/agent-flow-*.md",
             ".agent-flow/agent-flow.pyz",
-            ".agent-flow/templates copied from package assets unless intentionally customizing local templates",
+            ".agent-flow/templates unless intentionally creating local template overrides",
         ],
+        "template_sources": {
+            "default_source": "package:agent_flow.assets.templates",
+            "inspect_command": ".agent-flow/cli.sh agent templates",
+            "local_override_dir": ".agent-flow/templates",
+        },
         "extension_points": [
             {
                 "table": "canonical_docs.<id>",

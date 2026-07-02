@@ -7,10 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Environment, FileSystemLoader
-
 from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR, SURFACE_CATALOG
 from agent_flow.models import BriefStatus, ChangeBrief, ProjectConfig, ValidationMessage, ValidationResult
+from agent_flow.templates import render_optional_template
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<frontmatter>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
 _HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*$", re.MULTILINE)
@@ -165,10 +164,12 @@ def section_text_by_heading(markdown: str) -> dict[str, str]:
 
 
 def _render_brief_body(config: ProjectConfig) -> str:
-    template_path = config.paths.templates / "briefs" / "change.md.j2"
-    if template_path.exists():
-        env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
-        return env.get_template(template_path.name).render(config=config)
+    template_name = "briefs/change.md.j2"
+    rendered = render_optional_template(config.paths.templates, template_name, {"config": config})
+    return rendered if rendered is not None else _fallback_brief_body()
+
+
+def _fallback_brief_body() -> str:
     return """# Change Brief
 
 ## Request

@@ -5,12 +5,15 @@ import os
 import shutil
 import subprocess
 import tomllib
+import zipfile
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from jinja2 import TemplateNotFound, TemplateSyntaxError
 from pytest import MonkeyPatch
 
+import agent_flow.workflow as workflow_module
 from agent_flow import __version__
 from agent_flow.adapters.agent_cli import (
     AgentCliCommandNotFoundError,
@@ -26,6 +29,7 @@ from agent_flow.flavors import default_surfaces_for_flavor
 from agent_flow.models import GateName
 from agent_flow.project import Project
 from agent_flow.workflow import (
+    _embedded_source_hash,
     artifacts_add,
     artifacts_list,
     gate_status,
@@ -121,7 +125,7 @@ def write_minimal_config(path: Path, *, name: str = "Example", extra: list[str] 
     path.write_text("\n".join(lines))
 
 
-def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
+def test_init_creates_config_prompts_without_default_templates_and_gitignored_current(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
     config_data = tomllib.loads(project.config.paths.config.read_text())
 
@@ -141,9 +145,7 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
     assert (tmp_path / "prompts" / "agent-flow-configure.md").exists()
     assert (tmp_path / "prompts" / "agent-flow-init-config.md").exists()
-    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2").exists()
-    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "configure.md.j2").exists()
-    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "init-config.md.j2").exists()
+    assert not (tmp_path / ".agent-flow" / "templates").exists()
     assert (tmp_path / "changes" / "briefs").is_dir()
     assert (tmp_path / "changes" / "current").is_dir()
     assert (tmp_path / "changes" / "done").is_dir()
@@ -194,6 +196,7 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
     assert "Synchronized agent-flow" in embedded_sync_result.stdout
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow" / "templates").exists()
     assert (tmp_path / "agent-flow.config").exists()
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert config_data["instructions"] == {"update_agents_md": False}
@@ -294,6 +297,125 @@ def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path:
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "work" / "items").is_dir()
+
+
+def test_sync_removes_old_default_template_copies(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    template_copy = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    template_copy.parent.mkdir(parents=True)
+    template_copy.write_text(Path("agent_flow/assets/templates/prompts/implement.md.j2").read_text())
+
+    sync_project(tmp_path)
+
+    assert not (tmp_path / ".agent-flow" / "templates").exists()
+    assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
+
+
+def test_sync_preserves_intentional_template_override_and_renders_from_it(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("Override for {{ project_name }}\n")
+
+    sync_project(tmp_path)
+
+    assert override.exists()
+    assert (tmp_path / "prompts" / "agent-flow-implement.md").read_text() == "Override for Example"
+
+
+def test_sync_removes_template_copy_matching_previous_embedded_artifact(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    copied_default = tmp_path / ".agent-flow" / "templates" / "prompts" / "configure.md.j2"
+    copied_default.parent.mkdir(parents=True)
+    copied_default.write_text("old embedded default\n")
+    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    override.write_text("Override for {{ project_name }}\n")
+    with zipfile.ZipFile(tmp_path / ".agent-flow" / "agent-flow.pyz", "w") as archive:
+        archive.writestr("agent_flow/assets/templates/prompts/configure.md.j2", "old embedded default\n")
+        archive.writestr("agent_flow/assets/templates/prompts/implement.md.j2", "old embedded implement default\n")
+
+    sync_project(tmp_path)
+
+    assert not copied_default.exists()
+    assert override.exists()
+    assert (tmp_path / "prompts" / "agent-flow-implement.md").read_text() == "Override for Example"
+
+
+def test_agent_templates_reports_package_defaults_and_overrides(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("Override for {{ project_name }}\n")
+    sync_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["agent", "templates"], catch_exceptions=False)
+    data = json.loads(result.output)
+    templates = {template["name"]: template for template in data["templates"]}
+
+    assert result.exit_code == 0
+    assert data["default_source"] == "package:agent_flow.assets.templates"
+    assert data["override_dir_exists"] is True
+    assert templates["prompts/clarify.md.j2"]["source"] == "package"
+    assert templates["prompts/implement.md.j2"]["source"] == "override"
+    assert templates["prompts/implement.md.j2"]["rendered_path"] == str(
+        tmp_path / "prompts" / "agent-flow-implement.md"
+    )
+
+
+def test_embedded_source_hash_includes_package_templates() -> None:
+    import hashlib
+
+    package_root = Path("agent_flow")
+    digest = hashlib.sha256()
+    for path in sorted(path for pattern in ("*.py", "*.j2") for path in package_root.rglob(pattern)):
+        digest.update(str(path.relative_to(package_root)).encode())
+        digest.update(path.read_bytes())
+
+    assert _embedded_source_hash() == digest.hexdigest()[:12]
+
+
+def test_embedded_artifact_cache_invalidates_when_source_hash_changes(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    stale_cache = tmp_path / "old" / "agent-flow.pyz"
+    stale_cache.parent.mkdir()
+    stale_cache.write_text("stale")
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE", stale_cache)
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE_KEY", "source:old")
+    monkeypatch.setattr(workflow_module, "_running_embedded_artifact", lambda: None)
+    monkeypatch.setattr(workflow_module, "_embedded_source_hash", lambda: "new")
+
+    def copy_fake_package(package: str, destination_root: Path) -> None:
+        package_dir = destination_root / package
+        package_dir.mkdir(parents=True)
+        (package_dir / "__init__.py").write_text("")
+
+    monkeypatch.setattr(workflow_module, "_copy_import_package", copy_fake_package)
+
+    artifact = workflow_module._build_embedded_artifact()
+
+    assert artifact != stale_cache
+    assert artifact.name == "agent-flow.pyz"
+    assert workflow_module._EMBEDDED_ARTIFACT_CACHE_KEY == "source:new"
+
+
+def test_invalid_local_template_override_fails_instead_of_falling_back(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    override = tmp_path / ".agent-flow" / "templates" / "briefs" / "change.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("{% if broken %}\n")
+
+    with pytest.raises(TemplateSyntaxError):
+        project.new_change("Broken override")
+
+
+def test_missing_include_in_local_template_override_fails_instead_of_falling_back(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    override = tmp_path / ".agent-flow" / "templates" / "briefs" / "change.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text('{% include "missing.md.j2" %}\n')
+
+    with pytest.raises(TemplateNotFound):
+        project.new_change("Broken include")
 
 
 def test_sync_uses_committed_root_config_when_agent_flow_dir_is_missing(tmp_path: Path) -> None:
@@ -734,11 +856,10 @@ def test_start_prepares_current_after_gate(tmp_path: Path) -> None:
     assert f'agent_flow_cli_version: "{__version__}"' in workbook
 
 
-def test_workbook_fallback_includes_agent_flow_version(tmp_path: Path) -> None:
+def test_workbook_package_template_includes_agent_flow_version(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
     mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
-    (tmp_path / ".agent-flow" / "templates" / "briefs" / "workbook.md.j2").unlink()
 
     start_change(project.config, brief.id)
     workbook = (tmp_path / "changes" / "current" / "WORKBOOK.md").read_text()
@@ -1012,7 +1133,8 @@ def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypa
     assert invocations[0].command == "codex"
     assert invocations[0].mode == "configure"
     assert "agent-flow.config" in invocations[0].prompt
-    assert ".agent-flow/templates" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent templates" in invocations[0].prompt
+    assert ".agent-flow/templates guidance" not in invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in invocations[0].prompt
     assert ".agent-flow/cli.sh sync" in invocations[0].prompt
     assert "raw configuration chat" in invocations[0].prompt

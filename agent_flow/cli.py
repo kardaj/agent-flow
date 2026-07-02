@@ -36,6 +36,7 @@ from agent_flow.workflow import (
     start_change,
     status,
     sync_project,
+    template_sources,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -216,7 +217,7 @@ def install(adapter: str) -> None:
 
 @cli.command()
 def upgrade() -> None:
-    """Re-render project prompts from local templates."""
+    """Re-render project prompts from package templates and local overrides."""
 
     paths = render_prompts(_config())
     for path in paths:
@@ -322,6 +323,13 @@ def agent_render_prompts() -> None:
     """Render prompts and print paths."""
 
     _json({"prompts": [str(path) for path in render_prompts(_config())]})
+
+
+@agent.command("templates")
+def agent_templates() -> None:
+    """Print JSON template source information."""
+
+    _json(template_sources(_config()))
 
 
 @agent.group("workbook")

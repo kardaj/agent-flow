@@ -6,12 +6,13 @@ Authoritative mechanics:
 
 - Use `.agent-flow/cli.sh agent status` to inspect bootstrap workflow state.
 - Use `.agent-flow/cli.sh agent paths` for paths.
-- Read the bootstrap `agent-flow.config`, project-local `.agent-flow/templates` guidance, rendered prompts under `prompts/`, and relevant repository files.
+- Use `.agent-flow/cli.sh agent templates` to inspect package template sources and active local overrides.
+- Read the bootstrap `agent-flow.config`, rendered prompts under `prompts/`, template source metadata, and relevant repository files.
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
 - Write the intended initial config to a temporary file first.
 - Run `.agent-flow/cli.sh agent validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `.agent-flow/cli.sh sync` so `.agent-flow/`, templates, prompts, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
+- After applying a valid config, run `.agent-flow/cli.sh sync` so `.agent-flow/`, prompts, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
 - If validation or sync fails, report the failure and do not claim initialization tailoring is complete.
 
 Enabled contact surfaces:
