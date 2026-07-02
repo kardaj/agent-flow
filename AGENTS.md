@@ -1,7 +1,7 @@
 <!-- agent-flow:start -->
 ## Agent Workflow
 
-- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`.
+- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`; when changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
 <!-- agent-flow:end -->
 
 ## Testable Boundaries

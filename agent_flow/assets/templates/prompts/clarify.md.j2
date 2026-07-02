@@ -6,9 +6,9 @@ Use this prompt to turn vague intent into a reviewable implementation contract. 
 
 Authoritative mechanics:
 
-- Use `agent-flow agent status` for workflow state.
-- Use `agent-flow agent paths` for paths.
-- Use `agent-flow agent validate brief <path>` before considering the brief ready.
+- Use `.agent-flow/cli.sh agent status` for workflow state.
+- Use `.agent-flow/cli.sh agent paths` for paths.
+- Use `.agent-flow/cli.sh agent validate brief <path>` before considering the brief ready.
 - Clarification is not complete until a read-only brief quality gate is fresh and `ready`.
 
 Enabled contact surfaces:

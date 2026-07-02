@@ -91,6 +91,29 @@ def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
     }
 
 
+def merge_default_config(defaults: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    """Return defaults recursively overlaid with existing project values."""
+
+    merged: dict[str, Any] = {}
+    for key, value in defaults.items():
+        if isinstance(value, dict):
+            existing_value = existing.get(key, {})
+            if isinstance(existing_value, dict):
+                merged[key] = merge_default_config(value, existing_value)
+            else:
+                merged[key] = value
+        else:
+            merged[key] = value
+    for key, value in existing.items():
+        if key not in merged:
+            merged[key] = value
+        elif isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = merge_default_config(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def _surface_catalog_config() -> dict[str, dict[str, object]]:
     return {
         surface_id: {"label": surface.label, "aliases": list(surface.aliases)}

@@ -4,7 +4,7 @@ sequence: 1
 slug: embedded-local-cli-install-modes
 status: todo
 created_at: 2026-06-30T07:23:41+02:00
-started_at:
+started_at: 2026-07-01T08:08:56+02:00
 finished_at:
 branch: change/0001-embedded-local-cli-install-modes
 project_flavor: python-lib

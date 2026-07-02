@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+import subprocess
+import tomllib
 from pathlib import Path
 
 from click.testing import CliRunner
 from pytest import MonkeyPatch
 
+from agent_flow import __version__
 from agent_flow.adapters.agent_cli import (
     AgentCliCommandNotFoundError,
     AgentCliInvocation,
@@ -17,7 +21,7 @@ from agent_flow.cli import cli
 from agent_flow.config import load_config
 from agent_flow.models import GateName
 from agent_flow.project import Project
-from agent_flow.workflow import gate_status, mark_gate_clean, start_change, update_agents_md_instruction
+from agent_flow.workflow import gate_status, mark_gate_clean, start_change, sync_project, update_agents_md_instruction
 
 
 class FakeGitAdapter:
@@ -68,6 +72,8 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
 
     assert project.config.paths.config.exists()
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
     assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2").exists()
     assert (tmp_path / "changes" / "briefs").is_dir()
@@ -79,6 +85,132 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert "<!-- agent-flow:start -->" in agents_md
     assert "<!-- agent-flow:end -->" in agents_md
     assert "prompts/agent-flow-implement.md" in agents_md
+    assert "keep `agent_flow/assets/templates` prompts in sync" in agents_md
+
+
+def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    data = json.loads(result.stdout)
+
+    assert data["project"] == {"name": "Example", "flavor": "python-lib"}
+    assert data["checks"]["config_exists"] is True
+
+
+def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    config_path = project.config.paths.config
+    config_path.write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Custom Name"',
+                'flavor = "web-app"',
+                "",
+                "[workflow]",
+                'briefs_dir = "work/items"',
+                "",
+                "[custom]",
+                'value = "preserved"',
+                "",
+            ]
+        )
+    )
+    stale_file = tmp_path / ".agent-flow" / "stale.txt"
+    stale_file.write_text("remove me")
+
+    synced = sync_project(tmp_path)
+    data = tomllib.loads(synced.paths.config.read_text())
+
+    assert not stale_file.exists()
+    assert data["project"]["name"] == "Custom Name"
+    assert data["project"]["flavor"] == "web-app"
+    assert data["workflow"]["briefs_dir"] == "work/items"
+    assert data["workflow"]["sequence_digits"] == 4
+    assert data["custom"]["value"] == "preserved"
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert (tmp_path / "work" / "items").is_dir()
+
+
+def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "host-project"',
+                "",
+                "[tool.black]",
+                "line-length = 100",
+                "",
+            ]
+        )
+    )
+
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
+
+    assert data["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
+    assert "scripts" not in data["project"]
+    assert data["tool"]["black"]["line-length"] == 100
+
+
+def test_sync_updates_existing_pyproject_metadata_and_preserves_other_keys(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "host-project"',
+                "",
+                "[tool.agent-flow]",
+                'mode = "legacy"',
+                'local_cli = "bin/agent-flow"',
+                'owner = "team"',
+                "",
+            ]
+        )
+    )
+
+    Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
+    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
+
+    assert data["tool"]["agent-flow"]["mode"] == "embedded"
+    assert data["tool"]["agent-flow"]["local_cli"] == ".agent-flow/cli.sh"
+    assert data["tool"]["agent-flow"]["owner"] == "team"
+
+
+def test_sync_skips_pyproject_metadata_for_non_python_flavor(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
+
+    Project.init(tmp_path, name="Example", flavor="swift-app", update_agents_md=False)
+    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
+
+    assert "tool" not in data
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+
+
+def test_asset_prompts_use_embedded_cli_for_project_workflow_commands() -> None:
+    prompt_paths = [
+        Path("agent_flow/assets/templates/prompts/clarify.md.j2"),
+        Path("agent_flow/assets/templates/prompts/implement.md.j2"),
+        Path("agent_flow/assets/templates/prompts/review.md.j2"),
+        Path("agent_flow/assets/templates/prompts/review-brief.md.j2"),
+        Path("agent_flow/assets/templates/partials/implementation-workflow.md.j2"),
+    ]
+
+    text = "\n".join(path.read_text() for path in prompt_paths)
+
+    assert ".agent-flow/cli.sh agent status" in text
+    assert ".agent-flow/cli.sh agent validate brief <path>" in text
+    assert ".agent-flow/cli.sh agent gate status" in text
+    assert "agent-flow agent " not in text
 
 
 def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path: Path) -> None:
@@ -138,6 +270,20 @@ def test_start_prepares_current_after_gate(tmp_path: Path) -> None:
     assert (tmp_path / "changes" / "current" / "CHANGE.md").exists()
     assert (tmp_path / "changes" / "current" / "WORKBOOK.md").exists()
     assert source.frontmatter["started_at"]
+    workbook = (tmp_path / "changes" / "current" / "WORKBOOK.md").read_text()
+    assert f'agent_flow_cli_version: "{__version__}"' in workbook
+
+
+def test_workbook_fallback_includes_agent_flow_version(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    (tmp_path / ".agent-flow" / "templates" / "briefs" / "workbook.md.j2").unlink()
+
+    start_change(project.config, brief.id)
+    workbook = (tmp_path / "changes" / "current" / "WORKBOOK.md").read_text()
+
+    assert f'agent_flow_cli_version: "{__version__}"' in workbook
 
 
 def test_start_creates_branch_before_workflow_file_mutations(tmp_path: Path) -> None:

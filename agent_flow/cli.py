@@ -35,6 +35,7 @@ from agent_flow.workflow import (
     render_prompts,
     start_change,
     status,
+    sync_project,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -47,9 +48,20 @@ def main() -> None:
     cli()
 
 
+def embedded_main() -> None:
+    """Run the embedded project-local workflow CLI."""
+
+    embedded_cli()
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 def cli() -> None:
     """Manage agentic coding workflows."""
+
+
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+def embedded_cli() -> None:
+    """Run project-local agent-flow workflows."""
 
 
 @cli.command()
@@ -68,6 +80,16 @@ def init(name: str | None, flavor: str, agents_md: bool) -> None:
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
     click.echo(f"Config: {project.config.paths.config}")
     click.echo(f"Prompts: {project.config.paths.prompts}")
+
+
+@cli.command()
+def sync() -> None:
+    """Refresh the project-local embedded agent-flow installation."""
+
+    config = sync_project(discover_root())
+    click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
+    click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
+    click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
 
 
 @cli.command("new")
@@ -402,3 +424,12 @@ def _launch_prompt(
     else:
         context_lines.append(f"Mode: raw {mode_label} chat. No Change Brief was provided.")
     return prompt.rstrip() + "\n" + "\n".join(context_lines) + "\n"
+
+
+embedded_cli.add_command(new_command, "new")
+embedded_cli.add_command(clarify)
+embedded_cli.add_command(start)
+embedded_cli.add_command(implement)
+embedded_cli.add_command(status_command, "status")
+embedded_cli.add_command(finish)
+embedded_cli.add_command(agent)
