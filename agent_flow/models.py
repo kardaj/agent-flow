@@ -62,7 +62,7 @@ class ProjectPaths:
         return cls(
             root=root,
             agent_flow_dir=agent_flow_dir,
-            config=agent_flow_dir / "config.toml",
+            config=root / "agent-flow.config",
             templates=agent_flow_dir / "templates",
             prompts=root / prompts_dir,
             briefs=root / briefs_dir,

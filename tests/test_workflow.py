@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -106,6 +107,8 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
 
     assert project.config.paths.config.exists()
+    assert project.config.paths.config == tmp_path / "agent-flow.config"
+    assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert project.config.paths.gate_dir == tmp_path / "changes" / "current" / "gates"
@@ -151,6 +154,8 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
     assert result.exit_code == 0
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert (tmp_path / "agent-flow.config").exists()
+    assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert ".agent-flow/cli.sh agent status" in prompt
     assert "agent-flow agent " not in prompt
     assert pyproject["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
@@ -245,6 +250,42 @@ def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path:
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "work" / "items").is_dir()
+
+
+def test_sync_uses_committed_root_config_when_agent_flow_dir_is_missing(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    shutil.rmtree(tmp_path / ".agent-flow")
+
+    synced = sync_project(tmp_path)
+
+    assert synced.paths.config == tmp_path / "agent-flow.config"
+    assert (tmp_path / "agent-flow.config").exists()
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow" / "config.toml").exists()
+
+
+def test_sync_migrates_legacy_agent_flow_config_to_root_config(tmp_path: Path) -> None:
+    legacy_dir = tmp_path / ".agent-flow"
+    legacy_dir.mkdir()
+    legacy_config = legacy_dir / "config.toml"
+    legacy_config.write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Legacy"',
+                'flavor = "web-app"',
+                "",
+            ]
+        )
+    )
+
+    synced = sync_project(tmp_path)
+    data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
+
+    assert synced.name == "Legacy"
+    assert data["project"] == {"name": "Legacy", "flavor": "web-app"}
+    assert not legacy_config.exists()
 
 
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:

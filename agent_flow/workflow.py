@@ -72,7 +72,7 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
     if agent_flow_dir.exists():
         shutil.rmtree(agent_flow_dir)
 
-    write_config(agent_flow_dir / "config.toml", data)
+    write_config(root / "agent-flow.config", data)
     config = load_config(root)
     _copy_default_templates(config)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
@@ -88,9 +88,12 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
 
 
 def _read_existing_config(root: Path) -> dict[str, Any]:
-    config_path = root / ".agent-flow" / "config.toml"
+    config_path = root / "agent-flow.config"
+    legacy_config_path = root / ".agent-flow" / "config.toml"
     if not config_path.exists():
-        return {}
+        if not legacy_config_path.exists():
+            return {}
+        config_path = legacy_config_path
     import tomllib
 
     return tomllib.loads(config_path.read_text())
@@ -437,7 +440,7 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     errors: list[ValidationMessage] = []
     warnings: list[ValidationMessage] = []
     if not config.paths.config.exists():
-        errors.append(ValidationMessage("config_missing", "missing .agent-flow/config.toml", str(config.paths.config)))
+        errors.append(ValidationMessage("config_missing", "missing agent-flow.config", str(config.paths.config)))
     for name in PROMPT_NAMES:
         path = config.paths.prompts / f"agent-flow-{name}.md"
         if not path.exists():

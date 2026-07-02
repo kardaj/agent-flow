@@ -12,9 +12,13 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
 
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
 
+## Design Philosophy
+
+- The workflow should support repositories where the generated workflow install and active change state are not committed. Treat workflow files and current change files as derivable from committed configuration whenever practical; keep `agent-flow.config` at the repo root as the durable contract so a user can commit only that file and later run `agent-flow sync` to restore a working local workflow.
+
 ## Design Guidelines
 
-- Current-work-related artifacts and state belong under `changes/current/`; keep `.agent-flow/` focused on committed installation assets, configuration, and templates.
+- Current-work-related artifacts and state belong under `changes/current/`; committed project configuration lives in `agent-flow.config`; keep `.agent-flow/` focused on regenerable embedded installation assets and templates.
 
 ## Testable Boundaries
 

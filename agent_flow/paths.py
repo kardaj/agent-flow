@@ -10,7 +10,7 @@ def discover_root(start: Path | None = None) -> Path:
 
     current = (start or Path.cwd()).resolve()
     for candidate in (current, *current.parents):
-        if (candidate / ".agent-flow" / "config.toml").exists():
+        if (candidate / "agent-flow.config").exists() or (candidate / ".agent-flow" / "config.toml").exists():
             return candidate
     return current
 

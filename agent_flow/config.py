@@ -122,11 +122,15 @@ def _surface_catalog_config() -> dict[str, dict[str, object]]:
 
 
 def load_config(root: Path) -> ProjectConfig:
-    """Load project config from ``root/.agent-flow/config.toml``."""
+    """Load project config from ``root/agent-flow.config``."""
 
-    config_path = root / ".agent-flow" / "config.toml"
+    config_path = root / "agent-flow.config"
+    legacy_config_path = root / ".agent-flow" / "config.toml"
     if not config_path.exists():
-        data = default_config_dict(root.name, "python-lib")
+        if legacy_config_path.exists():
+            data = tomllib.loads(legacy_config_path.read_text())
+        else:
+            data = default_config_dict(root.name, "python-lib")
     else:
         data = tomllib.loads(config_path.read_text())
 
