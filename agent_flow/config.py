@@ -29,6 +29,13 @@ _PERSISTED_CONFIG_PATHS = (
     ("archive", "include"),
     ("archive", "include_if_exists"),
     ("archive", "exclude"),
+    ("brief_review", "prompt_path"),
+    ("review", "diff", "base_branch"),
+    ("review", "diff", "prompt_path"),
+    ("quality_gate", "review_agent_model"),
+    ("quality_gate", "review_agent_reasoning_effort"),
+    ("quality_gate", "mode"),
+    ("quality_gate", "on_unavailable"),
     ("templates", "rendered_prompts_dir"),
     ("instructions", "update_agents_md"),
     ("instructions", "agents_md_path"),
@@ -46,10 +53,13 @@ _PERSISTED_CONFIG_PATHS = (
 )
 _ALWAYS_PERSISTED_CONFIG_PATH_SET = set(_ALWAYS_PERSISTED_CONFIG_PATHS)
 _ADAPTER_MODES = {"interactive", "exec"}
+_CANONICAL_DOC_MODES = {"clarify", "implement", "review", "review-brief", "configure", "init-config"}
 _PATH_FIELDS = (
     ("workflow", "briefs_dir"),
     ("workflow", "current_dir"),
     ("workflow", "done_dir"),
+    ("brief_review", "prompt_path"),
+    ("review", "diff", "prompt_path"),
     ("templates", "rendered_prompts_dir"),
     ("instructions", "agents_md_path"),
     ("instructions", "implementation_prompt_path"),
@@ -183,7 +193,16 @@ def sparse_config_dict(data: dict[str, Any]) -> dict[str, Any]:
     for key, value in data.items():
         if key not in known_roots and key not in sparse:
             sparse[key] = value
+    _preserve_known_root_when_changed(sparse, data, defaults, "canonical_docs")
     return sparse
+
+
+def _preserve_known_root_when_changed(
+    sparse: dict[str, Any], data: dict[str, Any], defaults: dict[str, Any], key: str
+) -> None:
+    value = data.get(key, _MISSING)
+    if value is not _MISSING and value != defaults.get(key):
+        sparse[key] = value
 
 
 def _get_nested(data: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -337,6 +356,7 @@ def validate_config(
     _validate_workflow(intended, errors)
     _validate_archive(intended, errors)
     _validate_adapters(intended, errors)
+    _validate_canonical_docs(intended, errors)
     _validate_git(intended, errors)
     _validate_paths(intended, errors)
 
@@ -461,6 +481,72 @@ def _validate_adapters(data: dict[str, Any], errors: list[ValidationMessage]) ->
         )
 
 
+def _validate_canonical_docs(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    canonical_docs = data.get("canonical_docs", {})
+    if not isinstance(canonical_docs, dict):
+        errors.append(
+            ValidationMessage("config_table_invalid", "canonical_docs must be a TOML table", "canonical_docs")
+        )
+        return
+    for doc_id, doc in canonical_docs.items():
+        if not isinstance(doc, dict):
+            errors.append(
+                ValidationMessage(
+                    "config_table_invalid", f"canonical_docs.{doc_id} must be a TOML table", f"canonical_docs.{doc_id}"
+                )
+            )
+            continue
+        path = f"canonical_docs.{doc_id}"
+        _validate_canonical_doc_paths(path, doc.get("paths"), errors)
+        _validate_canonical_doc_modes(path, doc.get("inject_into"), errors)
+        if "optional" in doc and not isinstance(doc["optional"], bool):
+            errors.append(
+                ValidationMessage("boolean_invalid", f"{path}.optional must be a boolean", f"{path}.optional")
+            )
+
+
+def _validate_canonical_doc_paths(path: str, paths: Any, errors: list[ValidationMessage]) -> None:
+    if paths is None:
+        return
+    if not isinstance(paths, list) or not all(isinstance(item, str) for item in paths):
+        errors.append(
+            ValidationMessage("string_list_invalid", f"{path}.paths must be a list of strings", f"{path}.paths")
+        )
+        return
+    invalid_paths = [item for item in paths if not _is_safe_relative_config_path(item)]
+    if invalid_paths:
+        errors.append(
+            ValidationMessage(
+                "path_value_invalid",
+                f"{path}.paths contains invalid relative paths: {', '.join(invalid_paths)}",
+                f"{path}.paths",
+            )
+        )
+
+
+def _validate_canonical_doc_modes(path: str, inject_into: Any, errors: list[ValidationMessage]) -> None:
+    if inject_into is None:
+        return
+    if not isinstance(inject_into, list) or not all(isinstance(item, str) for item in inject_into):
+        errors.append(
+            ValidationMessage(
+                "string_list_invalid",
+                f"{path}.inject_into must be a list of prompt modes",
+                f"{path}.inject_into",
+            )
+        )
+        return
+    invalid_modes = sorted(mode for mode in inject_into if mode not in _CANONICAL_DOC_MODES)
+    if invalid_modes:
+        errors.append(
+            ValidationMessage(
+                "canonical_doc_mode_invalid",
+                f"{path}.inject_into contains unknown prompt modes: {', '.join(invalid_modes)}",
+                f"{path}.inject_into",
+            )
+        )
+
+
 def _validate_git(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
     git = data.get("git", {})
     if not isinstance(git, dict):
@@ -495,6 +581,89 @@ def _is_safe_relative_config_path(value: str) -> bool:
         return False
     path = Path(value)
     return not path.is_absolute() and ".." not in path.parts
+
+
+def config_help() -> dict[str, Any]:
+    """Return machine-readable guidance for safe config edits."""
+
+    return {
+        "purpose": "Use durable agent-flow.config changes for workflow policy, quality gates, prompt inputs, and project knowledge. Generated prompts and .agent-flow assets are refreshed by sync.",
+        "safe_update_flow": [
+            "Read agent-flow.config and this help.",
+            "Write the intended config to a temporary file.",
+            "Run .agent-flow/cli.sh agent validate config --intended <path>.",
+            "Replace agent-flow.config only when validation returns ok: true.",
+            "Run .agent-flow/cli.sh sync.",
+        ],
+        "do_not_edit_directly": [
+            "prompts/agent-flow-*.md",
+            ".agent-flow/agent-flow.pyz",
+            ".agent-flow/templates copied from package assets unless intentionally customizing local templates",
+        ],
+        "extension_points": [
+            {
+                "table": "canonical_docs.<id>",
+                "use": "Hook project knowledge into selected agent prompts without editing generated prompt files.",
+                "fields": {
+                    "paths": "list of project-relative documentation paths",
+                    "inject_into": sorted(_CANONICAL_DOC_MODES),
+                    "optional": "boolean; true allows missing docs",
+                },
+            },
+            {
+                "table": "quality_gate",
+                "use": "Tune read-only implementation review behavior.",
+                "fields": {
+                    "review_agent_model": "model identifier string",
+                    "review_agent_reasoning_effort": "reasoning effort string",
+                    "mode": "quality gate mode string",
+                    "on_unavailable": "policy string for unavailable review agents",
+                },
+            },
+            {
+                "table": "review.diff",
+                "use": "Configure implementation diff review inputs.",
+                "fields": {
+                    "base_branch": "branch name used as diff base",
+                    "prompt_path": "project-relative rendered review prompt path",
+                },
+            },
+            {
+                "table": "brief_review",
+                "use": "Configure Change Brief review prompt location.",
+                "fields": {"prompt_path": "project-relative rendered brief-review prompt path"},
+            },
+            {
+                "table": "surfaces",
+                "use": "Select contact surfaces the workflow should emphasize.",
+                "fields": {"enabled": sorted(SURFACE_CATALOG)},
+            },
+            {
+                "table": "workflow",
+                "use": "Configure durable workflow paths and launch/workbook behavior.",
+                "fields": {
+                    "briefs_dir": "project-relative path",
+                    "current_dir": "project-relative path",
+                    "done_dir": "project-relative path",
+                    "sequence_digits": "positive integer",
+                    "start_launches_agent": "boolean",
+                    "workbook_required_for_managed_changes": "boolean",
+                    "workbook_required_for_ad_hoc_tasks": "boolean",
+                },
+            },
+            {
+                "table": "adapters.codex",
+                "use": "Configure the supported Codex launch adapter.",
+                "fields": {
+                    "enabled": "boolean",
+                    "command": "executable name or path",
+                    "args": "list of string arguments",
+                    "mode": sorted(_ADAPTER_MODES),
+                    "skill_dir": "project-relative path",
+                },
+            },
+        ],
+    }
 
 
 def write_config(path: Path, data: dict[str, Any]) -> None:

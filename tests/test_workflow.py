@@ -137,6 +137,10 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert "<!-- agent-flow:end -->" in agents_md
     assert "This section is managed by `agent-flow sync`" in agents_md
     assert "prompts/agent-flow-implement.md" in agents_md
+    assert "quality gates, prompts, or project knowledge" in agents_md
+    assert ".agent-flow/cli.sh agent config help" in agents_md
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in agents_md
+    assert "do not edit generated prompts directly" in agents_md
     assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
 
 
@@ -362,6 +366,43 @@ def test_sync_prunes_expanded_generated_config_to_project_contract(tmp_path: Pat
     }
 
 
+def test_sync_preserves_configured_canonical_doc_hooks(tmp_path: Path) -> None:
+    (tmp_path / "agent-flow.config").write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Knowledge Hooks"',
+                'flavor = "python-lib"',
+                "",
+                "[surfaces]",
+                'enabled = ["public_api", "packaging", "configuration", "observability", "tests"]',
+                "",
+                "[canonical_docs.quality_policy]",
+                'paths = ["docs/quality-policy.md"]',
+                'inject_into = ["implement", "review"]',
+                "optional = false",
+                "",
+                "[quality_gate]",
+                'review_agent_model = "gpt-5.5"',
+                'review_agent_reasoning_effort = "high"',
+                'mode = "strict-diff-review"',
+                'on_unavailable = "block"',
+                "",
+            ]
+        )
+    )
+
+    synced = sync_project(tmp_path)
+    data = tomllib.loads(synced.paths.config.read_text())
+
+    assert data["canonical_docs"]["quality_policy"] == {
+        "paths": ["docs/quality-policy.md"],
+        "inject_into": ["implement", "review"],
+        "optional": False,
+    }
+    assert data["quality_gate"] == {"mode": "strict-diff-review"}
+
+
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         "\n".join(
@@ -454,6 +495,8 @@ def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tm
     assert "Stale managed instruction" not in text
     assert "This section is managed by `agent-flow sync`" in text
     assert "prompts/agent-flow-implement.md" in text
+    assert "durable hooks in `agent-flow.config`" in text
+    assert ".agent-flow/cli.sh agent config help" in text
     assert "## Project Instructions" in text
     assert "- Keep local project guidance here." in text
 
@@ -500,6 +543,8 @@ def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path
     assert "<!-- agent-flow:start -->" in first_update
     assert "<!-- agent-flow:end -->" in first_update
     assert "This section is managed by `agent-flow sync`" in first_update
+    assert ".agent-flow/cli.sh agent config help" in first_update
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in first_update
     assert "Old agent-flow instruction" not in first_update
 
 
@@ -999,3 +1044,48 @@ def test_agent_validate_config_rejects_invalid_surface_and_adapter_mode(
 
     assert data["ok"] is False
     assert {"surface_id_invalid", "adapter_mode_invalid", "sequence_digits_invalid", "path_value_invalid"} <= codes
+
+
+def test_agent_validate_config_rejects_invalid_canonical_doc_hook(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Example"',
+                'flavor = "python-lib"',
+                "",
+                "[canonical_docs.quality_policy]",
+                'paths = ["../outside.md"]',
+                'inject_into = ["unknown"]',
+                'optional = "yes"',
+                "",
+            ]
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+    codes = {error["code"] for error in data["errors"]}
+
+    assert data["ok"] is False
+    assert {"path_value_invalid", "canonical_doc_mode_invalid", "boolean_invalid"} <= codes
+
+
+def test_agent_config_help_describes_config_extension_points(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["agent", "config", "help"], catch_exceptions=False)
+    data = json.loads(result.output)
+    tables = {entry["table"] for entry in data["extension_points"]}
+
+    assert result.exit_code == 0
+    assert "canonical_docs.<id>" in tables
+    assert "quality_gate" in tables
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
+    assert "prompts/agent-flow-*.md" in data["do_not_edit_directly"]

@@ -14,7 +14,7 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
 )
 from agent_flow.brief import resolve_brief_path, validate_brief
-from agent_flow.config import load_config, validate_config
+from agent_flow.config import config_help, load_config, validate_config
 from agent_flow.models import GateName
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
@@ -252,6 +252,18 @@ def agent_current() -> None:
 @agent.group("validate")
 def agent_validate() -> None:
     """Validation commands."""
+
+
+@agent.group("config")
+def agent_config() -> None:
+    """Configuration commands."""
+
+
+@agent_config.command("help")
+def agent_config_help() -> None:
+    """Print machine-readable config edit guidance."""
+
+    _json(config_help())
 
 
 @agent_validate.command("all")

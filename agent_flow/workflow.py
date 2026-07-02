@@ -33,6 +33,12 @@ AGENTS_SNIPPET_BULLET = (
     "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
     "read and follow `prompts/agent-flow-implement.md`."
 )
+AGENTS_SNIPPET_CONFIG_BULLET = (
+    "- For requests to change quality gates, prompts, or project knowledge, treat it as configuration work: update "
+    "durable hooks in `agent-flow.config` after inspecting `.agent-flow/cli.sh agent config help`, validate with "
+    "`.agent-flow/cli.sh agent validate config --intended <path>`, then run `.agent-flow/cli.sh sync`; do not edit "
+    "generated prompts directly."
+)
 AGENTS_SNIPPET_MANAGED_NOTE = (
     "This section is managed by `agent-flow sync`; do not edit it directly. Add project-specific instructions outside "
     "the `agent-flow` markers."
@@ -724,6 +730,7 @@ def _agents_md_managed_block() -> str:
             AGENTS_SNIPPET_MANAGED_NOTE,
             "",
             AGENTS_SNIPPET_BULLET,
+            AGENTS_SNIPPET_CONFIG_BULLET,
             AGENTS_SNIPPET_END,
         ]
     )
