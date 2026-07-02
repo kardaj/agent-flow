@@ -4,7 +4,7 @@ sequence: 2
 slug: add-config-assistant
 status: todo
 created_at: 2026-07-02T11:51:12+02:00
-started_at:
+started_at: 2026-07-02T12:05:46+02:00
 finished_at:
 branch: change/0002-add-config-assistant
 project_flavor: python-lib

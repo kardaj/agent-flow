@@ -25,7 +25,7 @@ from agent_flow.config import default_config_dict, load_config, merge_default_co
 from agent_flow.flavors import surface_rows
 from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
 
-PROMPT_NAMES = ("clarify", "review-brief", "implement", "review")
+PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
 LOCAL_CLI_NAME = "cli.sh"
 AGENTS_SNIPPET_HEADING = "## Agent Workflow"
@@ -70,14 +70,14 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
     cached_artifact = _build_embedded_artifact()
     agent_flow_dir = root / ".agent-flow"
     if agent_flow_dir.exists():
-        shutil.rmtree(agent_flow_dir)
+        _reset_agent_flow_dir(agent_flow_dir)
 
     write_config(root / "agent-flow.config", sparse_config_dict(data))
     config = load_config(root)
     _copy_default_templates(config)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
+    _install_embedded_artifact(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
     _write_local_cli(config)
     ensure_current_gitignored(config)
     render_prompts(config)
@@ -572,10 +572,47 @@ def _write_local_cli(config: ProjectConfig) -> Path:
     return path
 
 
+def _reset_agent_flow_dir(agent_flow_dir: Path) -> None:
+    running_artifact = _running_embedded_artifact()
+    if running_artifact and running_artifact.parent == agent_flow_dir:
+        for child in agent_flow_dir.iterdir():
+            if child == running_artifact:
+                continue
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        return
+    shutil.rmtree(agent_flow_dir)
+
+
+def _install_embedded_artifact(source: Path, destination: Path) -> None:
+    running_artifact = _running_embedded_artifact()
+    if running_artifact and destination.resolve() == running_artifact.resolve():
+        return
+    if destination.exists() and source.resolve() == destination.resolve():
+        return
+    if destination.exists():
+        try:
+            if source.samefile(destination):
+                return
+        except FileNotFoundError:
+            pass
+    shutil.copy2(source, destination)
+
+
 def _build_embedded_artifact() -> Path:
     global _EMBEDDED_ARTIFACT_CACHE
     if _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
         return _EMBEDDED_ARTIFACT_CACHE
+    running_artifact = _running_embedded_artifact()
+    if running_artifact:
+        cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{hash_file(running_artifact)[:12]}"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        target = cache_dir / EMBEDDED_ARTIFACT_NAME
+        shutil.copy2(running_artifact, target)
+        _EMBEDDED_ARTIFACT_CACHE = target
+        return target
 
     cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{_embedded_source_hash()}"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -602,6 +639,15 @@ def _build_embedded_artifact() -> Path:
         shutil.copy2(built, target)
     _EMBEDDED_ARTIFACT_CACHE = target
     return target
+
+
+def _running_embedded_artifact() -> Path | None:
+    file_path = str(Path(__file__))
+    marker = f"{EMBEDDED_ARTIFACT_NAME}/"
+    if marker not in file_path:
+        return None
+    archive = Path(file_path.split(marker, 1)[0] + EMBEDDED_ARTIFACT_NAME)
+    return archive if archive.exists() else None
 
 
 def _embedded_source_hash() -> str:

@@ -14,7 +14,7 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
 )
 from agent_flow.brief import resolve_brief_path, validate_brief
-from agent_flow.config import load_config
+from agent_flow.config import load_config, validate_config
 from agent_flow.models import GateName
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
@@ -73,13 +73,28 @@ def embedded_cli() -> None:
     show_default=True,
 )
 @click.option("--agents-md/--no-agents-md", default=True, help="Update AGENTS.md with a workflow nudge.")
-def init(name: str | None, flavor: str, agents_md: bool) -> None:
+@click.option(
+    "--agent/--no-agent", "launch_agent", default=True, help="Launch the configuration assistant after bootstrap."
+)
+def init(name: str | None, flavor: str, agents_md: bool, launch_agent: bool) -> None:
     """Initialize agent-flow in the current repository."""
 
     project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
     click.echo(f"Config: {project.config.paths.config}")
     click.echo(f"Prompts: {project.config.paths.prompts}")
+    if launch_agent:
+        launched = _launch_adapter(project.config, "init-config", required=False)
+        if not launched:
+            click.echo("Agent-assisted configuration did not run; the default initialized workflow remains usable.")
+
+
+@cli.command()
+def configure() -> None:
+    """Launch an agent-assisted configuration session."""
+
+    config = _existing_valid_config()
+    _launch_adapter(config, "configure")
 
 
 @cli.command()
@@ -255,6 +270,27 @@ def agent_validate_brief(brief: str) -> None:
     _json(validate_brief(config, resolve_brief_path(config, brief)).to_dict())
 
 
+@agent_validate.command("config")
+@click.option("--intended", type=click.Path(path_type=Path), required=True)
+@click.option("--initial", is_flag=True, help="Allow first-run initial project flavor selection.")
+def agent_validate_config(intended: Path, initial: bool) -> None:
+    """Validate an intended config file against the current config."""
+
+    try:
+        config = _config()
+    except Exception as exc:
+        from agent_flow.models import ValidationMessage, ValidationResult
+
+        _json(
+            ValidationResult(
+                ok=False,
+                errors=[ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}")],
+            ).to_dict()
+        )
+        return
+    _json(validate_config(config, intended, allow_initial_flavor_change=initial).to_dict())
+
+
 @agent_validate.command("brief-review")
 @click.argument("brief")
 def agent_validate_brief_review(brief: str) -> None:
@@ -372,6 +408,21 @@ def _config():
     return load_config(discover_root())
 
 
+def _existing_valid_config():
+    root = discover_root()
+    config_path = root / "agent-flow.config"
+    if not config_path.exists():
+        raise click.ClickException(f"missing agent-flow.config: {config_path}")
+    try:
+        config = load_config(root)
+    except Exception as exc:
+        raise click.ClickException(f"agent-flow.config cannot be loaded: {exc}") from exc
+    result = validate_config(config, config_path)
+    if not result.ok:
+        raise click.ClickException(json.dumps(result.to_dict(), indent=2, sort_keys=True))
+    return config
+
+
 def _json(data: object) -> None:
     click.echo(json.dumps(data, indent=2, sort_keys=True))
 
@@ -383,11 +434,12 @@ def _launch_adapter(
     brief_path: Path | None = None,
     objective: str | None = None,
     agent_cli: AgentCliAdapter | None = None,
-) -> None:
+    required: bool = True,
+) -> bool:
     plan = launch_plan(config, mode, brief_path)
     if not plan.get("enabled"):
         click.echo(json.dumps(plan, indent=2))
-        return
+        return False
 
     prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
     invocation = AgentCliInvocation(
@@ -401,9 +453,17 @@ def _launch_adapter(
     try:
         result = (agent_cli or SubprocessAgentCliAdapter()).launch(invocation)
     except AgentCliCommandNotFoundError as exc:
-        raise click.ClickException(str(exc)) from exc
+        if required:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"Agent launch unavailable: {exc}")
+        return False
     if result.returncode:
-        raise click.ClickException(f"adapter exited with status {result.returncode}")
+        message = f"adapter exited with status {result.returncode}"
+        if required:
+            raise click.ClickException(message)
+        click.echo(f"Agent launch failed: {message}")
+        return False
+    return True
 
 
 def _launch_prompt(
@@ -415,7 +475,12 @@ def _launch_prompt(
 ) -> str:
     prompt_path = config.paths.prompts / f"agent-flow-{mode}.md"
     prompt = prompt_path.read_text() if prompt_path.exists() else ""
-    mode_label = {"clarify": "clarification", "implement": "implementation"}.get(mode, mode)
+    mode_label = {
+        "clarify": "clarification",
+        "implement": "implementation",
+        "configure": "configuration",
+        "init-config": "initial configuration",
+    }.get(mode, mode)
     context_lines = ["", "## agent-flow invocation context", ""]
     if brief_path:
         context_lines.extend([f"Mode: brief-targeted {mode_label}", f"Change Brief: {brief_path}"])
@@ -427,6 +492,8 @@ def _launch_prompt(
 
 
 embedded_cli.add_command(new_command, "new")
+embedded_cli.add_command(sync)
+embedded_cli.add_command(configure)
 embedded_cli.add_command(clarify)
 embedded_cli.add_command(start)
 embedded_cli.add_command(implement)

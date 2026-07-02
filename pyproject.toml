@@ -17,6 +17,19 @@ dependencies = [
 [project.scripts]
 agent-flow = "agent_flow.cli:main"
 
+[dependency-groups]
+dev = [
+    "black",
+    "mypy",
+    "pytest<9",
+    "pytest-black",
+    "pytest-cov",
+    "pytest-mypy",
+    "pytest-ruff",
+    "pytest-xdist",
+    "ruff",
+]
+
 [tool.hatch.version]
 path = "agent_flow/__init__.py"
 

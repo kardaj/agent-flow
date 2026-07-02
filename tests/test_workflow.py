@@ -122,7 +122,11 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert (tmp_path / "changes" / "current" / "gates").is_dir()
     assert not (tmp_path / ".agent-flow" / "gates").exists()
     assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
+    assert (tmp_path / "prompts" / "agent-flow-configure.md").exists()
+    assert (tmp_path / "prompts" / "agent-flow-init-config.md").exists()
     assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2").exists()
+    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "configure.md.j2").exists()
+    assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "init-config.md.j2").exists()
     assert (tmp_path / "changes" / "briefs").is_dir()
     assert (tmp_path / "changes" / "current").is_dir()
     assert (tmp_path / "changes" / "done").is_dir()
@@ -142,11 +146,18 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
 
     result = CliRunner().invoke(
         cli,
-        ["init", "--name", "Example", "--flavor", "python-lib", "--no-agents-md"],
+        ["init", "--name", "Example", "--flavor", "python-lib", "--no-agents-md", "--no-agent"],
         catch_exceptions=False,
     )
     status_result = subprocess.run(
         [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    embedded_sync_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -159,6 +170,7 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
     status_data = json.loads(status_result.stdout)
 
     assert result.exit_code == 0
+    assert "Synchronized agent-flow" in embedded_sync_result.stdout
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "agent-flow.config").exists()
@@ -418,6 +430,8 @@ def test_rendered_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -
     assert "You are clarifying a repository change request." in prompt_text
     assert "You are reviewing implementation work." in prompt_text
     assert "You are reviewing a Change Brief." in prompt_text
+    assert "You are configuring an initialized repository for agent-flow." in prompt_text
+    assert "You are performing first-run agent-flow configuration" in prompt_text
     assert "API contracts" in prompt_text
     assert "Repository-specific focus" in prompt_text
 
@@ -447,7 +461,9 @@ def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tm
 def test_asset_prompts_use_embedded_cli_for_project_workflow_commands() -> None:
     prompt_paths = [
         Path("agent_flow/assets/templates/prompts/clarify.md.j2"),
+        Path("agent_flow/assets/templates/prompts/configure.md.j2"),
         Path("agent_flow/assets/templates/prompts/implement.md.j2"),
+        Path("agent_flow/assets/templates/prompts/init-config.md.j2"),
         Path("agent_flow/assets/templates/prompts/review.md.j2"),
         Path("agent_flow/assets/templates/prompts/review-brief.md.j2"),
         Path("agent_flow/assets/templates/partials/implementation-workflow.md.j2"),
@@ -457,6 +473,7 @@ def test_asset_prompts_use_embedded_cli_for_project_workflow_commands() -> None:
 
     assert ".agent-flow/cli.sh agent status" in text
     assert ".agent-flow/cli.sh agent validate brief <path>" in text
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in text
     assert ".agent-flow/cli.sh agent gate status" in text
     assert "agent-flow agent " not in text
 
@@ -805,3 +822,180 @@ def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, m
     assert invocations[0].command == "codex"
     assert "ad hoc implementation" in invocations[0].prompt
     assert "Fix the frobnicator" in invocations[0].prompt
+
+
+def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    invocations = use_fake_agent_cli(monkeypatch)
+
+    result = CliRunner().invoke(cli, ["configure"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert invocations[0].command == "codex"
+    assert invocations[0].mode == "configure"
+    assert "agent-flow.config" in invocations[0].prompt
+    assert ".agent-flow/templates" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in invocations[0].prompt
+    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+    assert "raw configuration chat" in invocations[0].prompt
+
+
+def test_embedded_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    captured = tmp_path / "prompt.txt"
+    codex = fake_bin / "codex"
+    codex.write_text("#!/usr/bin/env sh\nprintf '%s' \"$1\" > prompt.txt\n")
+    codex.chmod(0o755)
+
+    result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "configure"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        env={"PATH": f"{fake_bin}:{os.environ['PATH']}"},
+        text=True,
+    )
+
+    assert "Launching codex configure session" in result.stdout
+    assert "agent-flow.config" in captured.read_text()
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in captured.read_text()
+
+
+def test_cli_init_bootstraps_and_launches_initial_configuration_assistant(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    invocations = use_fake_agent_cli(monkeypatch)
+
+    result = CliRunner().invoke(cli, ["init", "--name", "Example", "--flavor", "python-lib"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert (tmp_path / "agent-flow.config").exists()
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert invocations[0].mode == "init-config"
+    assert "first-run agent-flow configuration" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in invocations[0].prompt
+    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+
+
+def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    class MissingAgentCliAdapter:
+        def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
+            raise AgentCliCommandNotFoundError(invocation.command)
+
+    monkeypatch.setattr("agent_flow.cli.SubprocessAgentCliAdapter", MissingAgentCliAdapter)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["init", "--name", "Example"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+    assert (tmp_path / "agent-flow.config").exists()
+    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert "Agent-assisted configuration did not run" in result.output
+
+
+def test_agent_validate_config_accepts_valid_intended_config(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text((tmp_path / "agent-flow.config").read_text())
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+
+    assert result.exit_code == 0
+    assert data["ok"] is True
+
+
+def test_agent_validate_config_rejects_invalid_toml_without_modifying_current(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    original = (tmp_path / "agent-flow.config").read_text()
+    intended = tmp_path / "intended.config"
+    intended.write_text("[project\n")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+
+    assert data["ok"] is False
+    assert data["errors"][0]["code"] == "config_toml_invalid"
+    assert (tmp_path / "agent-flow.config").read_text() == original
+
+
+def test_agent_validate_config_rejects_flavor_change_for_configure(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text('[project]\nname = "Example"\nflavor = "web-app"\n')
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+
+    assert data["ok"] is False
+    assert data["errors"][0]["code"] == "project_flavor_change"
+
+
+def test_agent_validate_config_allows_initial_supported_flavor_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text('[project]\nname = "Example"\nflavor = "web-app"\n')
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "validate", "config", "--intended", str(intended), "--initial"],
+        catch_exceptions=False,
+    )
+    data = json.loads(result.output)
+
+    assert data["ok"] is True
+
+
+def test_agent_validate_config_rejects_invalid_surface_and_adapter_mode(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Example"',
+                'flavor = "python-lib"',
+                "",
+                "[surfaces]",
+                'enabled = ["public_api", "missing"]',
+                "",
+                "[adapters.codex]",
+                'mode = "batch"',
+                "",
+                "[workflow]",
+                "sequence_digits = 0",
+                'briefs_dir = "../outside"',
+                "",
+            ]
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+    codes = {error["code"] for error in data["errors"]}
+
+    assert data["ok"] is False
+    assert {"surface_id_invalid", "adapter_mode_invalid", "sequence_digits_invalid", "path_value_invalid"} <= codes

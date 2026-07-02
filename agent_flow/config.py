@@ -6,8 +6,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
-from agent_flow.models import ProjectConfig, ProjectPaths
+from agent_flow.flavors import FLAVOR_SURFACES, SURFACE_CATALOG, default_surfaces_for_flavor
+from agent_flow.models import ProjectConfig, ProjectPaths, ValidationMessage, ValidationResult
 
 _MISSING = object()
 
@@ -45,6 +45,16 @@ _PERSISTED_CONFIG_PATHS = (
     ("git", "merge_on_finish"),
 )
 _ALWAYS_PERSISTED_CONFIG_PATH_SET = set(_ALWAYS_PERSISTED_CONFIG_PATHS)
+_ADAPTER_MODES = {"interactive", "exec"}
+_PATH_FIELDS = (
+    ("workflow", "briefs_dir"),
+    ("workflow", "current_dir"),
+    ("workflow", "done_dir"),
+    ("templates", "rendered_prompts_dir"),
+    ("instructions", "agents_md_path"),
+    ("instructions", "implementation_prompt_path"),
+    ("adapters", "codex", "skill_dir"),
+)
 
 
 def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
@@ -216,6 +226,10 @@ def load_config(root: Path) -> ProjectConfig:
     else:
         data = tomllib.loads(config_path.read_text())
 
+    return _project_config_from_data(root, data)
+
+
+def _project_config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     project = data.get("project", {})
     workflow = data.get("workflow", {})
     templates = data.get("templates", {})
@@ -263,6 +277,224 @@ def load_config(root: Path) -> ProjectConfig:
         codex_skill_dir=str(codex.get("skill_dir", ".agents/skills/agent-flow")),
         raw=data,
     )
+
+
+def validate_config(
+    current_config: ProjectConfig, intended_path: Path, *, allow_initial_flavor_change: bool = False
+) -> ValidationResult:
+    """Validate an intended config file without modifying the current config."""
+
+    errors: list[ValidationMessage] = []
+    try:
+        intended_text = intended_path.read_text()
+    except FileNotFoundError:
+        return ValidationResult(
+            ok=False,
+            errors=[
+                ValidationMessage(
+                    "config_intended_missing", f"intended config does not exist: {intended_path}", str(intended_path)
+                )
+            ],
+        )
+    try:
+        intended = tomllib.loads(intended_text)
+    except tomllib.TOMLDecodeError as exc:
+        return ValidationResult(
+            ok=False,
+            errors=[
+                ValidationMessage(
+                    "config_toml_invalid", f"intended config is not valid TOML: {exc}", str(intended_path)
+                )
+            ],
+        )
+
+    project = _table(intended, "project", errors, intended_path)
+    flavor = project.get("flavor", "python-lib") if isinstance(project, dict) else "python-lib"
+    if not isinstance(flavor, str) or flavor not in FLAVOR_SURFACES:
+        errors.append(
+            ValidationMessage(
+                "project_flavor_invalid",
+                f"project.flavor must be one of {', '.join(sorted(FLAVOR_SURFACES))}",
+                "project.flavor",
+            )
+        )
+    elif not allow_initial_flavor_change and flavor != current_config.flavor:
+        errors.append(
+            ValidationMessage(
+                "project_flavor_change",
+                "project.flavor changes are not valid configure edits for an initialized project",
+                "project.flavor",
+            )
+        )
+
+    name = project.get("name", "") if isinstance(project, dict) else ""
+    if "name" in project and (not isinstance(name, str) or not name.strip()):
+        errors.append(
+            ValidationMessage("project_name_invalid", "project.name must be a non-empty string", "project.name")
+        )
+
+    _validate_surfaces(intended, errors)
+    _validate_workflow(intended, errors)
+    _validate_archive(intended, errors)
+    _validate_adapters(intended, errors)
+    _validate_git(intended, errors)
+    _validate_paths(intended, errors)
+
+    if not errors:
+        try:
+            _project_config_from_data(current_config.paths.root, intended)
+        except (TypeError, ValueError) as exc:
+            errors.append(
+                ValidationMessage("config_load_invalid", f"intended config cannot be loaded: {exc}", str(intended_path))
+            )
+    return ValidationResult(ok=not errors, errors=errors)
+
+
+def _table(data: dict[str, Any], key: str, errors: list[ValidationMessage], path: Path) -> dict[str, Any]:
+    value = data.get(key, {})
+    if isinstance(value, dict):
+        return value
+    errors.append(ValidationMessage("config_table_invalid", f"{key} must be a TOML table", str(path)))
+    return {}
+
+
+def _validate_surfaces(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    surfaces = data.get("surfaces", {})
+    if not isinstance(surfaces, dict):
+        errors.append(ValidationMessage("config_table_invalid", "surfaces must be a TOML table", "surfaces"))
+        return
+    enabled = surfaces.get("enabled")
+    if enabled is None:
+        return
+    if not isinstance(enabled, list) or not all(isinstance(surface, str) for surface in enabled):
+        errors.append(
+            ValidationMessage(
+                "surfaces_enabled_invalid", "surfaces.enabled must be a list of surface ids", "surfaces.enabled"
+            )
+        )
+        return
+    invalid = sorted(surface for surface in enabled if surface not in SURFACE_CATALOG)
+    if invalid:
+        errors.append(
+            ValidationMessage(
+                "surface_id_invalid",
+                f"surfaces.enabled contains unknown surface ids: {', '.join(invalid)}",
+                "surfaces.enabled",
+            )
+        )
+
+
+def _validate_workflow(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    workflow = data.get("workflow", {})
+    if not isinstance(workflow, dict):
+        errors.append(ValidationMessage("config_table_invalid", "workflow must be a TOML table", "workflow"))
+        return
+    sequence_digits = workflow.get("sequence_digits")
+    if sequence_digits is not None and (
+        isinstance(sequence_digits, bool) or not isinstance(sequence_digits, int) or sequence_digits <= 0
+    ):
+        errors.append(
+            ValidationMessage(
+                "sequence_digits_invalid",
+                "workflow.sequence_digits must be a positive integer",
+                "workflow.sequence_digits",
+            )
+        )
+    for key in (
+        "start_launches_agent",
+        "workbook_required_for_managed_changes",
+        "workbook_required_for_ad_hoc_tasks",
+    ):
+        if key in workflow and not isinstance(workflow[key], bool):
+            errors.append(ValidationMessage("boolean_invalid", f"workflow.{key} must be a boolean", f"workflow.{key}"))
+
+
+def _validate_archive(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    archive = data.get("archive", {})
+    if not isinstance(archive, dict):
+        errors.append(ValidationMessage("config_table_invalid", "archive must be a TOML table", "archive"))
+        return
+    for key in ("include", "include_if_exists", "exclude"):
+        value = archive.get(key)
+        if value is not None and (not isinstance(value, list) or not all(isinstance(item, str) for item in value)):
+            errors.append(
+                ValidationMessage("string_list_invalid", f"archive.{key} must be a list of strings", f"archive.{key}")
+            )
+
+
+def _validate_adapters(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    adapters = data.get("adapters", {})
+    if not isinstance(adapters, dict):
+        errors.append(ValidationMessage("config_table_invalid", "adapters must be a TOML table", "adapters"))
+        return
+    codex = adapters.get("codex", {})
+    if not isinstance(codex, dict):
+        errors.append(
+            ValidationMessage("config_table_invalid", "adapters.codex must be a TOML table", "adapters.codex")
+        )
+        return
+    mode = codex.get("mode")
+    if mode is not None and mode not in _ADAPTER_MODES:
+        errors.append(
+            ValidationMessage(
+                "adapter_mode_invalid",
+                f"adapters.codex.mode must be one of {', '.join(sorted(_ADAPTER_MODES))}",
+                "adapters.codex.mode",
+            )
+        )
+    if "enabled" in codex and not isinstance(codex["enabled"], bool):
+        errors.append(
+            ValidationMessage("boolean_invalid", "adapters.codex.enabled must be a boolean", "adapters.codex.enabled")
+        )
+    if "command" in codex and (not isinstance(codex["command"], str) or not codex["command"].strip()):
+        errors.append(
+            ValidationMessage(
+                "adapter_command_invalid", "adapters.codex.command must be a non-empty string", "adapters.codex.command"
+            )
+        )
+    args = codex.get("args")
+    if args is not None and (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args)):
+        errors.append(
+            ValidationMessage(
+                "adapter_args_invalid", "adapters.codex.args must be a list of strings", "adapters.codex.args"
+            )
+        )
+
+
+def _validate_git(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    git = data.get("git", {})
+    if not isinstance(git, dict):
+        errors.append(ValidationMessage("config_table_invalid", "git must be a TOML table", "git"))
+        return
+    for key in ("enabled", "create_branch_on_start", "merge_on_finish"):
+        if key in git and not isinstance(git[key], bool):
+            errors.append(ValidationMessage("boolean_invalid", f"git.{key} must be a boolean", f"git.{key}"))
+    for key in ("trunk_branch", "branch_prefix"):
+        if key in git and not isinstance(git[key], str):
+            errors.append(ValidationMessage("string_invalid", f"git.{key} must be a string", f"git.{key}"))
+
+
+def _validate_paths(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    for path in _PATH_FIELDS:
+        value = _get_nested(data, path)
+        if value is _MISSING:
+            continue
+        dotted = ".".join(path)
+        if not isinstance(value, str) or not _is_safe_relative_config_path(value):
+            errors.append(
+                ValidationMessage(
+                    "path_value_invalid",
+                    f"{dotted} must be a non-empty relative path that does not contain '..'",
+                    dotted,
+                )
+            )
+
+
+def _is_safe_relative_config_path(value: str) -> bool:
+    if not value.strip():
+        return False
+    path = Path(value)
+    return not path.is_absolute() and ".." not in path.parts
 
 
 def write_config(path: Path, data: dict[str, Any]) -> None:
