@@ -1,8 +1,0 @@
-{
-  "gate": "implementation-review",
-  "readiness": "ready",
-  "recorded_at": "2026-07-02T10:42:51+02:00",
-  "review_agent_id": "codex-implementation-review",
-  "target": "AGENTS.md",
-  "target_hash": "9a7d6c43fc80ce35f9c5ae4b9dff522fff56387269f39274fd14915cb5f98565"
-}

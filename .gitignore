@@ -27,3 +27,5 @@ venv/
 
 # agent-flow
 changes/current/
+.agent-flow/gates/
+.agent-flow/artifacts.toml

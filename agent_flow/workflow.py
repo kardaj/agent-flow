@@ -786,9 +786,15 @@ def _archive_optional_files(config: ProjectConfig, archive_dir: Path) -> None:
         if source.exists() and source.is_file():
             shutil.copy2(source, archive_dir / source.name)
 
+    if config.paths.artifacts_registry.exists():
+        shutil.copy2(config.paths.artifacts_registry, archive_dir / config.paths.artifacts_registry.name)
+
     artifacts_dir = config.paths.current / "artifacts"
     if artifacts_dir.exists():
         shutil.copytree(artifacts_dir, archive_dir / "artifacts")
+
+    if config.paths.gate_dir.exists():
+        shutil.copytree(config.paths.gate_dir, archive_dir / "gates")
 
 
 def _gate_record_path(config: ProjectConfig, gate_name: str) -> Path:

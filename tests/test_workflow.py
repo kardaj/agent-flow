@@ -22,7 +22,15 @@ from agent_flow.cli import cli
 from agent_flow.config import load_config
 from agent_flow.models import GateName
 from agent_flow.project import Project
-from agent_flow.workflow import gate_status, mark_gate_clean, start_change, sync_project, update_agents_md_instruction
+from agent_flow.workflow import (
+    artifacts_add,
+    artifacts_list,
+    gate_status,
+    mark_gate_clean,
+    start_change,
+    sync_project,
+    update_agents_md_instruction,
+)
 
 
 class FakeGitAdapter:
@@ -100,6 +108,10 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert project.config.paths.config.exists()
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert project.config.paths.gate_dir == tmp_path / "changes" / "current" / "gates"
+    assert project.config.paths.artifacts_registry == tmp_path / "changes" / "current" / "artifacts.json"
+    assert (tmp_path / "changes" / "current" / "gates").is_dir()
+    assert not (tmp_path / ".agent-flow" / "gates").exists()
     assert (tmp_path / "prompts" / "agent-flow-implement.md").exists()
     assert (tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2").exists()
     assert (tmp_path / "changes" / "briefs").is_dir()
@@ -375,6 +387,29 @@ def test_start_requires_fresh_brief_gate(tmp_path: Path) -> None:
     assert result["state"] == "QUALITY_GATE_REQUIRED"
 
 
+def test_gate_records_are_current_work_state(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Add Public API")
+
+    record = mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+
+    assert record == tmp_path / "changes" / "current" / "gates" / "brief-review.json"
+    assert not (tmp_path / ".agent-flow" / "gates").exists()
+    assert gate_status(project.config, GateName.BRIEF_REVIEW.value, brief.path)["state"] == "QUALITY_GATE_FRESH"
+
+
+def test_artifact_registry_is_current_work_state(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    artifact = tmp_path / "example.txt"
+    artifact.write_text("example")
+
+    registry = artifacts_add(project.config, artifact, "note", "example")
+
+    assert registry == tmp_path / "changes" / "current" / "artifacts.json"
+    assert artifacts_list(project.config) == [{"kind": "note", "name": "example", "path": str(artifact)}]
+    assert not (tmp_path / ".agent-flow" / "artifacts.toml").exists()
+
+
 def test_start_prepares_current_after_gate(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
@@ -553,6 +588,11 @@ def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> Non
     brief = project.new_change("Add Public API")
     mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
     project.start(brief.id)
+    artifacts_dir = tmp_path / "changes" / "current" / "artifacts"
+    artifacts_dir.mkdir()
+    artifact = artifacts_dir / "example.txt"
+    artifact.write_text("example")
+    artifacts_add(project.config, artifact, "note", "example")
 
     result = project.finish()
     archive = Path(result["archive"])
@@ -560,8 +600,12 @@ def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> Non
     assert (archive / "CHANGE.md").exists()
     assert (archive / "WORKBOOK.md").exists()
     assert (archive / "SUMMARY.md").exists()
+    assert (archive / "artifacts.json").exists()
+    assert (archive / "artifacts" / "example.txt").exists()
+    assert (archive / "gates" / "brief-review.json").exists()
     assert not brief.path.exists()
     assert not (tmp_path / "changes" / "current" / "CHANGE.md").exists()
+    assert not (tmp_path / "changes" / "current" / "artifacts.json").exists()
     assert read_brief(archive / "CHANGE.md").frontmatter["status"] == "done"
 
 

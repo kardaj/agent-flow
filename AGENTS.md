@@ -12,6 +12,10 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
 
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
 
+## Design Guidelines
+
+- Current-work-related artifacts and state belong under `changes/current/`; keep `.agent-flow/` focused on committed installation assets, configuration, and templates.
+
 ## Testable Boundaries
 
 - Treat anything the application does not fully control as the outside world, including Git, network calls, clocks, filesystems outside the workflow contract, package indexes, subprocesses, and hosted services.

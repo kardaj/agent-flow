@@ -69,8 +69,8 @@ class ProjectPaths:
             current=root / current_dir,
             done=root / done_dir,
             agents_md=root / agents_md_path,
-            gate_dir=agent_flow_dir / "gates",
-            artifacts_registry=agent_flow_dir / "artifacts.toml",
+            gate_dir=root / current_dir / "gates",
+            artifacts_registry=root / current_dir / "artifacts.json",
         )
 
 
