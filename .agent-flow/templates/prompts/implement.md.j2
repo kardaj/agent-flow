@@ -1,6 +1,4 @@
-You are implementing work for {{ project_name }}.
-
-Project flavor: `{{ project_flavor }}`
+You are implementing a repository change.
 
 Before implementation changes, inspect workflow state with `.agent-flow/cli.sh agent status`. If a current Change Brief exists, read `changes/current/CHANGE.md` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
 
@@ -20,7 +18,7 @@ Enabled contact surfaces:
 
 {% include "partials/implementation-workflow.md.j2" %}
 
-Flavor-specific focus:
+Repository-specific focus:
 
 {% if project_flavor == "swift-app" -%}
 Preserve behavior-first Swift app contracts: current behavior, desired behavior, copy, layout, navigation, state ownership, persistence, accessibility, localization, visual moments, and focused tests/builds.

@@ -1,4 +1,4 @@
-You are reviewing a Change Brief for agent-flow.
+You are reviewing a Change Brief.
 
 This is a read-only brief quality gate:
 
@@ -7,8 +7,6 @@ This is a read-only brief quality gate:
 - Do not rewrite the brief.
 - Do not broaden the requested change.
 - Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
-
-Project flavor: `python-lib`
 
 Enabled contact surfaces:
 

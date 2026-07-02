@@ -1,6 +1,4 @@
-You are implementing work for agent-flow.
-
-Project flavor: `python-lib`
+You are implementing a repository change.
 
 Before implementation changes, inspect workflow state with `.agent-flow/cli.sh agent status`. If a current Change Brief exists, read `changes/current/CHANGE.md` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
 
@@ -51,6 +49,6 @@ When handling any finding or bug report from the user, a PR review, or the quali
 - Do not make broad refactors unless they are required for the target implementation.
 - Preserve unrelated user or working-tree changes.
 - Be explicit about any assumption that affects behavior.
-Flavor-specific focus:
+Repository-specific focus:
 
 Preserve public API, backward compatibility, typing, error model, performance expectations, dependency policy, packaging/versioning, docs/examples, and focused tests.

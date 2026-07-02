@@ -344,6 +344,22 @@ def test_sync_skips_pyproject_metadata_for_non_python_flavor(tmp_path: Path) -> 
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
 
 
+def test_rendered_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Sensitive Name", flavor="python-backend", update_agents_md=False)
+
+    prompt_text = "\n".join(path.read_text() for path in sorted((tmp_path / "prompts").glob("agent-flow-*.md")))
+
+    assert "Sensitive Name" not in prompt_text
+    assert "Project flavor" not in prompt_text
+    assert "python-backend" not in prompt_text
+    assert "You are implementing a repository change." in prompt_text
+    assert "You are clarifying a repository change request." in prompt_text
+    assert "You are reviewing implementation work." in prompt_text
+    assert "You are reviewing a Change Brief." in prompt_text
+    assert "API contracts" in prompt_text
+    assert "Repository-specific focus" in prompt_text
+
+
 def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib")
     agents_md = tmp_path / "AGENTS.md"
