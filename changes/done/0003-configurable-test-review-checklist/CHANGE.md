@@ -2,10 +2,10 @@
 id: 0003-configurable-test-review-checklist
 sequence: 3
 slug: configurable-test-review-checklist
-status: todo
+status: done
 created_at: 2026-07-02T15:59:23+02:00
 started_at: 2026-07-02T16:10:21+02:00
-finished_at:
+finished_at: 2026-07-02T16:19:53+02:00
 branch: change/0003-configurable-test-review-checklist
 project_flavor: python-lib
 contact_surfaces:

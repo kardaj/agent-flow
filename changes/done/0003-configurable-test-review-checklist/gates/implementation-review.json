@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T16:17:29+02:00",
+  "review_agent_id": "codex-implementation-review",
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "2b25a3c8713e0c94d33986c24e4c040f9e95c366814fb81583d283ac36ea066c"
+}

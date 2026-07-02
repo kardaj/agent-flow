@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T16:09:19+02:00",
+  "review_agent_id": "codex-clarification-review",
+  "target": "changes/briefs/0003-configurable-test-review-checklist.md",
+  "target_hash": "9a5382007ca9a1f1b2be67b7edcb937c307d4127976e9358357975f220c1588c"
+}
