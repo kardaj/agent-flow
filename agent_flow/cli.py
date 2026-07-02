@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import click
 
+from agent_flow.adapters.agent_cli import (
+    AgentCliAdapter,
+    AgentCliCommandNotFoundError,
+    AgentCliInvocation,
+    SubprocessAgentCliAdapter,
+)
 from agent_flow.brief import resolve_brief_path, validate_brief
 from agent_flow.config import load_config
 from agent_flow.models import GateName
@@ -30,6 +35,7 @@ from agent_flow.workflow import (
     render_prompts,
     start_change,
     status,
+    sync_project,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -42,9 +48,20 @@ def main() -> None:
     cli()
 
 
+def embedded_main() -> None:
+    """Run the embedded project-local workflow CLI."""
+
+    embedded_cli()
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 def cli() -> None:
     """Manage agentic coding workflows."""
+
+
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+def embedded_cli() -> None:
+    """Run project-local agent-flow workflows."""
 
 
 @cli.command()
@@ -63,6 +80,16 @@ def init(name: str | None, flavor: str, agents_md: bool) -> None:
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
     click.echo(f"Config: {project.config.paths.config}")
     click.echo(f"Prompts: {project.config.paths.prompts}")
+
+
+@cli.command()
+def sync() -> None:
+    """Refresh the project-local embedded agent-flow installation."""
+
+    config = sync_project(discover_root())
+    click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
+    click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
+    click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
 
 
 @cli.command("new")
@@ -115,17 +142,23 @@ def start(brief: str) -> None:
 @cli.command()
 @click.argument("brief_or_objective", required=False)
 def implement(brief_or_objective: str | None) -> None:
-    """Prepare an implementation loop handoff."""
+    """Open an implementation loop."""
 
     config = _config()
     brief_path: Path | None = None
+    objective: str | None = None
     if brief_or_objective:
         try:
             brief_path = resolve_brief_path(config, brief_or_objective)
         except FileNotFoundError:
+            objective = brief_or_objective
+    else:
+        try:
+            brief_path = resolve_brief_path(config, None)
+        except FileNotFoundError:
             brief_path = None
-    click.echo(json.dumps(launch_plan(config, "implement", brief_path), indent=2))
     click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
+    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective)
 
 
 @cli.command("status")
@@ -349,6 +382,7 @@ def _launch_adapter(
     *,
     brief_path: Path | None = None,
     objective: str | None = None,
+    agent_cli: AgentCliAdapter | None = None,
 ) -> None:
     plan = launch_plan(config, mode, brief_path)
     if not plan.get("enabled"):
@@ -356,14 +390,20 @@ def _launch_adapter(
         return
 
     prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
-    command = [str(plan["command"]), *list(plan["args"]), prompt]
+    invocation = AgentCliInvocation(
+        adapter=str(plan["adapter"]),
+        command=str(plan["command"]),
+        args=list(plan["args"]),
+        prompt=prompt,
+        mode=mode,
+    )
     click.echo(f"Launching {plan['adapter']} {mode} session...")
     try:
-        completed = subprocess.run(command, check=False)
-    except FileNotFoundError as exc:
-        raise click.ClickException(f"adapter command not found: {plan['command']}") from exc
-    if completed.returncode:
-        raise click.ClickException(f"adapter exited with status {completed.returncode}")
+        result = (agent_cli or SubprocessAgentCliAdapter()).launch(invocation)
+    except AgentCliCommandNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if result.returncode:
+        raise click.ClickException(f"adapter exited with status {result.returncode}")
 
 
 def _launch_prompt(
@@ -375,11 +415,21 @@ def _launch_prompt(
 ) -> str:
     prompt_path = config.paths.prompts / f"agent-flow-{mode}.md"
     prompt = prompt_path.read_text() if prompt_path.exists() else ""
+    mode_label = {"clarify": "clarification", "implement": "implementation"}.get(mode, mode)
     context_lines = ["", "## agent-flow invocation context", ""]
     if brief_path:
-        context_lines.extend(["Mode: brief-targeted clarification", f"Change Brief: {brief_path}"])
+        context_lines.extend([f"Mode: brief-targeted {mode_label}", f"Change Brief: {brief_path}"])
     elif objective:
-        context_lines.extend(["Mode: ad hoc clarification", f"Objective: {objective}"])
+        context_lines.extend([f"Mode: ad hoc {mode_label}", f"Objective: {objective}"])
     else:
-        context_lines.append("Mode: raw clarification chat. No Change Brief was provided.")
+        context_lines.append(f"Mode: raw {mode_label} chat. No Change Brief was provided.")
     return prompt.rstrip() + "\n" + "\n".join(context_lines) + "\n"
+
+
+embedded_cli.add_command(new_command, "new")
+embedded_cli.add_command(clarify)
+embedded_cli.add_command(start)
+embedded_cli.add_command(implement)
+embedded_cli.add_command(status_command, "status")
+embedded_cli.add_command(finish)
+embedded_cli.add_command(agent)

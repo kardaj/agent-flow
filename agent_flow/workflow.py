@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import shutil
+import stat
+import tempfile
+import zipapp
 from datetime import datetime
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -14,20 +18,28 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from agent_flow import __version__
 from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
 from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
-from agent_flow.config import default_config_dict, load_config, write_config
+from agent_flow.config import default_config_dict, load_config, merge_default_config, write_config
 from agent_flow.flavors import surface_rows
 from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
 
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review")
+EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
+LOCAL_CLI_NAME = "cli.sh"
 AGENTS_SNIPPET_HEADING = "## Agent Workflow"
 AGENTS_SNIPPET_BULLET = (
     "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
     "read and follow `prompts/agent-flow-implement.md`."
 )
+AGENTS_SNIPPET_MANAGED_NOTE = (
+    "This section is managed by `agent-flow sync`; do not edit it directly. Add project-specific instructions outside "
+    "the `agent-flow` markers."
+)
 AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
 AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
+_EMBEDDED_ARTIFACT_CACHE: Path | None = None
 
 
 def init_project(
@@ -38,17 +50,50 @@ def init_project(
     project_name = name or root.name
     data = default_config_dict(project_name, flavor)
     data["instructions"]["update_agents_md"] = update_agents_md
-    paths = load_config(root).paths
-    write_config(paths.config, data)
+    return sync_project(root, base_config=data)
+
+
+def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> ProjectConfig:
+    """Refresh project-local agent-flow managed files and embedded CLI."""
+
+    root = root.resolve()
+    existing_data = _read_existing_config(root)
+    seed = existing_data or base_config or default_config_dict(root.name, "python-lib")
+    project = seed.get("project", {})
+    project_name = str(project.get("name", root.name))
+    flavor = str(project.get("flavor", "python-lib"))
+    defaults = default_config_dict(project_name, flavor)
+    if base_config:
+        defaults = merge_default_config(defaults, base_config)
+    data = merge_default_config(defaults, existing_data) if existing_data else defaults
+
+    cached_artifact = _build_embedded_artifact()
+    agent_flow_dir = root / ".agent-flow"
+    if agent_flow_dir.exists():
+        shutil.rmtree(agent_flow_dir)
+
+    write_config(agent_flow_dir / "config.toml", data)
     config = load_config(root)
     _copy_default_templates(config)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
+    _write_local_cli(config)
     ensure_current_gitignored(config)
     render_prompts(config)
-    if update_agents_md:
+    update_pyproject_metadata(config)
+    if config.update_agents_md:
         update_agents_md_instruction(config)
     return config
+
+
+def _read_existing_config(root: Path) -> dict[str, Any]:
+    config_path = root / ".agent-flow" / "config.toml"
+    if not config_path.exists():
+        return {}
+    import tomllib
+
+    return tomllib.loads(config_path.read_text())
 
 
 def render_prompts(config: ProjectConfig) -> list[Path]:
@@ -406,6 +451,27 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
 
 
+def update_pyproject_metadata(config: ProjectConfig) -> Path | None:
+    """Point Python projects at the embedded local CLI without adding entry points."""
+
+    if config.flavor not in {"python-backend", "python-lib"}:
+        return None
+    pyproject = config.paths.root / "pyproject.toml"
+    if not pyproject.exists():
+        return None
+    text = pyproject.read_text()
+    updated = _upsert_agent_flow_pyproject_table(
+        text,
+        {
+            "mode": "embedded",
+            "local_cli": ".agent-flow/cli.sh",
+        },
+    )
+    if updated != text:
+        pyproject.write_text(updated)
+    return pyproject
+
+
 def launch_plan(config: ProjectConfig, mode: str, brief_path: Path | None = None) -> dict[str, Any]:
     """Return the configured adapter invocation without running it."""
 
@@ -425,6 +491,112 @@ def launch_plan(config: ProjectConfig, mode: str, brief_path: Path | None = None
         "brief_path": str(brief_path) if brief_path else None,
         "executed": False,
     }
+
+
+def _upsert_agent_flow_pyproject_table(text: str, values: dict[str, str]) -> str:
+    lines = text.splitlines()
+    header = "[tool.agent-flow]"
+    start = next((index for index, line in enumerate(lines) if line.strip() == header), None)
+    if start is None:
+        block = [header, *[f'{key} = "{value}"' for key, value in values.items()]]
+        return text.rstrip() + "\n\n" + "\n".join(block) + "\n" if text.strip() else "\n".join(block) + "\n"
+
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        stripped = lines[index].strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            end = index
+            break
+
+    block = lines[start:end]
+    seen: set[str] = set()
+    updated_block: list[str] = []
+    for line in block:
+        stripped = line.strip()
+        key = stripped.split("=", 1)[0].strip() if "=" in stripped else ""
+        if key in values:
+            updated_block.append(f'{key} = "{values[key]}"')
+            seen.add(key)
+        else:
+            updated_block.append(line)
+    for key, value in values.items():
+        if key not in seen:
+            updated_block.append(f'{key} = "{value}"')
+
+    trailing_newline = "\n" if text.endswith("\n") else ""
+    return "\n".join([*lines[:start], *updated_block, *lines[end:]]) + trailing_newline
+
+
+def _write_local_cli(config: ProjectConfig) -> Path:
+    path = config.paths.agent_flow_dir / LOCAL_CLI_NAME
+    path.write_text(
+        "\n".join(
+            [
+                "#!/usr/bin/env sh",
+                "set -eu",
+                'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
+                'exec "${PYTHON:-python3}" "$SCRIPT_DIR/agent-flow.pyz" "$@"',
+                "",
+            ]
+        )
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def _build_embedded_artifact() -> Path:
+    global _EMBEDDED_ARTIFACT_CACHE
+    if _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
+        return _EMBEDDED_ARTIFACT_CACHE
+
+    cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{_embedded_source_hash()}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / EMBEDDED_ARTIFACT_NAME
+    with tempfile.TemporaryDirectory(prefix="agent-flow-zipapp-") as tmp:
+        staging = Path(tmp) / "app"
+        staging.mkdir()
+        _copy_import_package("agent_flow", staging)
+        for package in ("click", "jinja2", "markupsafe"):
+            _copy_import_package(package, staging)
+        (staging / "__main__.py").write_text(
+            "\n".join(
+                [
+                    "from agent_flow.cli import embedded_main",
+                    "",
+                    "if __name__ == '__main__':",
+                    "    embedded_main()",
+                    "",
+                ]
+            )
+        )
+        built = Path(tmp) / EMBEDDED_ARTIFACT_NAME
+        zipapp.create_archive(staging, built, interpreter="/usr/bin/env python3")
+        shutil.copy2(built, target)
+    _EMBEDDED_ARTIFACT_CACHE = target
+    return target
+
+
+def _embedded_source_hash() -> str:
+    package_root = Path(__file__).parent
+    digest = hashlib.sha256()
+    for path in sorted(package_root.rglob("*.py")):
+        digest.update(str(path.relative_to(package_root)).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def _copy_import_package(package: str, destination_root: Path) -> None:
+    spec = importlib.util.find_spec(package)
+    if spec is None:
+        raise RuntimeError(f"cannot build embedded CLI: required package is unavailable: {package}")
+    if spec.submodule_search_locations:
+        source = Path(next(iter(spec.submodule_search_locations)))
+        destination = destination_root / package
+        shutil.copytree(source, destination, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        return
+    if not spec.origin:
+        raise RuntimeError(f"cannot build embedded CLI: cannot locate package: {package}")
+    shutil.copy2(spec.origin, destination_root / Path(spec.origin).name)
 
 
 def ensure_current_gitignored(config: ProjectConfig) -> None:
@@ -474,6 +646,8 @@ def _agents_md_managed_block() -> str:
         [
             AGENTS_SNIPPET_START,
             AGENTS_SNIPPET_HEADING,
+            "",
+            AGENTS_SNIPPET_MANAGED_NOTE,
             "",
             AGENTS_SNIPPET_BULLET,
             AGENTS_SNIPPET_END,
@@ -559,9 +733,13 @@ def _ensure_workbook(config: ProjectConfig) -> Path:
     template_path = config.paths.templates / "briefs" / "workbook.md.j2"
     if template_path.exists():
         env = Environment(loader=FileSystemLoader(str(template_path.parent)), autoescape=False)
-        text = env.get_template(template_path.name).render(config=config)
+        text = env.get_template(template_path.name).render(config=config, agent_flow_cli_version=__version__)
     else:
-        text = "# Workbook\n\n## Current understanding\n\n## Decisions\n\n## Files and areas inspected\n\n## Implementation log\n\n## Verification\n\n## Follow-ups\n\n## Workflow learnings\n"
+        text = (
+            f'---\nagent_flow_cli_version: "{__version__}"\n---\n'
+            "# Workbook\n\n## Current understanding\n\n## Decisions\n\n## Files and areas inspected\n\n"
+            "## Implementation log\n\n## Verification\n\n## Follow-ups\n\n## Workflow learnings\n"
+        )
     config.paths.current.mkdir(parents=True, exist_ok=True)
     workbook.write_text(text)
     return workbook

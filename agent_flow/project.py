@@ -16,6 +16,7 @@ from agent_flow.workflow import (
     render_prompts,
     start_change,
     status,
+    sync_project,
 )
 
 
@@ -95,6 +96,12 @@ class Project:
         """Render project prompts."""
 
         return render_prompts(self.config)
+
+    def sync(self) -> "Project":
+        """Refresh the project-local embedded installation."""
+
+        self.config = sync_project(self.root)
+        return self
 
     def validate_brief(self, brief_or_id: str) -> ValidationResult:
         """Validate one brief."""

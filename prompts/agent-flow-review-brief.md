@@ -18,7 +18,7 @@ Enabled contact surfaces:
 - `observability`: Observability
 - `tests`: Tests
 
-Use `agent-flow agent validate brief <path>` for mechanical validation, then apply judgment to whether a strong implementation agent could execute the brief without product invention.
+Use `.agent-flow/cli.sh agent validate brief <path>` for mechanical validation, then apply judgment to whether a strong implementation agent could execute the brief without product invention.
 
 Look for contradictions inside the brief, conflicts with canonical docs, missing acceptance criteria, missing or weak behavioral test scenarios, unresolved open questions hidden as assumptions or implementation notes, underspecified named contact surfaces, operational details required by the flavor, and implementation notes that over-constrain the solution without clarifying behavior.
 

@@ -19,11 +19,11 @@ Enabled contact surfaces:
 
 Use these mechanical commands where applicable:
 
-- `agent-flow agent status`
-- `agent-flow agent current`
-- `agent-flow agent validate brief <path>`
-- `agent-flow agent workbook validate`
-- `agent-flow agent artifacts validate`
+- `.agent-flow/cli.sh agent status`
+- `.agent-flow/cli.sh agent current`
+- `.agent-flow/cli.sh agent validate brief <path>`
+- `.agent-flow/cli.sh agent workbook validate`
+- `.agent-flow/cli.sh agent artifacts validate`
 
 Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
 

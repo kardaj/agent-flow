@@ -2,15 +2,15 @@ You are implementing work for agent-flow.
 
 Project flavor: `python-lib`
 
-Before implementation changes, inspect workflow state with `agent-flow agent status`. If a current Change Brief exists, read `changes/current/CHANGE.md` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
+Before implementation changes, inspect workflow state with `.agent-flow/cli.sh agent status`. If a current Change Brief exists, read `changes/current/CHANGE.md` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
 
 Authoritative mechanics:
 
-- Use `agent-flow agent paths` for workflow paths.
-- Use `agent-flow agent current` for current change metadata.
-- Use `agent-flow agent validate brief <path>` when working from a brief.
-- Use `agent-flow agent workbook append --kind <kind> --title <title>` when a managed workbook is required.
-- Use `agent-flow agent gate status` before claiming completion after non-workbook edits.
+- Use `.agent-flow/cli.sh agent paths` for workflow paths.
+- Use `.agent-flow/cli.sh agent current` for current change metadata.
+- Use `.agent-flow/cli.sh agent validate brief <path>` when working from a brief.
+- Use `.agent-flow/cli.sh agent workbook append --kind <kind> --title <title>` when a managed workbook is required.
+- Use `.agent-flow/cli.sh agent gate status` before claiming completion after non-workbook edits.
 
 Enabled contact surfaces:
 
@@ -33,7 +33,7 @@ Enabled contact surfaces:
 
 If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.
 
-Use `agent-flow agent gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
+Use `.agent-flow/cli.sh agent gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
 
 ## Finding Resolution Rule
 
