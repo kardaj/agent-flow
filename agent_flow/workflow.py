@@ -21,7 +21,7 @@ from jinja2 import Environment, FileSystemLoader
 from agent_flow import __version__
 from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
 from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
-from agent_flow.config import default_config_dict, load_config, merge_default_config, write_config
+from agent_flow.config import default_config_dict, load_config, merge_default_config, sparse_config_dict, write_config
 from agent_flow.flavors import surface_rows
 from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
 
@@ -72,7 +72,7 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
     if agent_flow_dir.exists():
         shutil.rmtree(agent_flow_dir)
 
-    write_config(root / "agent-flow.config", data)
+    write_config(root / "agent-flow.config", sparse_config_dict(data))
     config = load_config(root)
     _copy_default_templates(config)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):

@@ -9,6 +9,43 @@ from typing import Any
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import ProjectConfig, ProjectPaths
 
+_MISSING = object()
+
+_ALWAYS_PERSISTED_CONFIG_PATHS = (
+    ("project", "name"),
+    ("project", "flavor"),
+    ("surfaces", "enabled"),
+)
+
+_PERSISTED_CONFIG_PATHS = (
+    *_ALWAYS_PERSISTED_CONFIG_PATHS,
+    ("workflow", "briefs_dir"),
+    ("workflow", "current_dir"),
+    ("workflow", "done_dir"),
+    ("workflow", "sequence_digits"),
+    ("workflow", "start_launches_agent"),
+    ("workflow", "workbook_required_for_managed_changes"),
+    ("workflow", "workbook_required_for_ad_hoc_tasks"),
+    ("archive", "include"),
+    ("archive", "include_if_exists"),
+    ("archive", "exclude"),
+    ("templates", "rendered_prompts_dir"),
+    ("instructions", "update_agents_md"),
+    ("instructions", "agents_md_path"),
+    ("instructions", "implementation_prompt_path"),
+    ("adapters", "codex", "enabled"),
+    ("adapters", "codex", "command"),
+    ("adapters", "codex", "args"),
+    ("adapters", "codex", "mode"),
+    ("adapters", "codex", "skill_dir"),
+    ("git", "enabled"),
+    ("git", "trunk_branch"),
+    ("git", "branch_prefix"),
+    ("git", "create_branch_on_start"),
+    ("git", "merge_on_finish"),
+)
+_ALWAYS_PERSISTED_CONFIG_PATH_SET = set(_ALWAYS_PERSISTED_CONFIG_PATHS)
+
 
 def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
     """Return default project config as nested dictionaries."""
@@ -112,6 +149,51 @@ def merge_default_config(defaults: dict[str, Any], existing: dict[str, Any]) -> 
         else:
             merged[key] = value
     return merged
+
+
+def sparse_config_dict(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the durable project config without generated defaults."""
+
+    project = data.get("project", {})
+    project_name = str(project.get("name", ""))
+    flavor = str(project.get("flavor", "python-lib"))
+    defaults = default_config_dict(project_name, flavor)
+    sparse: dict[str, Any] = {}
+    for path in _PERSISTED_CONFIG_PATHS:
+        value = _get_nested(data, path)
+        if value is _MISSING:
+            if path not in _ALWAYS_PERSISTED_CONFIG_PATH_SET:
+                continue
+            value = _get_nested(defaults, path)
+        default = _get_nested(defaults, path)
+        if path in _ALWAYS_PERSISTED_CONFIG_PATH_SET or value != default:
+            _set_nested(sparse, path, value)
+
+    known_roots = set(defaults)
+    for key, value in data.items():
+        if key not in known_roots and key not in sparse:
+            sparse[key] = value
+    return sparse
+
+
+def _get_nested(data: dict[str, Any], path: tuple[str, ...]) -> Any:
+    current: Any = data
+    for key in path:
+        if not isinstance(current, dict) or key not in current:
+            return _MISSING
+        current = current[key]
+    return current
+
+
+def _set_nested(data: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+    current = data
+    for key in path[:-1]:
+        child = current.setdefault(key, {})
+        if not isinstance(child, dict):
+            child = {}
+            current[key] = child
+        current = child
+    current[path[-1]] = value
 
 
 def _surface_catalog_config() -> dict[str, dict[str, object]]:

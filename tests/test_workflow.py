@@ -21,6 +21,7 @@ from agent_flow.adapters.git import GitBranchMutation, GitCommandResult, Subproc
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
 from agent_flow.config import load_config
+from agent_flow.flavors import default_surfaces_for_flavor
 from agent_flow.models import GateName
 from agent_flow.project import Project
 from agent_flow.workflow import (
@@ -105,9 +106,14 @@ def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
 
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
+    config_data = tomllib.loads(project.config.paths.config.read_text())
 
     assert project.config.paths.config.exists()
     assert project.config.paths.config == tmp_path / "agent-flow.config"
+    assert config_data == {
+        "project": {"name": "Example", "flavor": "python-backend"},
+        "surfaces": {"enabled": default_surfaces_for_flavor("python-backend")},
+    }
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
@@ -149,6 +155,7 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
 
     prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
     pyproject = tomllib.loads((tmp_path / "pyproject.toml").read_text())
+    config_data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
     status_data = json.loads(status_result.stdout)
 
     assert result.exit_code == 0
@@ -156,6 +163,8 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "agent-flow.config").exists()
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
+    assert config_data["instructions"] == {"update_agents_md": False}
+    assert "catalog" not in config_data["surfaces"]
     assert ".agent-flow/cli.sh agent status" in prompt
     assert "agent-flow agent " not in prompt
     assert pyproject["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
@@ -245,8 +254,10 @@ def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path:
     assert data["project"]["name"] == "Custom Name"
     assert data["project"]["flavor"] == "web-app"
     assert data["workflow"]["briefs_dir"] == "work/items"
-    assert data["workflow"]["sequence_digits"] == 4
+    assert "sequence_digits" not in data["workflow"]
+    assert data["surfaces"]["enabled"] == default_surfaces_for_flavor("web-app")
     assert data["custom"]["value"] == "preserved"
+    assert "quality_gate" not in data
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "work" / "items").is_dir()
@@ -285,7 +296,58 @@ def test_sync_migrates_legacy_agent_flow_config_to_root_config(tmp_path: Path) -
 
     assert synced.name == "Legacy"
     assert data["project"] == {"name": "Legacy", "flavor": "web-app"}
+    assert data["surfaces"]["enabled"] == default_surfaces_for_flavor("web-app")
     assert not legacy_config.exists()
+
+
+def test_sync_prunes_expanded_generated_config_to_project_contract(tmp_path: Path) -> None:
+    (tmp_path / "agent-flow.config").write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Expanded"',
+                'flavor = "python-lib"',
+                "",
+                "[workflow]",
+                "single_current_change = true",
+                'briefs_dir = "planned/briefs"',
+                "sequence_digits = 4",
+                "",
+                "[surfaces]",
+                'enabled = ["public_api", "packaging", "configuration", "observability", "tests"]',
+                "",
+                "[surfaces.catalog.public_api]",
+                'label = "Public API"',
+                'aliases = ["library api", "exported api", "backward compatibility"]',
+                "",
+                "[quality_gate]",
+                'review_agent_model = "gpt-5.5"',
+                'review_agent_reasoning_effort = "high"',
+                'mode = "diff-review"',
+                'on_unavailable = "block"',
+                "",
+                "[adapters.claude]",
+                "enabled = false",
+                'command = "claude"',
+                "args = []",
+                'commands_dir = ".claude/commands"',
+                "",
+                "[custom]",
+                'value = "preserved"',
+                "",
+            ]
+        )
+    )
+
+    synced = sync_project(tmp_path)
+    data = tomllib.loads(synced.paths.config.read_text())
+
+    assert data == {
+        "project": {"name": "Expanded", "flavor": "python-lib"},
+        "workflow": {"briefs_dir": "planned/briefs"},
+        "surfaces": {"enabled": default_surfaces_for_flavor("python-lib")},
+        "custom": {"value": "preserved"},
+    }
 
 
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:

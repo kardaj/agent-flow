@@ -9,7 +9,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
-from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR
+from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR, SURFACE_CATALOG
 from agent_flow.models import BriefStatus, ChangeBrief, ProjectConfig, ValidationMessage, ValidationResult
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<frontmatter>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
@@ -247,9 +247,8 @@ def _validate_surfaces(
             )
         )
         return
-    known_surfaces = config.raw.get("surfaces", {}).get("catalog", {})
     for surface in surfaces:
-        if surface not in known_surfaces:
+        if surface not in SURFACE_CATALOG:
             warnings.append(
                 ValidationMessage("surface_unknown", f"unknown contact surface: {surface}", str(brief.path))
             )
