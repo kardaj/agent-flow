@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T21:10:43+02:00",
+  "review_agent_id": "019f243c-0e41-7f70-99e7-9126ac526118",
+  "target": "changes/briefs/0006-remove-canonical-doc-control-fields.md",
+  "target_hash": "2fe180312cda33f8f5dbd2b73482a19cada8092c1442240722263fb06ef091ff"
+}

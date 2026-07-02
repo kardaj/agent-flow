@@ -2,10 +2,10 @@
 id: 0006-remove-canonical-doc-control-fields
 sequence: 6
 slug: remove-canonical-doc-control-fields
-status: todo
+status: done
 created_at: 2026-07-02T20:35:00+02:00
 started_at: 2026-07-02T21:16:43+02:00
-finished_at:
+finished_at: 2026-07-02T21:30:39+02:00
 branch: change/0006-remove-canonical-doc-control-fields
 project_flavor: python-lib
 contact_surfaces:
