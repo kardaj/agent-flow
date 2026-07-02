@@ -31,8 +31,11 @@ LOCAL_CLI_NAME = "cli.sh"
 AGENTS_SNIPPET_HEADING = "## Agent Workflow"
 AGENTS_SNIPPET_BULLET = (
     "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
-    "read and follow `prompts/agent-flow-implement.md`; when changing CLI commands, keep "
-    "`agent_flow/assets/templates` prompts in sync."
+    "read and follow `prompts/agent-flow-implement.md`."
+)
+AGENTS_SNIPPET_MANAGED_NOTE = (
+    "This section is managed by `agent-flow sync`; do not edit it directly. Add project-specific instructions outside "
+    "the `agent-flow` markers."
 )
 AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
 AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
@@ -47,10 +50,7 @@ def init_project(
     project_name = name or root.name
     data = default_config_dict(project_name, flavor)
     data["instructions"]["update_agents_md"] = update_agents_md
-    config = sync_project(root, base_config=data)
-    if update_agents_md:
-        update_agents_md_instruction(config)
-    return config
+    return sync_project(root, base_config=data)
 
 
 def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> ProjectConfig:
@@ -82,6 +82,8 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
     ensure_current_gitignored(config)
     render_prompts(config)
     update_pyproject_metadata(config)
+    if config.update_agents_md:
+        update_agents_md_instruction(config)
     return config
 
 
@@ -644,6 +646,8 @@ def _agents_md_managed_block() -> str:
         [
             AGENTS_SNIPPET_START,
             AGENTS_SNIPPET_HEADING,
+            "",
+            AGENTS_SNIPPET_MANAGED_NOTE,
             "",
             AGENTS_SNIPPET_BULLET,
             AGENTS_SNIPPET_END,

@@ -84,8 +84,9 @@ def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: 
     assert "# AGENTS.md instructions" not in agents_md
     assert "<!-- agent-flow:start -->" in agents_md
     assert "<!-- agent-flow:end -->" in agents_md
+    assert "This section is managed by `agent-flow sync`" in agents_md
     assert "prompts/agent-flow-implement.md" in agents_md
-    assert "keep `agent_flow/assets/templates` prompts in sync" in agents_md
+    assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
 
 
 def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
@@ -196,6 +197,28 @@ def test_sync_skips_pyproject_metadata_for_non_python_flavor(tmp_path: Path) -> 
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
 
 
+def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib")
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text(
+        "<!-- agent-flow:start -->\n"
+        "## Agent Workflow\n\n"
+        "- Stale managed instruction.\n"
+        "<!-- agent-flow:end -->\n\n"
+        "## Project Instructions\n\n"
+        "- Keep local project guidance here.\n"
+    )
+
+    sync_project(tmp_path)
+    text = agents_md.read_text()
+
+    assert "Stale managed instruction" not in text
+    assert "This section is managed by `agent-flow sync`" in text
+    assert "prompts/agent-flow-implement.md" in text
+    assert "## Project Instructions" in text
+    assert "- Keep local project guidance here." in text
+
+
 def test_asset_prompts_use_embedded_cli_for_project_workflow_commands() -> None:
     prompt_paths = [
         Path("agent_flow/assets/templates/prompts/clarify.md.j2"),
@@ -234,6 +257,7 @@ def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path
     assert "## Other Section" in first_update
     assert "<!-- agent-flow:start -->" in first_update
     assert "<!-- agent-flow:end -->" in first_update
+    assert "This section is managed by `agent-flow sync`" in first_update
     assert "Old agent-flow instruction" not in first_update
 
 
