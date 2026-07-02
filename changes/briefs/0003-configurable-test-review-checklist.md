@@ -4,7 +4,7 @@ sequence: 3
 slug: configurable-test-review-checklist
 status: todo
 created_at: 2026-07-02T15:59:23+02:00
-started_at:
+started_at: 2026-07-02T16:10:21+02:00
 finished_at:
 branch: change/0003-configurable-test-review-checklist
 project_flavor: python-lib

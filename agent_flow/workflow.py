@@ -21,7 +21,15 @@ from jinja2 import Environment, FileSystemLoader
 from agent_flow import __version__
 from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
 from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
-from agent_flow.config import default_config_dict, load_config, merge_default_config, sparse_config_dict, write_config
+from agent_flow.config import (
+    default_config_dict,
+    load_config,
+    merge_default_config,
+    sparse_config_dict,
+    validate_prompt_config,
+    validate_prompt_config_data,
+    write_config,
+)
 from agent_flow.flavors import surface_rows
 from agent_flow.models import GateName, GateState, ProjectConfig, ValidationMessage, ValidationResult
 
@@ -72,6 +80,7 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
     if base_config:
         defaults = merge_default_config(defaults, base_config)
     data = merge_default_config(defaults, existing_data) if existing_data else defaults
+    _raise_for_prompt_config_validation(validate_prompt_config_data(root, data))
 
     cached_artifact = _build_embedded_artifact()
     agent_flow_dir = root / ".agent-flow"
@@ -108,6 +117,7 @@ def _read_existing_config(root: Path) -> dict[str, Any]:
 def render_prompts(config: ProjectConfig) -> list[Path]:
     """Render project-local prompt files from templates and config."""
 
+    _raise_for_prompt_config_validation(validate_prompt_config(config))
     template_dir = config.paths.templates
     env = Environment(
         loader=FileSystemLoader(str(template_dir)), autoescape=False, trim_blocks=True, lstrip_blocks=True
@@ -800,11 +810,18 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         "paths": paths_dict(config),
         "surfaces": surface_rows(config.enabled_surfaces),
         "canonical_docs": config.raw.get("canonical_docs", {}),
+        "test_review": config.raw.get("test_review", {}),
         "review": config.raw.get("review", {}),
         "quality_gate": config.raw.get("quality_gate", {}),
         "workflow": config.raw.get("workflow", {}),
         "config": config,
     }
+
+
+def _raise_for_prompt_config_validation(result: ValidationResult) -> None:
+    if result.ok:
+        return
+    raise RuntimeError(f"prompt config validation failed: {json.dumps(result.to_dict())}")
 
 
 def _ensure_workbook(config: ProjectConfig) -> Path:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,8 @@ _PATH_FIELDS = (
     ("instructions", "implementation_prompt_path"),
     ("adapters", "codex", "skill_dir"),
 )
+_ATX_HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_SETEXT_HEADING_PATTERN = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 
 
 def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
@@ -357,6 +360,7 @@ def validate_config(
     _validate_archive(intended, errors)
     _validate_adapters(intended, errors)
     _validate_canonical_docs(intended, errors)
+    errors.extend(validate_prompt_config_data(current_config.paths.root, intended).errors)
     _validate_git(intended, errors)
     _validate_paths(intended, errors)
 
@@ -547,6 +551,94 @@ def _validate_canonical_doc_modes(path: str, inject_into: Any, errors: list[Vali
         )
 
 
+def _validate_test_review(root: Path, data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    test_review = data.get("test_review")
+    if test_review is None:
+        return
+    if not isinstance(test_review, dict):
+        errors.append(ValidationMessage("config_table_invalid", "test_review must be a TOML table", "test_review"))
+        return
+
+    checklist_path = test_review.get("checklist_path")
+    if checklist_path is None:
+        errors.append(
+            ValidationMessage(
+                "test_review_checklist_path_missing",
+                "test_review.checklist_path is required when test_review is configured",
+                "test_review.checklist_path",
+            )
+        )
+        return
+    if not isinstance(checklist_path, str) or not _is_safe_relative_config_path(checklist_path):
+        errors.append(
+            ValidationMessage(
+                "test_review_checklist_path_invalid",
+                "test_review.checklist_path must be a non-empty project-relative path that does not contain '..'",
+                "test_review.checklist_path",
+            )
+        )
+        return
+
+    resolved_checklist = root / checklist_path
+    if not resolved_checklist.is_file():
+        errors.append(
+            ValidationMessage(
+                "test_review_checklist_missing",
+                f"test_review.checklist_path does not point to an existing file: {checklist_path}",
+                "test_review.checklist_path",
+            )
+        )
+        return
+
+    checklist_section = test_review.get("checklist_section")
+    if checklist_section is None:
+        return
+    if not isinstance(checklist_section, str) or not checklist_section.strip():
+        errors.append(
+            ValidationMessage(
+                "test_review_checklist_section_invalid",
+                "test_review.checklist_section must be a non-empty string",
+                "test_review.checklist_section",
+            )
+        )
+        return
+    if checklist_section.strip() not in _markdown_headings(resolved_checklist.read_text()):
+        errors.append(
+            ValidationMessage(
+                "test_review_checklist_section_missing",
+                f"test_review.checklist_section {checklist_section!r} was not found as a Markdown heading in {checklist_path}",
+                "test_review.checklist_section",
+            )
+        )
+
+
+def _markdown_headings(text: str) -> set[str]:
+    headings: set[str] = set()
+    previous_line = ""
+    for line in text.splitlines():
+        atx_heading = _ATX_HEADING_PATTERN.match(line)
+        if atx_heading:
+            headings.add(atx_heading.group(1).strip())
+        elif previous_line.strip() and _SETEXT_HEADING_PATTERN.match(line):
+            headings.add(previous_line.strip())
+        previous_line = line
+    return headings
+
+
+def validate_prompt_config_data(root: Path, data: dict[str, Any]) -> ValidationResult:
+    """Validate config fields consumed while rendering generated prompts."""
+
+    errors: list[ValidationMessage] = []
+    _validate_test_review(root, data, errors)
+    return ValidationResult(ok=not errors, errors=errors)
+
+
+def validate_prompt_config(config: ProjectConfig) -> ValidationResult:
+    """Validate prompt-consumed fields from a loaded project config."""
+
+    return validate_prompt_config_data(config.paths.root, config.raw)
+
+
 def _validate_git(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
     git = data.get("git", {})
     if not isinstance(git, dict):
@@ -618,6 +710,14 @@ def config_help() -> dict[str, Any]:
                     "review_agent_reasoning_effort": "reasoning effort string",
                     "mode": "quality gate mode string",
                     "on_unavailable": "policy string for unavailable review agents",
+                },
+            },
+            {
+                "table": "test_review",
+                "use": "Configure a checklist that implementation review applies to every new or edited test scenario.",
+                "fields": {
+                    "checklist_path": "required project-relative Markdown checklist file path",
+                    "checklist_section": "optional Markdown heading text inside checklist_path",
                 },
             },
             {

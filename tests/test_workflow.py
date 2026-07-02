@@ -7,6 +7,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 from pytest import MonkeyPatch
 
@@ -29,6 +30,7 @@ from agent_flow.workflow import (
     artifacts_list,
     gate_status,
     mark_gate_clean,
+    render_prompts,
     start_change,
     sync_project,
     update_agents_md_instruction,
@@ -102,6 +104,21 @@ def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
         )
     )
     path.chmod(0o755)
+
+
+def write_minimal_config(path: Path, *, name: str = "Example", extra: list[str] | None = None) -> None:
+    lines = [
+        "[project]",
+        f'name = "{name}"',
+        'flavor = "python-lib"',
+        "",
+        "[surfaces]",
+        'enabled = ["public_api", "packaging", "configuration", "observability", "tests"]',
+        "",
+    ]
+    if extra:
+        lines.extend(extra)
+    path.write_text("\n".join(lines))
 
 
 def test_init_creates_config_prompts_templates_and_gitignored_current(tmp_path: Path) -> None:
@@ -401,6 +418,59 @@ def test_sync_preserves_configured_canonical_doc_hooks(tmp_path: Path) -> None:
         "optional": False,
     }
     assert data["quality_gate"] == {"mode": "strict-diff-review"}
+
+
+def test_sync_preserves_test_review_config_and_review_prompt_references_file(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "test-scenario-checklist.md").write_text("# Checklist\n\n- Covers behavior.\n")
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[test_review]",
+            'checklist_path = "docs/test-scenario-checklist.md"',
+            "",
+        ],
+    )
+
+    synced = sync_project(tmp_path)
+    data = tomllib.loads(synced.paths.config.read_text())
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review.md").read_text()
+
+    assert data["test_review"] == {"checklist_path": "docs/test-scenario-checklist.md"}
+    assert "Apply the configured checklist to every new or edited test scenario" in review_prompt
+    assert "Checklist file: `docs/test-scenario-checklist.md`" in review_prompt
+    assert "Checklist section:" not in review_prompt
+
+
+def test_sync_preserves_test_review_section_and_review_prompt_references_section(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "testing.md").write_text("# Testing\n\n## Test Scenario Quality Checklist\n\n- Covers behavior.\n")
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[test_review]",
+            'checklist_path = "docs/testing.md"',
+            'checklist_section = "Test Scenario Quality Checklist"',
+            "",
+        ],
+    )
+
+    sync_project(tmp_path)
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review.md").read_text()
+
+    assert "Checklist file: `docs/testing.md`" in review_prompt
+    assert "Checklist section: `Test Scenario Quality Checklist`" in review_prompt
+
+
+def test_review_prompt_omits_checklist_instructions_when_unconfigured(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review.md").read_text()
+
+    assert "Configured test review checklist" not in review_prompt
+    assert "Apply the configured checklist to every new or edited test scenario" not in review_prompt
 
 
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
@@ -1076,6 +1146,133 @@ def test_agent_validate_config_rejects_invalid_canonical_doc_hook(tmp_path: Path
     assert {"path_value_invalid", "canonical_doc_mode_invalid", "boolean_invalid"} <= codes
 
 
+def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "testing.md").write_text(
+        "# Testing\n\nTest guidance.\n\nScenario Checklist\n------------------\n\n- Has assertions.\n"
+    )
+    file_intended = tmp_path / "file-intended.config"
+    write_minimal_config(
+        file_intended,
+        extra=[
+            "[test_review]",
+            'checklist_path = "docs/testing.md"',
+            "",
+        ],
+    )
+    section_intended = tmp_path / "section-intended.config"
+    write_minimal_config(
+        section_intended,
+        extra=[
+            "[test_review]",
+            'checklist_path = "docs/testing.md"',
+            'checklist_section = "Scenario Checklist"',
+            "",
+        ],
+    )
+    monkeypatch.chdir(tmp_path)
+
+    for intended in (file_intended, section_intended):
+        result = CliRunner().invoke(
+            cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+        )
+        data = json.loads(result.output)
+
+        assert result.exit_code == 0
+        assert data["ok"] is True
+
+
+def test_agent_validate_config_rejects_invalid_test_review_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+    cases = {
+        "missing": ("[test_review]", "test_review_checklist_path_missing"),
+        "empty": ('[test_review]\nchecklist_path = ""', "test_review_checklist_path_invalid"),
+        "absolute": ('[test_review]\nchecklist_path = "/tmp/checklist.md"', "test_review_checklist_path_invalid"),
+        "parent": ('[test_review]\nchecklist_path = "../checklist.md"', "test_review_checklist_path_invalid"),
+        "missing_file": ('[test_review]\nchecklist_path = "docs/missing.md"', "test_review_checklist_missing"),
+    }
+
+    for name, (test_review_config, expected_code) in cases.items():
+        intended = tmp_path / f"{name}.config"
+        write_minimal_config(intended, extra=[test_review_config, ""])
+
+        result = CliRunner().invoke(
+            cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+        )
+        data = json.loads(result.output)
+        codes = {error["code"] for error in data["errors"]}
+
+        assert data["ok"] is False
+        assert expected_code in codes
+
+
+def test_agent_validate_config_rejects_empty_and_missing_test_review_section(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "testing.md").write_text("# Testing\n\n## Existing Checklist\n\n- Has assertions.\n")
+    monkeypatch.chdir(tmp_path)
+    cases = {
+        "empty": ('checklist_section = ""', "test_review_checklist_section_invalid"),
+        "missing": (
+            'checklist_section = "Missing Checklist"',
+            "test_review_checklist_section_missing",
+        ),
+    }
+
+    for name, (section_config, expected_code) in cases.items():
+        intended = tmp_path / f"{name}.config"
+        write_minimal_config(
+            intended,
+            extra=[
+                "[test_review]",
+                'checklist_path = "docs/testing.md"',
+                section_config,
+                "",
+            ],
+        )
+
+        result = CliRunner().invoke(
+            cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+        )
+        data = json.loads(result.output)
+        errors = {error["code"]: error for error in data["errors"]}
+
+        assert data["ok"] is False
+        assert expected_code in errors
+
+    missing_error = errors["test_review_checklist_section_missing"]
+    assert "Missing Checklist" in missing_error["message"]
+    assert "docs/testing.md" in missing_error["message"]
+
+
+def test_sync_and_prompt_rendering_reject_invalid_test_review_section(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "testing.md").write_text("# Testing\n\n## Existing Checklist\n\n- Has assertions.\n")
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[test_review]",
+            'checklist_path = "docs/testing.md"',
+            'checklist_section = "Missing Checklist"',
+            "",
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="test_review_checklist_section_missing"):
+        sync_project(tmp_path)
+    project.config = load_config(tmp_path)
+    with pytest.raises(RuntimeError, match="test_review_checklist_section_missing"):
+        render_prompts(project.config)
+
+
 def test_agent_config_help_describes_config_extension_points(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
@@ -1086,6 +1283,10 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
 
     assert result.exit_code == 0
     assert "canonical_docs.<id>" in tables
+    assert "test_review" in tables
+    test_review_help = next(entry for entry in data["extension_points"] if entry["table"] == "test_review")
+    assert "checklist_path" in test_review_help["fields"]
+    assert "checklist_section" in test_review_help["fields"]
     assert "quality_gate" in tables
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
     assert "prompts/agent-flow-*.md" in data["do_not_edit_directly"]
