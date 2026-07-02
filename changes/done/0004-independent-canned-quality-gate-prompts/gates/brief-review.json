@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T19:44:00+02:00",
+  "review_agent_id": "019f23ec-df6a-7a71-81a2-4eb8563475b0",
+  "target": "changes/briefs/0004-independent-canned-quality-gate-prompts.md",
+  "target_hash": "267e386290d04419e6f8d1a193ac36337b548c0511e1116db291145582d57309"
+}

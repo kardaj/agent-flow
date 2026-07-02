@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-02T20:56:35+02:00",
+  "review_agent_id": "019f242e-4c77-7160-b253-f5170e22407c",
+  "target": "changes/briefs/0005-stop-materializing-default-templates.md",
+  "target_hash": "cad420d85b47f63f0c115831ccece47c92a1d658dc33a8649817501f65140a5b"
+}

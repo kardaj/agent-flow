@@ -2,10 +2,10 @@
 id: 0004-independent-canned-quality-gate-prompts
 sequence: 4
 slug: independent-canned-quality-gate-prompts
-status: todo
+status: done
 created_at: 2026-07-02T19:16:11+02:00
 started_at: 2026-07-02T19:44:37+02:00
-finished_at:
+finished_at: 2026-07-02T21:04:51+02:00
 branch: change/0004-independent-canned-quality-gate-prompts
 project_flavor: python-lib
 contact_surfaces:
