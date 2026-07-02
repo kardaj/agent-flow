@@ -54,7 +54,6 @@ _PERSISTED_CONFIG_PATHS = (
 )
 _ALWAYS_PERSISTED_CONFIG_PATH_SET = set(_ALWAYS_PERSISTED_CONFIG_PATHS)
 _ADAPTER_MODES = {"interactive", "exec"}
-_CANONICAL_DOC_MODES = {"clarify", "implement", "review", "review-brief", "configure", "init-config"}
 _PATH_FIELDS = (
     ("workflow", "briefs_dir"),
     ("workflow", "current_dir"),
@@ -134,18 +133,12 @@ def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
         "canonical_docs": {
             "architecture": {
                 "paths": ["ARCHITECTURE.md"],
-                "inject_into": ["clarify", "implement", "review"],
-                "optional": True,
             },
             "behaviors": {
                 "paths": ["docs/behaviors.md"],
-                "inject_into": ["clarify", "implement", "review"],
-                "optional": True,
             },
             "testing": {
                 "paths": ["docs/testing.md"],
-                "inject_into": ["clarify", "implement", "review"],
-                "optional": True,
             },
         },
     }
@@ -196,7 +189,7 @@ def sparse_config_dict(data: dict[str, Any]) -> dict[str, Any]:
     for key, value in data.items():
         if key not in known_roots and key not in sparse:
             sparse[key] = value
-    _preserve_known_root_when_changed(sparse, data, defaults, "canonical_docs")
+    _preserve_canonical_docs_when_changed(sparse, data, defaults)
     return sparse
 
 
@@ -206,6 +199,28 @@ def _preserve_known_root_when_changed(
     value = data.get(key, _MISSING)
     if value is not _MISSING and value != defaults.get(key):
         sparse[key] = value
+
+
+def _preserve_canonical_docs_when_changed(
+    sparse: dict[str, Any], data: dict[str, Any], defaults: dict[str, Any]
+) -> None:
+    value = data.get("canonical_docs", _MISSING)
+    if value is _MISSING:
+        return
+    if _strip_legacy_canonical_doc_fields(value) != defaults.get("canonical_docs"):
+        sparse["canonical_docs"] = value
+
+
+def _strip_legacy_canonical_doc_fields(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    stripped: dict[str, Any] = {}
+    for doc_id, doc in value.items():
+        if not isinstance(doc, dict):
+            stripped[doc_id] = doc
+            continue
+        stripped[doc_id] = {key: doc_value for key, doc_value in doc.items() if key not in {"inject_into", "optional"}}
+    return stripped
 
 
 def _get_nested(data: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -502,11 +517,6 @@ def _validate_canonical_docs(data: dict[str, Any], errors: list[ValidationMessag
             continue
         path = f"canonical_docs.{doc_id}"
         _validate_canonical_doc_paths(path, doc.get("paths"), errors)
-        _validate_canonical_doc_modes(path, doc.get("inject_into"), errors)
-        if "optional" in doc and not isinstance(doc["optional"], bool):
-            errors.append(
-                ValidationMessage("boolean_invalid", f"{path}.optional must be a boolean", f"{path}.optional")
-            )
 
 
 def _validate_canonical_doc_paths(path: str, paths: Any, errors: list[ValidationMessage]) -> None:
@@ -524,29 +534,6 @@ def _validate_canonical_doc_paths(path: str, paths: Any, errors: list[Validation
                 "path_value_invalid",
                 f"{path}.paths contains invalid relative paths: {', '.join(invalid_paths)}",
                 f"{path}.paths",
-            )
-        )
-
-
-def _validate_canonical_doc_modes(path: str, inject_into: Any, errors: list[ValidationMessage]) -> None:
-    if inject_into is None:
-        return
-    if not isinstance(inject_into, list) or not all(isinstance(item, str) for item in inject_into):
-        errors.append(
-            ValidationMessage(
-                "string_list_invalid",
-                f"{path}.inject_into must be a list of prompt modes",
-                f"{path}.inject_into",
-            )
-        )
-        return
-    invalid_modes = sorted(mode for mode in inject_into if mode not in _CANONICAL_DOC_MODES)
-    if invalid_modes:
-        errors.append(
-            ValidationMessage(
-                "canonical_doc_mode_invalid",
-                f"{path}.inject_into contains unknown prompt modes: {', '.join(invalid_modes)}",
-                f"{path}.inject_into",
             )
         )
 
@@ -700,11 +687,9 @@ def config_help() -> dict[str, Any]:
         "extension_points": [
             {
                 "table": "canonical_docs.<id>",
-                "use": "Hook project knowledge into selected agent prompts without editing generated prompt files.",
+                "use": "Declare project documentation paths that agents should inspect when relevant to the workflow prompt they are following.",
                 "fields": {
                     "paths": "list of project-relative documentation paths",
-                    "inject_into": sorted(_CANONICAL_DOC_MODES),
-                    "optional": "boolean; true allows missing docs",
                 },
             },
             {

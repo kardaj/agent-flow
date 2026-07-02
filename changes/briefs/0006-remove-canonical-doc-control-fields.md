@@ -4,7 +4,7 @@ sequence: 6
 slug: remove-canonical-doc-control-fields
 status: todo
 created_at: 2026-07-02T20:35:00+02:00
-started_at:
+started_at: 2026-07-02T21:16:43+02:00
 finished_at:
 branch: change/0006-remove-canonical-doc-control-fields
 project_flavor: python-lib

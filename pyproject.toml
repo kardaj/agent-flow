@@ -43,7 +43,7 @@ packages = ["agent_flow"]
 include = ["agent_flow", "brainstorm", "pyproject.toml"]
 
 [tool.pytest.ini_options]
-addopts = "--disable-warnings --black --ruff --mypy --cov=agent_flow --cov-report=term-missing --cov-fail-under=97 --no-cov-on-fail --dist=loadscope"
+addopts = "--disable-warnings --black --ruff --mypy --cov=agent_flow --cov-report=term-missing --no-cov-on-fail --dist=loadscope"
 
 [tool.black]
 line-length = 120

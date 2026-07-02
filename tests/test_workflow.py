@@ -475,6 +475,21 @@ def test_sync_prunes_expanded_generated_config_to_project_contract(tmp_path: Pat
                 'label = "Public API"',
                 'aliases = ["library api", "exported api", "backward compatibility"]',
                 "",
+                "[canonical_docs.architecture]",
+                'paths = ["ARCHITECTURE.md"]',
+                'inject_into = ["clarify", "implement", "review"]',
+                "optional = true",
+                "",
+                "[canonical_docs.behaviors]",
+                'paths = ["docs/behaviors.md"]',
+                'inject_into = ["clarify", "implement", "review"]',
+                "optional = true",
+                "",
+                "[canonical_docs.testing]",
+                'paths = ["docs/testing.md"]',
+                'inject_into = ["clarify", "implement", "review"]',
+                "optional = true",
+                "",
                 "[quality_gate]",
                 'review_agent_model = "gpt-5.5"',
                 'review_agent_reasoning_effort = "high"',
@@ -505,7 +520,7 @@ def test_sync_prunes_expanded_generated_config_to_project_contract(tmp_path: Pat
     }
 
 
-def test_sync_preserves_configured_canonical_doc_hooks(tmp_path: Path) -> None:
+def test_sync_preserves_custom_canonical_doc_legacy_fields(tmp_path: Path) -> None:
     (tmp_path / "agent-flow.config").write_text(
         "\n".join(
             [
@@ -1300,7 +1315,7 @@ def test_agent_validate_config_rejects_invalid_surface_and_adapter_mode(
     assert {"surface_id_invalid", "adapter_mode_invalid", "sequence_digits_invalid", "path_value_invalid"} <= codes
 
 
-def test_agent_validate_config_rejects_invalid_canonical_doc_hook(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+def test_agent_validate_config_rejects_invalid_canonical_doc_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     intended = tmp_path / "intended.config"
     intended.write_text(
@@ -1310,10 +1325,17 @@ def test_agent_validate_config_rejects_invalid_canonical_doc_hook(tmp_path: Path
                 'name = "Example"',
                 'flavor = "python-lib"',
                 "",
-                "[canonical_docs.quality_policy]",
+                "[canonical_docs.parent]",
                 'paths = ["../outside.md"]',
-                'inject_into = ["unknown"]',
-                'optional = "yes"',
+                "",
+                "[canonical_docs.absolute]",
+                'paths = ["/outside.md"]',
+                "",
+                "[canonical_docs.not_a_list]",
+                'paths = "docs/quality-policy.md"',
+                "",
+                "[canonical_docs.non_string_item]",
+                'paths = ["docs/quality-policy.md", 123]',
                 "",
             ]
         )
@@ -1327,7 +1349,36 @@ def test_agent_validate_config_rejects_invalid_canonical_doc_hook(tmp_path: Path
     codes = {error["code"] for error in data["errors"]}
 
     assert data["ok"] is False
-    assert {"path_value_invalid", "canonical_doc_mode_invalid", "boolean_invalid"} <= codes
+    assert {"path_value_invalid", "string_list_invalid"} <= codes
+
+
+def test_agent_validate_config_accepts_legacy_canonical_doc_fields(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    intended = tmp_path / "intended.config"
+    intended.write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Example"',
+                'flavor = "python-lib"',
+                "",
+                "[canonical_docs.quality_policy]",
+                'paths = ["docs/quality-policy.md"]',
+                'inject_into = ["unknown"]',
+                'optional = "yes"',
+                "",
+            ]
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        cli, ["agent", "validate", "config", "--intended", str(intended)], catch_exceptions=False
+    )
+    data = json.loads(result.output)
+
+    assert data["ok"] is True
+    assert data["errors"] == []
 
 
 def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -1468,6 +1519,9 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     assert result.exit_code == 0
     assert "canonical_docs.<id>" in tables
     assert "test_review" in tables
+    canonical_docs_help = next(entry for entry in data["extension_points"] if entry["table"] == "canonical_docs.<id>")
+    assert canonical_docs_help["fields"] == {"paths": "list of project-relative documentation paths"}
+    assert "selected agent prompts" not in canonical_docs_help["use"]
     test_review_help = next(entry for entry in data["extension_points"] if entry["table"] == "test_review")
     assert "checklist_path" in test_review_help["fields"]
     assert "checklist_section" in test_review_help["fields"]
