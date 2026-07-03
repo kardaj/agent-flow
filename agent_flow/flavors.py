@@ -114,8 +114,8 @@ CANONICAL_SLOT_HEADINGS: dict[str, tuple[str, ...]] = {
 REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     "swift-app": (
         "request",
-        "current_behavior",
         "desired_behavior",
+        "contact_surfaces",
         "copy",
         "design_layout",
         "user_flows",
@@ -130,8 +130,8 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     ),
     "web-app": (
         "request",
-        "current_behavior",
         "desired_behavior",
+        "contact_surfaces",
         "user_flows",
         "edge_cases",
         "behavioral_test_scenarios",
@@ -144,8 +144,8 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     ),
     "python-backend": (
         "request",
-        "current_behavior",
         "desired_behavior",
+        "contact_surfaces",
         "context",
         "edge_cases",
         "behavioral_test_scenarios",
@@ -158,8 +158,8 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     ),
     "python-lib": (
         "request",
-        "current_behavior",
         "desired_behavior",
+        "contact_surfaces",
         "context",
         "edge_cases",
         "behavioral_test_scenarios",

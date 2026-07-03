@@ -174,9 +174,9 @@ def _fallback_brief_body() -> str:
 
 ## Request
 
-## Current Behavior
-
 ## Desired Behavior
+
+## Critical Contact Surfaces
 
 ## Context
 

@@ -235,7 +235,7 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         check=True,
-        env={"PATH": f"{fake_bin}:{os.environ['PATH']}"},
+        env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
         text=True,
     )
 
@@ -636,6 +636,37 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "report a blocker and do not claim implementation completion or gate freshness" in implement_prompt
 
 
+def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
+
+    clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review-brief.md").read_text()
+
+    for prompt in (clarify_prompt, review_prompt):
+        assert "`field: Type` means required unless marked with `?`" in prompt
+        assert "`Type[]` means list" in prompt
+        assert '`"a" | "b"` means enum literals' in prompt
+        assert "`fk A -> B.id on delete restrict` means database-level foreign key behavior" in prompt
+        assert "`readonly`, `server-set`, `client-set`, `derived`, and `immutable after ...`" in prompt
+        assert "only for enabled surfaces touched by the requested change" in prompt or (
+            "Enforce the detailed nested shape only for surfaces the brief actually touches" in prompt
+        )
+        assert "`persistence`: each model/table item should use `- <ModelName> table <table_name>`" in prompt
+        assert "`api`: each endpoint item should use `- <METHOD> <path>`" in prompt
+        assert "`public_api`: each CLI/library item should use `- <callable_or_command>`" in prompt
+        assert "use the `api` endpoint shape instead when the public API is HTTP" in prompt
+        assert "`background_jobs`: each task item should use `- <task_name>`" in prompt
+        assert "Celery tasks fall under this surface" in prompt
+        assert "`tests`: each test group should identify behavior under test" in prompt
+
+    assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
+    assert "lacks its required nested-bullet labels" in review_prompt
+    assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
+    assert "## Brief Findings" in review_prompt
+    assert "## Clarification Questions To Ask" in review_prompt
+    assert "## Readiness" in review_prompt
+
+
 def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(tmp_path: Path) -> None:
     write_minimal_config(
         tmp_path / "agent-flow.config",
@@ -816,10 +847,35 @@ def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
 
     first = project.new_change("Add Public API")
     second = project.new_change("Improve errors")
+    first_text = first.path.read_text()
 
     assert first.id == "0001-add-public-api"
     assert second.id == "0002-improve-errors"
+    assert "## Critical Contact Surfaces" in first_text
+    assert "## Current Behavior" not in first_text
     assert validate_brief(project.config, first.path).ok
+
+
+def test_validate_brief_accepts_legacy_current_behavior_but_requires_contact_surfaces(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Validate contracts")
+
+    legacy_text = brief.path.read_text().replace(
+        "## Desired Behavior",
+        "## Current Behavior\n\nLegacy notes.\n\n## Desired Behavior",
+    )
+    brief.path.write_text(legacy_text)
+    legacy_result = validate_brief(project.config, brief.path)
+
+    brief.path.write_text(legacy_text.replace("## Critical Contact Surfaces\n\n", ""))
+    missing_surface_result = validate_brief(project.config, brief.path)
+
+    assert legacy_result.ok
+    assert not missing_surface_result.ok
+    assert any(
+        error.code == "required_slot_missing" and "contact_surfaces" in error.message
+        for error in missing_surface_result.errors
+    )
 
 
 def test_start_requires_fresh_brief_gate(tmp_path: Path) -> None:
