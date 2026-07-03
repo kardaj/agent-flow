@@ -30,13 +30,14 @@ Critical Contact Surfaces contract shape:
 
 - In `Critical Contact Surfaces`, write compact nested bullets only for enabled surfaces touched by the requested change; do not require every enabled surface to have a subsection when it is untouched.
 - Put material API, persistence, background job, integration, configuration, observability, packaging, and test contracts under `Critical Contact Surfaces`; use narrative sections for explanation, not as the only contract.
+- Treat contact-surface detail as a proportionality judgment: spend detail where ambiguity is expensive, and stay compact where the contract is simple, conventional, or already determined by canonical docs.
 - `persistence`: each model/table item should use `- <ModelName> table <table_name>` and include `columns`, `foreign keys`, `constraints`, `indexes`, and `lifecycle`; columns should include type, nullability/optionality, defaults where material, and write semantics where material; foreign keys should include target table/column and delete behavior when known or materially relevant.
-- `api`: each endpoint item should use `- <METHOD> <path>` and include `purpose`, `auth`, `request`, `response`, `errors`, and `side effects`; request and response shapes should use bullets, not JSON examples, unless JSON is specifically necessary for clarity.
+- `api`: each endpoint item should use `- <METHOD> <path>` and include `purpose`, `auth` or `access`, `request`, `response`, `errors`, and `side effects`; request and response shapes should use bullets, not JSON examples, unless JSON is specifically necessary for clarity.
 - `public_api`: each CLI/library item should use `- <callable_or_command>` and include `purpose`, `inputs`, `outputs`, `errors`, `compatibility`, and `side effects`; use the `api` endpoint shape instead when the public API is HTTP.
-- `auth` and `permissions`: each rule group should identify principal types, required permissions, denied principal types, bypasses if any, and error behavior; these surfaces may share a combined subsection when the rules are naturally inseparable.
+- `auth` and `permissions`: ordinary endpoint access can usually be a concise `access:` bullet naming allowed principals and required permissions; expanded denied principals, bypasses, reusable policies, and exact error behavior are only needed when nonstandard or material to implementation, tests, operations, or compatibility.
 - `background_jobs`: each task item should use `- <task_name>` and include `trigger`, `queue`, `args`, `purpose`, `scheduling/idempotency`, `concurrency rule`, `transaction boundary`, `retry/backoff`, `cancellation`, `side effects`, and `observability`; Celery tasks fall under this surface.
 - `external_integrations`: each integration item should identify the provider/client boundary, request/listing/pagination shape, response/metadata shape, failure classes, retries/timeouts if material, and test fake expectations.
-- `configuration`: each setting or generated config item should identify location, type, default, allowed values, migration/backward-compatibility behavior, and who consumes it.
+- `configuration`: straightforward settings, routes, imports, and worker configuration can use compact bullets naming the setting or config surface plus the value/default/consumer details that materially affect implementation, deployment, compatibility, or tests; include location, type, allowed values, migration behavior, ownership, and multiple consumers only when those facts are behaviorally important.
 - `observability`: each observable behavior should identify logs, metrics, progress/status fields, health checks, or alerts, including cardinality-sensitive labels where material.
 - `packaging`: each packaging change should identify dependencies, entrypoints/scripts, generated assets, compatibility constraints, and release/backward-compatibility expectations.
 - `tests`: each test group should identify behavior under test, fixture/fake boundary, command or gate expectation, and material negative cases.
@@ -56,7 +57,8 @@ Brief quality-gate loop:
 2. Wait for the reviewer result and inspect the findings. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into focused clarification questions or explicit accepted assumptions, update the brief after answers, and run another independent review.
-5. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim `Clarification Complete`.
+5. If the reviewer reports `ready`, the clarification owner records the clean gate with `.agent-flow/cli.sh agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready`, then verifies `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH` before saying `Clarification Complete`.
+6. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim `Clarification Complete`.
 
 For unanswered clarification rounds, respond with:
 

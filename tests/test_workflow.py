@@ -625,6 +625,8 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
         "convert material findings into focused clarification questions or explicit accepted assumptions"
         in clarify_prompt
     )
+    assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
+    assert "agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`" in clarify_prompt
     assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
 
     assert "configured separate independent read-only review agent" in implement_prompt
@@ -649,19 +651,37 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "`fk A -> B.id on delete restrict` means database-level foreign key behavior" in prompt
         assert "`readonly`, `server-set`, `client-set`, `derived`, and `immutable after ...`" in prompt
         assert "only for enabled surfaces touched by the requested change" in prompt or (
-            "Enforce the detailed nested shape only for surfaces the brief actually touches" in prompt
+            "Enforce contact-surface detail proportionally for surfaces the brief actually touches" in prompt
         )
+        assert "spend detail where ambiguity is expensive" in prompt
         assert "`persistence`: each model/table item should use `- <ModelName> table <table_name>`" in prompt
         assert "`api`: each endpoint item should use `- <METHOD> <path>`" in prompt
         assert "`public_api`: each CLI/library item should use `- <callable_or_command>`" in prompt
         assert "use the `api` endpoint shape instead when the public API is HTTP" in prompt
+        assert "ordinary endpoint access" in prompt
+        assert "concise `access:` bullet naming allowed principals and required permissions" in prompt
+        assert "expanded denied principals, bypasses" in prompt
+        assert (
+            "only needed when nonstandard or material" in prompt
+            or "only required when nonstandard or material" in prompt
+        )
+        assert "straightforward settings, routes, imports, and worker configuration" in prompt
         assert "`background_jobs`: each task item should use `- <task_name>`" in prompt
         assert "Celery tasks fall under this surface" in prompt
         assert "`tests`: each test group should identify behavior under test" in prompt
 
     assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
-    assert "lacks its required nested-bullet labels" in review_prompt
+    assert "is materially underspecified" in review_prompt
     assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
+    assert "compact auth/config bullets are acceptable when they remove implementation ambiguity" in review_prompt
+    assert (
+        "over-specified briefs when repeated checklist labels or minutia obscure the actionable contract"
+        in review_prompt
+    )
+    assert (
+        "Do not mark a brief `needs clarification` merely because a compact contact-surface bullet omits obvious denied principals"
+        in review_prompt
+    )
     assert "## Brief Findings" in review_prompt
     assert "## Clarification Questions To Ask" in review_prompt
     assert "## Readiness" in review_prompt

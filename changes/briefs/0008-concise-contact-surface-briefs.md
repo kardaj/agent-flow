@@ -4,7 +4,7 @@ sequence: 8
 slug: concise-contact-surface-briefs
 status: todo
 created_at: 2026-07-03T14:16:29+02:00
-started_at:
+started_at: 2026-07-03T14:30:38+02:00
 finished_at:
 branch: change/0008-concise-contact-surface-briefs
 project_flavor: python-lib
