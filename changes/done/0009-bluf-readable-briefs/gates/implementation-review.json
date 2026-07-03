@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-03T17:11:07+02:00",
+  "review_agent_id": "019f2886-b1e6-7c53-96f8-4aa3d0ac28db",
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "216cb88f30e41b10752ec2730731466d88540ec17598818a36ae9af286c71eda"
+}

@@ -2,10 +2,10 @@
 id: 0009-bluf-readable-briefs
 sequence: 9
 slug: bluf-readable-briefs
-status: todo
+status: done
 created_at: 2026-07-03T16:53:39+02:00
 started_at: 2026-07-03T17:06:16+02:00
-finished_at:
+finished_at: 2026-07-03T17:17:59+02:00
 branch: change/0009-bluf-readable-briefs
 project_flavor: python-lib
 contact_surfaces:
