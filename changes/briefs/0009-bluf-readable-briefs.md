@@ -4,7 +4,7 @@ sequence: 9
 slug: bluf-readable-briefs
 status: todo
 created_at: 2026-07-03T16:53:39+02:00
-started_at:
+started_at: 2026-07-03T17:06:16+02:00
 finished_at:
 branch: change/0009-bluf-readable-briefs
 project_flavor: python-lib

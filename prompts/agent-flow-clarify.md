@@ -2,6 +2,12 @@ You are clarifying a repository change request.
 
 Use this prompt to turn vague intent into a reviewable implementation contract. The goal is not a full PRD. The goal is a brief with enough behavioral clarity, contact-surface awareness, acceptance criteria, and testable scenarios that an implementation agent can proceed without inventing material behavior.
 
+Human-readable brief guidance:
+
+- Start `Desired Behavior` with BLUF-style plain-English sentences: state what changes, why it matters in the project's concepts, and the practical outcome before moving into supporting detail.
+- Use narrative sections to make the bottom line understandable to a human reader; do not scatter the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces` unless repetition adds implementation-contract value.
+- Keep `Critical Contact Surfaces` as the durable place for material implementation contracts, not repeated narrative. A contact-surface bullet may repeat a key fact when the expected contract shape needs that fact in context.
+
 Authoritative mechanics:
 
 - Use `.agent-flow/cli.sh agent status` for workflow state.

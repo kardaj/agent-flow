@@ -644,6 +644,17 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
     review_prompt = (tmp_path / "prompts" / "agent-flow-review-brief.md").read_text()
 
+    assert "Start `Desired Behavior` with BLUF-style plain-English sentences" in clarify_prompt
+    assert "why it matters in the project's concepts, and the practical outcome" in clarify_prompt
+    assert (
+        "Keep `Critical Contact Surfaces` as the durable place for material implementation contracts" in clarify_prompt
+    )
+    assert (
+        "do not scatter the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces`"
+        in clarify_prompt
+    )
+    assert "## Bottom Line" not in clarify_prompt
+
     for prompt in (clarify_prompt, review_prompt):
         assert "`field: Type` means required unless marked with `?`" in prompt
         assert "`Type[]` means list" in prompt
@@ -670,6 +681,20 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "Celery tasks fall under this surface" in prompt
         assert "`tests`: each test group should identify behavior under test" in prompt
 
+    assert "Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences" in review_prompt
+    assert (
+        "Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing"
+        in review_prompt
+    )
+    assert (
+        "when those issues obscure the requested behavior, accepted assumptions, or actionable implementation contract"
+        in review_prompt
+    )
+    assert "not a mechanical word-count, bullet-count, section-count, or anti-repetition rule" in review_prompt
+    assert (
+        "Allow repetition inside `Critical Contact Surfaces` when the expected contract shape needs a key fact in context"
+        in review_prompt
+    )
     assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
     assert "is materially underspecified" in review_prompt
     assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
@@ -685,6 +710,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "## Brief Findings" in review_prompt
     assert "## Clarification Questions To Ask" in review_prompt
     assert "## Readiness" in review_prompt
+    assert "## Bottom Line" not in review_prompt
 
 
 def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(tmp_path: Path) -> None:

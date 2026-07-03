@@ -8,6 +8,13 @@ This is a read-only brief quality gate:
 - Do not broaden the requested change.
 - Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
 
+Human-readability review contract:
+
+- Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences that explain what changes, why it matters in the project's concepts, and the practical outcome before supporting detail.
+- Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing when those issues obscure the requested behavior, accepted assumptions, or actionable implementation contract.
+- Treat readability as an implementation-clarity judgment, not a mechanical word-count, bullet-count, section-count, or anti-repetition rule.
+- Allow repetition inside `Critical Contact Surfaces` when the expected contract shape needs a key fact in context; do not reject a brief merely because a term or fact appears in more than one section.
+
 Enabled contact surfaces:
 
 {% for surface in surfaces -%}
