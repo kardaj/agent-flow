@@ -2,10 +2,10 @@
 id: 0008-concise-contact-surface-briefs
 sequence: 8
 slug: concise-contact-surface-briefs
-status: todo
+status: done
 created_at: 2026-07-03T14:16:29+02:00
 started_at: 2026-07-03T14:30:38+02:00
-finished_at:
+finished_at: 2026-07-03T14:36:46+02:00
 branch: change/0008-concise-contact-surface-briefs
 project_flavor: python-lib
 contact_surfaces:
