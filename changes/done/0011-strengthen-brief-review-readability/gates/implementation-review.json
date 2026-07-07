@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-07T11:04:41+02:00",
+  "review_agent_id": "019f3bcb-69dd-77b3-b197-6addf69bcf6b",
+  "target": "prompts/agent-flow-review-brief.md",
+  "target_hash": "2506f6050a93ea1eb7a01dc41fb076d91dc48aeb845713fb69715e1421556d94"
+}

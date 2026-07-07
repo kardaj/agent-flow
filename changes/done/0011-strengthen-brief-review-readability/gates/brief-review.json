@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-07T10:51:26+02:00",
+  "review_agent_id": "019f3bc5-126a-7c10-a48a-c6d245a20852",
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "9dc49fc8a0b6a5d47485ae0d1bf8e7daf9f1ab0e162ad0fd833f7f33dcfc6caf"
+}
