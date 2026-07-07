@@ -43,7 +43,7 @@ from agent_flow.templates import (
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
 EMBEDDED_METADATA_NAME = "agent_flow/_embedded_artifact.json"
-EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe")
+EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing")
 EMBEDDED_MAIN = "\n".join(
     [
         "from agent_flow.cli import embedded_main",

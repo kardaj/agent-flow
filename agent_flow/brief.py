@@ -9,6 +9,7 @@ from typing import Any
 
 from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR, SURFACE_CATALOG
 from agent_flow.models import BriefStatus, ChangeBrief, ProjectConfig, ValidationMessage, ValidationResult
+from agent_flow.structured_surfaces import validate_structured_surfaces
 from agent_flow.templates import render_optional_template
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<frontmatter>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
@@ -123,6 +124,7 @@ def validate_brief(config: ProjectConfig, path: Path) -> ValidationResult:
     _validate_frontmatter_identity(config, brief, errors)
     _validate_required_sections(config, brief, errors)
     _validate_surfaces(config, brief, errors, warnings)
+    errors.extend(validate_structured_surfaces(path, path.read_text(), brief.frontmatter.get("contact_surfaces", [])))
     _warn_empty_contract_sections(brief, warnings)
 
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)

@@ -12,6 +12,7 @@ source = { editable = "." }
 dependencies = [
     { name = "click" },
     { name = "jinja2" },
+    { name = "pydbml" },
 ]
 
 [package.dev-dependencies]
@@ -31,6 +32,7 @@ dev = [
 requires-dist = [
     { name = "click" },
     { name = "jinja2" },
+    { name = "pydbml", specifier = ">=1.2.1" },
     { name = "tomli-w", marker = "python_full_version < '3.11'" },
 ]
 
@@ -520,12 +522,33 @@ wheels = [
 ]
 
 [[package]]
+name = "pydbml"
+version = "1.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyparsing" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1b/7c/d8baefcdd447d50fe24ab94e5344f9142e49f5d353e5f63863db0536dffd/pydbml-1.2.1.tar.gz", hash = "sha256:8c1232291948fd5857792aa732a33e71418c47f6a2badea869dc37377394566b", size = 36432, upload-time = "2025-10-24T12:28:40.8Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/43/39/99396a0e876cef85155549b3a76144c77af8adc0f0c4f0e0dfc3d4ace109/pydbml-1.2.1-py3-none-any.whl", hash = "sha256:709ad1d040268367a1be4653affd7dae206433f5e7a799ab5b32fad2ed8aa384", size = 46318, upload-time = "2025-10-24T12:28:39.672Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.20.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/c3/b2/bc9c9196916376152d655522fdcebac55e66de6603a76a02bca1b6414f6c/pygments-2.20.0.tar.gz", hash = "sha256:6757cd03768053ff99f3039c1a36d6c0aa0b263438fcab17520b30a303a82b5f", size = 4955991, upload-time = "2026-03-29T13:29:33.898Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f4/7e/a72dd26f3b0f4f2bf1dd8923c85f7ceb43172af56d63c7383eb62b332364/pygments-2.20.0-py3-none-any.whl", hash = "sha256:81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176", size = 1231151, upload-time = "2026-03-29T13:29:30.038Z" },
+]
+
+[[package]]
+name = "pyparsing"
+version = "3.3.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f3/91/9c6ee907786a473bf81c5f53cf703ba0957b23ab84c264080fb5a450416f/pyparsing-3.3.2.tar.gz", hash = "sha256:c777f4d763f140633dcb6d8a3eda953bf7a214dc4eff598413c070bcdc117cbc", size = 6851574, upload-time = "2026-01-21T03:57:59.36Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/10/bd/c038d7cc38edc1aa5bf91ab8068b63d4308c66c4c8bb3cbba7dfbc049f9c/pyparsing-3.3.2-py3-none-any.whl", hash = "sha256:850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d", size = 122781, upload-time = "2026-01-21T03:57:55.912Z" },
 ]
 
 [[package]]
