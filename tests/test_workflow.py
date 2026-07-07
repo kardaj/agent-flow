@@ -821,6 +821,11 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
     assert "agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`" in clarify_prompt
     assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
+    assert "A fresh `brief-review` gate is evidence of a past review" in clarify_prompt
+    assert (
+        "run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
+        in clarify_prompt
+    )
 
     assert "configured separate independent read-only review agent" in implement_prompt
     assert "canned prompt `prompts/agent-flow-review.md`" in implement_prompt
@@ -850,6 +855,11 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "`request`, `response`, `columns`, `constraints`, `queue`, `retry/backoff`, `dependencies`" in clarify_prompt
     assert "keep only the human-readable implication in narrative sections" in clarify_prompt
     assert "Keep `Context` focused on existing system facts and tradeoffs" in clarify_prompt
+    assert "move duplicated contract detail from narrative sections into `Critical Contact Surfaces`" in clarify_prompt
+    assert (
+        "expand dense multi-field `request`, `response`, `columns`, `args`, or equivalent contract shapes into nested bullets"
+        in clarify_prompt
+    )
     assert "## Bottom Line" not in clarify_prompt
 
     for prompt in (clarify_prompt, review_prompt):
@@ -878,6 +888,11 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "Celery tasks fall under this surface" in prompt
         assert "`tests`: each test group should identify behavior under test" in prompt
 
+    assert "keep simple single-column facts on the relevant column bullet" in clarify_prompt
+    assert "`owner_id: UUID, required, fk -> users.id on delete restrict, indexed`" in clarify_prompt
+    assert "reserve `constraints` for multi-column or table-level rules" in clarify_prompt
+    assert "Keep API/write semantics such as `readonly`, `server-set`, or `immutable after create`" in clarify_prompt
+
     assert "Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences" in review_prompt
     assert (
         "Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing"
@@ -894,8 +909,24 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     )
     assert "`Desired Behavior`, `Context`, or `Edge Cases` as duplicative" in review_prompt
     assert "endpoint request/response field lists, table columns, exhaustive enum lists" in review_prompt
+    assert "queue routing, retry schedules, package dependency decisions, or test matrices" in review_prompt
     assert "when removing that prose would not lose the reader's understanding of the change" in review_prompt
     assert "or when duplication makes it unclear which section is authoritative" in review_prompt
+    assert (
+        "Return `needs clarification` when multi-field shapes under `request`, `response`, `columns`, `args`, or equivalent contract keys"
+        in review_prompt
+    )
+    assert "compressed into dense inline comma-separated backtick lists" in review_prompt
+    assert "nested bullets with one field or logical object member per bullet" in review_prompt
+    assert "Do not reject compact single-field bullets or simple scalar contracts" in review_prompt
+    assert (
+        "Do not reject a persistence column bullet merely because it inlines simple single-column storage facts"
+        in review_prompt
+    )
+    assert "`owner_id: UUID, required, fk -> users.id on delete restrict, indexed`" in review_prompt
+    assert "Treat persistence `constraints` as the place for multi-column or table-level rules" in review_prompt
+    assert "API/write semantics such as `readonly`, `server-set`, or `immutable after create`" in review_prompt
+    assert "belong under API/public API behavior unless storage directly enforces them" in review_prompt
     assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
     assert "is materially underspecified" in review_prompt
     assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
@@ -906,6 +937,11 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     )
     assert (
         "Do not mark a brief `needs clarification` merely because a compact contact-surface bullet omits obvious denied principals"
+        in review_prompt
+    )
+    assert "recommend that structural fix instead of asking the user a question" in review_prompt
+    assert (
+        "only when the move or rewrite would require a behavior, scope, compatibility, or test expectation decision"
         in review_prompt
     )
     assert "## Brief Findings" in review_prompt

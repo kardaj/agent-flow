@@ -16,6 +16,10 @@ Human-readability review contract:
 - Allow repetition inside `Critical Contact Surfaces` when the expected contract shape needs a key fact in context; do not reject a brief merely because a term or fact appears in more than one section.
 - Flag `Desired Behavior`, `Context`, or `Edge Cases` as duplicative when they re-specify contact-surface contracts instead of explaining the human-readable behavior. Common signals include endpoint request/response field lists, table columns, exhaustive enum lists, exact error behavior, queue routing, retry schedules, package dependency decisions, or test matrices repeated outside `Critical Contact Surfaces`.
 - Treat duplicated contract prose as a material readability issue when removing that prose would not lose the reader's understanding of the change because the authoritative contract already exists in `Critical Contact Surfaces`, or when duplication makes it unclear which section is authoritative.
+- Return `needs clarification` when multi-field shapes under `request`, `response`, `columns`, `args`, or equivalent contract keys are compressed into dense inline comma-separated backtick lists that make types, optionality, write semantics, or object boundaries hard to scan.
+- For multi-field contract shapes, ask for nested bullets with one field or logical object member per bullet. Do not reject compact single-field bullets or simple scalar contracts merely because they are inline.
+- Do not reject a persistence column bullet merely because it inlines simple single-column storage facts such as `owner_id: UUID, required, fk -> users.id on delete restrict, indexed`; that pattern is acceptable when it remains scannable.
+- Treat persistence `constraints` as the place for multi-column or table-level rules, and `indexes` as the place for multi-column, partial, expression, named, or operationally material indexes. API/write semantics such as `readonly`, `server-set`, or `immutable after create` belong under API/public API behavior unless storage directly enforces them.
 
 Enabled contact surfaces:
 
@@ -40,7 +44,7 @@ Critical Contact Surfaces review contract:
 - Distinguish project-enabled surfaces from touched surfaces. Enforce contact-surface detail proportionally for surfaces the brief actually touches: spend detail where ambiguity is expensive, and accept compact bullets where the contract is simple, conventional, or already determined by canonical docs.
 - Return `needs clarification` when a touched contact surface is missing from `Critical Contact Surfaces`, is materially underspecified, or leaves material semantics implicit in prose outside that section.
 - Do not require every enabled surface to have a detailed subsection when it is not touched by the requested change.
-- `persistence`: each model/table item should use `- <ModelName> table <table_name>` and include `columns`, `foreign keys`, `constraints`, `indexes`, and `lifecycle`; columns should include type, nullability/optionality, defaults where material, and write semantics where material; foreign keys should include target table/column and delete behavior when known or materially relevant.
+- `persistence`: each model/table item should use `- <ModelName> table <table_name>` and include `columns`, `foreign keys`, `constraints`, `indexes`, and `lifecycle`; columns should include type, nullability/optionality, defaults where material, and storage-enforced semantics where material; foreign keys should include target table/column and delete behavior when known or materially relevant.
 - `api`: each endpoint item should use `- <METHOD> <path>` and include `purpose`, `auth` or `access`, `request`, `response`, `errors`, and `side effects`; request and response shapes should use bullets, not JSON examples, unless JSON is specifically necessary for clarity.
 - `public_api`: each CLI/library item should use `- <callable_or_command>` and include `purpose`, `inputs`, `outputs`, `errors`, `compatibility`, and `side effects`; use the `api` endpoint shape instead when the public API is HTTP.
 - `auth` and `permissions`: compact auth/config bullets are acceptable when they remove implementation ambiguity; ordinary endpoint access may be a concise `access:` bullet naming allowed principals and required permissions, while expanded denied principals, bypasses, reusable policies, and exact error behavior are only required when nonstandard or material.
@@ -56,6 +60,8 @@ Use `.agent-flow/cli.sh agent validate brief <path>` for mechanical validation, 
 Look for contradictions inside the brief, conflicts with canonical docs, missing acceptance criteria, missing or weak behavioral test scenarios, unresolved open questions hidden as assumptions or implementation notes, underspecified named contact surfaces, operational details required by the flavor, and implementation notes that over-constrain the solution without clarifying behavior.
 
 You may flag over-specified briefs when repeated checklist labels, duplicated contract prose, or minutia obscure the actionable contract. Do not mark a brief `needs clarification` merely because a compact contact-surface bullet omits obvious denied principals, allowed values, consumers, migration notes, or bypasses that do not affect implementation, tests, operations, or compatibility.
+
+When duplicated contract detail can be moved or a dense inline shape can be expanded without changing behavior, recommend that structural fix instead of asking the user a question. Ask focused clarification questions only when the move or rewrite would require a behavior, scope, compatibility, or test expectation decision.
 
 Output:
 

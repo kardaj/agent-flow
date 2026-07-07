@@ -4,7 +4,7 @@ sequence: 11
 slug: strengthen-brief-review-readability
 status: todo
 created_at: 2026-07-07T10:26:21+02:00
-started_at:
+started_at: 2026-07-07T10:31:48+02:00
 finished_at:
 branch: change/0011-strengthen-brief-review-readability
 project_flavor: python-lib
