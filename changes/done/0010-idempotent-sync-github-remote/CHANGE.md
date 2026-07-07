@@ -2,10 +2,10 @@
 id: 0010-idempotent-sync-github-remote
 sequence: 10
 slug: idempotent-sync-github-remote
-status: todo
+status: done
 created_at: 2026-07-03T17:47:15+02:00
 started_at: 2026-07-03T18:11:43+02:00
-finished_at:
+finished_at: 2026-07-07T09:25:34+02:00
 branch: change/0010-idempotent-sync-github-remote
 project_flavor: python-lib
 contact_surfaces:

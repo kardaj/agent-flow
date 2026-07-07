@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-03T18:04:05+02:00",
+  "review_agent_id": "019f28b8-0ef6-74d0-91a4-e289e4d19c20",
+  "target": "changes/briefs/0010-idempotent-sync-github-remote.md",
+  "target_hash": "17029dfb7dfc233146bb8360640dc9948dd54ff60fd73cdd9afc1ee64f6f9cef"
+}
