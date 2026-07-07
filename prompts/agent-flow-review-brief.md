@@ -14,6 +14,8 @@ Human-readability review contract:
 - Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing when those issues obscure the requested behavior, accepted assumptions, or actionable implementation contract.
 - Treat readability as an implementation-clarity judgment, not a mechanical word-count, bullet-count, section-count, or anti-repetition rule.
 - Allow repetition inside `Critical Contact Surfaces` when the expected contract shape needs a key fact in context; do not reject a brief merely because a term or fact appears in more than one section.
+- Flag `Desired Behavior`, `Context`, or `Edge Cases` as duplicative when they re-specify contact-surface contracts instead of explaining the human-readable behavior. Common signals include endpoint request/response field lists, table columns, exhaustive enum lists, exact error behavior, queue routing, retry schedules, package dependency decisions, or test matrices repeated outside `Critical Contact Surfaces`.
+- Treat duplicated contract prose as a material readability issue when removing that prose would not lose the reader's understanding of the change because the authoritative contract already exists in `Critical Contact Surfaces`, or when duplication makes it unclear which section is authoritative.
 
 Enabled contact surfaces:
 
@@ -53,7 +55,7 @@ Use `.agent-flow/cli.sh agent validate brief <path>` for mechanical validation, 
 
 Look for contradictions inside the brief, conflicts with canonical docs, missing acceptance criteria, missing or weak behavioral test scenarios, unresolved open questions hidden as assumptions or implementation notes, underspecified named contact surfaces, operational details required by the flavor, and implementation notes that over-constrain the solution without clarifying behavior.
 
-You may flag over-specified briefs when repeated checklist labels or minutia obscure the actionable contract. Do not mark a brief `needs clarification` merely because a compact contact-surface bullet omits obvious denied principals, allowed values, consumers, migration notes, or bypasses that do not affect implementation, tests, operations, or compatibility.
+You may flag over-specified briefs when repeated checklist labels, duplicated contract prose, or minutia obscure the actionable contract. Do not mark a brief `needs clarification` merely because a compact contact-surface bullet omits obvious denied principals, allowed values, consumers, migration notes, or bypasses that do not affect implementation, tests, operations, or compatibility.
 
 Output:
 

@@ -7,6 +7,8 @@ Human-readable brief guidance:
 - Start `Desired Behavior` with BLUF-style plain-English sentences: state what changes, why it matters in the project's concepts, and the practical outcome before moving into supporting detail.
 - Use narrative sections to make the bottom line understandable to a human reader; do not scatter the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces` unless repetition adds implementation-contract value.
 - Keep `Critical Contact Surfaces` as the durable place for material implementation contracts, not repeated narrative. A contact-surface bullet may repeat a key fact when the expected contract shape needs that fact in context.
+- Keep `Desired Behavior` at the level of user-visible capability, domain workflow, operational outcome, and important behavioral distinctions. If a detail naturally fits a contact-surface key such as `request`, `response`, `columns`, `constraints`, `queue`, `retry/backoff`, `dependencies`, or `behavior under test`, put it under `Critical Contact Surfaces` and keep only the human-readable implication in narrative sections.
+- Keep `Context` focused on existing system facts and tradeoffs that explain why the change fits the repository. Avoid restating future endpoint, persistence, task, packaging, or test contracts there.
 
 Authoritative mechanics:
 

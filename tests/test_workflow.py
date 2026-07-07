@@ -846,6 +846,10 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         "do not scatter the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces`"
         in clarify_prompt
     )
+    assert "Keep `Desired Behavior` at the level of user-visible capability" in clarify_prompt
+    assert "`request`, `response`, `columns`, `constraints`, `queue`, `retry/backoff`, `dependencies`" in clarify_prompt
+    assert "keep only the human-readable implication in narrative sections" in clarify_prompt
+    assert "Keep `Context` focused on existing system facts and tradeoffs" in clarify_prompt
     assert "## Bottom Line" not in clarify_prompt
 
     for prompt in (clarify_prompt, review_prompt):
@@ -888,12 +892,16 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         "Allow repetition inside `Critical Contact Surfaces` when the expected contract shape needs a key fact in context"
         in review_prompt
     )
+    assert "`Desired Behavior`, `Context`, or `Edge Cases` as duplicative" in review_prompt
+    assert "endpoint request/response field lists, table columns, exhaustive enum lists" in review_prompt
+    assert "when removing that prose would not lose the reader's understanding of the change" in review_prompt
+    assert "or when duplication makes it unclear which section is authoritative" in review_prompt
     assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
     assert "is materially underspecified" in review_prompt
     assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
     assert "compact auth/config bullets are acceptable when they remove implementation ambiguity" in review_prompt
     assert (
-        "over-specified briefs when repeated checklist labels or minutia obscure the actionable contract"
+        "over-specified briefs when repeated checklist labels, duplicated contract prose, or minutia obscure the actionable contract"
         in review_prompt
     )
     assert (
