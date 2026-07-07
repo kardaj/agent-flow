@@ -4,7 +4,7 @@ sequence: 10
 slug: idempotent-sync-github-remote
 status: todo
 created_at: 2026-07-03T17:47:15+02:00
-started_at:
+started_at: 2026-07-03T18:11:43+02:00
 finished_at:
 branch: change/0010-idempotent-sync-github-remote
 project_flavor: python-lib

@@ -29,7 +29,9 @@ from agent_flow.flavors import default_surfaces_for_flavor
 from agent_flow.models import GateName
 from agent_flow.project import Project
 from agent_flow.workflow import (
+    EMBEDDED_METADATA_NAME,
     _embedded_source_hash,
+    _read_embedded_artifact_metadata,
     artifacts_add,
     artifacts_list,
     gate_status,
@@ -322,6 +324,21 @@ def test_sync_preserves_intentional_template_override_and_renders_from_it(tmp_pa
     assert override.exists()
     assert (tmp_path / "prompts" / "agent-flow-implement.md").read_text() == "Override for Example"
 
+    old_timestamp = 946684800
+    os.utime(override, (old_timestamp, old_timestamp))
+    prompt = tmp_path / "prompts" / "agent-flow-implement.md"
+    before = {
+        override: (override.read_bytes(), override.stat().st_mtime_ns),
+        prompt: (prompt.read_bytes(), prompt.stat().st_mtime_ns),
+    }
+
+    sync_project(tmp_path)
+
+    assert {path: path.read_bytes() for path in before} == {path: content for path, (content, _mtime) in before.items()}
+    assert {path: path.stat().st_mtime_ns for path in before} == {
+        path: mtime for path, (_content, mtime) in before.items()
+    }
+
 
 def test_sync_removes_template_copy_matching_previous_embedded_artifact(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
@@ -375,14 +392,190 @@ def test_embedded_source_hash_includes_package_templates() -> None:
     assert _embedded_source_hash() == digest.hexdigest()[:12]
 
 
+def test_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
+    project = Project.init(tmp_path, name="Example", flavor="python-lib")
+    managed_paths = [
+        tmp_path / ".agent-flow" / "agent-flow.pyz",
+        tmp_path / ".agent-flow" / "cli.sh",
+        tmp_path / "agent-flow.config",
+        tmp_path / "pyproject.toml",
+        tmp_path / ".gitignore",
+        tmp_path / "AGENTS.md",
+        *sorted((tmp_path / "prompts").glob("agent-flow-*.md")),
+    ]
+    old_timestamp = 946684800
+    for path in managed_paths:
+        os.utime(path, (old_timestamp, old_timestamp))
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in managed_paths}
+
+    sync_project(project.config.paths.root)
+
+    assert {path: path.read_bytes() for path in managed_paths} == {
+        path: content for path, (content, _mtime) in before.items()
+    }
+    assert {path: path.stat().st_mtime_ns for path in managed_paths} == {
+        path: mtime for path, (_content, mtime) in before.items()
+    }
+
+
+def test_embedded_cli_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
+    Project.init(tmp_path, name="Example", flavor="python-lib")
+    managed_paths = [
+        tmp_path / ".agent-flow" / "agent-flow.pyz",
+        tmp_path / ".agent-flow" / "cli.sh",
+        tmp_path / "agent-flow.config",
+        tmp_path / "pyproject.toml",
+        tmp_path / ".gitignore",
+        tmp_path / "AGENTS.md",
+        *sorted((tmp_path / "prompts").glob("agent-flow-*.md")),
+    ]
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in managed_paths}
+
+    result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert "Synchronized agent-flow" in result.stdout
+    assert {path: path.read_bytes() for path in managed_paths} == {
+        path: content for path, (content, _mtime) in before.items()
+    }
+    assert {path: path.stat().st_mtime_ns for path in managed_paths} == {
+        path: mtime for path, (_content, mtime) in before.items()
+    }
+
+
+def test_sync_updates_legacy_artifact_without_metadata(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("__main__.py", "print('legacy')\n")
+
+    sync_project(tmp_path)
+
+    assert _read_embedded_artifact_metadata(artifact) is not None
+    with zipfile.ZipFile(artifact) as archive:
+        assert EMBEDDED_METADATA_NAME in archive.namelist()
+
+
+def test_sync_replaces_artifact_with_matching_metadata_but_missing_payload(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
+    metadata = _read_embedded_artifact_metadata(artifact)
+    assert metadata is not None
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr(EMBEDDED_METADATA_NAME, json.dumps(metadata))
+
+    sync_project(tmp_path)
+
+    with zipfile.ZipFile(artifact) as archive:
+        assert "agent_flow/cli.py" in archive.namelist()
+
+
+def test_sync_updates_artifact_when_package_identity_changes_without_version_bump(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
+    first_bytes = artifact.read_bytes()
+
+    identity = workflow_module._embedded_artifact_identity()
+    changed_identity = {
+        **identity,
+        "source_hash": "changed-source",
+        "embedded_input_hash": "changed-input",
+    }
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE", None)
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE_KEY", None)
+    monkeypatch.setattr(workflow_module, "_embedded_artifact_identity", lambda: changed_identity)
+
+    sync_project(tmp_path)
+
+    assert artifact.read_bytes() != first_bytes
+    assert _read_embedded_artifact_metadata(artifact) == changed_identity
+
+
+def test_sync_updates_artifact_when_bundled_dependency_identity_changes(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
+    first_bytes = artifact.read_bytes()
+
+    identity = workflow_module._embedded_artifact_identity()
+    changed_identity = {
+        **identity,
+        "bundled_dependency_hash": "changed-deps",
+        "embedded_input_hash": "changed-input",
+    }
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE", None)
+    monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE_KEY", None)
+    monkeypatch.setattr(workflow_module, "_embedded_artifact_identity", lambda: changed_identity)
+
+    sync_project(tmp_path)
+
+    assert artifact.read_bytes() != first_bytes
+    assert _read_embedded_artifact_metadata(artifact) == changed_identity
+
+
+def test_git_commit_identity_uses_direct_url_metadata_without_checkout(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    commit = "0123456789abcdef0123456789abcdef01234567"
+
+    class FakeDistribution:
+        def read_text(self, name: str) -> str | None:
+            if name != "direct_url.json":
+                return None
+            return json.dumps(
+                {
+                    "url": "https://github.com/kardaj/agent-flow.git",
+                    "vcs_info": {"vcs": "git", "commit_id": commit},
+                }
+            )
+
+    monkeypatch.setattr(workflow_module.importlib.metadata, "distribution", lambda name: FakeDistribution())
+
+    assert workflow_module._git_commit_identity(tmp_path / "package") == commit
+
+
+def test_git_commit_identity_ignores_unrelated_parent_checkout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    package_root = tmp_path / ".venv" / "lib" / "python3.14" / "site-packages" / "agent_flow"
+    package_root.mkdir(parents=True)
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(workflow_module, "_direct_url_commit_identity", lambda distribution_name: None)
+
+    def fail_if_called(*args: object, **kwargs: object) -> object:
+        raise AssertionError("unrelated parent checkout should not be used for agent-flow commit identity")
+
+    monkeypatch.setattr(workflow_module.subprocess, "run", fail_if_called)
+
+    assert workflow_module._git_commit_identity(package_root) is None
+
+
 def test_embedded_artifact_cache_invalidates_when_source_hash_changes(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     stale_cache = tmp_path / "old" / "agent-flow.pyz"
     stale_cache.parent.mkdir()
     stale_cache.write_text("stale")
+    identity = {
+        "schema": 1,
+        "package": "agent-flow",
+        "version": __version__,
+        "source_hash": "new",
+        "bundled_dependency_hash": "deps",
+        "artifact_payload_hash": "payload",
+        "git_commit": None,
+        "embedded_input_hash": "input",
+    }
     monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE", stale_cache)
     monkeypatch.setattr(workflow_module, "_EMBEDDED_ARTIFACT_CACHE_KEY", "source:old")
     monkeypatch.setattr(workflow_module, "_running_embedded_artifact", lambda: None)
-    monkeypatch.setattr(workflow_module, "_embedded_source_hash", lambda: "new")
+    monkeypatch.setattr(workflow_module, "_embedded_artifact_identity", lambda: identity)
 
     def copy_fake_package(package: str, destination_root: Path) -> None:
         package_dir = destination_root / package
@@ -395,7 +588,7 @@ def test_embedded_artifact_cache_invalidates_when_source_hash_changes(tmp_path: 
 
     assert artifact != stale_cache
     assert artifact.name == "agent-flow.pyz"
-    assert workflow_module._EMBEDDED_ARTIFACT_CACHE_KEY == "source:new"
+    assert workflow_module._EMBEDDED_ARTIFACT_CACHE_KEY == f"source:{workflow_module._identity_hash(identity)[:12]}"
 
 
 def test_invalid_local_template_override_fails_instead_of_falling_back(tmp_path: Path) -> None:

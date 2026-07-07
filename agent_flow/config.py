@@ -760,7 +760,9 @@ def write_config(path: Path, data: dict[str, Any]) -> None:
     """Write a small TOML document without depending on a TOML writer."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(_dumps_toml(data))
+    text = _dumps_toml(data)
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
 
 
 def _dumps_toml(data: dict[str, Any]) -> str:

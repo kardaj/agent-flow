@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import shutil
 import stat
+import subprocess
 import tempfile
 import zipapp
 import zipfile
@@ -40,6 +42,17 @@ from agent_flow.templates import (
 
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
+EMBEDDED_METADATA_NAME = "agent_flow/_embedded_artifact.json"
+EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe")
+EMBEDDED_MAIN = "\n".join(
+    [
+        "from agent_flow.cli import embedded_main",
+        "",
+        "if __name__ == '__main__':",
+        "    embedded_main()",
+        "",
+    ]
+)
 LOCAL_CLI_NAME = "cli.sh"
 AGENTS_SNIPPET_HEADING = "## Agent Workflow"
 AGENTS_SNIPPET_BULLET = (
@@ -90,7 +103,7 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
 
     cached_artifact = _build_embedded_artifact()
     agent_flow_dir = root / ".agent-flow"
-    template_overrides = _collect_template_overrides(
+    _prune_default_template_copies(
         agent_flow_dir / "templates", previous_artifact=agent_flow_dir / EMBEDDED_ARTIFACT_NAME
     )
     if agent_flow_dir.exists():
@@ -99,7 +112,6 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
 
     write_config(root / "agent-flow.config", sparse_config_dict(data))
     config = load_config(root)
-    _restore_template_overrides(config.paths.templates, template_overrides)
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
     _install_embedded_artifact(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
@@ -133,8 +145,8 @@ def render_prompts(config: ProjectConfig) -> list[Path]:
     for name in PROMPT_NAMES:
         template_name = f"prompts/{name}.md.j2"
         destination = config.paths.prompts / f"agent-flow-{name}.md"
-        destination.write_text(
-            render_template(config.paths.templates, template_name, _prompt_context(config, mode=name))
+        _write_text_if_changed(
+            destination, render_template(config.paths.templates, template_name, _prompt_context(config, mode=name))
         )
         rendered.append(destination)
     return rendered
@@ -580,7 +592,8 @@ def _upsert_agent_flow_pyproject_table(text: str, values: dict[str, str]) -> str
 
 def _write_local_cli(config: ProjectConfig) -> Path:
     path = config.paths.agent_flow_dir / LOCAL_CLI_NAME
-    path.write_text(
+    _write_text_if_changed(
+        path,
         "\n".join(
             [
                 "#!/usr/bin/env sh",
@@ -614,24 +627,22 @@ def _write_local_cli(config: ProjectConfig) -> Path:
                 'exec "$PYTHON_BIN" "$SCRIPT_DIR/agent-flow.pyz" "$@"',
                 "",
             ]
-        )
+        ),
     )
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
 
 
 def _reset_agent_flow_dir(agent_flow_dir: Path) -> None:
-    running_artifact = _running_embedded_artifact()
-    if running_artifact and running_artifact.parent == agent_flow_dir:
-        for child in agent_flow_dir.iterdir():
-            if child == running_artifact:
-                continue
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
-        return
-    shutil.rmtree(agent_flow_dir)
+    for child in agent_flow_dir.iterdir():
+        if child.is_file() and child.name in {EMBEDDED_ARTIFACT_NAME, LOCAL_CLI_NAME}:
+            continue
+        if child.is_dir() and child.name == "templates":
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
 
 
 def _install_embedded_artifact(source: Path, destination: Path) -> None:
@@ -641,6 +652,11 @@ def _install_embedded_artifact(source: Path, destination: Path) -> None:
     if destination.exists() and source.resolve() == destination.resolve():
         return
     if destination.exists():
+        source_metadata = _read_embedded_artifact_metadata(source)
+        if source_metadata and _embedded_artifact_matches_identity(destination, source_metadata):
+            return
+        if hash_file(source) == hash_file(destination):
+            return
         try:
             if source.samefile(destination):
                 return
@@ -660,35 +676,36 @@ def _build_embedded_artifact() -> Path:
         cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{artifact_hash}"
         cache_dir.mkdir(parents=True, exist_ok=True)
         target = cache_dir / EMBEDDED_ARTIFACT_NAME
+        if target.exists() and hash_file(target) == hash_file(running_artifact):
+            _EMBEDDED_ARTIFACT_CACHE = target
+            _EMBEDDED_ARTIFACT_CACHE_KEY = cache_key
+            return target
         shutil.copy2(running_artifact, target)
         _EMBEDDED_ARTIFACT_CACHE = target
         _EMBEDDED_ARTIFACT_CACHE_KEY = cache_key
         return target
 
-    source_hash = _embedded_source_hash()
-    cache_key = f"source:{source_hash}"
+    identity = _embedded_artifact_identity()
+    identity_hash = _identity_hash(identity)[:12]
+    cache_key = f"source:{identity_hash}"
     if _EMBEDDED_ARTIFACT_CACHE_KEY == cache_key and _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
         return _EMBEDDED_ARTIFACT_CACHE
-    cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{source_hash}"
+    cache_dir = Path(tempfile.gettempdir()) / f"agent-flow-{__version__}-{identity_hash}"
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / EMBEDDED_ARTIFACT_NAME
+    if target.exists() and _embedded_artifact_matches_identity(target, identity):
+        _EMBEDDED_ARTIFACT_CACHE = target
+        _EMBEDDED_ARTIFACT_CACHE_KEY = cache_key
+        return target
     with tempfile.TemporaryDirectory(prefix="agent-flow-zipapp-") as tmp:
         staging = Path(tmp) / "app"
         staging.mkdir()
         _copy_import_package("agent_flow", staging)
-        for package in ("click", "jinja2", "markupsafe"):
+        metadata_path = staging / EMBEDDED_METADATA_NAME
+        metadata_path.write_text(json.dumps(identity, indent=2, sort_keys=True) + "\n")
+        for package in EMBEDDED_DEPENDENCY_PACKAGES:
             _copy_import_package(package, staging)
-        (staging / "__main__.py").write_text(
-            "\n".join(
-                [
-                    "from agent_flow.cli import embedded_main",
-                    "",
-                    "if __name__ == '__main__':",
-                    "    embedded_main()",
-                    "",
-                ]
-            )
-        )
+        (staging / "__main__.py").write_text(EMBEDDED_MAIN)
         built = Path(tmp) / EMBEDDED_ARTIFACT_NAME
         zipapp.create_archive(staging, built, interpreter="/usr/bin/env python3")
         shutil.copy2(built, target)
@@ -713,6 +730,170 @@ def _embedded_source_hash() -> str:
         digest.update(str(path.relative_to(package_root)).encode())
         digest.update(path.read_bytes())
     return digest.hexdigest()[:12]
+
+
+def _embedded_artifact_identity() -> dict[str, Any]:
+    source_hash = _embedded_source_hash()
+    dependency_hash = _embedded_dependency_hash()
+    payload_hash = _embedded_payload_hash()
+    identity = {
+        "schema": 1,
+        "package": "agent-flow",
+        "version": __version__,
+        "source_hash": source_hash,
+        "bundled_dependency_hash": dependency_hash,
+        "artifact_payload_hash": payload_hash,
+        "git_commit": _git_commit_identity(Path(__file__).parent),
+    }
+    identity["embedded_input_hash"] = _identity_hash(
+        {
+            "source_hash": source_hash,
+            "bundled_dependency_hash": dependency_hash,
+        }
+    )
+    return identity
+
+
+def _embedded_payload_hash() -> str:
+    digest = hashlib.sha256()
+    digest.update(b"__main__.py")
+    digest.update(EMBEDDED_MAIN.encode())
+    for package in ("agent_flow", *EMBEDDED_DEPENDENCY_PACKAGES):
+        _update_import_package_payload_hash(package, digest)
+    return digest.hexdigest()[:12]
+
+
+def _embedded_dependency_hash() -> str:
+    digest = hashlib.sha256()
+    for package in EMBEDDED_DEPENDENCY_PACKAGES:
+        _update_import_package_hash(package, digest)
+    return digest.hexdigest()[:12]
+
+
+def _update_import_package_hash(package: str, digest: Any) -> None:
+    spec = importlib.util.find_spec(package)
+    if spec is None:
+        raise RuntimeError(f"cannot build embedded CLI: required package is unavailable: {package}")
+    digest.update(package.encode())
+    if spec.submodule_search_locations:
+        source = Path(next(iter(spec.submodule_search_locations)))
+        for path in sorted(source.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            digest.update(str(Path(package) / path.relative_to(source)).encode())
+            digest.update(path.read_bytes())
+        return
+    if not spec.origin:
+        raise RuntimeError(f"cannot build embedded CLI: cannot locate package: {package}")
+    source_file = Path(spec.origin)
+    digest.update(str(Path(package) / source_file.name).encode())
+    digest.update(source_file.read_bytes())
+
+
+def _update_import_package_payload_hash(package: str, digest: Any) -> None:
+    spec = importlib.util.find_spec(package)
+    if spec is None:
+        raise RuntimeError(f"cannot build embedded CLI: required package is unavailable: {package}")
+    if spec.submodule_search_locations:
+        source = Path(next(iter(spec.submodule_search_locations)))
+        for path in sorted(source.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            digest.update(str(Path(package) / path.relative_to(source)).encode())
+            digest.update(path.read_bytes())
+        return
+    if not spec.origin:
+        raise RuntimeError(f"cannot build embedded CLI: cannot locate package: {package}")
+    source_file = Path(spec.origin)
+    digest.update(source_file.name.encode())
+    digest.update(source_file.read_bytes())
+
+
+def _identity_hash(identity: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _read_embedded_artifact_metadata(artifact: Path) -> dict[str, Any] | None:
+    try:
+        with zipfile.ZipFile(artifact) as archive:
+            data = json.loads(archive.read(EMBEDDED_METADATA_NAME).decode())
+    except (OSError, KeyError, json.JSONDecodeError, zipfile.BadZipFile):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _embedded_artifact_matches_identity(artifact: Path, identity: dict[str, Any]) -> bool:
+    if _read_embedded_artifact_metadata(artifact) != identity:
+        return False
+    payload_hash = identity.get("artifact_payload_hash")
+    return isinstance(payload_hash, str) and _zipapp_payload_hash(artifact) == payload_hash
+
+
+def _zipapp_payload_hash(artifact: Path) -> str | None:
+    try:
+        with zipfile.ZipFile(artifact) as archive:
+            names = sorted(
+                name for name in archive.namelist() if not name.endswith("/") and name != EMBEDDED_METADATA_NAME
+            )
+            digest = hashlib.sha256()
+            for name in names:
+                digest.update(name.encode())
+                digest.update(archive.read(name))
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return None
+    return digest.hexdigest()[:12]
+
+
+def _git_commit_identity(package_root: Path) -> str | None:
+    package_root = package_root.resolve()
+    for candidate in (package_root, *package_root.parents):
+        if not (candidate / ".git").exists():
+            continue
+        if not _is_agent_flow_source_checkout(candidate, package_root):
+            continue
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(candidate), "rev-parse", "HEAD"],
+                capture_output=True,
+                check=False,
+                text=True,
+                timeout=2,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        commit = result.stdout.strip()
+        if result.returncode == 0 and commit:
+            return commit
+        break
+    return _direct_url_commit_identity("agent-flow")
+
+
+def _is_agent_flow_source_checkout(candidate: Path, package_root: Path) -> bool:
+    try:
+        return (candidate / "agent_flow").resolve() == package_root
+    except OSError:
+        return False
+
+
+def _direct_url_commit_identity(distribution_name: str) -> str | None:
+    try:
+        distribution = importlib.metadata.distribution(distribution_name)
+        text = distribution.read_text("direct_url.json")
+    except (importlib.metadata.PackageNotFoundError, OSError):
+        return None
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    vcs_info = data.get("vcs_info")
+    if not isinstance(vcs_info, dict) or vcs_info.get("vcs") != "git":
+        return None
+    commit = vcs_info.get("commit_id")
+    return commit if isinstance(commit, str) and commit else None
 
 
 def _copy_import_package(package: str, destination_root: Path) -> None:
@@ -760,15 +941,15 @@ def update_agents_md_instruction(config: ProjectConfig) -> None:
     text = path.read_text().rstrip() if path.exists() else ""
     block = _agents_md_managed_block()
     if AGENTS_SNIPPET_START in text and AGENTS_SNIPPET_END in text:
-        path.write_text(_replace_marked_agents_block(text, block))
+        _write_text_if_changed(path, _replace_marked_agents_block(text, block))
         return
 
     if AGENTS_SNIPPET_HEADING not in text:
         prefix = f"{text.rstrip()}\n\n" if text.strip() else ""
-        path.write_text(f"{prefix}{block}\n")
+        _write_text_if_changed(path, f"{prefix}{block}\n")
         return
 
-    path.write_text(_replace_legacy_agents_section(text, block))
+    _write_text_if_changed(path, _replace_legacy_agents_section(text, block))
 
 
 def _agents_md_managed_block() -> str:
@@ -789,7 +970,8 @@ def _agents_md_managed_block() -> str:
 def _replace_marked_agents_block(text: str, block: str) -> str:
     before, rest = text.split(AGENTS_SNIPPET_START, 1)
     _, after = rest.split(AGENTS_SNIPPET_END, 1)
-    return f"{before.rstrip()}\n\n{block}{after.rstrip()}\n"
+    prefix = f"{before.rstrip()}\n\n" if before.strip() else ""
+    return f"{prefix}{block}{after.rstrip()}\n"
 
 
 def _replace_legacy_agents_section(text: str, block: str) -> str:
@@ -815,10 +997,9 @@ def hash_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _collect_template_overrides(template_dir: Path, *, previous_artifact: Path | None = None) -> dict[Path, bytes]:
+def _prune_default_template_copies(template_dir: Path, *, previous_artifact: Path | None = None) -> None:
     if not template_dir.exists():
-        return {}
-    overrides: dict[Path, bytes] = {}
+        return
     for path in template_dir.rglob("*"):
         if not path.is_file():
             continue
@@ -828,9 +1009,16 @@ def _collect_template_overrides(template_dir: Path, *, previous_artifact: Path |
             package_template_bytes(str(relative)) == data
             or _embedded_template_bytes(previous_artifact, relative) == data
         ):
-            continue
-        overrides[relative] = data
-    return overrides
+            path.unlink()
+    for path in sorted((path for path in template_dir.rglob("*") if path.is_dir()), reverse=True):
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+    try:
+        template_dir.rmdir()
+    except OSError:
+        pass
 
 
 def _embedded_template_bytes(artifact: Path | None, relative: Path) -> bytes | None:
@@ -844,11 +1032,20 @@ def _embedded_template_bytes(artifact: Path | None, relative: Path) -> bytes | N
         return None
 
 
-def _restore_template_overrides(template_dir: Path, overrides: dict[Path, bytes]) -> None:
-    for relative, data in overrides.items():
-        destination = template_dir / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
+def _write_text_if_changed(path: Path, text: str) -> bool:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text() == text:
+        return False
+    path.write_text(text)
+    return True
+
+
+def _write_bytes_if_changed(path: Path, data: bytes) -> bool:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_bytes() == data:
+        return False
+    path.write_bytes(data)
+    return True
 
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
