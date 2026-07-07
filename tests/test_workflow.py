@@ -919,6 +919,10 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "using model `gpt-5.5` and reasoning effort `high`" in implement_prompt
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
     assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in implement_prompt
+    assert (
+        "Before resolving each review/fix iteration, re-read the active Change Brief or objective" in implement_prompt
+    )
+    assert "against the freshly read brief or objective, code, tests, and canonical docs" in implement_prompt
     assert "repeat the independent review/fix loop until the reviewer reports `ready`" in implement_prompt
     assert "report a blocker and do not claim implementation completion or gate freshness" in implement_prompt
 
