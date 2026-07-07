@@ -27,7 +27,7 @@ When a user explicitly runs clarification on a pointed-at brief, agent-flow shou
 
 The reviewer should make readability findings actionable. If `Desired Behavior`, `Context`, or `Edge Cases` restate request fields, response fields, table columns, task retry schedules, queue routing, or other contact-surface contracts already available under `Critical Contact Surfaces`, the reviewer should report `needs clarification` and ask the clarify agent to move that detail into the contact surface while preserving only the human-readable implication in narrative sections.
 
-Contact-surface contracts should remain precise but easier to review. Multi-field shapes under labels such as `request`, `response`, `columns`, `args`, and similar contract keys should use nested bullets, with one field or logical object member per bullet. Dense inline comma-separated backtick lists should be treated as a review issue because they make types, optionality, write semantics, and object boundaries hard to scan.
+Contact-surface contracts should remain precise but easier to review. Multi-field shapes under labels such as `request`, `response`, `columns`, `args`, and similar contract keys should use nested bullets, with one field or logical object member per bullet. Array or object response fields should put member fields under the parent field, such as `data_partitions: DataPartition[]`, rather than repeating `each DataPartition includes ...` for every member. Dense inline comma-separated backtick lists should be treated as a review issue because they make types, optionality, write semantics, and object boundaries hard to scan.
 
 Persistence contract guidance should avoid over-nesting simple column facts. A column bullet may inline type, required/nullability, default, single-column foreign key, single-column uniqueness/check, and a simple single-column index marker. Only multi-column or table-level rules belong under `constraints`, and API/write semantics such as `readonly`, `server-set`, or `immutable after create` should stay under API/public API behavior unless storage directly enforces them.
 
@@ -57,6 +57,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
   - outputs:
     - `Brief Findings`: includes material findings for duplicated contract prose in narrative sections.
     - `Brief Findings`: includes material findings for dense inline multi-field `request`, `response`, `columns`, `args`, or equivalent shapes.
+    - `Brief Findings`: includes material findings for hard-to-scan repeated object-member phrasing such as many sibling `each DataPartition includes ...` bullets when a nested parent-field shape would preserve the same contract more clearly.
     - `Brief Findings`: does not reject a persistence column bullet merely because it inlines simple single-column facts such as `owner_id: UUID, required, fk -> users.id on delete restrict, indexed`.
     - `Clarification Questions To Ask`: asks focused questions only when moving or restructuring detail would change behavior; otherwise recommends a fix the clarify agent can apply.
     - `Readiness`: `needs clarification` when either issue obscures the actionable contract.
@@ -104,6 +105,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
 - review prompt contract tests
   - behavior under test: rendered review-brief prompt tells reviewers to return `needs clarification` when narrative sections duplicate contact-surface contracts such as endpoint fields, response fields, table columns, queue routing, retry schedules, or test matrices.
   - behavior under test: rendered review-brief prompt tells reviewers to return `needs clarification` when multi-field `request`, `response`, `columns`, `args`, or equivalent contract shapes are compressed into dense inline comma-separated lists.
+  - behavior under test: rendered review-brief prompt tells reviewers to prefer nested object-member bullets under array or object response fields over repeated sibling bullets such as `each DataPartition includes ...`.
   - behavior under test: rendered review-brief prompt tells reviewers not to reject persistence column bullets that inline simple single-column storage facts, including a single-column foreign key or index marker.
   - behavior under test: rendered review-brief prompt tells reviewers that API/write semantics such as `readonly`, `server-set`, and `immutable after create` belong outside persistence unless storage directly enforces them.
   - behavior under test: rendered review-brief prompt instructs reviewers to distinguish clear restructuring fixes from questions that require new user input.
@@ -123,6 +125,7 @@ The workflow already uses hash-based gate freshness for the target file. That fr
 
 - Necessary repetition is still allowed when a contact-surface bullet needs a key fact in context; the problem is duplicated contract prose in narrative sections where removing it would not lose the reader's understanding.
 - Compact inline values remain acceptable for simple scalar contracts; the nested-bullet requirement applies to multi-field shapes where several fields, object members, or column definitions are listed together.
+- Object and array response contracts should nest member fields under the parent field when that makes the shape clearer; repeated `each <Object> includes ...` bullets are acceptable only for a small number of members or when nesting would hide an important behavioral distinction.
 - Persistence column bullets may inline simple single-column facts such as type, required/nullability, default, single-column foreign key, single-column unique/check, and simple single-column `indexed`; this is not the dense multi-field shape problem.
 - Persistence `constraints` should be reserved for multi-column or table-level rules, while `indexes` should be reserved for multi-column, partial, expression, named, or operationally material indexes.
 - API/write semantics such as `readonly`, `server-set`, and `immutable after create` should not be documented as storage semantics unless the persistence layer directly enforces them.
@@ -137,6 +140,7 @@ The workflow already uses hash-based gate freshness for the target file. That fr
 - A generated review-brief prompt tells reviewers to flag duplicated request/response field lists in `Desired Behavior` when equivalent detail belongs under `Critical Contact Surfaces`.
 - A generated review-brief prompt tells reviewers to flag duplicated table columns, task retry/backoff schedules, queue routing, and test matrices outside `Critical Contact Surfaces` when those details obscure the authoritative contract.
 - A generated review-brief prompt tells reviewers to flag dense inline multi-field `request`, `response`, `columns`, and `args` entries and ask for nested bullets.
+- A generated review-brief prompt tells reviewers to prefer a nested shape such as `data_partitions: DataPartition[]` with child field bullets over long repeated sibling lines such as `each DataPartition includes ...`.
 - A generated review-brief prompt still allows compact single-field bullets and necessary repetition inside contact surfaces.
 - A generated clarify prompt allows a persistence column line such as `owner_id: UUID, required, fk -> users.id on delete restrict, indexed` rather than forcing the foreign key, required marker, and simple index marker into separate table-level sections.
 - A generated review-brief prompt says single-column foreign keys and constraints belong with the relevant column, while only multi-column or table-level constraints belong under `constraints`.
@@ -163,6 +167,7 @@ None.
 - Prompt-level reviewer guidance is the right enforcement boundary; mechanical validation should continue to check structure and leave semantic readability judgments to the independent reviewer.
 - A user who explicitly runs clarification on a pointed-at brief expects the brief to be reassessed, even if a previous gate is fresh.
 - Dense inline field lists are a reviewability problem for multi-field contracts, but compact inline scalar values can remain acceptable.
+- Long repeated object-member phrasing is a reviewability problem even when each line contains only one field, because the parent object boundary becomes harder to scan than a nested shape.
 - Single-column persistence facts are more reviewable next to the column they constrain than in separate table-level sections, as long as the column line remains scannable.
 - Strengthening the reviewer may cause some previously accepted briefs to receive `needs clarification` if they are re-reviewed.
 
@@ -171,6 +176,7 @@ None.
 - Update `agent_flow/assets/templates/prompts/clarify.md.j2` with explicit re-review guidance for pointed-at briefs and structural-fix guidance for duplicated contract detail.
 - Update `agent_flow/assets/templates/prompts/clarify.md.j2` and `agent_flow/assets/templates/prompts/review-brief.md.j2` with persistence-column guidance: keep simple single-column storage facts on the column bullet, reserve `constraints` for multi-column/table-level constraints, and keep API/write semantics out of persistence unless storage enforces them.
 - Update `agent_flow/assets/templates/prompts/review-brief.md.j2` to make duplicated contract prose and dense inline multi-field shapes material `needs clarification` findings without rejecting compact single-column persistence bullets.
+- Update `agent_flow/assets/templates/prompts/review-brief.md.j2` to prefer nested object-member response shapes over long repeated `each <Object> includes ...` sibling bullets.
 - Refresh generated prompts through `.agent-flow/cli.sh sync`.
 - Update focused prompt rendering tests in `tests/test_workflow.py`.
 - Keep changes scoped to prompt templates, generated prompts, and tests unless implementation discovers a small CLI wording adjustment is necessary.
@@ -183,6 +189,7 @@ None.
 - Review-brief prompt guidance returns `needs clarification` for duplicated contact-surface contracts in narrative sections when the authoritative contract already exists or should exist under `Critical Contact Surfaces`.
 - Review-brief prompt guidance returns `needs clarification` for dense inline multi-field `request`, `response`, `columns`, `args`, or equivalent shapes.
 - Review-brief prompt guidance asks for nested bullets with one field or logical object member per bullet for multi-field shapes.
+- Review-brief prompt guidance prefers nested object-member bullets under parent array or object response fields over long repeated `each <Object> includes ...` sibling bullets.
 - Review-brief prompt guidance preserves allowance for necessary repetition, compact scalar contracts, and proportional contact-surface detail.
 - Clarify and review-brief prompt guidance allow simple single-column persistence facts to remain on the column bullet, including single-column foreign keys and simple index markers.
 - Clarify and review-brief prompt guidance reserve persistence `constraints` for multi-column or table-level rules and keep API/write semantics outside persistence unless storage directly enforces them.

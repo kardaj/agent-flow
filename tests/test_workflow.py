@@ -919,6 +919,9 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "compressed into dense inline comma-separated backtick lists" in review_prompt
     assert "nested bullets with one field or logical object member per bullet" in review_prompt
     assert "Do not reject compact single-field bullets or simple scalar contracts" in review_prompt
+    assert "Prefer nesting object members under the parent array or object response field" in review_prompt
+    assert "`data_partitions: DataPartition[]` with child field bullets" in review_prompt
+    assert "long repeated sibling bullets such as `each DataPartition includes ...`" in review_prompt
     assert (
         "Do not reject a persistence column bullet merely because it inlines simple single-column storage facts"
         in review_prompt
