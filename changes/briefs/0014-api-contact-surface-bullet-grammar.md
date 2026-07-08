@@ -107,6 +107,14 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
     - No automated migration of existing briefs is required.
     - Future clarify and review prompts must no longer instruct agents to write embedded API Blueprint in `### api`.
     - API Blueprint examples and validator references should be removed or explicitly marked as obsolete where they would otherwise guide new brief authors.
+- Brief review scoping rules
+  - location: durable package templates and generated project prompts, especially `agent_flow/assets/templates/prompts/review-brief.md.j2` and synced `prompts/agent-flow-review-brief.md`.
+  - behavior:
+    - Brief-review contradiction detection should focus on contradictions inside the brief, contradictions against configured canonical docs, and contradictions among contact surfaces the brief actually touches.
+    - Current structured-surface authoring rules should be enforced only when the brief includes that contact surface in frontmatter or contains that structured subsection under `## Critical Contact Surfaces`.
+    - A brief that changes workflow rules for a future contact surface should be reviewed through the surfaces it actually touches, such as `public_api`, `configuration`, `packaging`, `observability`, and `tests`, not as though it already contained that future structured surface.
+    - For this change, the brief does not have an `api` contact surface; it changes prompt and validator behavior that future briefs with an `api` surface will use.
+    - Reviewers should still flag a workflow-rule change when the proposed future rule is internally inconsistent, underspecified, untestable, incompatible with canonical docs, or missing touched-surface contracts needed for implementation.
 
 ### packaging
 
@@ -144,7 +152,7 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
   - material negative cases: API Blueprint headings, fenced API content, unknown endpoint child sections such as `side effects`, invalid response status, response with invalid type syntax, unknown reusable type reference, duplicate reusable type definition, enum definition with unquoted members, field prose outside `notes:`, and repeated standard headers when represented as endpoint-specific contract only if the grammar makes that detectable.
 
 - Workflow and prompt coverage
-  - behavior under test: rendered clarify and brief-review prompts instruct agents/reviewers to use the bullet grammar for `api`, raw DBML for `persistence`, and `notes:` as the only arbitrary prose escape hatch inside API payloads.
+  - behavior under test: rendered clarify and brief-review prompts instruct agents/reviewers to use the bullet grammar for `api`, raw DBML for `persistence`, and `notes:` as the only arbitrary prose escape hatch inside API payloads; brief-review prompt guidance scopes current structured-surface enforcement to actually touched surfaces and does not treat a future workflow-rule change as conflicting merely because it changes a current prompt default.
   - fixture/fake boundary: render prompts from package templates in mock projects whose enabled surfaces include `api` and `persistence`.
   - command or gate expectation: use existing render/sync paths; include at least one `.agent-flow/cli.sh agent validate brief <path>` subprocess-style assertion from a throwaway project.
   - material negative cases: prompts still instruct authors to use API Blueprint, mention Drafter as required for API validation, allow arbitrary prose outside `notes:`, or omit the exact two-space indentation rule.
@@ -225,6 +233,7 @@ None.
 - Existing DBML `### persistence` validation continues to work.
 - Briefs that do not touch `api` preserve existing validation behavior.
 - Rendered clarify and brief-review prompts document the new API grammar and no longer instruct agents to use API Blueprint for `### api`.
+- Rendered brief-review prompts scope structured-surface format enforcement to surfaces the reviewed brief actually touches, while still requiring future workflow-rule changes to be internally consistent, testable, and covered by the relevant touched surfaces.
 - Tests cover parser unit behavior, semantic validation behavior, prompt rendering, and at least one CLI/workflow validation path through a throwaway project.
 
 ## Review Checklist
