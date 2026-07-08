@@ -2,10 +2,10 @@
 id: 0013-structured-contact-surface-validation
 sequence: 13
 slug: structured-contact-surface-validation
-status: todo
+status: done
 created_at: 2026-07-07T11:48:38+02:00
 started_at: 2026-07-07T12:02:36+02:00
-finished_at:
+finished_at: 2026-07-08T11:20:17+02:00
 branch: change/0013-structured-contact-surface-validation
 project_flavor: python-lib
 contact_surfaces:
