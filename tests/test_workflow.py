@@ -23,6 +23,7 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
 )
 from agent_flow.adapters.git import GitBranchMutation, GitCommandResult, SubprocessGitAdapter
+from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
 from agent_flow.config import load_config
@@ -85,18 +86,61 @@ Enum membership_role {
 }
 """
 
-VALID_API_BLUEPRINT_PAYLOAD = """#### Group Users
-##### /users
-###### List Users [GET]
-+ Response 200 (application/json)
-
-        {
-          "data": []
-        }
-
-#### Data Structures
-##### User
-+ id: 1 (number)
+VALID_API_BULLET_PAYLOAD = """- notes:
+  - JSON request and response bodies are inherited conventions for all endpoints in this surface.
+- POST /data-locations
+  - purpose: create a data location for indexed datasets
+  - access: qucit users with data indexation write permission
+  - request:
+    - body:
+      - name: string
+      - ingestion_mode: "realtime" | "non_realtime"
+      - dataset_category_scope: DataLocationDatasetCategoryScope
+        - "realtime"
+        - "non_realtime"
+      - timezone: DataLocationDateTimezone
+        - "UTC"
+        - "Europe/Paris"
+      - filters:
+        - country_codes: string[]
+      - windows: []
+        - starts_at: datetime
+        - ends_at?: datetime?
+    - headers:
+      - X-Idempotency-Key?: string
+  - responses:
+    - 201: DataLocationResponse
+      - id: string readonly server-set
+      - name: string
+      - dataset_category_scope: DataLocationDatasetCategoryScope
+      - timezone: DataLocationDateTimezone
+    - 400: ErrorResponse
+      - code: string
+      - message: string
+- GET /data-locations
+  - purpose: list data locations
+  - access: qucit users with data indexation read permission
+  - query:
+    - dataset_category_scope?: DataLocationDatasetCategoryScope
+  - responses:
+    - 200: DataLocationListResponse
+      - data: []
+        - id: string
+        - name: string
+        - dataset_category_scope: DataLocationDatasetCategoryScope
+    - 400: ErrorResponse
+- PUT /data-locations/{data_location_id}
+  - purpose: update a data location
+  - access: qucit users with data indexation write permission
+  - path:
+    - data_location_id: string
+  - request:
+    - body:
+      - name?: string
+  - responses:
+    - 200: DataLocationResponse
+    - 400: ErrorResponse
+    - 404: ErrorResponse
 """
 
 
@@ -104,7 +148,7 @@ def _write_structured_backend_contract(
     path: Path,
     *,
     persistence_payload: str = VALID_DBML_PAYLOAD,
-    api_payload: str = VALID_API_BLUEPRINT_PAYLOAD,
+    api_payload: str = VALID_API_BULLET_PAYLOAD,
 ) -> None:
     text = path.read_text()
     start = text.index("## Critical Contact Surfaces")
@@ -117,47 +161,6 @@ def _write_structured_backend_contract(
         f"{api_payload.rstrip()}\n\n"
     )
     path.write_text(text[:start] + contact_surface_section + text[end:])
-
-
-def _install_fake_drafter(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
-    fake_bin = tmp_path / "fake-bin"
-    fake_bin.mkdir(exist_ok=True)
-    drafter = fake_bin / "drafter"
-    drafter.write_text(
-        "\n".join(
-            [
-                "#!/bin/sh",
-                "set -eu",
-                "if [ \"$1\" != '--validate' ]; then",
-                '  echo "expected --validate, got $1" >&2',
-                "  exit 9",
-                "fi",
-                'if [ ! -f "$2" ]; then',
-                '  echo "expected API Blueprint file argument" >&2',
-                "  exit 9",
-                "fi",
-                "if grep -q 'Response ok' \"$2\"; then",
-                "  echo 'line 7: error: invalid response status' >&2",
-                "  exit 0",
-                "fi",
-                "if grep -q 'Response warn' \"$2\"; then",
-                "  printf 'OK\\nline 7: warning: suspicious response status\\n' >&2",
-                "  exit 0",
-                "fi",
-                "if grep -q 'Response splitwarn' \"$2\"; then",
-                "  echo 'OK' >&2",
-                "  echo 'line 9: warning: suspicious response status'",
-                "  exit 0",
-                "fi",
-                "exit 0",
-                "",
-            ]
-        )
-    )
-    drafter.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.delenv("AGENT_FLOW_DRAFTER_BIN", raising=False)
-    return drafter
 
 
 class FakeAgentCliAdapter:
@@ -966,16 +969,22 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
             "`persistence`: require the `### persistence` subsection body to be raw DBML" in prompt
         )
         assert "not a fenced `dbml` block" in prompt
-        assert "`api`: write the `### api` subsection as embedded API Blueprint Markdown" in prompt or (
-            "`api`: require the `### api` subsection to be embedded API Blueprint Markdown" in prompt
+        assert "`api`: write the `### api` subsection as strict Markdown bullets" in prompt or (
+            "`api`: require the `### api` subsection to be strict Markdown bullets" in prompt
         )
-        assert "`#### Group Users`, `##### /users`, and `###### GET`" in prompt
-        assert "not a fenced `apib` block" in prompt
-        assert "resources/actions, request/response blocks, headers, attributes, data structures" in prompt
+        assert "not API Blueprint, not OpenAPI, not a fenced block" in prompt
+        assert "exactly two spaces per nesting level" in prompt
+        assert "endpoint bullets such as `- GET /users`" in prompt
+        assert "arbitrary Markdown outside `notes:`" in prompt
+        assert "`- 200: UserResponse` or `- 204: empty`" in prompt
+        assert "`field:` with child bullets is an anonymous object" in prompt
+        assert "`field: []` with child bullets is an anonymous array of objects" in prompt
+        assert "`field: TypeName` with quoted literal children defines a reusable enum type" in prompt
+        assert "duplicate reusable definitions fail" in prompt
+        assert "previously defined types" in prompt
         assert "`public_api`: each CLI/library item should use `- <callable_or_command>`" in prompt
         assert "use the structured `api` subsection instead when the public API is HTTP" in prompt
         assert "`persistence`: each model/table item should use `- <ModelName> table <table_name>`" not in prompt
-        assert "`api`: each endpoint item should use `- <METHOD> <path>`" not in prompt
         assert "ordinary endpoint access" in prompt
         assert "concise `access:` bullet naming allowed principals and required permissions" in prompt
         assert "expanded denied principals, bypasses" in prompt
@@ -988,7 +997,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "Celery tasks fall under this surface" in prompt
         assert "`tests`: each test group should identify behavior under test" in prompt
 
-    assert "CLI rebases those headings into a temporary `.apib` file for validation" in clarify_prompt
+    assert "CLI rebases those headings into a temporary `.apib` file for validation" not in clarify_prompt
 
     assert "Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences" in review_prompt
     assert (
@@ -1020,7 +1029,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "`data_partitions: DataPartition[]` with child field bullets" in review_prompt
     assert "long repeated sibling bullets such as `each DataPartition includes ...`" in review_prompt
     assert "raw DBML belongs in `### persistence`" in review_prompt
-    assert "embedded API Blueprint belongs in `### api`" in review_prompt
+    assert "strict Markdown bullets belong in `### api`" in review_prompt
     assert "Return `needs clarification` when a touched contact surface is missing" in review_prompt
     assert "is materially underspecified" in review_prompt
     assert "Do not require every enabled surface to have a detailed subsection" in review_prompt
@@ -1233,14 +1242,75 @@ def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
     assert validate_brief(project.config, first.path).ok
 
 
-def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli(
-    tmp_path: Path, monkeypatch: MonkeyPatch
+@pytest.mark.parametrize(
+    ("payload", "expected_detail", "expected_line"),
+    [
+        ("- GET /users\n\t- purpose: list users", "spaces, not tabs", 11),
+        ("- GET /users\n    - purpose: list users", "increase by only one level", 11),
+        ("GET /users", "must be a bullet", 10),
+        ("- GET users", "unknown top-level bullet", 10),
+        ("- OPTIONS /users", "unsupported endpoint method OPTIONS", 10),
+        ("- users", "unknown top-level bullet", 10),
+        ("- notes:\n- notes:", "duplicate root notes block", 11),
+        ("", "api payload must contain at least one bullet", 10),
+    ],
+)
+def test_api_surface_parser_rejects_malformed_bullet_input(
+    payload: str, expected_detail: str, expected_line: int
 ) -> None:
-    _install_fake_drafter(tmp_path, monkeypatch)
+    errors = validate_api_surface(Path("brief.md"), payload, 10)
+
+    assert len(errors) == 1
+    assert errors[0].code == "structured_surface_format_invalid"
+    assert expected_detail in errors[0].message
+    assert errors[0].path == f"brief.md:{expected_line}"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_detail"),
+    [
+        ("- GET /users\n  - side effects: sends email", 'unknown endpoint section "side effects"; use notes for prose'),
+        ("- GET /users\n  - responses:\n    - ok: UserResponse", 'invalid response status "ok: UserResponse"'),
+        ("- GET /users\n  - responses:\n    - 200: 2User", 'invalid type expression "2User"'),
+        ("- GET /users\n  - responses:\n    - 200: UserResponse", "unknown type reference UserResponse"),
+        (
+            "- GET /users\n"
+            "  - responses:\n"
+            "    - 200: ErrorResponse\n"
+            "      - code: string\n"
+            "    - 400: ErrorResponse\n"
+            "      - message: string",
+            "duplicate type definition ErrorResponse",
+        ),
+        (
+            "- GET /users\n"
+            "  - responses:\n"
+            "    - 200: UserResponse\n"
+            "      - status: UserStatus\n"
+            "        - active\n"
+            "        - inactive",
+            "invalid enum definition UserStatus",
+        ),
+        (
+            "- GET /users\n  - responses:\n    - 200: UserResponse\n      - prose outside notes",
+            "invalid enum definition UserResponse",
+        ),
+        (
+            "- DELETE /users/{user_id}\n  - responses:\n    - 204: empty\n      - id: string",
+            "empty responses may include notes only",
+        ),
+    ],
+)
+def test_api_surface_semantic_validation_reports_contract_errors(payload: str, expected_detail: str) -> None:
+    errors = validate_api_surface(Path("brief.md"), payload, 1)
+
+    assert any(expected_detail in error.message for error in errors)
+
+
+def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
-    monkeypatch.chdir(tmp_path)
 
     direct_result = validate_brief(project.config, brief.path)
     cli_result = subprocess.run(
@@ -1267,9 +1337,8 @@ def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli
     ],
 )
 def test_validate_brief_rejects_invalid_persistence_payloads(
-    tmp_path: Path, monkeypatch: MonkeyPatch, persistence_payload: str, expected_code: str
+    tmp_path: Path, persistence_payload: str, expected_code: str
 ) -> None:
-    _install_fake_drafter(tmp_path, monkeypatch)
     project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path, persistence_payload=persistence_payload)
@@ -1281,34 +1350,38 @@ def test_validate_brief_rejects_invalid_persistence_payloads(
 
 
 @pytest.mark.parametrize(
-    ("api_payload", "expected_code"),
+    ("api_payload", "expected_code", "expected_detail"),
     [
         (
-            "####### GET\n+ Response 200 (application/json)",
-            "structured_surface_translation_invalid",
+            "#### Group Users\n##### /users\n###### GET\n+ Response 200 (application/json)",
+            "structured_surface_format_invalid",
+            "every nonblank api line must be a bullet",
         ),
         (
-            "#### Group Users\n##### /users\n###### GET\n+ Response ok (application/json)",
+            "- GET /users\n  - side effects: sends email",
             "structured_surface_format_invalid",
+            'unknown endpoint section "side effects"; use notes for prose',
         ),
         (
-            "#### Group Users\n##### /users\n###### GET\n+ Response warn (application/json)",
+            "- GET /users\n    - purpose: list users",
             "structured_surface_format_invalid",
+            "indentation may increase by only one level at a time",
         ),
         (
-            "#### Group Users\n##### /users\n###### GET\n+ Response splitwarn (application/json)",
+            "- GET /users\n  - responses:\n    - 200: DataLocationResponse",
             "structured_surface_format_invalid",
+            "unknown type reference DataLocationResponse",
         ),
         (
             "```apib\n# GET /users\n+ Response 200\n```",
             "structured_surface_payload_ambiguous",
+            "not a fenced code block",
         ),
     ],
 )
 def test_validate_brief_rejects_invalid_api_payloads(
-    tmp_path: Path, monkeypatch: MonkeyPatch, api_payload: str, expected_code: str
+    tmp_path: Path, api_payload: str, expected_code: str, expected_detail: str
 ) -> None:
-    _install_fake_drafter(tmp_path, monkeypatch)
     project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path, api_payload=api_payload)
@@ -1316,33 +1389,13 @@ def test_validate_brief_rejects_invalid_api_payloads(
     result = validate_brief(project.config, brief.path)
 
     assert not result.ok
-    assert any(error.code == expected_code and "api" in error.message for error in result.errors)
-
-
-def test_validate_brief_reports_drafter_issue_line_from_combined_output(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    _install_fake_drafter(tmp_path, monkeypatch)
-    project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
-    brief = project.new_change("Add backend contract")
-    _write_structured_backend_contract(
-        brief.path,
-        api_payload="#### Group Users\n##### /users\n###### GET\n+ Response splitwarn (application/json)",
+    assert any(
+        error.code == expected_code and "api" in error.message and expected_detail in error.message
+        for error in result.errors
     )
-
-    result = validate_brief(project.config, brief.path)
-    error = next(error for error in result.errors if error.code == "structured_surface_format_invalid")
-
-    assert "line 9: warning: suspicious response status" in error.message
-    assert "OK" not in error.message
-    assert error.path is not None
-    lines = brief.path.read_text().splitlines()
-    api_payload_start_line = lines.index("#### Group Users") + 1
-    assert error.path.endswith(f":{api_payload_start_line + 6}")
 
 
 def test_validate_brief_reports_unavailable_structured_validator(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    _install_fake_drafter(tmp_path, monkeypatch)
     project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
@@ -1357,37 +1410,6 @@ def test_validate_brief_reports_unavailable_structured_validator(tmp_path: Path,
     assert not result.ok
     assert any(
         error.code == "structured_surface_validator_unavailable" and "persistence" in error.message
-        for error in result.errors
-    )
-
-
-def test_validate_brief_reports_unavailable_api_blueprint_validator(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.setenv("AGENT_FLOW_DRAFTER_BIN", str(tmp_path / "missing-drafter"))
-    project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
-    brief = project.new_change("Add backend contract")
-    _write_structured_backend_contract(brief.path)
-
-    result = validate_brief(project.config, brief.path)
-
-    assert not result.ok
-    assert any(
-        error.code == "structured_surface_validator_unavailable" and "api" in error.message for error in result.errors
-    )
-
-
-def test_validate_brief_reports_unrunnable_api_blueprint_validator(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    drafter = tmp_path / "not-executable-drafter"
-    drafter.write_text("#!/bin/sh\nexit 0\n")
-    monkeypatch.setenv("AGENT_FLOW_DRAFTER_BIN", str(drafter))
-    project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
-    brief = project.new_change("Add backend contract")
-    _write_structured_backend_contract(brief.path)
-
-    result = validate_brief(project.config, brief.path)
-
-    assert not result.ok
-    assert any(
-        error.code == "structured_surface_validator_unavailable" and "drafter cannot run" in error.message
         for error in result.errors
     )
 

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
-import subprocess
-import tempfile
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import Callable, cast
 
+from agent_flow.api_surface import validate_api_surface
 from agent_flow.models import ValidationMessage
 
 STRUCTURED_SURFACES = ("persistence", "api")
@@ -134,35 +131,11 @@ def _validate_api_payload(path: Path, payload: StructuredSurfacePayload) -> list
                 "structured_surface_payload_ambiguous",
                 path,
                 payload.surface,
-                "api payload must be embedded API Blueprint Markdown, not a fenced code block",
+                "api payload must be strict Markdown bullets, not a fenced code block",
                 payload.start_line,
             )
         ]
-
-    translated, translation_error = _translate_embedded_api_blueprint(payload)
-    if translation_error:
-        return [
-            _error(
-                "structured_surface_translation_invalid",
-                path,
-                payload.surface,
-                translation_error[0],
-                translation_error[1],
-            )
-        ]
-
-    validation_error = _validate_api_blueprint_with_drafter(translated)
-    if validation_error:
-        return [
-            _error(
-                validation_error.code,
-                path,
-                payload.surface,
-                validation_error.message,
-                _map_api_blueprint_line_to_brief(payload.start_line, validation_error.line_offset),
-            )
-        ]
-    return []
+    return validate_api_surface(path, payload.content, payload.start_line)
 
 
 def _load_pydbml() -> Callable[[str], object]:
@@ -173,114 +146,6 @@ def _load_pydbml() -> Callable[[str], object]:
             "DBML validator pydbml is unavailable; install the package dependencies and retry"
         ) from exc
     return cast(Callable[[str], object], pydbml.PyDBML)
-
-
-def _translate_embedded_api_blueprint(payload: StructuredSurfacePayload) -> tuple[str, tuple[str, int] | None]:
-    translated_lines: list[str] = []
-    saw_heading = False
-    for offset, line in enumerate(payload.content.splitlines()):
-        match = _HEADING_RE.match(line)
-        if not match:
-            translated_lines.append(line)
-            continue
-        level = len(match.group("marks"))
-        if level < 4 or level > 6:
-            return (
-                "",
-                (
-                    "api headings inside `### api` must use `####`, `#####`, or `######` so they can be rebased",
-                    payload.start_line + offset,
-                ),
-            )
-        saw_heading = True
-        translated_lines.append(f"{'#' * (level - 3)} {match.group('title')}")
-
-    if not saw_heading:
-        return "", ("api payload must include embedded API Blueprint headings at `####` or deeper", payload.start_line)
-
-    translated = "\n".join(translated_lines).strip() + "\n"
-    if not translated.startswith("FORMAT:"):
-        translated = "FORMAT: 1A\n\n" + translated
-    return translated, None
-
-
-def _map_api_blueprint_line_to_brief(payload_start_line: int, temp_line: int) -> int:
-    boilerplate_lines = 2
-    if temp_line <= boilerplate_lines:
-        return payload_start_line
-    return payload_start_line + temp_line - boilerplate_lines - 1
-
-
-@dataclass
-class _ApiBlueprintValidationError:
-    code: str
-    message: str
-    line_offset: int = 1
-
-
-def _validate_api_blueprint_with_drafter(text: str) -> _ApiBlueprintValidationError | None:
-    drafter = _resolve_drafter()
-    if drafter is None:
-        return _ApiBlueprintValidationError(
-            "structured_surface_validator_unavailable",
-            "API Blueprint validator drafter is unavailable; install Drafter and ensure `drafter` is on PATH",
-        )
-    with tempfile.NamedTemporaryFile("w", suffix=".apib", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        try:
-            result = subprocess.run([drafter, "--validate", handle.name], capture_output=True, check=False, text=True)
-        except OSError as exc:
-            return _ApiBlueprintValidationError(
-                "structured_surface_validator_unavailable",
-                f"API Blueprint validator drafter cannot run: {_concise_detail(exc)}",
-            )
-    full_detail = _process_detail(result)
-    detail = _concise_process_detail(result)
-    if result.returncode != 0 or _drafter_reports_issues(full_detail):
-        issue_detail = _drafter_issue_detail(full_detail) or detail
-        return _ApiBlueprintValidationError(
-            "structured_surface_format_invalid",
-            f"API Blueprint validation failed with drafter: {issue_detail}",
-            _drafter_line_number(issue_detail),
-        )
-    return None
-
-
-def _resolve_drafter() -> str | None:
-    configured = os.environ.get("AGENT_FLOW_DRAFTER_BIN")
-    if configured:
-        return configured if Path(configured).exists() else None
-    return shutil.which("drafter")
-
-
-def _concise_process_detail(result: subprocess.CompletedProcess[str]) -> str:
-    detail = _process_detail(result)
-    first_line = detail.splitlines()[0].strip() if detail else f"exit status {result.returncode}"
-    return first_line[:300]
-
-
-def _process_detail(result: subprocess.CompletedProcess[str]) -> str:
-    detail = "\n".join(part.strip() for part in (result.stderr, result.stdout) if part.strip())
-    return detail or f"exit status {result.returncode}"
-
-
-def _drafter_reports_issues(detail: str) -> bool:
-    return bool(re.search(r"\b(error|warning)\b", detail, flags=re.IGNORECASE))
-
-
-def _drafter_issue_detail(detail: str) -> str | None:
-    for line in detail.splitlines():
-        if _drafter_reports_issues(line):
-            return line.strip()[:300]
-    return None
-
-
-def _drafter_line_number(detail: str) -> int:
-    match = re.search(r"(?:line|Line)\D+(\d+)", detail)
-    if not match:
-        return 1
-    return max(int(match.group(1)), 1)
 
 
 @dataclass(frozen=True)

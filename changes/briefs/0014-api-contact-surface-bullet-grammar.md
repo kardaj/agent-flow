@@ -4,7 +4,7 @@ sequence: 14
 slug: api-contact-surface-bullet-grammar
 status: todo
 created_at: 2026-07-08T11:05:20+02:00
-started_at:
+started_at: 2026-07-08T11:54:37+02:00
 finished_at:
 branch: change/0014-api-contact-surface-bullet-grammar
 project_flavor: python-lib
