@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-08T18:27:22+02:00",
+  "review_agent_id": "019f428d-9ab3-7f03-8449-f9273561df5a",
+  "target": "changes/briefs/0015-post-review-clarify-user-approval.md",
+  "target_hash": "bf5b40dc3bf0c649fc2a4713d753fa561bef4873e1586a4a798d25c214ee7458"
+}

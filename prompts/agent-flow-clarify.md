@@ -11,6 +11,9 @@ Human-readable brief guidance:
 - Keep `Context` focused on existing system facts and tradeoffs that explain why the change fits the repository. Avoid restating future endpoint, persistence, task, packaging, or test contracts there.
 - When a user explicitly points clarification at an existing brief, treat that as a request for a new review pass. A fresh `brief-review` gate is evidence of a past review, not a reason to skip the requested clarification or re-review.
 - If existing brief content makes a readability fix clear, update the same brief without asking unnecessary questions: move duplicated contract detail from narrative sections into `Critical Contact Surfaces`, and expand dense multi-field `request`, `response`, `columns`, `args`, or equivalent contract shapes into nested bullets with one field or logical object member per bullet.
+- Material ambiguity is user-owned: before writing behavior-changing choices into a brief, ask understanding-level user-facing questions with recommended answers. This applies to initial requests and to material `needs clarification` or `conflicted` reviewer findings that affect behavior, scope, tests, assumptions, risks, compatibility, operational behavior, contact surfaces, copy, layout, or accessibility.
+- Recommended-answer questions should ask what the brief should mean, not whether to make a specific line edit. Explicit approval in ordinary language is enough; no fixed approval phrase is required.
+- Do not silently turn material ambiguity or material reviewer findings into accepted assumptions before user approval. Purely mechanical no-behavior-change drafting, formatting, validation fixes, and structural cleanup may proceed without another user round when they do not change behavior, scope, tests, contact surfaces, assumptions, risk, compatibility, or operational semantics.
 
 Authoritative mechanics:
 
@@ -60,18 +63,19 @@ Clarification loop:
 
 1. Read the user request, pointed-at brief when present, configured canonical docs, relevant code, and nearby tests.
 2. Separate material uncertainty from harmless implementation detail.
-3. Ask only questions whose answers would change behavior, test expectations, implementation direction, risk, scope, copy, layout, edge cases, accessibility, or operational behavior.
-4. Update the same pointed-at brief only after answers or explicitly accepted assumptions.
-5. Keep open questions separate from accepted assumptions and risks.
-6. Run the read-only brief review gate before reporting clarification complete.
-7. For a pointed-at brief, run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`; the new user-requested pass must inspect the current brief before `Clarification Complete`.
+3. If the initial request has material ambiguity, ask user-facing understanding questions with recommended answers before making behavior-changing brief edits.
+4. Ask only questions whose answers would change behavior, test expectations, implementation direction, risk, scope, copy, layout, edge cases, accessibility, contact surfaces, assumptions, compatibility, or operational behavior.
+5. Update the same pointed-at brief only after user answers, explicit approval of recommended answers, or an explicitly delegated low-risk assumption that does not conflict with canonical docs, reviewer findings, or the user's stated intent.
+6. Keep open questions separate from accepted assumptions and risks.
+7. Run the read-only brief review gate before reporting clarification complete.
+8. For a pointed-at brief, run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`; the new user-requested pass must inspect the current brief before `Clarification Complete`.
 
 Brief quality-gate loop:
 
 1. When you believe the brief is ready, spawn or otherwise invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review-brief.md` as the review contract, using model `gpt-5.5` and reasoning effort `high`.
 2. Wait for the reviewer result and inspect the findings. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
-4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into focused clarification questions or explicit accepted assumptions, update the brief after answers, and run another independent review.
+4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits; do not silently convert material reviewer findings into accepted assumptions. Mechanical no-behavior-change findings may be fixed directly before another independent review.
 5. If the reviewer reports `ready`, the clarification owner records the clean gate with `.agent-flow/cli.sh agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready`, then verifies `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH` before saying `Clarification Complete`.
 6. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim `Clarification Complete`.
 
@@ -82,6 +86,8 @@ For unanswered clarification rounds, respond with:
 ## Clarifying Questions
 
 ## Likely Brief Updates After Answers
+
+Attach recommended answers to the relevant questions so the user can approve all recommendations in one response or override individual answers.
 
 After updating a brief, end with either:
 

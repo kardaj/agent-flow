@@ -2,10 +2,10 @@
 id: 0015-post-review-clarify-user-approval
 sequence: 15
 slug: post-review-clarify-user-approval
-status: todo
+status: done
 created_at: 2026-07-08T18:09:09+02:00
-started_at:
-finished_at:
+started_at: 2026-07-08T18:28:47+02:00
+finished_at: 2026-07-08T18:54:41+02:00
 branch: change/0015-post-review-clarify-user-approval
 project_flavor: python-lib
 contact_surfaces:

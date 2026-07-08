@@ -905,9 +905,10 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
     assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in clarify_prompt
     assert (
-        "convert material findings into focused clarification questions or explicit accepted assumptions"
+        "convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits"
         in clarify_prompt
     )
+    assert "do not silently convert material reviewer findings into accepted assumptions" in clarify_prompt
     assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
     assert "agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`" in clarify_prompt
     assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
@@ -928,6 +929,44 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "against the freshly read brief or objective, code, tests, and canonical docs" in implement_prompt
     assert "repeat the independent review/fix loop until the reviewer reports `ready`" in implement_prompt
     assert "report a blocker and do not claim implementation completion or gate freshness" in implement_prompt
+
+
+def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
+
+    assert "Material ambiguity is user-owned" in clarify_prompt
+    assert (
+        "before writing behavior-changing choices into a brief, ask understanding-level user-facing questions with recommended answers"
+        in clarify_prompt
+    )
+    assert (
+        "This applies to initial requests and to material `needs clarification` or `conflicted` reviewer findings"
+        in clarify_prompt
+    )
+    assert (
+        "If the initial request has material ambiguity, ask user-facing understanding questions with recommended answers before making behavior-changing brief edits"
+        in clarify_prompt
+    )
+    assert (
+        "Update the same pointed-at brief only after user answers, explicit approval of recommended answers, or an explicitly delegated low-risk assumption"
+        in clarify_prompt
+    )
+    assert "no fixed approval phrase is required" in clarify_prompt
+    assert (
+        "Do not silently turn material ambiguity or material reviewer findings into accepted assumptions before user approval"
+        in clarify_prompt
+    )
+    assert (
+        "Purely mechanical no-behavior-change drafting, formatting, validation fixes, and structural cleanup may proceed without another user round"
+        in clarify_prompt
+    )
+    assert "Attach recommended answers to the relevant questions" in clarify_prompt
+    assert (
+        "convert material findings into focused clarification questions or explicit accepted assumptions"
+        not in clarify_prompt
+    )
 
 
 def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_path: Path) -> None:
