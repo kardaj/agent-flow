@@ -23,10 +23,17 @@ Enabled contact surfaces:
 - `observability`: Observability
 - `tests`: Tests
 
+Contact-surface ownership model:
+
+- Use `backend_integration` when a client consumes its first-party application backend without owning or changing the backend HTTP contract.
+- Use `api` when the repository owns, introduces, or modifies an HTTP contract; briefs that select it must use the strict structured `### api` contract.
+- Use `external_integrations` for direct third-party provider or service boundaries.
+- Select `auth` in addition to `backend_integration` only when login, sessions, authorization policy, credentials, or permissions change. Forwarding established authentication headers or mapping existing backend authentication failures stays within `backend_integration`.
+
 Configuration loop:
 
 1. Inspect the current config, generated prompts, template source metadata, canonical docs, and repository structure.
-2. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, or policy that would change the config.
+2. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
 3. Keep edits focused on the durable root `agent-flow.config`; `.agent-flow/` is regenerable.
 4. Do not change `[project].flavor` for an initialized project.
 5. Validate an intended config before replacement.

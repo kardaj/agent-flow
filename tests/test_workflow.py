@@ -27,7 +27,7 @@ from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
 from agent_flow.config import load_config
-from agent_flow.flavors import default_surfaces_for_flavor
+from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import GateName
 from agent_flow.project import Project
 from agent_flow.workflow import (
@@ -217,6 +217,45 @@ def write_minimal_config(path: Path, *, name: str = "Example", extra: list[str] 
     path.write_text("\n".join(lines))
 
 
+def test_backend_integration_catalog_and_flavor_defaults_match_ownership_boundaries() -> None:
+    surface = SURFACE_CATALOG["backend_integration"]
+
+    assert surface.label == "Backend integration"
+    assert {"first-party backend", "application backend", "backend API consumption"} <= set(surface.aliases)
+    assert "backend_integration" in default_surfaces_for_flavor("web-app")
+    assert "api" not in default_surfaces_for_flavor("web-app")
+    assert "backend_integration" in default_surfaces_for_flavor("swift-app")
+    assert "api" not in default_surfaces_for_flavor("swift-app")
+    assert default_surfaces_for_flavor("python-backend") == [
+        "api",
+        "persistence",
+        "background_jobs",
+        "external_integrations",
+        "auth",
+        "observability",
+        "configuration",
+        "tests",
+    ]
+    assert default_surfaces_for_flavor("python-lib") == [
+        "public_api",
+        "packaging",
+        "configuration",
+        "observability",
+        "tests",
+    ]
+
+
+@pytest.mark.parametrize("flavor", ["web-app", "swift-app"])
+def test_client_project_init_writes_backend_integration_default(tmp_path: Path, flavor: str) -> None:
+    Project.init(tmp_path, name="Client", flavor=flavor, update_agents_md=False)
+
+    config_data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
+
+    assert config_data["surfaces"]["enabled"] == default_surfaces_for_flavor(flavor)
+    assert "backend_integration" in config_data["surfaces"]["enabled"]
+    assert "api" not in config_data["surfaces"]["enabled"]
+
+
 def test_init_creates_config_prompts_without_default_templates_and_gitignored_current(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend")
     config_data = tomllib.loads(project.config.paths.config.read_text())
@@ -389,6 +428,31 @@ def test_sync_overwrites_agent_flow_preserves_config_and_adds_defaults(tmp_path:
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert (tmp_path / "work" / "items").is_dir()
+
+
+def test_sync_preserves_explicit_client_api_surface_configuration(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
+    (tmp_path / "agent-flow.config").write_text(
+        "\n".join(
+            [
+                "[project]",
+                'name = "Client"',
+                'flavor = "web-app"',
+                "",
+                "[surfaces]",
+                'enabled = ["api", "tests"]',
+                "",
+            ]
+        )
+    )
+
+    sync_project(tmp_path)
+
+    config_data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
+    clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
+    assert config_data["surfaces"]["enabled"] == ["api", "tests"]
+    assert "- `api`: API contracts" in clarify_prompt
+    assert "`api`: write the `### api` subsection as strict Markdown bullets" in clarify_prompt
 
 
 def test_sync_removes_old_default_template_copies(tmp_path: Path) -> None:
@@ -1023,6 +1087,16 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "previously defined types" in prompt
         assert "`public_api`: each CLI/library item should use `- <callable_or_command>`" in prompt
         assert "use the structured `api` subsection instead when the public API is HTTP" in prompt
+        assert "`backend_integration`" in prompt
+        assert "first-party application backend without owning or changing the HTTP contract" in prompt
+        assert "authoritative API specification link or repository path" in prompt
+        assert "selection or routing among existing endpoints" in prompt
+        assert "request serialization, response/domain-model mapping, client-side error mapping" in prompt
+        assert "caching, retries, timeouts, and test fake expectations" in prompt
+        assert "unchanged endpoint schemas and server-side validation rules" in prompt
+        assert "`external_integrations` for a direct third-party provider or service boundary" in prompt
+        assert "forwarding established backend authentication headers" in prompt
+        assert "login, sessions, authorization policy, credentials, or permissions change" in prompt
         assert "`persistence`: each model/table item should use `- <ModelName> table <table_name>`" not in prompt
         assert "ordinary endpoint access" in prompt
         assert "concise `access:` bullet naming allowed principals and required permissions" in prompt
@@ -1090,6 +1164,34 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "## Clarification Questions To Ask" in review_prompt
     assert "## Readiness" in review_prompt
     assert "## Bottom Line" not in review_prompt
+
+
+def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
+
+    init_prompt = (tmp_path / "prompts" / "agent-flow-init-config.md").read_text()
+    configure_prompt = (tmp_path / "prompts" / "agent-flow-configure.md").read_text()
+
+    for prompt in (init_prompt, configure_prompt):
+        assert "Contact-surface ownership model" in prompt
+        assert "`backend_integration` when a client consumes its first-party application backend" in prompt
+        assert "`api` when the repository owns, introduces, or modifies an HTTP contract" in prompt
+        assert "`external_integrations` for direct third-party provider or service boundaries" in prompt
+        assert "Forwarding established authentication headers" in prompt
+        assert "stays within `backend_integration`" in prompt
+
+
+def test_contact_surface_documentation_matches_prompt_ownership_model() -> None:
+    text = Path("docs/contact-surfaces.md").read_text()
+
+    assert "Select them by ownership" in text
+    assert "Use `api` when the change owns, introduces, or modifies an HTTP contract" in text
+    assert "Use `backend_integration` when a client application consumes its first-party application backend" in text
+    assert "Use `external_integrations` when the application talks directly to a third-party provider" in text
+    assert "`/filters`" in text
+    assert "`/systems/{system_id}/filters`" in text
+    assert "backend API specification remains authoritative for unchanged endpoint schemas" in text
+    assert "Select `auth` in addition only when" in text
 
 
 def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(tmp_path: Path) -> None:
@@ -1351,6 +1453,45 @@ def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
 
+    direct_result = validate_brief(project.config, brief.path)
+    cli_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    cli_data = json.loads(cli_result.stdout)
+
+    assert direct_result.ok
+    assert cli_data["ok"] is True
+    assert not [error for error in cli_data["errors"] if str(error["code"]).startswith("structured_surface_")]
+
+
+def test_validate_brief_accepts_unstructured_backend_integration_through_embedded_cli(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    project = Project.init(tmp_path, name="Client", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Consume backend filters")
+    text = brief.path.read_text()
+    frontmatter_start = text.index("contact_surfaces:\n")
+    frontmatter_end = text.index("---\n", frontmatter_start)
+    text = text[:frontmatter_start] + "contact_surfaces:\n  - backend_integration\n  - tests\n" + text[frontmatter_end:]
+    text = text.replace(
+        "## Critical Contact Surfaces\n\n",
+        "## Critical Contact Surfaces\n\n"
+        "### backend_integration\n\n"
+        "- filter adapter\n"
+        "  - authoritative API specification: `backend/openapi.yaml`\n"
+        "  - route global requests to `/filters` and scoped requests to `/systems/{system_id}/filters`\n"
+        "  - map backend failures to the existing client error model\n\n",
+    )
+    brief.path.write_text(text)
+
+    def fail_api_validation(*args: object, **kwargs: object) -> list[object]:
+        raise AssertionError("backend_integration must not invoke strict api validation")
+
+    monkeypatch.setattr(structured_surfaces, "validate_api_surface", fail_api_validation)
     direct_result = validate_brief(project.config, brief.path)
     cli_result = subprocess.run(
         [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
@@ -1891,6 +2032,52 @@ def test_agent_validate_config_accepts_valid_intended_config(tmp_path: Path, mon
     assert data["ok"] is True
 
 
+def test_embedded_cli_accepts_backend_integration_config_and_rejects_unknown_surface(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
+    valid = tmp_path / "valid.config"
+    valid.write_text(
+        '[project]\nname = "Client"\nflavor = "web-app"\n\n' '[surfaces]\nenabled = ["backend_integration", "tests"]\n'
+    )
+    invalid = tmp_path / "invalid.config"
+    invalid.write_text(
+        '[project]\nname = "Client"\nflavor = "web-app"\n\n'
+        '[surfaces]\nenabled = ["backend_integration", "unknown_surface"]\n'
+    )
+
+    valid_result = subprocess.run(
+        [
+            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent",
+            "validate",
+            "config",
+            "--intended",
+            str(valid),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    invalid_result = subprocess.run(
+        [
+            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent",
+            "validate",
+            "config",
+            "--intended",
+            str(invalid),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+    assert json.loads(valid_result.stdout)["ok"] is True
+    invalid_data = json.loads(invalid_result.stdout)
+    assert invalid_data["ok"] is False
+    assert any(error["code"] == "surface_id_invalid" for error in invalid_data["errors"])
+
+
 def test_agent_validate_config_rejects_invalid_toml_without_modifying_current(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -2188,6 +2375,8 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     test_review_help = next(entry for entry in data["extension_points"] if entry["table"] == "test_review")
     assert "checklist_path" in test_review_help["fields"]
     assert "checklist_section" in test_review_help["fields"]
+    surfaces_help = next(entry for entry in data["extension_points"] if entry["table"] == "surfaces")
+    assert "backend_integration" in surfaces_help["fields"]["enabled"]
     assert "quality_gate" in tables
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
     assert "prompts/agent-flow-*.md" in data["do_not_edit_directly"]
