@@ -4,8 +4,28 @@ This is a read-only implementation quality gate:
 
 - Do not edit files.
 - Do not expand scope.
-- Review the final workspace state against the brief or objective, canonical docs, tests, artifacts, workbook, and current diff.
+- Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff.
 - Report only actionable issues that matter for current readiness.
+
+## Canonical alignment
+
+Configured canonical documents:
+
+- `architecture`:
+  - `ARCHITECTURE.md`
+- `behaviors`:
+  - `docs/behaviors.md`
+- `testing`:
+  - `docs/testing.md`
+- `prompt_workflow`:
+  - `docs/prompt-workflow-philosophy.md`
+- `contact_surfaces`:
+  - `docs/contact-surfaces.md`
+
+- Before returning `ready`, read every listed canonical document that exists. If a listed path is unavailable, disclose it in `Scope Notes` and do not claim it was reviewed.
+- Perform a focused canonical-alignment pass: compare the applicable rules in these documents with both the final workspace change and the active brief or objective.
+- Return `needs work` for a material canonical mismatch or an unresolved conflict between the brief or objective and an applicable canonical rule; do not silently choose one contract over the other.
+- For each canonical-alignment finding, identify the canonical document and rule or section, explain the mismatch, and identify the conflicting implementation location. For a contract conflict, also cite the conflicting brief or objective requirement.
 
 Enabled contact surfaces:
 

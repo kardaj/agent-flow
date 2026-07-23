@@ -957,6 +957,80 @@ def test_review_prompt_omits_checklist_instructions_when_unconfigured(tmp_path: 
     assert "Apply the configured checklist to every new or edited test scenario" not in review_prompt
 
 
+def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    rules = docs / "rules"
+    rules.mkdir(parents=True)
+    for path in (
+        docs / "architecture.md",
+        docs / "behaviors.md",
+        docs / "testing.md",
+        rules / "quality.md",
+        rules / "release.md",
+        docs / "test-scenario-checklist.md",
+    ):
+        path.write_text(f"# {path.stem}\n")
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[canonical_docs.architecture]",
+            'paths = ["docs/architecture.md"]',
+            "",
+            "[canonical_docs.behaviors]",
+            'paths = ["docs/behaviors.md"]',
+            "",
+            "[canonical_docs.testing]",
+            'paths = ["docs/testing.md"]',
+            "",
+            "[canonical_docs.quality_policy]",
+            'paths = ["docs/rules/quality.md", "docs/rules/release.md"]',
+            "",
+            "[canonical_docs.unavailable]",
+            'paths = ["docs/missing.md"]',
+            "",
+            "[test_review]",
+            'checklist_path = "docs/test-scenario-checklist.md"',
+            "",
+        ],
+    )
+
+    sync_project(tmp_path)
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review.md").read_text()
+
+    for group_id, paths in {
+        "architecture": ["docs/architecture.md"],
+        "behaviors": ["docs/behaviors.md"],
+        "testing": ["docs/testing.md"],
+        "quality_policy": ["docs/rules/quality.md", "docs/rules/release.md"],
+        "unavailable": ["docs/missing.md"],
+    }.items():
+        assert f"- `{group_id}`:" in review_prompt
+        for canonical_path in paths:
+            assert f"  - `{canonical_path}`" in review_prompt
+    assert "read every listed canonical document that exists" in review_prompt
+    assert "disclose it in `Scope Notes` and do not claim it was reviewed" in review_prompt
+    assert "compare the applicable rules in these documents with both the final workspace change" in review_prompt
+    assert "active brief or objective" in review_prompt
+    assert "Return `needs work` for a material canonical mismatch or an unresolved conflict" in review_prompt
+    assert "do not silently choose one contract over the other" in review_prompt
+    assert "identify the canonical document and rule or section" in review_prompt
+    assert "identify the conflicting implementation location" in review_prompt
+    assert "- `public_api`: Public API" in review_prompt
+    assert "Apply the configured checklist to every new or edited test scenario" in review_prompt
+
+
+def test_sync_preserves_review_prompt_template_override(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "review.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("Custom review for {{ project_name }}\n")
+
+    sync_project(tmp_path)
+
+    assert override.exists()
+    assert (tmp_path / "prompts" / "agent-flow-review.md").read_text() == "Custom review for Example"
+
+
 def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 

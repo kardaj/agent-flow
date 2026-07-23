@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-23T17:11:37+02:00",
+  "review_agent_id": "019f8f86-b9bd-7aa3-9170-83ddedbbbc7b",
+  "target": "changes/briefs/0018-enforce-canonical-doc-alignment-in-implementation-review.md",
+  "target_hash": "7a49ea1f9b3bb94f06746b768b7ccfed81381f32e708550b763fdd35ffed4852"
+}
