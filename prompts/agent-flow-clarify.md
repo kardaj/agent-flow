@@ -75,12 +75,12 @@ Clarification loop:
 
 Brief quality-gate loop:
 
-1. When you believe the brief is ready, spawn or otherwise invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review-brief.md` as the review contract, using model `gpt-5.5` and reasoning effort `high`.
+1. When you believe the brief is ready, invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review-brief.md` as the review contract by running `codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review-brief.md`. The review gate uses a separate non-interactive `exec` process even when the owner session uses interactive mode.
 2. Wait for the reviewer result and inspect the findings. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits; do not silently convert material reviewer findings into accepted assumptions. Mechanical no-behavior-change findings may be fixed directly before another independent review.
 5. If the reviewer reports `ready`, the clarification owner records the clean gate with `.agent-flow/cli.sh agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready`, then verifies `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH` before saying `Clarification Complete`.
-6. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim `Clarification Complete`.
+6. If the configured review agent, model, reasoning effort, or Codex invocation is unavailable, report a blocker and do not claim `Clarification Complete`.
 
 For unanswered clarification rounds, respond with:
 

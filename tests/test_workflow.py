@@ -1015,6 +1015,8 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
     assert "do not silently choose one contract over the other" in review_prompt
     assert "identify the canonical document and rule or section" in review_prompt
     assert "identify the conflicting implementation location" in review_prompt
+    assert "Use only the Change Brief reported by `.agent-flow/cli.sh agent current`" in review_prompt
+    assert "Queued briefs under `changes/briefs/` are not contracts for ad hoc work" in review_prompt
     assert "- `public_api`: Public API" in review_prompt
     assert "Apply the configured checklist to every new or edited test scenario" in review_prompt
 
@@ -1039,7 +1041,10 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
 
     assert "configured separate independent read-only review agent" in clarify_prompt
     assert "canned prompt `prompts/agent-flow-review-brief.md`" in clarify_prompt
-    assert "using model `gpt-5.5` and reasoning effort `high`" in clarify_prompt
+    assert (
+        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review-brief.md'
+        in clarify_prompt
+    )
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
     assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in clarify_prompt
     assert (
@@ -1058,9 +1063,16 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
 
     assert "configured separate independent read-only review agent" in implement_prompt
     assert "canned prompt `prompts/agent-flow-review.md`" in implement_prompt
-    assert "using model `gpt-5.5` and reasoning effort `high`" in implement_prompt
+    assert (
+        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review.md'
+        in implement_prompt
+    )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
     assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in implement_prompt
+    assert "append a summarized `review` workbook entry" in implement_prompt
+    assert "review-agent id, readiness, actionable findings or `No findings`" in implement_prompt
+    assert "append a `review-resolution` workbook entry" in implement_prompt
+    assert "disposition, implementation action, changed files, and verification evidence" in implement_prompt
     assert (
         "Before resolving each review/fix iteration, re-read the active Change Brief or objective" in implement_prompt
     )
@@ -1273,14 +1285,18 @@ def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(t
         tmp_path / "agent-flow.config",
         extra=[
             "[brief_review]",
-            'prompt_path = "custom/brief-review.md"',
+            'prompt_path = "custom/brief review.md"',
             "",
             "[review.diff]",
-            'prompt_path = "custom/implementation-review.md"',
+            'prompt_path = "custom/implementation review.md"',
             "",
             "[quality_gate]",
-            'review_agent_model = "reviewer-model"',
+            'review_agent_model = "reviewer model"',
             'review_agent_reasoning_effort = "medium"',
+            "",
+            "[adapters.codex]",
+            'command = "/opt/Codex Tools/codex"',
+            'args = ["--profile", "review team"]',
             "",
         ],
     )
@@ -1289,12 +1305,22 @@ def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(t
     clarify_prompt = (tmp_path / "prompts" / "agent-flow-clarify.md").read_text()
     implement_prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
 
-    assert "canned prompt `custom/brief-review.md`" in clarify_prompt
-    assert "using model `reviewer-model` and reasoning effort `medium`" in clarify_prompt
+    assert "canned prompt `custom/brief review.md`" in clarify_prompt
+    assert (
+        "'/opt/Codex Tools/codex' exec --profile 'review team' --ephemeral --sandbox read-only --model 'reviewer model' -c model_reasoning_effort=\"medium\" - < 'custom/brief review.md'"
+        in clarify_prompt
+    )
+    assert "separate non-interactive `exec` process even when the owner session uses interactive mode" in clarify_prompt
     assert "prompts/agent-flow-review-brief.md" not in clarify_prompt
 
-    assert "canned prompt `custom/implementation-review.md`" in implement_prompt
-    assert "using model `reviewer-model` and reasoning effort `medium`" in implement_prompt
+    assert "canned prompt `custom/implementation review.md`" in implement_prompt
+    assert (
+        "'/opt/Codex Tools/codex' exec --profile 'review team' --ephemeral --sandbox read-only --model 'reviewer model' -c model_reasoning_effort=\"medium\" - < 'custom/implementation review.md'"
+        in implement_prompt
+    )
+    assert (
+        "separate non-interactive `exec` process even when the owner session uses interactive mode" in implement_prompt
+    )
     assert "prompts/agent-flow-review.md" not in implement_prompt
 
 
@@ -1980,7 +2006,10 @@ def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, mon
     assert str(brief.path) in invocations[0].prompt
     assert "canned prompt `prompts/agent-flow-review-brief.md`" in invocations[0].prompt
     assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert "using model `gpt-5.5` and reasoning effort `high`" in invocations[0].prompt
+    assert (
+        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review-brief.md'
+        in invocations[0].prompt
+    )
 
 
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -1999,7 +2028,10 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     assert str(tmp_path / "changes" / "current" / "CHANGE.md") in invocations[0].prompt
     assert "canned prompt `prompts/agent-flow-review.md`" in invocations[0].prompt
     assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert "using model `gpt-5.5` and reasoning effort `high`" in invocations[0].prompt
+    assert (
+        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review.md'
+        in invocations[0].prompt
+    )
 
 
 def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2110,7 +2142,7 @@ def test_embedded_cli_accepts_backend_integration_config_and_rejects_unknown_sur
     Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
     valid = tmp_path / "valid.config"
     valid.write_text(
-        '[project]\nname = "Client"\nflavor = "web-app"\n\n' '[surfaces]\nenabled = ["backend_integration", "tests"]\n'
+        '[project]\nname = "Client"\nflavor = "web-app"\n\n[surfaces]\nenabled = ["backend_integration", "tests"]\n'
     )
     invalid = tmp_path / "invalid.config"
     invalid.write_text(

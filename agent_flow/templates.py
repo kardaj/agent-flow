@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -20,12 +21,15 @@ def template_environment(override_dir: Path) -> Environment:
     if override_dir.exists():
         loaders.append(FileSystemLoader(str(override_dir)))
     loaders.append(FunctionLoader(_load_package_template))
-    return Environment(
+    environment = Environment(
         loader=ChoiceLoader(loaders),
         autoescape=False,
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    environment.filters["shell_quote"] = _shell_quote
+    environment.filters["shell_double_quote"] = _shell_double_quote
+    return environment
 
 
 def render_template(override_dir: Path, template_name: str, context: dict[str, Any]) -> str:
@@ -42,6 +46,20 @@ def render_optional_template(override_dir: Path, template_name: str, context: di
     except TemplateNotFound:
         return None
     return template.render(**context)
+
+
+def _shell_quote(value: Any) -> str:
+    """Return one shell-safe token for a generated command example."""
+
+    return shlex.quote(str(value))
+
+
+def _shell_double_quote(value: Any) -> str:
+    """Return a shell-safe double-quoted value while preserving readable defaults."""
+
+    text = str(value)
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+    return f'"{escaped}"'
 
 
 def package_template_names() -> list[str]:

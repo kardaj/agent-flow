@@ -35,13 +35,14 @@ Use `.agent-flow/cli.sh agent gate status` to inspect freshness. If a required g
 
 Implementation quality-gate loop:
 
-1. Spawn or otherwise invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review.md` as the review contract, using model `gpt-5.5` and reasoning effort `high`.
+1. Invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review.md` as the review contract by running `codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review.md`. The review gate uses a separate non-interactive `exec` process even when the owner session uses interactive mode.
 2. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
-4. Before resolving each review/fix iteration, re-read the active Change Brief or objective and use that fresh contract when investigating findings.
-5. Investigate each finding against the freshly read brief or objective, code, tests, and canonical docs. Fix valid findings with the smallest scoped change, rerun relevant verification, then repeat the independent review/fix loop until the reviewer reports `ready`.
-6. If a finding is invalid, already addressed, out of scope, or blocked, record the evidence in your response or workbook as appropriate rather than making speculative changes.
-7. If the configured review agent, model, reasoning effort, or spawning mechanism is unavailable, report a blocker and do not claim implementation completion or gate freshness.
+4. For managed work, immediately append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes. Do not paste the full review transcript.
+5. Before resolving each review/fix iteration, re-read the active Change Brief or objective and use that fresh contract when investigating findings.
+6. Investigate each finding against the freshly read brief or objective, code, tests, and canonical docs. Fix valid findings with the smallest scoped change, rerun relevant verification, then append a `review-resolution` workbook entry mapping each finding to its disposition, implementation action, changed files, and verification evidence; repeat the independent review/fix loop until the reviewer reports `ready`.
+7. If a finding is invalid, already addressed, out of scope, or blocked, record the evidence in the resolution entry rather than making speculative changes.
+8. If the configured review agent, model, reasoning effort, or Codex invocation is unavailable, report a blocker and do not claim implementation completion or gate freshness.
 
 ## Finding Resolution Rule
 
