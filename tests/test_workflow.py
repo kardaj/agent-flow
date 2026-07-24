@@ -957,6 +957,17 @@ def test_review_prompt_omits_checklist_instructions_when_unconfigured(tmp_path: 
     assert "Apply the configured checklist to every new or edited test scenario" not in review_prompt
 
 
+def test_review_prompt_does_not_require_git_mutation_for_untracked_files(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    review_prompt = (tmp_path / "prompts" / "agent-flow-review.md").read_text()
+
+    assert "Git status and diffs as discovery aids, not as the definition of review scope or readiness" in review_prompt
+    assert "Inspect relevant untracked files directly" in review_prompt
+    assert "Do not require staging, committing, or any other Git mutation" in review_prompt
+    assert "An untracked, unstaged, or uncommitted file is not by itself a finding or blocker" in review_prompt
+
+
 def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     rules = docs / "rules"

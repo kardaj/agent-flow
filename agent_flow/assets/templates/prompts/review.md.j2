@@ -5,6 +5,8 @@ This is a read-only implementation quality gate:
 - Do not edit files.
 - Do not expand scope.
 - Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff.
+- Treat Git status and diffs as discovery aids, not as the definition of review scope or readiness. Inspect relevant untracked files directly as part of the final workspace state.
+- Do not require staging, committing, or any other Git mutation to make work reviewable. An untracked, unstaged, or uncommitted file is not by itself a finding or blocker.
 - Use only the Change Brief reported by `.agent-flow/cli.sh agent current` as an active brief contract. Queued briefs under `changes/briefs/` are not contracts for ad hoc work; when no current brief exists, infer the objective from the current diff and repository state.
 - Report only actionable issues that matter for current readiness.
 
