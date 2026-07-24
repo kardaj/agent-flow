@@ -1,0 +1,8 @@
+{
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-07-31T11:56:06+02:00",
+  "review_agent_id": "019fb795-7e12-7813-998a-58dcd410e586",
+  "target": "agent_flow/workflow.py",
+  "target_hash": "06a94d669bec4022a9138cd5b9e052e445cd0b00eccc307955e200a731c66539"
+}
