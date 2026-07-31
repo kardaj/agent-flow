@@ -13,6 +13,8 @@ Authoritative mechanics:
 - Run `.agent-flow/cli.sh agent validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.
 - After applying a valid config, run `.agent-flow/cli.sh sync` so `.agent-flow/`, prompts, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
+- Clone-local mode uses `[installation].mode = "local"`, a generated `AGENTS.override.md`, disabled tracked pyproject/gitignore integration and Git branch mutation, and effective-ignore verification.
+- A repository whose workflow outputs are already tracked needs a separate manual cleanup commit before local sync can succeed; first-run configuration must not alter Git tracking state.
 - If validation or sync fails, report the failure and do not claim initialization tailoring is complete.
 
 Enabled contact surfaces:

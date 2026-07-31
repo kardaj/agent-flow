@@ -7,6 +7,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -18,9 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from agent_flow import __version__
-from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
+from agent_flow.adapters.git import (
+    GitAdapter,
+    GitBranchMutation,
+    GitRepositoryAdapter,
+    GitTrackedState,
+    SubprocessGitAdapter,
+)
 from agent_flow.brief import create_brief, read_brief, resolve_brief_path, validate_brief, write_brief
 from agent_flow.config import (
+    _project_config_from_data,
     default_config_dict,
     load_config,
     merge_default_config,
@@ -42,6 +50,7 @@ from agent_flow.templates import (
 
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
+LOCAL_SYNC_METADATA_NAME = "local-sync.json"
 EMBEDDED_METADATA_NAME = "agent_flow/_embedded_artifact.json"
 EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing")
 EMBEDDED_MAIN = "\n".join(
@@ -55,10 +64,6 @@ EMBEDDED_MAIN = "\n".join(
 )
 LOCAL_CLI_NAME = "cli.sh"
 AGENTS_SNIPPET_HEADING = "## Agent Workflow"
-AGENTS_SNIPPET_BULLET = (
-    "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
-    "read and follow `prompts/agent-flow-implement.md`."
-)
 AGENTS_SNIPPET_CONFIG_BULLET = (
     "- For requests to change quality gates, prompts, or project knowledge, treat it as configuration work: update "
     "durable hooks in `agent-flow.config` after inspecting `.agent-flow/cli.sh agent config help`, validate with "
@@ -73,35 +78,70 @@ AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
 AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
 _EMBEDDED_ARTIFACT_CACHE: Path | None = None
 _EMBEDDED_ARTIFACT_CACHE_KEY: str | None = None
+LOCAL_EXCLUDE_START = "# agent-flow local installation:start"
+LOCAL_EXCLUDE_END = "# agent-flow local installation:end"
 
 
 def init_project(
-    root: Path, *, name: str | None = None, flavor: str = "python-lib", update_agents_md: bool = True
+    root: Path,
+    *,
+    name: str | None = None,
+    flavor: str = "python-lib",
+    update_agents_md: bool = True,
+    installation_mode: str = "shared",
 ) -> ProjectConfig:
     """Initialize agent-flow project files."""
 
     project_name = name or root.name
     data = default_config_dict(project_name, flavor)
     data["instructions"]["update_agents_md"] = update_agents_md
+    if installation_mode == "local":
+        data["installation"]["mode"] = "local"
+        data["instructions"].update(
+            {
+                "update_agents_md": True,
+                "agents_md_mode": "generated_override",
+                "agents_md_source_path": "AGENTS.md",
+                "agents_md_path": "AGENTS.override.md",
+            }
+        )
+        data["integration"].update(
+            {
+                "update_pyproject": False,
+                "manage_gitignore": False,
+                "require_generated_files_ignored": True,
+            }
+        )
+        data["git"]["enabled"] = False
     return sync_project(root, base_config=data)
 
 
-def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> ProjectConfig:
+def sync_project(
+    root: Path,
+    *,
+    base_config: dict[str, Any] | None = None,
+    git_adapter: GitRepositoryAdapter | None = None,
+) -> ProjectConfig:
     """Refresh project-local agent-flow managed files and embedded CLI."""
 
     root = root.resolve()
-    existing_data = _read_existing_config(root)
-    seed = existing_data or base_config or default_config_dict(root.name, "python-lib")
-    project = seed.get("project", {})
-    project_name = str(project.get("name", root.name))
-    flavor = str(project.get("flavor", "python-lib"))
-    defaults = default_config_dict(project_name, flavor)
-    if base_config:
-        defaults = merge_default_config(defaults, base_config)
-    data = merge_default_config(defaults, existing_data) if existing_data else defaults
+    data = _sync_config_data(root, base_config)
+    _validate_sync_installation_mode(data)
     _raise_for_prompt_config_validation(validate_prompt_config_data(root, data))
 
-    cached_artifact = _build_embedded_artifact()
+    preview_config = _project_config_from_data(root, data)
+    local_git, tracked_state_before = _prepare_local_sync(preview_config, git_adapter)
+    try:
+        config = _refresh_project_files(root, data, _build_embedded_artifact())
+        _finish_local_sync(config, local_git, tracked_state_before)
+    except Exception:
+        if local_git is not None:
+            _write_local_sync_metadata(preview_config, False, preserve_previous=True)
+        raise
+    return config
+
+
+def _refresh_project_files(root: Path, data: dict[str, Any], cached_artifact: Path) -> ProjectConfig:
     agent_flow_dir = root / ".agent-flow"
     _prune_default_template_copies(
         agent_flow_dir / "templates", previous_artifact=agent_flow_dir / EMBEDDED_ARTIFACT_NAME
@@ -116,12 +156,70 @@ def sync_project(root: Path, *, base_config: dict[str, Any] | None = None) -> Pr
         directory.mkdir(parents=True, exist_ok=True)
     _install_embedded_artifact(cached_artifact, config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
     _write_local_cli(config)
-    ensure_current_gitignored(config)
+    if config.manage_gitignore:
+        ensure_current_gitignored(config)
     render_prompts(config)
-    update_pyproject_metadata(config)
+    if config.update_pyproject:
+        update_pyproject_metadata(config)
     if config.update_agents_md:
         update_agents_md_instruction(config)
     return config
+
+
+def _sync_config_data(root: Path, base_config: dict[str, Any] | None) -> dict[str, Any]:
+    existing_data = _read_existing_config(root)
+    seed = existing_data or base_config or default_config_dict(root.name, "python-lib")
+    project = seed.get("project", {})
+    defaults = default_config_dict(
+        str(project.get("name", root.name)),
+        str(project.get("flavor", "python-lib")),
+    )
+    if base_config:
+        defaults = merge_default_config(defaults, base_config)
+    data = merge_default_config(defaults, existing_data) if existing_data else defaults
+    if base_config and base_config.get("installation", {}).get("mode") == "local":
+        for section in ("installation", "instructions", "integration", "git"):
+            data[section] = merge_default_config(data.get(section, {}), base_config.get(section, {}))
+    return data
+
+
+def _validate_sync_installation_mode(data: dict[str, Any]) -> None:
+    installation = data.get("installation", {})
+    if not isinstance(installation, dict) or installation.get("mode", "shared") not in {"shared", "local"}:
+        raise RuntimeError("installation.mode must be one of local, shared")
+
+
+def _prepare_local_sync(
+    config: ProjectConfig,
+    git_adapter: GitRepositoryAdapter | None,
+) -> tuple[GitRepositoryAdapter | None, GitTrackedState | None]:
+    if config.installation_mode != "local":
+        return None, None
+    _validate_local_installation_config(config)
+    git = git_adapter or SubprocessGitAdapter(config.paths.root)
+    git.ensure_worktree()
+    tracked_state = git.tracked_state()
+    _assert_local_targets_untracked(config, git)
+    _reconcile_local_exclude(config, git)
+    _assert_local_targets_ignored(config, git)
+    return git, tracked_state
+
+
+def _finish_local_sync(
+    config: ProjectConfig,
+    git: GitRepositoryAdapter | None,
+    tracked_state_before: GitTrackedState | None,
+) -> None:
+    if git is None or tracked_state_before is None:
+        return
+    _assert_local_targets_untracked(config, git)
+    _assert_local_targets_ignored(config, git)
+    tracked_state_unchanged = git.tracked_state() == tracked_state_before
+    _write_local_sync_metadata(config, tracked_state_unchanged)
+    if not tracked_state_unchanged:
+        raise RuntimeError(
+            "local sync changed tracked working-tree or index state; restore the tracked changes and retry"
+        )
 
 
 def _read_existing_config(root: Path) -> dict[str, Any]:
@@ -180,19 +278,55 @@ def template_sources(config: ProjectConfig) -> dict[str, Any]:
 def status(config: ProjectConfig) -> dict[str, Any]:
     """Return mechanical project status."""
 
-    current_change = current(config)
-    briefs = sorted(str(path.relative_to(config.paths.root)) for path in config.paths.briefs.glob("*.md"))
+    local_config_valid = True
+    if config.installation_mode == "local":
+        try:
+            _validate_local_installation_config(config)
+        except RuntimeError:
+            local_config_valid = False
+    current_change = current(config) if local_config_valid else None
+    briefs = (
+        sorted(str(path.relative_to(config.paths.root)) for path in config.paths.briefs.glob("*.md"))
+        if local_config_valid
+        else []
+    )
+    git = SubprocessGitAdapter(config.paths.root)
+
+    def unavailable_gate(gate: str) -> dict[str, Any]:
+        return {
+            "gate": gate,
+            "state": GateState.REQUIRED.value,
+            "record": None,
+        }
+
     return {
         "project": {"name": config.name, "flavor": config.flavor},
         "paths": paths_dict(config),
         "briefs": briefs,
         "current": current_change,
+        "installation_mode": config.installation_mode,
+        "agents_override": (
+            _agents_override_status(config, git) if local_config_valid else _unavailable_agents_override_status(config)
+        ),
+        "repository_clean": _repository_clean(git),
+        "last_sync_tracked_state_unchanged": _last_sync_tracked_state_unchanged(config),
+        "pyproject_integration": config.update_pyproject,
+        "gitignore_management": config.manage_gitignore,
         "checks": {
             "config_exists": config.paths.config.exists(),
-            "prompts_exist": all((config.paths.prompts / f"agent-flow-{name}.md").exists() for name in PROMPT_NAMES),
-            "current_gitignored": current_is_gitignored(config),
-            "brief_review_gate": gate_status(config, GateName.BRIEF_REVIEW.value, None),
-            "implementation_review_gate": gate_status(config, GateName.IMPLEMENTATION_REVIEW.value, None),
+            "prompts_exist": local_config_valid
+            and all((config.paths.prompts / f"agent-flow-{name}.md").exists() for name in PROMPT_NAMES),
+            "current_gitignored": local_config_valid and current_is_gitignored(config),
+            "brief_review_gate": (
+                gate_status(config, GateName.BRIEF_REVIEW.value, None)
+                if local_config_valid
+                else unavailable_gate(GateName.BRIEF_REVIEW.value)
+            ),
+            "implementation_review_gate": (
+                gate_status(config, GateName.IMPLEMENTATION_REVIEW.value, None)
+                if local_config_valid
+                else unavailable_gate(GateName.IMPLEMENTATION_REVIEW.value)
+            ),
         },
     }
 
@@ -336,6 +470,8 @@ def finish_change(config: ProjectConfig) -> dict[str, Any]:
 def install_codex(config: ProjectConfig) -> Path:
     """Install a repo-local Codex skill for agent-flow."""
 
+    if config.installation_mode == "local":
+        raise RuntimeError("Codex skill installation is not part of local installation mode")
     skill_dir = config.paths.root / config.codex_skill_dir
     skill_dir.mkdir(parents=True, exist_ok=True)
     skill_path = skill_dir / "SKILL.md"
@@ -501,17 +637,87 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     warnings: list[ValidationMessage] = []
     if not config.paths.config.exists():
         errors.append(ValidationMessage("config_missing", "missing agent-flow.config", str(config.paths.config)))
+    if config.installation_mode == "local":
+        try:
+            _validate_local_installation_config(config)
+        except RuntimeError as exc:
+            errors.append(ValidationMessage("local_config_invalid", str(exc), str(config.paths.config)))
+            _diagnose_embedded_cli(config, errors)
+            if _last_sync_tracked_state_unchanged(config) is not True:
+                errors.append(
+                    ValidationMessage(
+                        "local_sync_verification_missing",
+                        "no successful local sync tracked-state verification is available; run .agent-flow/cli.sh sync",
+                        str(config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME),
+                    )
+                )
+            return ValidationResult(ok=False, errors=errors, warnings=warnings)
     for name in PROMPT_NAMES:
         path = config.paths.prompts / f"agent-flow-{name}.md"
         if not path.exists():
             errors.append(ValidationMessage("prompt_missing", f"missing rendered prompt: {path}", str(path)))
-    if not current_is_gitignored(config):
+    if config.installation_mode == "local":
+        _diagnose_local_installation(config, errors)
+    elif not current_is_gitignored(config):
         warnings.append(
             ValidationMessage(
                 "current_not_gitignored", "changes/current is not ignored by .gitignore", str(config.paths.current)
             )
         )
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def _diagnose_local_installation(config: ProjectConfig, errors: list[ValidationMessage]) -> None:
+    git = SubprocessGitAdapter(config.paths.root)
+    try:
+        _validate_local_installation_config(config)
+    except RuntimeError as exc:
+        errors.append(ValidationMessage("local_config_invalid", str(exc), str(config.paths.config)))
+    try:
+        git.ensure_worktree()
+        _assert_local_targets_untracked(config, git)
+        _assert_local_targets_ignored(config, git)
+    except RuntimeError as exc:
+        errors.append(ValidationMessage("local_git_safety_failed", str(exc), str(config.paths.root)))
+    override = _agents_override_status(config, git)
+    if not override["fresh"]:
+        errors.append(
+            ValidationMessage(
+                "agents_override_stale",
+                f"generated instruction override is missing or stale: {override['output']}",
+                str(override["output"]),
+            )
+        )
+    _diagnose_embedded_cli(config, errors)
+    if _last_sync_tracked_state_unchanged(config) is not True:
+        errors.append(
+            ValidationMessage(
+                "local_sync_verification_missing",
+                "no successful local sync tracked-state verification is available; run .agent-flow/cli.sh sync",
+                str(config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME),
+            )
+        )
+
+
+def _diagnose_embedded_cli(config: ProjectConfig, errors: list[ValidationMessage]) -> None:
+    artifact = config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME
+    wrapper = config.paths.agent_flow_dir / LOCAL_CLI_NAME
+    if not artifact.is_file() or not zipfile.is_zipfile(artifact):
+        errors.append(
+            ValidationMessage(
+                "embedded_cli_invalid",
+                f"embedded CLI artifact is missing or invalid: {artifact}",
+                str(artifact),
+            )
+        )
+    if not wrapper.is_file() or not os.access(wrapper, os.X_OK):
+        errors.append(
+            ValidationMessage(
+                "embedded_wrapper_invalid",
+                f"embedded CLI wrapper is missing or unusable: {wrapper}",
+                str(wrapper),
+            )
+        )
 
 
 def update_pyproject_metadata(config: ProjectConfig) -> Path | None:
@@ -635,7 +841,7 @@ def _write_local_cli(config: ProjectConfig) -> Path:
 
 def _reset_agent_flow_dir(agent_flow_dir: Path) -> None:
     for child in agent_flow_dir.iterdir():
-        if child.is_file() and child.name in {EMBEDDED_ARTIFACT_NAME, LOCAL_CLI_NAME}:
+        if child.is_file() and child.name in {EMBEDDED_ARTIFACT_NAME, LOCAL_CLI_NAME, LOCAL_SYNC_METADATA_NAME}:
             continue
         if child.is_dir() and child.name == "templates":
             continue
@@ -934,12 +1140,450 @@ def current_is_gitignored(config: ProjectConfig) -> bool:
     return ignore_value in gitignore.read_text().splitlines()
 
 
+def uninstall_local(config: ProjectConfig, *, git_adapter: GitRepositoryAdapter | None = None) -> dict[str, Any]:
+    """Remove regenerable local-mode assets while preserving workflow data and template overrides."""
+
+    if config.installation_mode != "local":
+        raise RuntimeError("uninstall is only supported for installations recorded with installation.mode = local")
+    _validate_local_installation_config(config)
+    git = git_adapter or SubprocessGitAdapter(config.paths.root)
+    git.ensure_worktree()
+    tracked_state_before = git.tracked_state()
+    _assert_local_targets_untracked(config, git)
+    exclude_path = git.exclude_path()
+    exclude_text = exclude_path.read_text() if exclude_path.exists() else ""
+    updated_exclude = _updated_local_exclude_text(exclude_text, (), remove=True)
+
+    removed: list[str] = []
+    generated_files = [
+        config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME,
+        config.paths.agent_flow_dir / LOCAL_CLI_NAME,
+        config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME,
+        config.paths.config,
+    ]
+    generated_files.extend(_verified_local_generated_files_for_removal(config, git))
+    for path in generated_files:
+        if path.is_file():
+            path.unlink()
+            removed.append(_relative_path(config, path))
+
+    for directory in (
+        config.paths.prompts,
+        config.paths.agent_flow_dir,
+    ):
+        _remove_empty_parents(directory, stop=config.paths.root)
+    _write_text_atomically_if_changed(exclude_path, updated_exclude)
+
+    if git.tracked_state() != tracked_state_before:
+        raise RuntimeError("local uninstall changed tracked working-tree or index state")
+    return {
+        "installation_mode": "local",
+        "removed": removed,
+        "preserved": [
+            _relative_path(config, config.paths.briefs.parent),
+            _relative_path(config, config.paths.templates),
+        ],
+        "tracked_state_unchanged": True,
+    }
+
+
+def _validate_local_installation_config(config: ProjectConfig) -> None:
+    raw_instructions = config.raw.get("instructions", {})
+    raw_integration = config.raw.get("integration", {})
+    raw_git = config.raw.get("git", {})
+    raw_workflow = config.raw.get("workflow", {})
+    raw_templates = config.raw.get("templates", {})
+    if not all(
+        isinstance(table, dict) for table in (raw_instructions, raw_integration, raw_git, raw_workflow, raw_templates)
+    ):
+        raise RuntimeError(
+            "local installation instructions, integration, git, workflow, and templates values must be TOML tables"
+        )
+    for key in ("agents_md_source_path", "agents_md_path", "implementation_prompt_path"):
+        value = raw_instructions.get(key)
+        if value is not None and not isinstance(value, str):
+            raise RuntimeError(f"instructions.{key} must be a project-relative path string")
+    local_path_values = {
+        "workflow.briefs_dir": raw_workflow.get("briefs_dir", "changes/briefs"),
+        "workflow.current_dir": raw_workflow.get("current_dir", "changes/current"),
+        "workflow.done_dir": raw_workflow.get("done_dir", "changes/done"),
+        "templates.rendered_prompts_dir": raw_templates.get("rendered_prompts_dir", "prompts"),
+        "instructions.agents_md_source_path": raw_instructions.get("agents_md_source_path", "AGENTS.md"),
+        "instructions.agents_md_path": raw_instructions.get("agents_md_path", "AGENTS.md"),
+        "instructions.implementation_prompt_path": raw_instructions.get(
+            "implementation_prompt_path", "prompts/agent-flow-implement.md"
+        ),
+    }
+    for dotted_path, value in local_path_values.items():
+        if not isinstance(value, str) or not value.strip() or Path(value).is_absolute() or ".." in Path(value).parts:
+            raise RuntimeError(f"{dotted_path} must be a non-empty project-relative path that does not contain '..'")
+    requirements = {
+        "instructions.update_agents_md = true": raw_instructions.get("update_agents_md", True) is True,
+        "instructions.agents_md_mode = generated_override": raw_instructions.get("agents_md_mode", "managed_block")
+        == "generated_override",
+        "integration.update_pyproject = false": raw_integration.get("update_pyproject", True) is False,
+        "integration.manage_gitignore = false": raw_integration.get("manage_gitignore", True) is False,
+        "integration.require_generated_files_ignored = true": raw_integration.get(
+            "require_generated_files_ignored", False
+        )
+        is True,
+        "git.enabled = false": raw_git.get("enabled", True) is False,
+    }
+    invalid = [requirement for requirement, valid in requirements.items() if not valid]
+    if invalid:
+        raise RuntimeError(f"invalid local installation configuration: {', '.join(invalid)}")
+
+    root = config.paths.root.resolve()
+    paths = [
+        config.paths.agent_flow_dir,
+        config.paths.config,
+        config.paths.templates,
+        config.paths.prompts,
+        config.paths.briefs,
+        config.paths.current,
+        config.paths.done,
+        config.paths.agents_md,
+        root / config.agents_md_source_path,
+    ]
+    for path in paths:
+        try:
+            path.resolve().relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"local installation path escapes the worktree: {path}") from exc
+    if (root / config.agents_md_source_path).resolve() == config.paths.agents_md.resolve():
+        raise RuntimeError("instruction source and generated output paths must differ")
+
+
+def _local_directory_scopes(config: ProjectConfig) -> tuple[str, ...]:
+    paths = (
+        config.paths.agent_flow_dir,
+        config.paths.briefs,
+        config.paths.current,
+        config.paths.done,
+    )
+    return tuple(dict.fromkeys(_relative_path(config, path).rstrip("/") for path in paths))
+
+
+def _local_exact_targets(config: ProjectConfig) -> tuple[str, ...]:
+    paths = (
+        config.paths.config,
+        config.paths.agents_md,
+        *[config.paths.prompts / f"agent-flow-{name}.md" for name in PROMPT_NAMES],
+    )
+    return tuple(dict.fromkeys(_relative_path(config, path) for path in paths))
+
+
+def _assert_local_targets_untracked(config: ProjectConfig, git: GitRepositoryAdapter) -> None:
+    tracked = git.tracked_paths()
+    exact = set(_local_exact_targets(config))
+    directories = _local_directory_scopes(config)
+    conflicts = sorted(
+        path
+        for path in tracked
+        if path in exact or any(path == directory or path.startswith(f"{directory}/") for directory in directories)
+    )
+    if conflicts:
+        joined = ", ".join(conflicts)
+        raise RuntimeError(
+            f"local generated targets are tracked: {joined}; back up local workflow data and remove these paths "
+            "from tracking in a separate cleanup commit before retrying"
+        )
+
+
+def _local_ignore_probe_paths(config: ProjectConfig) -> tuple[str, ...]:
+    paths = [
+        *_local_exact_targets(config),
+        *[f"{directory}/.agent-flow-ignore-probe" for directory in _local_directory_scopes(config)],
+    ]
+    return tuple(dict.fromkeys(paths))
+
+
+def _assert_local_targets_ignored(config: ProjectConfig, git: GitRepositoryAdapter) -> None:
+    if not config.require_generated_files_ignored:
+        return
+    missing = [path for path in _local_ignore_probe_paths(config) if not git.is_ignored(path)]
+    if missing:
+        raise RuntimeError(
+            "local generated targets are not effectively ignored: "
+            + ", ".join(missing)
+            + "; add effective per-clone exclude rules and retry"
+        )
+
+
+def _local_exclude_patterns(config: ProjectConfig) -> tuple[str, ...]:
+    patterns = [
+        "/.agent-flow/",
+        "/agent-flow.config",
+        f"/{_relative_path(config, config.paths.prompts).rstrip('/')}/agent-flow-*.md",
+    ]
+    workflow_paths = {
+        _relative_path(config, config.paths.briefs).rstrip("/"),
+        _relative_path(config, config.paths.current).rstrip("/"),
+        _relative_path(config, config.paths.done).rstrip("/"),
+    }
+    if workflow_paths == {"changes/briefs", "changes/current", "changes/done"}:
+        patterns.append("/changes/")
+    else:
+        patterns.extend(f"/{path}/" for path in sorted(workflow_paths))
+    patterns.extend(
+        [
+            f"/{_relative_path(config, config.paths.agents_md)}",
+        ]
+    )
+    return tuple(dict.fromkeys(patterns))
+
+
+def _reconcile_local_exclude(config: ProjectConfig, git: GitRepositoryAdapter) -> None:
+    exclude_path = git.exclude_path()
+    text = exclude_path.read_text() if exclude_path.exists() else ""
+    updated = _updated_local_exclude_text(text, _local_exclude_patterns(config))
+    _remove_obsolete_local_generated_files(config, git)
+    _write_text_atomically_if_changed(exclude_path, updated)
+
+
+def _updated_local_exclude_text(text: str, patterns: tuple[str, ...], *, remove: bool = False) -> str:
+    start_count = text.count(LOCAL_EXCLUDE_START)
+    end_count = text.count(LOCAL_EXCLUDE_END)
+    if start_count != end_count or start_count > 1:
+        raise RuntimeError("Git exclude file contains malformed or duplicate agent-flow ownership markers")
+    block = "\n".join((LOCAL_EXCLUDE_START, *patterns, LOCAL_EXCLUDE_END))
+    if start_count:
+        before, rest = text.split(LOCAL_EXCLUDE_START, 1)
+        _, after = rest.split(LOCAL_EXCLUDE_END, 1)
+        pieces = [piece.rstrip() for piece in (before, after) if piece.strip()]
+        if remove:
+            return ("\n\n".join(pieces).rstrip() + "\n") if pieces else ""
+        prefix = f"{before.rstrip()}\n\n" if before.strip() else ""
+        suffix = f"\n\n{after.lstrip()}" if after.strip() else "\n"
+        return f"{prefix}{block}{suffix}"
+    if remove:
+        return text
+    prefix = f"{text.rstrip()}\n\n" if text.strip() else ""
+    return f"{prefix}{block}\n"
+
+
+def _write_local_sync_metadata(
+    config: ProjectConfig,
+    tracked_state_unchanged: bool,
+    *,
+    preserve_previous: bool = False,
+) -> None:
+    path = config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME
+    generated_files = _read_local_generated_file_records(config) if preserve_previous else {}
+    generated_files.update(_current_local_generated_file_records(config))
+    data = {
+        "generated_files": [
+            {"path": relative, "sha256": digest} for relative, digest in sorted(generated_files.items())
+        ],
+        "installation_mode": "local",
+        "tracked_state_unchanged": tracked_state_unchanged,
+    }
+    _write_text_atomically_if_changed(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _current_local_generated_files(config: ProjectConfig) -> tuple[Path, ...]:
+    return (
+        *[config.paths.prompts / f"agent-flow-{name}.md" for name in PROMPT_NAMES],
+        config.paths.agents_md,
+    )
+
+
+def _current_local_generated_file_records(config: ProjectConfig) -> dict[str, str]:
+    return {
+        _relative_path(config, path): hash_file(path)
+        for path in _current_local_generated_files(config)
+        if path.is_file()
+    }
+
+
+def _read_local_generated_file_records(config: ProjectConfig) -> dict[str, str]:
+    metadata_path = config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME
+    if not metadata_path.exists():
+        return {}
+    try:
+        data = json.loads(metadata_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"local generated-file ownership metadata is invalid: {metadata_path}") from exc
+    raw_records = data.get("generated_files", []) if isinstance(data, dict) else []
+    if not isinstance(raw_records, list):
+        raise RuntimeError(f"local generated-file ownership metadata is invalid: {metadata_path}")
+
+    records: dict[str, str] = {}
+    root = config.paths.root.resolve()
+    for record in raw_records:
+        if not isinstance(record, dict):
+            raise RuntimeError(f"local generated-file ownership metadata is invalid: {metadata_path}")
+        relative = record.get("path")
+        digest = record.get("sha256")
+        if (
+            not isinstance(relative, str)
+            or not relative
+            or Path(relative).is_absolute()
+            or ".." in Path(relative).parts
+            or not isinstance(digest, str)
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+        ):
+            raise RuntimeError(f"local generated-file ownership metadata is invalid: {metadata_path}")
+        try:
+            (root / relative).resolve().relative_to(root)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"local generated-file ownership metadata is invalid: {metadata_path}") from exc
+        if relative in records and records[relative] != digest:
+            raise RuntimeError(f"local generated-file ownership metadata is ambiguous for {relative}")
+        records[relative] = digest
+    return records
+
+
+def _verified_recorded_generated_files(
+    config: ProjectConfig,
+    git: GitRepositoryAdapter,
+    records: dict[str, str],
+) -> list[Path]:
+    tracked = set(git.tracked_paths())
+    conflicts = sorted(relative for relative in records if relative in tracked)
+    if conflicts:
+        raise RuntimeError(
+            "local generated targets are tracked: "
+            + ", ".join(conflicts)
+            + "; back up local workflow data and remove these paths from tracking in a separate cleanup commit "
+            "before retrying"
+        )
+
+    verified: list[Path] = []
+    for relative, expected_digest in records.items():
+        path = config.paths.root / relative
+        if not path.exists():
+            continue
+        if not path.is_file() or hash_file(path) != expected_digest:
+            raise RuntimeError(
+                f"local generated-file ownership is ambiguous for {relative}; preserve or remove it manually "
+                "before retrying"
+            )
+        verified.append(path)
+    return verified
+
+
+def _remove_obsolete_local_generated_files(config: ProjectConfig, git: GitRepositoryAdapter) -> None:
+    current = {_relative_path(config, path) for path in _current_local_generated_files(config)}
+    previous = _read_local_generated_file_records(config)
+    obsolete = {relative: digest for relative, digest in previous.items() if relative not in current}
+    for path in _verified_recorded_generated_files(config, git, obsolete):
+        path.unlink()
+
+
+def _verified_local_generated_files_for_removal(
+    config: ProjectConfig,
+    git: GitRepositoryAdapter,
+) -> list[Path]:
+    records = _read_local_generated_file_records(config)
+    current = {_relative_path(config, path) for path in _current_local_generated_files(config)}
+    unrecorded = sorted(
+        relative for relative in current if (config.paths.root / relative).exists() and relative not in records
+    )
+    if unrecorded:
+        raise RuntimeError(
+            "local generated-file ownership is ambiguous for "
+            + ", ".join(unrecorded)
+            + "; run sync or preserve/remove these files manually before retrying"
+        )
+    return _verified_recorded_generated_files(config, git, records)
+
+
+def _last_sync_tracked_state_unchanged(config: ProjectConfig) -> bool | None:
+    path = config.paths.agent_flow_dir / LOCAL_SYNC_METADATA_NAME
+    if config.installation_mode != "local" or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    value = data.get("tracked_state_unchanged") if isinstance(data, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def _agents_override_status(config: ProjectConfig, git: GitRepositoryAdapter) -> dict[str, Any]:
+    source = config.paths.root / config.agents_md_source_path
+    output = config.paths.agents_md
+    try:
+        relative_source = _relative_path(config, source)
+        relative_output = _relative_path(config, output)
+    except (OSError, ValueError):
+        return _unavailable_agents_override_status(config)
+    fresh = False
+    if output.exists():
+        try:
+            if config.agents_md_mode == "generated_override":
+                fresh = output.read_text() == _expected_agents_override(config)
+            else:
+                fresh = _agents_md_managed_block(config) in output.read_text()
+        except (OSError, RuntimeError):
+            fresh = False
+    try:
+        tracked = relative_output in git.tracked_paths()
+    except RuntimeError:
+        tracked = False
+    try:
+        ignored = git.is_ignored(relative_output)
+    except RuntimeError:
+        ignored = False
+    return {
+        "source": relative_source,
+        "output": relative_output,
+        "source_exists": source.exists(),
+        "fresh": fresh,
+        "ignored": ignored,
+        "tracked": tracked,
+    }
+
+
+def _unavailable_agents_override_status(config: ProjectConfig) -> dict[str, Any]:
+    instructions = config.raw.get("instructions", {})
+    configured_output = (
+        instructions.get("agents_md_path", "AGENTS.md")
+        if isinstance(instructions, dict)
+        else str(config.paths.agents_md)
+    )
+    return {
+        "source": config.agents_md_source_path,
+        "output": str(configured_output),
+        "source_exists": False,
+        "fresh": False,
+        "ignored": False,
+        "tracked": False,
+    }
+
+
+def _repository_clean(git: GitRepositoryAdapter) -> bool:
+    try:
+        return git.repository_clean()
+    except RuntimeError:
+        return False
+
+
+def _relative_path(config: ProjectConfig, path: Path) -> str:
+    return path.resolve().relative_to(config.paths.root.resolve()).as_posix()
+
+
+def _remove_empty_parents(path: Path, *, stop: Path) -> None:
+    current_path = path
+    while current_path != stop:
+        try:
+            current_path.rmdir()
+        except OSError:
+            return
+        current_path = current_path.parent
+
+
 def update_agents_md_instruction(config: ProjectConfig) -> None:
     """Idempotently add or update the AGENTS.md workflow nudge."""
 
+    if config.agents_md_mode == "generated_override":
+        _write_generated_agents_override(config)
+        return
     path = config.paths.agents_md
     text = path.read_text().rstrip() if path.exists() else ""
-    block = _agents_md_managed_block()
+    block = _agents_md_managed_block(config)
     if AGENTS_SNIPPET_START in text and AGENTS_SNIPPET_END in text:
         _write_text_if_changed(path, _replace_marked_agents_block(text, block))
         return
@@ -952,7 +1596,11 @@ def update_agents_md_instruction(config: ProjectConfig) -> None:
     _write_text_if_changed(path, _replace_legacy_agents_section(text, block))
 
 
-def _agents_md_managed_block() -> str:
+def _agents_md_managed_block(config: ProjectConfig) -> str:
+    implementation_bullet = (
+        "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, "
+        f"read and follow `{config.implementation_prompt_path}`."
+    )
     return "\n".join(
         [
             AGENTS_SNIPPET_START,
@@ -960,11 +1608,42 @@ def _agents_md_managed_block() -> str:
             "",
             AGENTS_SNIPPET_MANAGED_NOTE,
             "",
-            AGENTS_SNIPPET_BULLET,
+            implementation_bullet,
             AGENTS_SNIPPET_CONFIG_BULLET,
             AGENTS_SNIPPET_END,
         ]
     )
+
+
+def _write_generated_agents_override(config: ProjectConfig) -> None:
+    expected = _expected_agents_override(config)
+    _write_text_atomically_if_changed(config.paths.agents_md, expected)
+
+
+def _expected_agents_override(config: ProjectConfig) -> str:
+    source = config.paths.root / config.agents_md_source_path
+    if source.resolve() == config.paths.agents_md.resolve():
+        raise RuntimeError("instruction source and generated output paths must differ")
+    try:
+        source_text = source.read_text() if source.exists() else ""
+    except OSError as exc:
+        raise RuntimeError(f"cannot read instruction source {source}: {exc}") from exc
+    cleaned = _remove_agents_managed_block(source_text)
+    prefix = f"{cleaned.rstrip()}\n\n" if cleaned.strip() else ""
+    return f"{prefix}{_agents_md_managed_block(config)}\n"
+
+
+def _remove_agents_managed_block(text: str) -> str:
+    start_count = text.count(AGENTS_SNIPPET_START)
+    end_count = text.count(AGENTS_SNIPPET_END)
+    if start_count != end_count or start_count > 1:
+        raise RuntimeError("instruction source contains malformed or duplicate agent-flow markers")
+    if start_count == 0:
+        return text
+    before, rest = text.split(AGENTS_SNIPPET_START, 1)
+    _, after = rest.split(AGENTS_SNIPPET_END, 1)
+    parts = [part for part in (before.rstrip(), after.lstrip()) if part.strip()]
+    return "\n\n".join(parts)
 
 
 def _replace_marked_agents_block(text: str, block: str) -> str:
@@ -1037,6 +1716,24 @@ def _write_text_if_changed(path: Path, text: str) -> bool:
     if path.exists() and path.read_text() == text:
         return False
     path.write_text(text)
+    return True
+
+
+def _write_text_atomically_if_changed(path: Path, text: str) -> bool:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text() == text:
+        return False
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary_path = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(text)
+        os.replace(temporary_path, path)
+    finally:
+        try:
+            temporary_path.unlink()
+        except FileNotFoundError:
+            pass
     return True
 
 

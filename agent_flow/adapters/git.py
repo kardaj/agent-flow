@@ -38,11 +38,42 @@ class GitBranchMutation:
         }
 
 
+@dataclass(frozen=True)
+class GitTrackedState:
+    """Tracked working-tree and index state captured around a local operation."""
+
+    index: str
+    staged_diff: str
+    working_tree_diff: str
+
+
 class GitAdapter(Protocol):
     """Small interface for workflow branch mutations."""
 
     def ensure_branch(self, branch: str) -> GitBranchMutation:
         """Create or switch to ``branch``."""
+
+
+class GitRepositoryAdapter(Protocol):
+    """Read-only Git state plus per-clone exclude-file operations."""
+
+    def ensure_worktree(self) -> None:
+        """Raise when the configured root is not a usable Git worktree."""
+
+    def exclude_path(self) -> Path:
+        """Return the active worktree's resolved per-clone exclude path."""
+
+    def tracked_paths(self) -> tuple[str, ...]:
+        """Return tracked paths relative to the worktree root."""
+
+    def is_ignored(self, path: str) -> bool:
+        """Return whether Git effectively ignores a project-relative path."""
+
+    def tracked_state(self) -> GitTrackedState:
+        """Capture tracked working-tree and index state."""
+
+    def repository_clean(self) -> bool:
+        """Return whether Git reports no tracked or visible untracked changes."""
 
 
 GitRunner = Callable[[list[str], Path], GitCommandResult]
@@ -69,6 +100,64 @@ class SubprocessGitAdapter:
         self._checked_run(["switch", "-c", branch])
         return GitBranchMutation("created", branch, previous_branch=current)
 
+    def ensure_worktree(self) -> None:
+        """Verify that ``root`` is the root of a usable Git worktree."""
+
+        result = self._run(["rev-parse", "--show-toplevel"])
+        if result.returncode != 0:
+            detail = result.stderr.strip() or "Git worktree unavailable"
+            raise RuntimeError(f"local installation requires a usable Git worktree: {detail}")
+        try:
+            discovered = Path(result.stdout.strip()).resolve()
+        except OSError as exc:
+            raise RuntimeError(f"cannot resolve Git worktree root: {exc}") from exc
+        if discovered != self.root.resolve():
+            raise RuntimeError(
+                f"local installation must run at the Git worktree root: expected {discovered}, got {self.root.resolve()}"
+            )
+
+    def exclude_path(self) -> Path:
+        """Resolve ``info/exclude`` through Git for ordinary and linked worktrees."""
+
+        result = self._checked_result(["rev-parse", "--git-path", "info/exclude"])
+        value = result.stdout.strip()
+        if not value:
+            raise RuntimeError("Git did not return a worktree exclude path")
+        path = Path(value)
+        return path.resolve() if path.is_absolute() else (self.root / path).resolve()
+
+    def tracked_paths(self) -> tuple[str, ...]:
+        """Return all paths known to the Git index."""
+
+        result = self._checked_result(["ls-files", "-z"])
+        return tuple(path for path in result.stdout.split("\0") if path)
+
+    def is_ignored(self, path: str) -> bool:
+        """Use Git's effective ignore rules, including global and per-clone rules."""
+
+        result = self._run(["check-ignore", "--no-index", "-q", "--", path])
+        if result.returncode == 0:
+            return True
+        if result.returncode == 1:
+            return False
+        detail = result.stderr.strip() or result.stdout.strip() or "git check-ignore failed"
+        raise RuntimeError(detail)
+
+    def tracked_state(self) -> GitTrackedState:
+        """Capture index entries plus staged and unstaged tracked diffs."""
+
+        return GitTrackedState(
+            index=self._checked_result(["ls-files", "--stage", "-z"]).stdout,
+            staged_diff=self._checked_result(["diff", "--cached", "--binary", "--no-ext-diff", "--"]).stdout,
+            working_tree_diff=self._checked_result(["diff", "--binary", "--no-ext-diff", "--"]).stdout,
+        )
+
+    def repository_clean(self) -> bool:
+        """Report actual Git cleanliness, including visible untracked files."""
+
+        result = self._checked_result(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        return not result.stdout
+
     def _current_branch(self) -> str | None:
         result = self._run(["branch", "--show-current"])
         if result.returncode != 0:
@@ -80,10 +169,14 @@ class SubprocessGitAdapter:
         return result.returncode == 0
 
     def _checked_run(self, args: list[str]) -> None:
+        self._checked_result(args)
+
+    def _checked_result(self, args: list[str]) -> GitCommandResult:
         result = self._run(args)
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or "git command failed"
             raise RuntimeError(detail)
+        return result
 
     def _run(self, args: list[str]) -> GitCommandResult:
         try:

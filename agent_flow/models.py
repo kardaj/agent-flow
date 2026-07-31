@@ -89,8 +89,14 @@ class ProjectConfig:
     archive_include_if_exists: list[str] = field(default_factory=lambda: ["WORKBOOK.md"])
     archive_exclude: list[str] = field(default_factory=lambda: ["notes/tmp/**", "logs/raw/**", "*.scratch.md"])
     enabled_surfaces: list[str] = field(default_factory=list)
+    installation_mode: str = "shared"
     update_agents_md: bool = True
+    agents_md_mode: str = "managed_block"
+    agents_md_source_path: str = "AGENTS.md"
     implementation_prompt_path: str = "prompts/agent-flow-implement.md"
+    update_pyproject: bool = True
+    manage_gitignore: bool = True
+    require_generated_files_ignored: bool = False
     git_enabled: bool = True
     trunk_branch: str = "develop"
     branch_prefix: str = "change/"
