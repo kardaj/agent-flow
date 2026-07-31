@@ -202,6 +202,31 @@ def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
     path.chmod(0o755)
 
 
+def initialize_git_worktree(root: Path, *, agents_text: str | None = None) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "tests@example.com"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "agent-flow tests"], cwd=root, check=True)
+    (root / "README.md").write_text("# Test project\n")
+    tracked = ["README.md"]
+    if agents_text is not None:
+        (root / "AGENTS.md").write_text(agents_text)
+        tracked.append("AGENTS.md")
+    subprocess.run(["git", "add", "--", *tracked], cwd=root, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "initial"], cwd=root, check=True)
+
+
+def run_management_cli(root: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    executable = shutil.which("agent-flow")
+    assert executable is not None
+    return subprocess.run(
+        [executable, *args],
+        cwd=root,
+        capture_output=True,
+        check=check,
+        text=True,
+    )
+
+
 def write_minimal_config(path: Path, *, name: str = "Example", extra: list[str] | None = None) -> None:
     lines = [
         "[project]",
@@ -336,6 +361,787 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
     assert "agent-flow agent " not in prompt
     assert pyproject["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
     assert status_data["project"] == {"name": "Example", "flavor": "python-lib"}
+
+
+def test_cli_init_local_installs_complete_ignored_workflow_without_tracked_edits(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    source = "# Repository Instructions\n\nKeep tracked guidance.\n"
+    initialize_git_worktree(tmp_path, agents_text=source)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "tracked-host"\n')
+    subprocess.run(["git", "add", "--", "pyproject.toml"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "add pyproject"], cwd=tmp_path, check=True)
+    pyproject_before = (tmp_path / "pyproject.toml").read_bytes()
+    monkeypatch.chdir(tmp_path)
+
+    result = run_management_cli(
+        tmp_path,
+        "init",
+        "--local",
+        "--name",
+        "Local Example",
+        "--flavor",
+        "python-lib",
+        "--no-agent",
+    )
+    embedded_status = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    embedded_doctor = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    config = tomllib.loads((tmp_path / "agent-flow.config").read_text())
+    override = (tmp_path / "AGENTS.override.md").read_text()
+    status_data = json.loads(embedded_status.stdout)
+    doctor_data = json.loads(embedded_doctor.stdout)
+    git_status = subprocess.run(
+        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    exclude_path = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude = (tmp_path / exclude_path).resolve().read_text()
+
+    assert result.returncode == 0
+    assert "Installation mode: local" in result.stdout
+    assert config["installation"] == {"mode": "local"}
+    assert config["instructions"] == {
+        "update_agents_md": True,
+        "agents_md_mode": "generated_override",
+        "agents_md_source_path": "AGENTS.md",
+        "agents_md_path": "AGENTS.override.md",
+    }
+    assert config["integration"] == {
+        "update_pyproject": False,
+        "manage_gitignore": False,
+        "require_generated_files_ignored": True,
+    }
+    assert config["git"]["enabled"] is False
+    assert (tmp_path / "AGENTS.md").read_text() == source
+    assert override.startswith(source.rstrip() + "\n\n<!-- agent-flow:start -->")
+    assert override.count("<!-- agent-flow:start -->") == 1
+    assert (tmp_path / "pyproject.toml").read_bytes() == pyproject_before
+    assert not (tmp_path / ".gitignore").exists()
+    assert git_status.stdout == ""
+    assert "/.agent-flow/" in exclude
+    assert "/agent-flow.config" in exclude
+    assert "/prompts/agent-flow-*.md" in exclude
+    assert "/changes/" in exclude
+    assert "/AGENTS.override.md" in exclude
+    assert ".agents/skills" not in exclude
+    assert status_data["installation_mode"] == "local"
+    assert status_data["agents_override"] == {
+        "source": "AGENTS.md",
+        "output": "AGENTS.override.md",
+        "source_exists": True,
+        "fresh": True,
+        "ignored": True,
+        "tracked": False,
+    }
+    assert status_data["repository_clean"] is True
+    assert status_data["last_sync_tracked_state_unchanged"] is True
+    assert status_data["pyproject_integration"] is False
+    assert status_data["gitignore_management"] is False
+    assert doctor_data["ok"] is True
+
+
+def test_local_sync_is_noop_for_managed_files_and_preserves_dirty_tracked_source(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n\nOriginal.\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--name", "Example", "--no-agent")
+    assert init_result.returncode == 0
+    managed_paths = [
+        tmp_path / "agent-flow.config",
+        tmp_path / "AGENTS.override.md",
+        tmp_path / ".agent-flow" / "agent-flow.pyz",
+        tmp_path / ".agent-flow" / "cli.sh",
+        tmp_path / ".agent-flow" / "local-sync.json",
+        *sorted((tmp_path / "prompts").glob("agent-flow-*.md")),
+    ]
+    mtimes_before = {path: path.stat().st_mtime_ns for path in managed_paths}
+
+    no_op_sync = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert "Tracked/index state verification: unchanged" in no_op_sync.stdout
+    assert {path: path.stat().st_mtime_ns for path in managed_paths} == mtimes_before
+
+    (tmp_path / "AGENTS.md").write_text("# Instructions\n\nStaged tracked guidance.\n")
+    subprocess.run(["git", "add", "--", "AGENTS.md"], cwd=tmp_path, check=True)
+    (tmp_path / "AGENTS.md").write_text("# Instructions\n\nLocally edited tracked guidance.\n")
+    (tmp_path / "scratch.txt").write_text("unrelated untracked work\n")
+    working_diff_before = subprocess.run(
+        ["git", "diff", "--binary", "--no-ext-diff", "--"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+    staged_diff_before = subprocess.run(
+        ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+    subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    working_diff_after = subprocess.run(
+        ["git", "diff", "--binary", "--no-ext-diff", "--"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+    staged_diff_after = subprocess.run(
+        ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+    status_data = json.loads(
+        subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    )
+
+    assert working_diff_after == working_diff_before
+    assert staged_diff_after == staged_diff_before
+    assert "Locally edited tracked guidance." in (tmp_path / "AGENTS.override.md").read_text()
+    assert (tmp_path / "scratch.txt").read_text() == "unrelated untracked work\n"
+    assert status_data["repository_clean"] is False
+    assert status_data["last_sync_tracked_state_unchanged"] is True
+
+
+def test_local_init_accepts_missing_agents_source_and_rejects_incompatible_or_unsafe_targets(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    missing_source_root = tmp_path / "missing-source"
+    missing_source_root.mkdir()
+    initialize_git_worktree(missing_source_root)
+    monkeypatch.chdir(missing_source_root)
+
+    result = run_management_cli(missing_source_root, "init", "--local", "--no-agent")
+    doctor_result = subprocess.run(
+        [str(missing_source_root / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        cwd=missing_source_root,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert (missing_source_root / "AGENTS.override.md").read_text().startswith("<!-- agent-flow:start -->")
+    assert json.loads(doctor_result.stdout)["ok"] is True
+
+    intended = missing_source_root / "intended.toml"
+    intended.write_text(
+        (missing_source_root / "agent-flow.config")
+        .read_text()
+        .replace('agents_md_source_path = "AGENTS.md"', 'agents_md_source_path = "AGENTS.override.md"')
+        .replace("update_pyproject = false", "update_pyproject = true")
+    )
+    validation_result = CliRunner().invoke(
+        cli,
+        ["agent", "validate", "config", "--intended", str(intended)],
+        catch_exceptions=False,
+    )
+    validation = json.loads(validation_result.output)
+    assert validation["ok"] is False
+    assert {error["code"] for error in validation["errors"]} >= {
+        "agents_md_paths_equal",
+        "local_installation_contract_invalid",
+    }
+
+    config_path = missing_source_root / "agent-flow.config"
+    valid_config = config_path.read_text()
+    for unsafe_path in (str(missing_source_root / "absolute.md"), "local/../traversal.md"):
+        config_path.write_text(
+            valid_config.replace(
+                'agents_md_path = "AGENTS.override.md"',
+                f'agents_md_path = "{unsafe_path}"',
+            )
+        )
+        unsafe_sync = subprocess.run(
+            [str(missing_source_root / ".agent-flow" / "cli.sh"), "sync"],
+            cwd=missing_source_root,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        assert unsafe_sync.returncode != 0
+        assert "instructions.agents_md_path must be a non-empty project-relative path" in unsafe_sync.stderr
+    config_path.write_text(valid_config)
+
+    no_agents_result = run_management_cli(
+        missing_source_root,
+        "init",
+        "--local",
+        "--no-agents-md",
+        "--no-agent",
+    )
+    assert no_agents_result.returncode == 2
+    assert "--local cannot be combined with --no-agents-md" in no_agents_result.stderr
+
+    tracked_target_root = tmp_path / "tracked-target"
+    tracked_target_root.mkdir()
+    initialize_git_worktree(tracked_target_root, agents_text="# Instructions\n")
+    (tracked_target_root / "AGENTS.override.md").write_text("tracked override\n")
+    subprocess.run(["git", "add", "--", "AGENTS.override.md"], cwd=tracked_target_root, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "track override"], cwd=tracked_target_root, check=True)
+    monkeypatch.chdir(tracked_target_root)
+
+    tracked_result = run_management_cli(tracked_target_root, "init", "--local", "--no-agent")
+
+    assert tracked_result.returncode == 1
+    assert "local generated targets are tracked: AGENTS.override.md" in tracked_result.stderr
+    assert "separate cleanup commit" in tracked_result.stderr
+    assert not (tracked_target_root / "agent-flow.config").exists()
+
+    no_git_root = tmp_path / "no-git"
+    no_git_root.mkdir()
+    monkeypatch.chdir(no_git_root)
+    no_git_result = run_management_cli(no_git_root, "init", "--local", "--no-agent")
+
+    assert no_git_result.returncode == 1
+    assert "local installation requires a usable Git worktree" in no_git_result.stderr
+
+
+def test_local_sync_cleans_one_managed_source_block_and_detects_stale_or_malformed_override(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    source = (
+        "# Repository Instructions\n\n"
+        "Keep this.\n\n"
+        "<!-- agent-flow:start -->\n"
+        "## Agent Workflow\n\n"
+        "Old generated guidance.\n"
+        "<!-- agent-flow:end -->\n\n"
+        "## More Guidance\n\n"
+        "Keep this too.\n"
+    )
+    initialize_git_worktree(tmp_path, agents_text=source)
+    monkeypatch.chdir(tmp_path)
+    result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+
+    override = (tmp_path / "AGENTS.override.md").read_text()
+    assert result.returncode == 0
+    assert "Old generated guidance." not in override
+    assert "Keep this." in override
+    assert "Keep this too." in override
+    assert override.count("<!-- agent-flow:start -->") == 1
+
+    config_path = tmp_path / "agent-flow.config"
+    config_path.write_text(
+        config_path.read_text().replace(
+            'agents_md_path = "AGENTS.override.md"',
+            'agents_md_path = "AGENTS.override.md"\nimplementation_prompt_path = "custom/implement.md"',
+        )
+    )
+    subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert "`custom/implement.md`" in (tmp_path / "AGENTS.override.md").read_text()
+
+    (tmp_path / "AGENTS.md").write_text(source + "\n<!-- agent-flow:start -->\n")
+    failed_sync = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    status_data = json.loads(
+        subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    )
+    doctor_data = json.loads(
+        subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    )
+
+    assert failed_sync.returncode != 0
+    assert "malformed or duplicate agent-flow markers" in failed_sync.stderr
+    assert status_data["agents_override"]["fresh"] is False
+    assert status_data["last_sync_tracked_state_unchanged"] is False
+    assert doctor_data["ok"] is False
+    assert any(error["code"] == "agents_override_stale" for error in doctor_data["errors"])
+
+
+def test_local_uninstall_removes_generated_assets_and_preserves_data_templates_and_user_excludes(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    workflow_note = tmp_path / "changes" / "current" / "notes" / "keep.md"
+    workflow_note.parent.mkdir(parents=True)
+    workflow_note.write_text("preserve workflow data\n")
+    template = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    template.parent.mkdir(parents=True)
+    template.write_text("intentional override\n")
+    exclude_path_text = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude_path = (tmp_path / exclude_path_text).resolve()
+    exclude_path.write_text(exclude_path.read_text() + "\n/user-owned.cache\n")
+
+    result = run_management_cli(tmp_path, "uninstall")
+
+    assert result.returncode == 0
+    assert '"tracked_state_unchanged": true' in result.stdout
+    assert not (tmp_path / "agent-flow.config").exists()
+    assert not (tmp_path / "AGENTS.override.md").exists()
+    assert not (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert not list((tmp_path / "prompts").glob("agent-flow-*.md"))
+    assert workflow_note.read_text() == "preserve workflow data\n"
+    assert template.read_text() == "intentional override\n"
+    assert "agent-flow local installation:start" not in exclude_path.read_text()
+    assert "/user-owned.cache" in exclude_path.read_text()
+    tracked_diff = subprocess.run(
+        ["git", "diff", "--binary", "--no-ext-diff", "--"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert tracked_diff.stdout == ""
+
+
+def test_local_status_and_doctor_report_missing_and_unsafe_generated_state(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+
+    (tmp_path / ".agent-flow" / "local-sync.json").unlink()
+    (tmp_path / "prompts" / "agent-flow-clarify.md").unlink()
+    wrapper = tmp_path / ".agent-flow" / "cli.sh"
+    wrapper.chmod(0o644)
+    subprocess.run(
+        ["git", "add", "--force", "--", ".agent-flow/agent-flow.pyz"],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    status_result = subprocess.run(
+        ["/bin/sh", str(wrapper), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    doctor_result = subprocess.run(
+        ["/bin/sh", str(wrapper), "agent", "doctor"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    status_data = json.loads(status_result.stdout)
+    doctor_data = json.loads(doctor_result.stdout)
+
+    assert status_data["last_sync_tracked_state_unchanged"] is None
+    assert status_data["repository_clean"] is False
+    assert doctor_data["ok"] is False
+    assert {error["code"] for error in doctor_data["errors"]} >= {
+        "prompt_missing",
+        "local_git_safety_failed",
+        "embedded_wrapper_invalid",
+        "local_sync_verification_missing",
+    }
+    safety_error = next(error for error in doctor_data["errors"] if error["code"] == "local_git_safety_failed")
+    assert ".agent-flow/agent-flow.pyz" in safety_error["message"]
+
+
+@pytest.mark.parametrize("unsafe_path", ["agents_override", "current_directory"])
+def test_local_status_and_doctor_report_unsafe_config_paths_without_crashing(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unsafe_path: str
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+
+    config_path = tmp_path / "agent-flow.config"
+    config_text = config_path.read_text()
+    if unsafe_path == "agents_override":
+        config_text = config_text.replace(
+            'agents_md_path = "AGENTS.override.md"',
+            'agents_md_path = "../outside.md"',
+        )
+    else:
+        config_text += '\n[workflow]\ncurrent_dir = "../outside-current"\n'
+    config_path.write_text(config_text)
+
+    status_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    doctor_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert status_result.returncode == 0
+    status_data = json.loads(status_result.stdout)
+    assert status_data["current"] is None
+    assert status_data["briefs"] == []
+    assert status_data["agents_override"]["fresh"] is False
+    assert status_data["agents_override"]["ignored"] is False
+    assert status_data["agents_override"]["tracked"] is False
+    assert status_data["checks"]["prompts_exist"] is False
+    assert status_data["checks"]["current_gitignored"] is False
+    assert status_data["checks"]["brief_review_gate"]["state"] == "QUALITY_GATE_REQUIRED"
+    assert status_data["checks"]["implementation_review_gate"]["state"] == "QUALITY_GATE_REQUIRED"
+
+    assert doctor_result.returncode == 0
+    doctor_data = json.loads(doctor_result.stdout)
+    assert doctor_data["ok"] is False
+    config_error = next(error for error in doctor_data["errors"] if error["code"] == "local_config_invalid")
+    assert "must be a non-empty project-relative path" in config_error["message"]
+
+
+def test_local_status_and_doctor_report_ineffective_clone_excludes(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    exclude_path_text = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude_path = (tmp_path / exclude_path_text).resolve()
+    exclude_path.write_text("")
+
+    status_data = json.loads(
+        subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    )
+    doctor_data = json.loads(
+        subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    )
+
+    assert status_data["agents_override"]["ignored"] is False
+    assert status_data["repository_clean"] is False
+    assert doctor_data["ok"] is False
+    safety_error = next(error for error in doctor_data["errors"] if error["code"] == "local_git_safety_failed")
+    assert "local generated targets are not effectively ignored" in safety_error["message"]
+    assert "AGENTS.override.md" in safety_error["message"]
+
+
+def test_local_uninstall_rejects_shared_tracked_and_ambiguous_installations(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    shared_root = tmp_path / "shared"
+    shared_root.mkdir()
+    initialize_git_worktree(shared_root)
+    monkeypatch.chdir(shared_root)
+    Project.init(shared_root, name="Shared", update_agents_md=False)
+    shared_result = run_management_cli(shared_root, "uninstall")
+    assert shared_result.returncode == 1
+    assert "installation.mode = local" in shared_result.stderr
+
+    tracked_root = tmp_path / "tracked"
+    tracked_root.mkdir()
+    initialize_git_worktree(tracked_root, agents_text="# Instructions\n")
+    monkeypatch.chdir(tracked_root)
+    init_result = run_management_cli(tracked_root, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    subprocess.run(
+        ["git", "add", "--force", "--", "AGENTS.override.md"],
+        cwd=tracked_root,
+        check=True,
+    )
+    tracked_result = run_management_cli(tracked_root, "uninstall")
+    assert tracked_result.returncode == 1
+    assert "local generated targets are tracked: AGENTS.override.md" in tracked_result.stderr
+    assert (tracked_root / "AGENTS.override.md").is_file()
+    assert (tracked_root / "agent-flow.config").is_file()
+
+    ambiguous_root = tmp_path / "ambiguous"
+    ambiguous_root.mkdir()
+    initialize_git_worktree(ambiguous_root, agents_text="# Instructions\n")
+    monkeypatch.chdir(ambiguous_root)
+    init_result = run_management_cli(ambiguous_root, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    exclude_path_text = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=ambiguous_root,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude_path = (ambiguous_root / exclude_path_text).resolve()
+    exclude_path.write_text(exclude_path.read_text() + "\n# agent-flow local installation:start\n")
+    ambiguous_result = run_management_cli(ambiguous_root, "uninstall")
+    assert ambiguous_result.returncode == 1
+    assert "malformed or duplicate agent-flow ownership markers" in ambiguous_result.stderr
+    assert (ambiguous_root / "AGENTS.override.md").is_file()
+    assert (ambiguous_root / "agent-flow.config").is_file()
+
+
+def test_local_uninstall_accepts_partially_missing_generated_outputs(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    workflow_note = tmp_path / "changes" / "current" / "notes" / "keep.md"
+    workflow_note.parent.mkdir(parents=True)
+    workflow_note.write_text("preserve partial installation data\n")
+    template = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
+    template.parent.mkdir(parents=True)
+    template.write_text("preserve partial installation override\n")
+    (tmp_path / ".agent-flow" / "cli.sh").unlink()
+    (tmp_path / "prompts" / "agent-flow-configure.md").unlink()
+
+    result = run_management_cli(tmp_path, "uninstall")
+
+    assert result.returncode == 0
+    assert '"tracked_state_unchanged": true' in result.stdout
+    assert not (tmp_path / "agent-flow.config").exists()
+    assert workflow_note.read_text() == "preserve partial installation data\n"
+    assert template.read_text() == "preserve partial installation override\n"
+
+
+def test_local_sync_reconciles_moved_generated_paths_and_uninstall_removes_current_outputs(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    old_override = tmp_path / "AGENTS.override.md"
+    old_prompts = sorted((tmp_path / "prompts").glob("agent-flow-*.md"))
+    config_path = tmp_path / "agent-flow.config"
+    config_path.write_text(
+        config_path.read_text().replace(
+            'agents_md_path = "AGENTS.override.md"',
+            'agents_md_path = "local/instructions.md"',
+        )
+        + '\n[templates]\nrendered_prompts_dir = "local-prompts"\n'
+    )
+
+    sync_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    exclude_path_text = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude = (tmp_path / exclude_path_text).resolve().read_text()
+
+    assert "Tracked/index state verification: unchanged" in sync_result.stdout
+    assert not old_override.exists()
+    assert all(not prompt.exists() for prompt in old_prompts)
+    assert (tmp_path / "local" / "instructions.md").is_file()
+    assert len(list((tmp_path / "local-prompts").glob("agent-flow-*.md"))) == 6
+    assert "/AGENTS.override.md" not in exclude
+    assert "/prompts/agent-flow-*.md" not in exclude
+    assert "/local/instructions.md" in exclude
+    assert "/local-prompts/agent-flow-*.md" in exclude
+
+    uninstall_result = run_management_cli(tmp_path, "uninstall")
+
+    assert uninstall_result.returncode == 0
+    assert not (tmp_path / "local" / "instructions.md").exists()
+    assert not list((tmp_path / "local-prompts").glob("agent-flow-*.md"))
+    assert not old_override.exists()
+    assert all(not prompt.exists() for prompt in old_prompts)
+
+
+def test_local_sync_rejects_modified_obsolete_generated_output(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    old_override = tmp_path / "AGENTS.override.md"
+    original_override = old_override.read_text()
+    old_override.write_text(original_override + "\nLocal user content.\n")
+    config_path = tmp_path / "agent-flow.config"
+    config_path.write_text(
+        config_path.read_text().replace(
+            'agents_md_path = "AGENTS.override.md"',
+            'agents_md_path = "local/instructions.md"',
+        )
+    )
+
+    sync_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert sync_result.returncode != 0
+    assert "local generated-file ownership is ambiguous for AGENTS.override.md" in sync_result.stderr
+    assert old_override.read_text().endswith("\nLocal user content.\n")
+    assert not (tmp_path / "local" / "instructions.md").exists()
+
+    old_override.write_text(original_override)
+    retry_result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert "Tracked/index state verification: unchanged" in retry_result.stdout
+    assert not old_override.exists()
+    assert (tmp_path / "local" / "instructions.md").is_file()
+
+
+def test_local_init_uses_git_resolved_exclude_path_in_linked_worktree(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    main_worktree = tmp_path / "main"
+    linked_worktree = tmp_path / "linked"
+    main_worktree.mkdir()
+    initialize_git_worktree(main_worktree, agents_text="# Linked worktree instructions\n")
+    subprocess.run(
+        ["git", "worktree", "add", "--quiet", "--detach", str(linked_worktree), "HEAD"],
+        cwd=main_worktree,
+        check=True,
+    )
+    monkeypatch.chdir(linked_worktree)
+
+    result = run_management_cli(linked_worktree, "init", "--local", "--no-agent")
+    exclude_path_text = subprocess.run(
+        ["git", "rev-parse", "--git-path", "info/exclude"],
+        cwd=linked_worktree,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()
+    exclude_path = (linked_worktree / exclude_path_text).resolve()
+    git_status = subprocess.run(
+        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        cwd=linked_worktree,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert (linked_worktree / ".git").is_file()
+    assert "agent-flow local installation:start" in exclude_path.read_text()
+    assert git_status.stdout == ""
+
+
+def test_local_sync_reports_ineffective_ignore_and_records_artifact_build_failure(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    initialize_git_worktree(tmp_path, agents_text="# Instructions\n")
+    monkeypatch.chdir(tmp_path)
+    init_result = run_management_cli(tmp_path, "init", "--local", "--no-agent")
+    assert init_result.returncode == 0
+    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
+    artifact_before = artifact.read_bytes()
+
+    monkeypatch.setattr(SubprocessGitAdapter, "is_ignored", lambda self, path: False)
+    with pytest.raises(RuntimeError, match="local generated targets are not effectively ignored"):
+        sync_project(tmp_path)
+    assert artifact.read_bytes() == artifact_before
+    monkeypatch.undo()
+
+    def fail_artifact_build() -> Path:
+        raise RuntimeError("simulated artifact build failure")
+
+    monkeypatch.setattr(workflow_module, "_build_embedded_artifact", fail_artifact_build)
+    with pytest.raises(RuntimeError, match="simulated artifact build failure"):
+        sync_project(tmp_path)
+
+    verification = json.loads((tmp_path / ".agent-flow" / "local-sync.json").read_text())
+    assert verification["installation_mode"] == "local"
+    assert verification["tracked_state_unchanged"] is False
+    assert {record["path"] for record in verification["generated_files"]} == {
+        "AGENTS.override.md",
+        *{f"prompts/agent-flow-{name}.md" for name in workflow_module.PROMPT_NAMES},
+    }
+    assert all(len(record["sha256"]) == 64 for record in verification["generated_files"])
+    assert artifact.read_bytes() == artifact_before
 
 
 def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:

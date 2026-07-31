@@ -20,6 +20,7 @@ _ALWAYS_PERSISTED_CONFIG_PATHS = (
 
 _PERSISTED_CONFIG_PATHS = (
     *_ALWAYS_PERSISTED_CONFIG_PATHS,
+    ("installation", "mode"),
     ("workflow", "briefs_dir"),
     ("workflow", "current_dir"),
     ("workflow", "done_dir"),
@@ -39,8 +40,13 @@ _PERSISTED_CONFIG_PATHS = (
     ("quality_gate", "on_unavailable"),
     ("templates", "rendered_prompts_dir"),
     ("instructions", "update_agents_md"),
+    ("instructions", "agents_md_mode"),
+    ("instructions", "agents_md_source_path"),
     ("instructions", "agents_md_path"),
     ("instructions", "implementation_prompt_path"),
+    ("integration", "update_pyproject"),
+    ("integration", "manage_gitignore"),
+    ("integration", "require_generated_files_ignored"),
     ("adapters", "codex", "enabled"),
     ("adapters", "codex", "command"),
     ("adapters", "codex", "args"),
@@ -62,6 +68,7 @@ _PATH_FIELDS = (
     ("review", "diff", "prompt_path"),
     ("templates", "rendered_prompts_dir"),
     ("instructions", "agents_md_path"),
+    ("instructions", "agents_md_source_path"),
     ("instructions", "implementation_prompt_path"),
     ("adapters", "codex", "skill_dir"),
 )
@@ -75,6 +82,7 @@ def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
     enabled_surfaces = default_surfaces_for_flavor(flavor)
     return {
         "project": {"name": project_name, "flavor": flavor},
+        "installation": {"mode": "shared"},
         "workflow": {
             "single_current_change": True,
             "briefs_dir": "changes/briefs",
@@ -107,8 +115,15 @@ def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
         },
         "instructions": {
             "update_agents_md": True,
+            "agents_md_mode": "managed_block",
+            "agents_md_source_path": "AGENTS.md",
             "agents_md_path": "AGENTS.md",
             "implementation_prompt_path": "prompts/agent-flow-implement.md",
+        },
+        "integration": {
+            "update_pyproject": True,
+            "manage_gitignore": True,
+            "require_generated_files_ignored": False,
         },
         "adapters": {
             "codex": {
@@ -190,6 +205,19 @@ def sparse_config_dict(data: dict[str, Any]) -> dict[str, Any]:
         if key not in known_roots and key not in sparse:
             sparse[key] = value
     _preserve_canonical_docs_when_changed(sparse, data, defaults)
+    if data.get("installation", {}).get("mode") == "local":
+        for path in (
+            ("installation", "mode"),
+            ("instructions", "update_agents_md"),
+            ("instructions", "agents_md_mode"),
+            ("instructions", "agents_md_source_path"),
+            ("instructions", "agents_md_path"),
+            ("integration", "update_pyproject"),
+            ("integration", "manage_gitignore"),
+            ("integration", "require_generated_files_ignored"),
+            ("git", "enabled"),
+        ):
+            _set_nested(sparse, path, _get_nested(data, path))
     return sparse
 
 
@@ -273,6 +301,8 @@ def _project_config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig
     instructions = data.get("instructions", {})
     archive = data.get("archive", {})
     surfaces = data.get("surfaces", {})
+    installation = data.get("installation", {})
+    integration = data.get("integration", {})
     git = data.get("git", {})
     codex = data.get("adapters", {}).get("codex", {})
 
@@ -298,10 +328,16 @@ def _project_config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig
         archive_include_if_exists=list(archive.get("include_if_exists", ["WORKBOOK.md"])),
         archive_exclude=list(archive.get("exclude", ["notes/tmp/**", "logs/raw/**", "*.scratch.md"])),
         enabled_surfaces=list(surfaces.get("enabled", default_surfaces_for_flavor(flavor))),
+        installation_mode=str(installation.get("mode", "shared")),
         update_agents_md=bool(instructions.get("update_agents_md", True)),
+        agents_md_mode=str(instructions.get("agents_md_mode", "managed_block")),
+        agents_md_source_path=str(instructions.get("agents_md_source_path", "AGENTS.md")),
         implementation_prompt_path=str(
             instructions.get("implementation_prompt_path", "prompts/agent-flow-implement.md")
         ),
+        update_pyproject=bool(integration.get("update_pyproject", True)),
+        manage_gitignore=bool(integration.get("manage_gitignore", True)),
+        require_generated_files_ignored=bool(integration.get("require_generated_files_ignored", False)),
         git_enabled=bool(git.get("enabled", True)),
         trunk_branch=str(git.get("trunk_branch", "develop")),
         branch_prefix=str(git.get("branch_prefix", "change/")),
@@ -373,6 +409,8 @@ def validate_config(
     _validate_surfaces(intended, errors)
     _validate_workflow(intended, errors)
     _validate_archive(intended, errors)
+    _validate_installation(intended, errors)
+    _validate_instructions_and_integration(intended, errors)
     _validate_adapters(intended, errors)
     _validate_canonical_docs(intended, errors)
     errors.extend(validate_prompt_config_data(current_config.paths.root, intended).errors)
@@ -459,6 +497,104 @@ def _validate_archive(data: dict[str, Any], errors: list[ValidationMessage]) -> 
             errors.append(
                 ValidationMessage("string_list_invalid", f"archive.{key} must be a list of strings", f"archive.{key}")
             )
+
+
+def _validate_installation(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    installation = data.get("installation", {})
+    if not isinstance(installation, dict):
+        errors.append(ValidationMessage("config_table_invalid", "installation must be a TOML table", "installation"))
+        return
+    mode = installation.get("mode", "shared")
+    if mode not in {"shared", "local"}:
+        errors.append(
+            ValidationMessage(
+                "installation_mode_invalid",
+                "installation.mode must be one of local, shared",
+                "installation.mode",
+            )
+        )
+
+
+def _validate_instructions_and_integration(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    instructions = data.get("instructions", {})
+    integration = data.get("integration", {})
+    if not isinstance(instructions, dict):
+        errors.append(ValidationMessage("config_table_invalid", "instructions must be a TOML table", "instructions"))
+        return
+    if not isinstance(integration, dict):
+        errors.append(ValidationMessage("config_table_invalid", "integration must be a TOML table", "integration"))
+        return
+    _validate_instructions(instructions, errors)
+    _validate_integration(integration, errors)
+    _validate_local_config_contract(data, instructions, integration, errors)
+
+
+def _validate_instructions(instructions: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    if "update_agents_md" in instructions and not isinstance(instructions["update_agents_md"], bool):
+        errors.append(
+            ValidationMessage(
+                "boolean_invalid",
+                "instructions.update_agents_md must be a boolean",
+                "instructions.update_agents_md",
+            )
+        )
+    agents_md_mode = instructions.get("agents_md_mode", "managed_block")
+    if agents_md_mode not in {"managed_block", "generated_override"}:
+        errors.append(
+            ValidationMessage(
+                "agents_md_mode_invalid",
+                "instructions.agents_md_mode must be one of generated_override, managed_block",
+                "instructions.agents_md_mode",
+            )
+        )
+
+
+def _validate_integration(integration: dict[str, Any], errors: list[ValidationMessage]) -> None:
+    for key in ("update_pyproject", "manage_gitignore", "require_generated_files_ignored"):
+        if key in integration and not isinstance(integration[key], bool):
+            errors.append(
+                ValidationMessage("boolean_invalid", f"integration.{key} must be a boolean", f"integration.{key}")
+            )
+
+
+def _validate_local_config_contract(
+    data: dict[str, Any],
+    instructions: dict[str, Any],
+    integration: dict[str, Any],
+    errors: list[ValidationMessage],
+) -> None:
+    installation = data.get("installation", {})
+    if not isinstance(installation, dict) or installation.get("mode", "shared") != "local":
+        return
+    git = data.get("git", {})
+    local_requirements = {
+        "instructions.update_agents_md": instructions.get("update_agents_md", True) is True,
+        "instructions.agents_md_mode": instructions.get("agents_md_mode", "managed_block") == "generated_override",
+        "integration.update_pyproject": integration.get("update_pyproject", True) is False,
+        "integration.manage_gitignore": integration.get("manage_gitignore", True) is False,
+        "integration.require_generated_files_ignored": integration.get("require_generated_files_ignored", False)
+        is True,
+        "git.enabled": isinstance(git, dict) and git.get("enabled", True) is False,
+    }
+    for path, valid in local_requirements.items():
+        if not valid:
+            errors.append(
+                ValidationMessage(
+                    "local_installation_contract_invalid",
+                    f"{path} is incompatible with installation.mode = local",
+                    path,
+                )
+            )
+    source = instructions.get("agents_md_source_path", "AGENTS.md")
+    output = instructions.get("agents_md_path", "AGENTS.md")
+    if isinstance(source, str) and isinstance(output, str) and Path(source) == Path(output):
+        errors.append(
+            ValidationMessage(
+                "agents_md_paths_equal",
+                "instructions.agents_md_source_path and instructions.agents_md_path must differ in local mode",
+                "instructions.agents_md_path",
+            )
+        )
 
 
 def _validate_adapters(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
@@ -674,6 +810,11 @@ def config_help() -> dict[str, Any]:
             "Replace agent-flow.config only when validation returns ok: true.",
             "Run .agent-flow/cli.sh sync.",
         ],
+        "local_mode_transition": [
+            "Set installation.mode to local together with the required instructions, integration, and git fields.",
+            "An existing tracked installation requires a separate manual cleanup commit before local sync can succeed.",
+            "Configuration and launch commands do not migrate tracking state or run sync automatically.",
+        ],
         "do_not_edit_directly": [
             "prompts/agent-flow-*.md",
             ".agent-flow/agent-flow.pyz",
@@ -685,6 +826,31 @@ def config_help() -> dict[str, Any]:
             "local_override_dir": ".agent-flow/templates",
         },
         "extension_points": [
+            {
+                "table": "installation",
+                "use": "Select shared repository integration or opt-in clone-local installation.",
+                "fields": {"mode": ["shared", "local"]},
+            },
+            {
+                "table": "instructions",
+                "use": "Configure managed repository instructions or a complete generated local override.",
+                "fields": {
+                    "update_agents_md": "boolean; must be true in local mode",
+                    "agents_md_mode": ["managed_block", "generated_override"],
+                    "agents_md_source_path": "project-relative source path; missing is accepted in local mode",
+                    "agents_md_path": "project-relative output path; must differ from source in local mode",
+                    "implementation_prompt_path": "project-relative implementation prompt path",
+                },
+            },
+            {
+                "table": "integration",
+                "use": "Control tracked repository integrations independently of workflow branch mutation.",
+                "fields": {
+                    "update_pyproject": "boolean; must be false in local mode",
+                    "manage_gitignore": "boolean; must be false in local mode",
+                    "require_generated_files_ignored": "boolean; must be true in local mode",
+                },
+            },
             {
                 "table": "canonical_docs.<id>",
                 "use": "Declare project documentation paths that agents should inspect when relevant to the workflow prompt they are following.",

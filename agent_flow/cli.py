@@ -26,6 +26,7 @@ from agent_flow.workflow import (
     doctor,
     finish_change,
     gate_status,
+    init_project,
     install_codex,
     invalidate_gate,
     launch_plan,
@@ -37,6 +38,7 @@ from agent_flow.workflow import (
     status,
     sync_project,
     template_sources,
+    uninstall_local,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -74,14 +76,28 @@ def embedded_cli() -> None:
     show_default=True,
 )
 @click.option("--agents-md/--no-agents-md", default=True, help="Update AGENTS.md with a workflow nudge.")
+@click.option("--local", "local_installation", is_flag=True, help="Install clone-local ignored workflow assets.")
 @click.option(
     "--agent/--no-agent", "launch_agent", default=True, help="Launch the configuration assistant after bootstrap."
 )
-def init(name: str | None, flavor: str, agents_md: bool, launch_agent: bool) -> None:
+def init(name: str | None, flavor: str, agents_md: bool, local_installation: bool, launch_agent: bool) -> None:
     """Initialize agent-flow in the current repository."""
 
-    project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+    if local_installation and not agents_md:
+        raise click.UsageError("--local cannot be combined with --no-agents-md")
+    try:
+        if local_installation:
+            root = Path.cwd().resolve()
+            project = Project(
+                root,
+                init_project(root, name=name, flavor=flavor, installation_mode="local"),
+            )
+        else:
+            project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
+    click.echo(f"Installation mode: {project.config.installation_mode}")
     click.echo(f"Config: {project.config.paths.config}")
     click.echo(f"Prompts: {project.config.paths.prompts}")
     if launch_agent:
@@ -102,10 +118,28 @@ def configure() -> None:
 def sync() -> None:
     """Refresh the project-local embedded agent-flow installation."""
 
-    config = sync_project(discover_root())
+    try:
+        config = sync_project(discover_root())
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
+    click.echo(f"Installation mode: {config.installation_mode}")
     click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
     click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
+    if config.installation_mode == "local":
+        click.echo(f"Generated instructions: {config.paths.agents_md}")
+        click.echo("Tracked/index state verification: unchanged")
+
+
+@cli.command()
+def uninstall() -> None:
+    """Remove a clone-local agent-flow installation."""
+
+    try:
+        result = uninstall_local(_existing_valid_config())
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, indent=2, sort_keys=True))
 
 
 @cli.command("new")
