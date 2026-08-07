@@ -25,6 +25,7 @@ from agent_flow.workflow import (
     current,
     doctor,
     finish_change,
+    gate_review_plan,
     gate_status,
     init_project,
     install_codex,
@@ -429,6 +430,55 @@ def agent_gate_status(gate_name: str, target: Path | None) -> None:
     """Print quality-gate status."""
 
     _json(gate_status(_config(), gate_name, target))
+
+
+@agent_gate.command("review")
+@click.option("--gate", "gate_name", type=click.Choice([item.value for item in GateName]), required=True)
+@click.option("--target", type=click.Path(path_type=Path), default=None)
+def agent_gate_review(gate_name: str, target: Path | None) -> None:
+    """Run the configured independent read-only reviewer."""
+
+    config = _config()
+    if gate_name == GateName.BRIEF_REVIEW.value and target is None:
+        raise click.UsageError("--target is required for brief-review")
+    resolved_target: Path | None = None
+    if target is not None:
+        resolved_target = target if target.is_absolute() else config.paths.root / target
+        resolved_target = resolved_target.resolve()
+        try:
+            relative_target = resolved_target.relative_to(config.paths.root.resolve())
+        except ValueError as exc:
+            raise click.UsageError("--target must be inside the project") from exc
+        if not resolved_target.is_file():
+            raise click.UsageError(f"--target does not exist or is not a file: {target}")
+    else:
+        relative_target = None
+
+    try:
+        plan = gate_review_plan(config, gate_name)
+        prompt = Path(str(plan["prompt_path"])).read_text()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    context = ["", "## agent-flow review invocation context", "", f"Gate: {gate_name}"]
+    if relative_target is not None:
+        context.append(f"Target: {relative_target}")
+    prompt = prompt.rstrip() + "\n" + "\n".join(context) + "\n"
+    invocation = AgentCliInvocation(
+        adapter=str(plan["adapter"]),
+        command=str(plan["command"]),
+        args=list(plan["args"]),
+        prompt=prompt,
+        mode=gate_name,
+        prompt_via_stdin=True,
+        cwd=config.paths.root,
+    )
+    click.echo(f"Launching configured {gate_name} reviewer...", err=True)
+    try:
+        result = SubprocessAgentCliAdapter().launch(invocation)
+    except AgentCliCommandNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if result.returncode:
+        raise click.ClickException(f"configured reviewer exited with status {result.returncode}")
 
 
 @agent_gate.command("mark-clean")

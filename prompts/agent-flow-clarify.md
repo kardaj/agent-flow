@@ -21,7 +21,7 @@ Authoritative mechanics:
 - Use `.agent-flow/cli.sh agent paths` for paths.
 - Use `.agent-flow/cli.sh agent validate brief <path>` before considering the brief ready.
 - Clarification is not complete until a read-only brief quality gate is fresh and `ready`.
-- The brief quality gate must use the configured canned prompt `prompts/agent-flow-review-brief.md` with an independent read-only reviewer running model `gpt-5.6-luna` and reasoning effort `xhigh`.
+- The brief quality gate must use `.agent-flow/cli.sh agent gate review --gate brief-review --target <brief>` to run the configured canned prompt `prompts/agent-flow-review-brief.md` with the configured independent read-only reviewer.
 
 Enabled contact surfaces:
 
@@ -75,7 +75,7 @@ Clarification loop:
 
 Brief quality-gate loop:
 
-1. When you believe the brief is ready, invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review-brief.md` as the review contract by running `codex exec --ephemeral --sandbox read-only --model gpt-5.6-luna -c model_reasoning_effort="xhigh" - < prompts/agent-flow-review-brief.md`. The review gate uses a separate non-interactive `exec` process even when the owner session uses interactive mode.
+1. When you believe the brief is ready, invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review-brief.md` as the review contract by running `.agent-flow/cli.sh agent gate review --gate brief-review --target <brief>`. The command resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation from `agent-flow.config`, and uses a separate non-interactive read-only process even when the owner session uses interactive mode.
 2. Wait for the reviewer result and inspect the findings. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits; do not silently convert material reviewer findings into accepted assumptions. Mechanical no-behavior-change findings may be fixed directly before another independent review.

@@ -1858,8 +1858,9 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
 
     assert "configured separate independent read-only review agent" in clarify_prompt
     assert "canned prompt `prompts/agent-flow-review-brief.md`" in clarify_prompt
+    assert ".agent-flow/cli.sh agent gate review --gate brief-review --target <brief>" in clarify_prompt
     assert (
-        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review-brief.md'
+        "resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation"
         in clarify_prompt
     )
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
@@ -1880,8 +1881,9 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
 
     assert "configured separate independent read-only review agent" in implement_prompt
     assert "canned prompt `prompts/agent-flow-review.md`" in implement_prompt
+    assert ".agent-flow/cli.sh agent gate review --gate implementation-review" in implement_prompt
     assert (
-        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review.md'
+        "resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation"
         in implement_prompt
     )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
@@ -2123,20 +2125,17 @@ def test_owner_prompts_render_custom_review_prompt_paths_and_reviewer_settings(t
     implement_prompt = (tmp_path / "prompts" / "agent-flow-implement.md").read_text()
 
     assert "canned prompt `custom/brief review.md`" in clarify_prompt
+    assert ".agent-flow/cli.sh agent gate review --gate brief-review --target <brief>" in clarify_prompt
     assert (
-        "'/opt/Codex Tools/codex' exec --profile 'review team' --ephemeral --sandbox read-only --model 'reviewer model' -c model_reasoning_effort=\"medium\" - < 'custom/brief review.md'"
-        in clarify_prompt
+        "separate non-interactive read-only process even when the owner session uses interactive mode" in clarify_prompt
     )
-    assert "separate non-interactive `exec` process even when the owner session uses interactive mode" in clarify_prompt
     assert "prompts/agent-flow-review-brief.md" not in clarify_prompt
 
     assert "canned prompt `custom/implementation review.md`" in implement_prompt
+    assert ".agent-flow/cli.sh agent gate review --gate implementation-review" in implement_prompt
     assert (
-        "'/opt/Codex Tools/codex' exec --profile 'review team' --ephemeral --sandbox read-only --model 'reviewer model' -c model_reasoning_effort=\"medium\" - < 'custom/implementation review.md'"
+        "separate non-interactive read-only process even when the owner session uses interactive mode"
         in implement_prompt
-    )
-    assert (
-        "separate non-interactive `exec` process even when the owner session uses interactive mode" in implement_prompt
     )
     assert "prompts/agent-flow-review.md" not in implement_prompt
 
@@ -2723,8 +2722,10 @@ def test_subprocess_agent_cli_adapter_uses_shared_command_line() -> None:
     calls: list[list[str]] = []
     invocation = AgentCliInvocation("codex", "codex", ["exec"], "Prompt", "implement")
 
-    def runner(command: list[str]) -> AgentCliResult:
+    def runner(command: list[str], stdin_text: str | None, cwd: Path | None) -> AgentCliResult:
         calls.append(command)
+        assert stdin_text is None
+        assert cwd is None
         return AgentCliResult(0)
 
     result = SubprocessAgentCliAdapter(runner=runner).launch(invocation)
@@ -2736,7 +2737,7 @@ def test_subprocess_agent_cli_adapter_uses_shared_command_line() -> None:
 def test_subprocess_agent_cli_adapter_reports_missing_command() -> None:
     invocation = AgentCliInvocation("claude", "claude", [], "Prompt", "implement")
 
-    def runner(command: list[str]) -> AgentCliResult:
+    def runner(command: list[str], stdin_text: str | None, cwd: Path | None) -> AgentCliResult:
         raise FileNotFoundError
 
     try:
@@ -2745,6 +2746,28 @@ def test_subprocess_agent_cli_adapter_reports_missing_command() -> None:
         assert str(exc) == "adapter command not found: claude"
     else:
         raise AssertionError("expected missing command")
+
+
+def test_subprocess_agent_cli_adapter_delivers_review_prompt_via_stdin(tmp_path: Path) -> None:
+    calls: list[tuple[list[str], str | None, Path | None]] = []
+    invocation = AgentCliInvocation(
+        "codex",
+        "codex",
+        ["exec", "--sandbox", "read-only"],
+        "Review prompt",
+        "brief-review",
+        prompt_via_stdin=True,
+        cwd=tmp_path,
+    )
+
+    def runner(command: list[str], stdin_text: str | None, cwd: Path | None) -> AgentCliResult:
+        calls.append((command, stdin_text, cwd))
+        return AgentCliResult(0)
+
+    result = SubprocessAgentCliAdapter(runner=runner).launch(invocation)
+
+    assert result.returncode == 0
+    assert calls == [(["codex", "exec", "--sandbox", "read-only", "-"], "Review prompt", tmp_path)]
 
 
 def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> None:
@@ -2782,6 +2805,113 @@ def test_cli_agent_status_outputs_json(tmp_path: Path, monkeypatch: MonkeyPatch)
 
     assert result.exit_code == 0
     assert '"project"' in result.output
+
+
+def test_cli_agent_gate_review_uses_configured_reviewer_via_stdin(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[brief_review]",
+            'prompt_path = "custom/review brief.md"',
+            "",
+            "[quality_gate]",
+            'review_agent_model = "reviewer-model"',
+            'review_agent_reasoning_effort = "xhigh"',
+            "",
+            "[adapters.codex]",
+            'command = "/opt/Codex Tools/codex"',
+            'args = ["--profile", "review team"]',
+            "",
+        ],
+    )
+    prompt = tmp_path / "custom" / "review brief.md"
+    prompt.parent.mkdir()
+    prompt.write_text("Configured brief review prompt.\n")
+    target = tmp_path / "changes" / "briefs" / "0001-example.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("# Example\n")
+    monkeypatch.chdir(tmp_path)
+    invocations = use_fake_agent_cli(monkeypatch)
+
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "gate", "review", "--gate", "brief-review", "--target", str(target)],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    invocation = invocations[0]
+    assert invocation.command == "/opt/Codex Tools/codex"
+    assert invocation.args == [
+        "exec",
+        "--profile",
+        "review team",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--model",
+        "reviewer-model",
+        "-c",
+        'model_reasoning_effort="xhigh"',
+    ]
+    assert invocation.command_line()[-1] == "-"
+    assert invocation.stdin_text() == invocation.prompt
+    assert invocation.cwd == tmp_path
+    assert invocation.prompt.startswith("Configured brief review prompt.")
+    assert "Gate: brief-review" in invocation.prompt
+    assert "Target: changes/briefs/0001-example.md" in invocation.prompt
+
+
+def test_cli_agent_gate_review_requires_target_for_brief_review(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli, ["agent", "gate", "review", "--gate", "brief-review"])
+
+    assert result.exit_code == 2
+    assert "--target is required for brief-review" in result.output
+
+
+def test_embedded_cli_agent_gate_review_runs_configured_read_only_reviewer(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Example")
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    codex = fake_bin / "codex"
+    codex.write_text(
+        "#!/usr/bin/env sh\n"
+        'printf "%s\\n" "$*" > review-args.txt\n'
+        "sed -n '1,999p' > review-prompt.txt\n"
+        'printf "%s\\n" "review complete"\n'
+    )
+    codex.chmod(0o755)
+
+    result = subprocess.run(
+        [
+            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent",
+            "gate",
+            "review",
+            "--gate",
+            "brief-review",
+            "--target",
+            str(brief.path),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        env={"PATH": f"{fake_bin}:{os.environ['PATH']}"},
+        text=True,
+    )
+
+    assert "review complete" in result.stdout
+    assert (tmp_path / "review-args.txt").read_text().strip() == (
+        'exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" -'
+    )
+    review_prompt = (tmp_path / "review-prompt.txt").read_text()
+    assert review_prompt.startswith("You are reviewing a Change Brief.")
+    assert "Gate: brief-review" in review_prompt
+    assert "Target: changes/briefs/0001-example.md" in review_prompt
 
 
 def test_cli_new_uses_discovered_config(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2823,10 +2953,7 @@ def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, mon
     assert str(brief.path) in invocations[0].prompt
     assert "canned prompt `prompts/agent-flow-review-brief.md`" in invocations[0].prompt
     assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert (
-        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review-brief.md'
-        in invocations[0].prompt
-    )
+    assert ".agent-flow/cli.sh agent gate review --gate brief-review --target <brief>" in invocations[0].prompt
 
 
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2845,10 +2972,7 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     assert str(tmp_path / "changes" / "current" / "CHANGE.md") in invocations[0].prompt
     assert "canned prompt `prompts/agent-flow-review.md`" in invocations[0].prompt
     assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert (
-        'codex exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" - < prompts/agent-flow-review.md'
-        in invocations[0].prompt
-    )
+    assert ".agent-flow/cli.sh agent gate review --gate implementation-review" in invocations[0].prompt
 
 
 def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:

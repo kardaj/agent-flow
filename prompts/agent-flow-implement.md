@@ -35,7 +35,7 @@ Use `.agent-flow/cli.sh agent gate status` to inspect freshness. If a required g
 
 Implementation quality-gate loop:
 
-1. Invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review.md` as the review contract by running `codex exec --ephemeral --sandbox read-only --model gpt-5.6-luna -c model_reasoning_effort="xhigh" - < prompts/agent-flow-review.md`. The review gate uses a separate non-interactive `exec` process even when the owner session uses interactive mode.
+1. Invoke the configured separate independent read-only review agent with canned prompt `prompts/agent-flow-review.md` as the review contract by running `.agent-flow/cli.sh agent gate review --gate implementation-review`. The command resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation from `agent-flow.config`, and uses a separate non-interactive read-only process even when the owner session uses interactive mode.
 2. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. For managed work, immediately append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes. Do not paste the full review transcript.

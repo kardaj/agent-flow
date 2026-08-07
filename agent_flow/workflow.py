@@ -762,6 +762,59 @@ def launch_plan(config: ProjectConfig, mode: str, brief_path: Path | None = None
     }
 
 
+def gate_review_plan(config: ProjectConfig, gate_name: str) -> dict[str, Any]:
+    """Return the configured isolated reviewer invocation for a quality gate."""
+
+    try:
+        gate = GateName(gate_name)
+    except ValueError as exc:
+        known_gates = ", ".join(item.value for item in GateName)
+        raise ValueError(f"unknown quality gate {gate_name!r}; expected one of: {known_gates}") from exc
+    if not config.codex_enabled:
+        raise RuntimeError("configured Codex adapter is disabled")
+
+    effective_config = merge_default_config(default_config_dict(config.name, config.flavor), config.raw)
+    quality_gate = effective_config["quality_gate"]
+    model = str(quality_gate["review_agent_model"]).strip()
+    reasoning_effort = str(quality_gate["review_agent_reasoning_effort"]).strip()
+    if not model:
+        raise RuntimeError("quality_gate.review_agent_model must be a non-empty string")
+    if not reasoning_effort:
+        raise RuntimeError("quality_gate.review_agent_reasoning_effort must be a non-empty string")
+
+    if gate is GateName.BRIEF_REVIEW:
+        configured_prompt = effective_config["brief_review"]["prompt_path"]
+    else:
+        configured_prompt = effective_config["review"]["diff"]["prompt_path"]
+    prompt_path = (config.paths.root / str(configured_prompt)).resolve()
+    try:
+        prompt_path.relative_to(config.paths.root.resolve())
+    except ValueError as exc:
+        raise RuntimeError(f"configured review prompt is outside the project: {configured_prompt}") from exc
+    if not prompt_path.is_file():
+        raise RuntimeError(f"configured review prompt does not exist: {configured_prompt}")
+
+    return {
+        "adapter": "codex",
+        "command": config.codex_command,
+        "args": [
+            "exec",
+            *config.codex_args,
+            "--ephemeral",
+            "--sandbox",
+            "read-only",
+            "--model",
+            model,
+            "-c",
+            f"model_reasoning_effort={json.dumps(reasoning_effort)}",
+        ],
+        "gate": gate.value,
+        "model": model,
+        "prompt_path": str(prompt_path),
+        "reasoning_effort": reasoning_effort,
+    }
+
+
 def _upsert_agent_flow_pyproject_table(text: str, values: dict[str, str]) -> str:
     lines = text.splitlines()
     header = "[tool.agent-flow]"
