@@ -10,6 +10,14 @@ Contact surfaces describe the repository boundary a change touches. Select them 
 
 A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and has independently material client-adapter behavior. Keep each subsection focused on its ownership boundary and do not duplicate unchanged schemas.
 
+## Installed Review Providers (`external_integrations`)
+
+Agent-flow launches installed Codex or Claude CLIs as separate non-interactive reviewers from the project root with the authoritative canned prompt and native read-only controls. The provider owns workspace exploration, hosted authentication, transport, and its emitted format. Agent-flow owns literal process arguments, streaming and optional complete stdout/stderr logs, and exit-status propagation; it does not retry, fall back, prepare evidence, or record clean gates automatically.
+
+Use `agent review brief --target <brief>` or `agent review implementation`, optionally with `--agent codex|claude` and `-o/--output <log>`; `agent gate review --gate <gate>` supports the same options. Relative log paths belong to the caller's directory. Logs overwrite existing content and protect the canned prompt, explicit target, and implementation review's existing current brief (including symlink/hard-link aliases). Open failure prevents launch; write failure preserves partial output and drains the reviewer to completion, with a nonzero child status taking precedence over logging errors.
+
+`quality_gate.review_agent` defaults to Codex. `quality_gate.providers.codex.model` and `.reasoning_effort` fall back to the legacy `quality_gate.review_agent_model` and `.review_agent_reasoning_effort` settings. Claude requires its own `quality_gate.providers.claude.model`; optional `.reasoning_effort` is passed as `--effort`. Configure its executable and extra arguments under `adapters.claude`, whose `enabled` defaults to false. Review-only model/effort settings do not affect owner launches. Extra arguments conflicting with wrapper-owned model, read-only, output, or permission options are rejected even when identical; remove those arguments or use the dedicated reviewer settings. Non-conflicting arguments remain usable.
+
 ## Backend Integration Detail
 
 When material, a `backend_integration` contract identifies the client/backend adapter boundary, links the authoritative API specification, records endpoint selection or routing, distinguishes inherited and endpoint-specific request headers, and describes request serialization, response/domain-model mapping, client-side error mapping, caching, retries, timeouts, and test fake expectations.

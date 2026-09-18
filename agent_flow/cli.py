@@ -435,33 +435,59 @@ def agent_gate_status(gate_name: str, target: Path | None) -> None:
 @agent_gate.command("review")
 @click.option("--gate", "gate_name", type=click.Choice([item.value for item in GateName]), required=True)
 @click.option("--target", type=click.Path(path_type=Path), default=None)
-def agent_gate_review(gate_name: str, target: Path | None) -> None:
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option("-o", "--output", type=click.Path(path_type=Path), default=None)
+def agent_gate_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
     """Run the configured independent read-only reviewer."""
 
-    config = _config()
+    _run_review(gate_name, target, review_agent, output)
+
+
+@agent.group("review")
+def agent_review() -> None:
+    """Launch an independent provider-aware review."""
+
+
+@agent_review.command("brief")
+@click.option("--target", type=click.Path(path_type=Path), required=True)
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option("-o", "--output", type=click.Path(path_type=Path), default=None)
+def agent_review_brief(target: Path, review_agent: str | None, output: Path | None) -> None:
+    """Review a Change Brief with the configured canned prompt."""
+
+    _run_review(GateName.BRIEF_REVIEW.value, target, review_agent, output)
+
+
+@agent_review.command("implementation")
+@click.option("--target", type=click.Path(path_type=Path), default=None)
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option("-o", "--output", type=click.Path(path_type=Path), default=None)
+def agent_review_implementation(target: Path | None, review_agent: str | None, output: Path | None) -> None:
+    """Review implementation in the project workspace."""
+
+    _run_review(GateName.IMPLEMENTATION_REVIEW.value, target, review_agent, output)
+
+
+def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
+    config = _existing_valid_config(review_agent=review_agent)
     if gate_name == GateName.BRIEF_REVIEW.value and target is None:
         raise click.UsageError("--target is required for brief-review")
-    resolved_target: Path | None = None
-    if target is not None:
-        resolved_target = target if target.is_absolute() else config.paths.root / target
-        resolved_target = resolved_target.resolve()
-        try:
-            relative_target = resolved_target.relative_to(config.paths.root.resolve())
-        except ValueError as exc:
-            raise click.UsageError("--target must be inside the project") from exc
-        if not resolved_target.is_file():
-            raise click.UsageError(f"--target does not exist or is not a file: {target}")
-    else:
-        relative_target = None
-
     try:
-        plan = gate_review_plan(config, gate_name)
+        resolved_target = _review_target(config.paths.root, target)
+        plan = gate_review_plan(config, gate_name, review_agent)
         prompt = Path(str(plan["prompt_path"])).read_text()
+        protected = [Path(str(plan["prompt_path"]))]
+        if resolved_target is not None:
+            protected.append(resolved_target)
+        active_brief = config.paths.current / "CHANGE.md"
+        if gate_name == GateName.IMPLEMENTATION_REVIEW.value and active_brief.is_file():
+            protected.append(active_brief)
+        output_path = _review_output_path(output, protected)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     context = ["", "## agent-flow review invocation context", "", f"Gate: {gate_name}"]
-    if relative_target is not None:
-        context.append(f"Target: {relative_target}")
+    if resolved_target is not None:
+        context.append(f"Target: {resolved_target.relative_to(config.paths.root.resolve())}")
     prompt = prompt.rstrip() + "\n" + "\n".join(context) + "\n"
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
@@ -469,16 +495,45 @@ def agent_gate_review(gate_name: str, target: Path | None) -> None:
         args=list(plan["args"]),
         prompt=prompt,
         mode=gate_name,
-        prompt_via_stdin=True,
+        prompt_via_stdin=plan["adapter"] == "codex",
         cwd=config.paths.root,
+        output_path=output_path,
     )
-    click.echo(f"Launching configured {gate_name} reviewer...", err=True)
+    click.echo(f"Launching configured {gate_name} reviewer: provider={plan['adapter']} model={plan['model']}", err=True)
+    if output_path is not None:
+        click.echo(f"Review output log: {output_path}", err=True)
     try:
         result = SubprocessAgentCliAdapter().launch(invocation)
-    except AgentCliCommandNotFoundError as exc:
+    except (AgentCliCommandNotFoundError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     if result.returncode:
-        raise click.ClickException(f"configured reviewer exited with status {result.returncode}")
+        click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
+        raise click.exceptions.Exit(result.returncode)
+    if result.log_error is not None:
+        raise click.ClickException(f"review output log failed: {result.log_error}")
+
+
+def _review_target(root: Path, target: Path | None) -> Path | None:
+    if target is None:
+        return None
+    resolved = (root / target).resolve()
+    try:
+        resolved.relative_to(root.resolve())
+    except ValueError as exc:
+        raise click.UsageError("--target must be inside the project") from exc
+    if not resolved.is_file():
+        raise click.UsageError(f"--target does not exist or is not a file: {target}")
+    return resolved
+
+
+def _review_output_path(output: Path | None, protected: list[Path]) -> Path | None:
+    if output is None:
+        return None
+    resolved = output.resolve()
+    for input_path in protected:
+        if resolved == input_path.resolve() or (resolved.exists() and resolved.samefile(input_path)):
+            raise click.UsageError(f"--output would overwrite protected review input: {input_path}")
+    return resolved
 
 
 @agent_gate.command("mark-clean")
@@ -512,7 +567,7 @@ def _config():
     return load_config(discover_root())
 
 
-def _existing_valid_config():
+def _existing_valid_config(*, review_agent: str | None = None):
     root = discover_root()
     config_path = root / "agent-flow.config"
     if not config_path.exists():
@@ -521,7 +576,7 @@ def _existing_valid_config():
         config = load_config(root)
     except Exception as exc:
         raise click.ClickException(f"agent-flow.config cannot be loaded: {exc}") from exc
-    result = validate_config(config, config_path)
+    result = validate_config(config, config_path, review_agent=review_agent)
     if not result.ok:
         raise click.ClickException(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return config

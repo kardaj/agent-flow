@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
-from collections.abc import Callable
+import sys
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import IO, BinaryIO, Protocol
 
 
 @dataclass(frozen=True)
@@ -20,6 +24,7 @@ class AgentCliInvocation:
     mode: str
     prompt_via_stdin: bool = False
     cwd: Path | None = None
+    output_path: Path | None = None
 
     def command_line(self) -> list[str]:
         """Build the command line shared by real adapters and fakes."""
@@ -38,6 +43,7 @@ class AgentCliResult:
     """Result from launching an external agent CLI."""
 
     returncode: int
+    log_error: str | None = None
 
 
 class AgentCliCommandNotFoundError(RuntimeError):
@@ -56,17 +62,21 @@ class AgentCliAdapter(Protocol):
 
 
 AgentCliRunner = Callable[[list[str], str | None, Path | None], AgentCliResult]
+LogOpener = Callable[[Path], BinaryIO]
 
 
 class SubprocessAgentCliAdapter:
     """Agent CLI adapter backed by subprocess."""
 
-    def __init__(self, runner: AgentCliRunner | None = None) -> None:
+    def __init__(self, runner: AgentCliRunner | None = None, log_opener: LogOpener | None = None) -> None:
         self._runner = runner or _run_agent_cli
+        self._log_opener = log_opener or _open_review_log
 
     def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
         """Launch the requested agent CLI."""
 
+        if invocation.output_path is not None:
+            return _run_logged_agent_cli(invocation, self._log_opener)
         try:
             return self._runner(invocation.command_line(), invocation.stdin_text(), invocation.cwd)
         except FileNotFoundError as exc:
@@ -76,3 +86,116 @@ class SubprocessAgentCliAdapter:
 def _run_agent_cli(command: list[str], stdin_text: str | None, cwd: Path | None) -> AgentCliResult:
     completed = subprocess.run(command, check=False, cwd=cwd, input=stdin_text, text=True)
     return AgentCliResult(completed.returncode)
+
+
+def _open_review_log(path: Path) -> BinaryIO:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("wb", buffering=0)
+
+
+def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener) -> AgentCliResult:
+    # Open before launching; merge the child streams without interpreting its native format.
+    executable = invocation.command
+    if invocation.cwd is not None and os.path.dirname(executable):
+        executable = str(invocation.cwd / executable)
+    if shutil.which(executable) is None:
+        raise AgentCliCommandNotFoundError(invocation.command)
+    assert invocation.output_path is not None
+    log = log_opener(invocation.output_path)
+    log_error: str | None = None
+    try:
+        with subprocess.Popen(
+            invocation.command_line(),
+            cwd=invocation.cwd,
+            stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            feeder = None
+            if invocation.prompt_via_stdin:
+                assert process.stdin is not None
+                feeder = threading.Thread(target=_feed_review_prompt, args=(process.stdin, invocation.prompt))
+                feeder.start()
+            assert process.stdout is not None
+            log_error = _drain_review_output(process.stdout, log)
+            if feeder is not None:
+                feeder.join()
+            returncode = process.wait()
+    finally:
+        try:
+            log.close()
+        except OSError as exc:
+            if log_error is None:
+                log_error = str(exc)
+                print(f"Error closing review log: {exc}", file=sys.stderr, flush=True)
+    return AgentCliResult(returncode, log_error)
+
+
+def _feed_review_prompt(stdin: BinaryIO, prompt: str) -> None:
+    try:
+        stdin.write(prompt.encode())
+    except BrokenPipeError:
+        pass
+    finally:
+        try:
+            stdin.close()
+        except BrokenPipeError:
+            pass
+
+
+def _drain_review_output(stdout: IO[bytes], log: BinaryIO) -> str | None:
+    log_error = None
+    while chunk := os.read(stdout.fileno(), 65536):
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        if log_error is None:
+            try:
+                written = log.write(chunk)
+                if written != len(chunk):
+                    raise OSError(f"incomplete review log write: saved {written} of {len(chunk)} bytes")
+                log.flush()
+            except OSError as exc:
+                log_error = str(exc)
+                print(f"Error writing review log: {exc}", file=sys.stderr, flush=True)
+    return log_error
+
+
+def reject_review_arguments(
+    args: list[str], provider: str, protected: set[str], config_keys: set[str] | None = None
+) -> None:
+    """Reject extra options owned by the review invocation, including attached short values."""
+
+    def reject(argument: str) -> None:
+        raise ValueError(
+            f"{provider} review argument {argument!r} conflicts with the review invocation; "
+            "use dedicated quality_gate.providers model/effort settings or remove the protected argument"
+        )
+
+    arguments = iter(args)
+    for argument in arguments:
+        flag = argument.split("=", 1)[0]
+        if flag in protected:
+            reject(argument)
+        assignment = None
+        if config_keys is not None and flag == "--config":
+            assignment = argument.split("=", 1)[1] if "=" in argument else next(arguments, "")
+        elif argument.startswith("-") and not argument.startswith("--"):
+            assignment = _short_review_argument(argument, arguments, provider, protected, reject)
+        if assignment is not None and config_keys is not None:
+            key = assignment.split("=", 1)[0].strip().strip("\"'")
+            if key in config_keys:
+                reject(f"{argument} {assignment}")
+
+
+def _short_review_argument(
+    argument: str, arguments: Iterator[str], provider: str, protected: set[str], reject: Callable[[str], None]
+) -> str | None:
+    value_flags = {"-c", "-p", "-a"} if provider == "codex" else {"-r"}
+    for offset, letter in enumerate(argument[1:], 2):
+        flag = "-" + letter
+        if flag in protected:
+            reject(argument)
+        if flag in value_flags:
+            value = argument[offset:].lstrip("=") or next(arguments, "")
+            return value if flag == "-c" else None
+    return None

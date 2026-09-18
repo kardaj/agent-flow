@@ -36,6 +36,11 @@ _PERSISTED_CONFIG_PATHS = (
     ("review", "diff", "prompt_path"),
     ("quality_gate", "review_agent_model"),
     ("quality_gate", "review_agent_reasoning_effort"),
+    ("quality_gate", "review_agent"),
+    ("quality_gate", "providers", "codex", "model"),
+    ("quality_gate", "providers", "codex", "reasoning_effort"),
+    ("quality_gate", "providers", "claude", "model"),
+    ("quality_gate", "providers", "claude", "reasoning_effort"),
     ("quality_gate", "mode"),
     ("quality_gate", "on_unavailable"),
     ("templates", "rendered_prompts_dir"),
@@ -52,6 +57,9 @@ _PERSISTED_CONFIG_PATHS = (
     ("adapters", "codex", "args"),
     ("adapters", "codex", "mode"),
     ("adapters", "codex", "skill_dir"),
+    ("adapters", "claude", "enabled"),
+    ("adapters", "claude", "command"),
+    ("adapters", "claude", "args"),
     ("git", "enabled"),
     ("git", "trunk_branch"),
     ("git", "branch_prefix"),
@@ -101,6 +109,7 @@ def default_config_dict(project_name: str, flavor: str) -> dict[str, Any]:
         "brief_review": {"prompt_path": "prompts/agent-flow-review-brief.md"},
         "review": {"diff": {"base_branch": "develop", "prompt_path": "prompts/agent-flow-review.md"}},
         "quality_gate": {
+            "review_agent": "codex",
             "review_agent_model": "gpt-5.5",
             "review_agent_reasoning_effort": "high",
             "mode": "diff-review",
@@ -353,7 +362,11 @@ def _project_config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig
 
 
 def validate_config(
-    current_config: ProjectConfig, intended_path: Path, *, allow_initial_flavor_change: bool = False
+    current_config: ProjectConfig,
+    intended_path: Path,
+    *,
+    allow_initial_flavor_change: bool = False,
+    review_agent: str | None = None,
 ) -> ValidationResult:
     """Validate an intended config file without modifying the current config."""
 
@@ -412,6 +425,7 @@ def validate_config(
     _validate_installation(intended, errors)
     _validate_instructions_and_integration(intended, errors)
     _validate_adapters(intended, errors)
+    _validate_reviewers(intended, errors, review_agent)
     _validate_canonical_docs(intended, errors)
     errors.extend(validate_prompt_config_data(current_config.paths.root, intended).errors)
     _validate_git(intended, errors)
@@ -602,38 +616,106 @@ def _validate_adapters(data: dict[str, Any], errors: list[ValidationMessage]) ->
     if not isinstance(adapters, dict):
         errors.append(ValidationMessage("config_table_invalid", "adapters must be a TOML table", "adapters"))
         return
-    codex = adapters.get("codex", {})
+    for provider in ("codex", "claude"):
+        _validate_adapter(adapters.get(provider, {}), provider, errors)
+
+
+def _validate_adapter(codex: Any, provider: str, errors: list[ValidationMessage]) -> None:
+    path = f"adapters.{provider}"
     if not isinstance(codex, dict):
-        errors.append(
-            ValidationMessage("config_table_invalid", "adapters.codex must be a TOML table", "adapters.codex")
-        )
+        errors.append(ValidationMessage("config_table_invalid", f"{path} must be a TOML table", path))
         return
     mode = codex.get("mode")
-    if mode is not None and mode not in _ADAPTER_MODES:
+    if provider == "codex" and mode is not None and (not isinstance(mode, str) or mode not in _ADAPTER_MODES):
         errors.append(
             ValidationMessage(
                 "adapter_mode_invalid",
-                f"adapters.codex.mode must be one of {', '.join(sorted(_ADAPTER_MODES))}",
-                "adapters.codex.mode",
+                f"{path}.mode must be one of {', '.join(sorted(_ADAPTER_MODES))}",
+                f"{path}.mode",
             )
         )
     if "enabled" in codex and not isinstance(codex["enabled"], bool):
-        errors.append(
-            ValidationMessage("boolean_invalid", "adapters.codex.enabled must be a boolean", "adapters.codex.enabled")
-        )
+        errors.append(ValidationMessage("boolean_invalid", f"{path}.enabled must be a boolean", f"{path}.enabled"))
     if "command" in codex and (not isinstance(codex["command"], str) or not codex["command"].strip()):
         errors.append(
             ValidationMessage(
-                "adapter_command_invalid", "adapters.codex.command must be a non-empty string", "adapters.codex.command"
+                "adapter_command_invalid", f"{path}.command must be a non-empty string", f"{path}.command"
             )
         )
     args = codex.get("args")
     if args is not None and (not isinstance(args, list) or not all(isinstance(arg, str) for arg in args)):
         errors.append(
+            ValidationMessage("adapter_args_invalid", f"{path}.args must be a list of strings", f"{path}.args")
+        )
+
+
+def _validate_reviewers(data: dict[str, Any], errors: list[ValidationMessage], review_agent: str | None = None) -> None:
+    quality_gate = data.get("quality_gate", {})
+    if not isinstance(quality_gate, dict):
+        errors.append(ValidationMessage("config_table_invalid", "quality_gate must be a TOML table", "quality_gate"))
+        return
+    selected = quality_gate.get("review_agent", "codex")
+    if selected not in ("codex", "claude"):
+        errors.append(
             ValidationMessage(
-                "adapter_args_invalid", "adapters.codex.args must be a list of strings", "adapters.codex.args"
+                "review_agent_invalid", "quality_gate.review_agent must be codex or claude", "quality_gate.review_agent"
             )
         )
+    for key in ("review_agent_model", "review_agent_reasoning_effort"):
+        if key in quality_gate and (not isinstance(quality_gate[key], str) or not quality_gate[key].strip()):
+            errors.append(
+                ValidationMessage(
+                    "string_invalid", f"quality_gate.{key} must be a non-empty string", f"quality_gate.{key}"
+                )
+            )
+    providers = quality_gate.get("providers", {})
+    if not isinstance(providers, dict):
+        errors.append(
+            ValidationMessage(
+                "config_table_invalid", "quality_gate.providers must be a TOML table", "quality_gate.providers"
+            )
+        )
+        return
+    for provider in ("codex", "claude"):
+        _validate_provider_settings(
+            providers.get(provider, {}), provider, review_agent if review_agent is not None else selected, errors
+        )
+
+
+def _validate_provider_settings(settings: Any, provider: str, selected: Any, errors: list[ValidationMessage]) -> None:
+    path = f"quality_gate.providers.{provider}"
+    if not isinstance(settings, dict):
+        errors.append(ValidationMessage("config_table_invalid", f"{path} must be a TOML table", path))
+        return
+    for key in ("model", "reasoning_effort"):
+        if key in settings and (not isinstance(settings[key], str) or not settings[key].strip()):
+            errors.append(
+                ValidationMessage("string_invalid", f"{path}.{key} must be a non-empty string", f"{path}.{key}")
+            )
+    effort = settings.get("reasoning_effort")
+    if provider == "claude" and effort is not None and effort not in ("low", "medium", "high", "xhigh", "max"):
+        errors.append(
+            ValidationMessage(
+                "review_effort_invalid",
+                f"{path}.reasoning_effort must be low, medium, high, xhigh or max",
+                f"{path}.reasoning_effort",
+            )
+        )
+    if provider == "claude" and selected == "claude" and not settings.get("model"):
+        errors.append(
+            ValidationMessage(
+                "review_model_missing", f"{path}.model is required when Claude is selected", f"{path}.model"
+            )
+        )
+
+
+def validate_review_config_data(data: dict[str, Any], review_agent: str | None = None) -> ValidationResult:
+    """Validate review settings and adapter configuration before launching."""
+
+    errors: list[ValidationMessage] = []
+    _validate_adapters(data, errors)
+    _validate_reviewers(data, errors, review_agent)
+    return ValidationResult(ok=not errors, errors=errors)
 
 
 def _validate_canonical_docs(data: dict[str, Any], errors: list[ValidationMessage]) -> None:
@@ -862,10 +944,27 @@ def config_help() -> dict[str, Any]:
                 "table": "quality_gate",
                 "use": "Tune read-only implementation review behavior.",
                 "fields": {
+                    "review_agent": ["codex", "claude"],
                     "review_agent_model": "model identifier string",
                     "review_agent_reasoning_effort": "reasoning effort string",
                     "mode": "quality gate mode string",
                     "on_unavailable": "policy string for unavailable review agents",
+                },
+            },
+            {
+                "table": "quality_gate.providers.codex",
+                "use": "Override Codex reviewer settings; omitted fields fall back to legacy review_agent_model/review_agent_reasoning_effort and package defaults. Owner launches are unchanged.",
+                "fields": {
+                    "model": "optional model identifier string",
+                    "reasoning_effort": "optional reasoning effort string",
+                },
+            },
+            {
+                "table": "quality_gate.providers.claude",
+                "use": "Configure Claude reviews; model is required when selected and omitted effort uses the provider default.",
+                "fields": {
+                    "model": "required Claude model identifier string when selected",
+                    "reasoning_effort": ["low", "medium", "high", "xhigh", "max"],
                 },
             },
             {
@@ -916,6 +1015,15 @@ def config_help() -> dict[str, Any]:
                     "args": "list of string arguments",
                     "mode": sorted(_ADAPTER_MODES),
                     "skill_dir": "project-relative path",
+                },
+            },
+            {
+                "table": "adapters.claude",
+                "use": "Configure the Claude reviewer executable; enabled defaults to false. Extra arguments conflicting with review-owned options are rejected only for reviews.",
+                "fields": {
+                    "enabled": "boolean; default false",
+                    "command": "executable name or path",
+                    "args": "list of string arguments",
                 },
             },
         ],

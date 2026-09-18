@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_flow import __version__
+from agent_flow.adapters.claude import review_args as claude_review_args
+from agent_flow.adapters.codex import review_args as codex_review_args
 from agent_flow.adapters.git import (
     GitAdapter,
     GitBranchMutation,
@@ -35,6 +37,7 @@ from agent_flow.config import (
     sparse_config_dict,
     validate_prompt_config,
     validate_prompt_config_data,
+    validate_review_config_data,
     write_config,
 )
 from agent_flow.flavors import surface_rows
@@ -762,7 +765,7 @@ def launch_plan(config: ProjectConfig, mode: str, brief_path: Path | None = None
     }
 
 
-def gate_review_plan(config: ProjectConfig, gate_name: str) -> dict[str, Any]:
+def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = None) -> dict[str, Any]:
     """Return the configured isolated reviewer invocation for a quality gate."""
 
     try:
@@ -770,22 +773,38 @@ def gate_review_plan(config: ProjectConfig, gate_name: str) -> dict[str, Any]:
     except ValueError as exc:
         known_gates = ", ".join(item.value for item in GateName)
         raise ValueError(f"unknown quality gate {gate_name!r}; expected one of: {known_gates}") from exc
-    if not config.codex_enabled:
-        raise RuntimeError("configured Codex adapter is disabled")
-
     effective_config = merge_default_config(default_config_dict(config.name, config.flavor), config.raw)
     quality_gate = effective_config["quality_gate"]
-    model = str(quality_gate["review_agent_model"]).strip()
-    reasoning_effort = str(quality_gate["review_agent_reasoning_effort"]).strip()
-    if not model:
-        raise RuntimeError("quality_gate.review_agent_model must be a non-empty string")
-    if not reasoning_effort:
-        raise RuntimeError("quality_gate.review_agent_reasoning_effort must be a non-empty string")
-
-    if gate is GateName.BRIEF_REVIEW:
-        configured_prompt = effective_config["brief_review"]["prompt_path"]
+    validation = validate_review_config_data(effective_config, agent)
+    if not validation.ok:
+        raise RuntimeError("; ".join(error.message for error in validation.errors))
+    provider = agent if agent is not None else quality_gate.get("review_agent", "codex")
+    if provider not in ("codex", "claude"):
+        raise ValueError(f"unknown review agent: {provider!r}; expected codex or claude")
+    settings = quality_gate.get("providers", {}).get(provider, {})
+    if provider == "codex":
+        if not config.codex_enabled:
+            raise RuntimeError("configured Codex adapter is disabled")
+        model = settings.get("model", quality_gate["review_agent_model"]).strip()
+        reasoning_effort = settings.get("reasoning_effort", quality_gate["review_agent_reasoning_effort"]).strip()
+        command = config.codex_command
+        args = codex_review_args(config.codex_args, model, reasoning_effort)
     else:
-        configured_prompt = effective_config["review"]["diff"]["prompt_path"]
+        adapter = effective_config["adapters"]["claude"]
+        if not adapter["enabled"]:
+            raise RuntimeError("configured Claude adapter is disabled")
+        model = settings.get("model")
+        if not model:
+            raise RuntimeError("quality_gate.providers.claude.model is required when Claude is selected")
+        reasoning_effort = settings.get("reasoning_effort")
+        command = adapter["command"]
+        args = claude_review_args(adapter["args"], model, reasoning_effort)
+
+    configured_prompt = (
+        effective_config["brief_review"]["prompt_path"]
+        if gate is GateName.BRIEF_REVIEW
+        else effective_config["review"]["diff"]["prompt_path"]
+    )
     prompt_path = (config.paths.root / str(configured_prompt)).resolve()
     try:
         prompt_path.relative_to(config.paths.root.resolve())
@@ -795,19 +814,9 @@ def gate_review_plan(config: ProjectConfig, gate_name: str) -> dict[str, Any]:
         raise RuntimeError(f"configured review prompt does not exist: {configured_prompt}")
 
     return {
-        "adapter": "codex",
-        "command": config.codex_command,
-        "args": [
-            "exec",
-            *config.codex_args,
-            "--ephemeral",
-            "--sandbox",
-            "read-only",
-            "--model",
-            model,
-            "-c",
-            f"model_reasoning_effort={json.dumps(reasoning_effort)}",
-        ],
+        "adapter": provider,
+        "command": command,
+        "args": args,
         "gate": gate.value,
         "model": model,
         "prompt_path": str(prompt_path),

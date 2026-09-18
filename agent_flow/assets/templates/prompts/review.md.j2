@@ -3,6 +3,7 @@ You are reviewing implementation work.
 This is a read-only implementation quality gate:
 
 - Do not edit files.
+- Do not implement fixes, mark gates clean, or spawn further agents.
 - Do not expand scope.
 - Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff.
 - Treat Git status and diffs as discovery aids, not as the definition of review scope or readiness. Inspect relevant untracked files directly as part of the final workspace state.

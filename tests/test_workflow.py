@@ -1860,7 +1860,7 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "canned prompt `prompts/agent-flow-review-brief.md`" in clarify_prompt
     assert ".agent-flow/cli.sh agent gate review --gate brief-review --target <brief>" in clarify_prompt
     assert (
-        "resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation"
+        "resolves the configured reviewer prompt, provider, model, reasoning effort, and adapter invocation"
         in clarify_prompt
     )
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
@@ -1883,7 +1883,7 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "canned prompt `prompts/agent-flow-review.md`" in implement_prompt
     assert ".agent-flow/cli.sh agent gate review --gate implementation-review" in implement_prompt
     assert (
-        "resolves the configured reviewer prompt, model, reasoning effort, and Codex adapter invocation"
+        "resolves the configured reviewer prompt, provider, model, reasoning effort, and adapter invocation"
         in implement_prompt
     )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt

@@ -4,7 +4,7 @@ sequence: 20
 slug: provider-aware-review-output
 status: todo
 created_at: 2026-09-18T15:52:49+02:00
-started_at:
+started_at: 2026-09-18T17:06:50+02:00
 finished_at:
 branch: change/0020-provider-aware-review-output
 project_flavor: python-lib
