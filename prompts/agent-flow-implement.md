@@ -17,6 +17,7 @@ Enabled contact surfaces:
 - `configuration`: Configuration
 - `observability`: Observability
 - `tests`: Tests
+- `external_integrations`: External integrations
 
 ## Implementation Workflow
 
