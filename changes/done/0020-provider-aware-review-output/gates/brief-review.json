@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-09-18T17:06:11+02:00",
+  "review_agent_id": "01a0b506-4bca-7e80-a828-c661f30906b9",
+  "target": "changes/briefs/0020-provider-aware-review-output.md",
+  "target_hash": "b8a4dfd13e01583fcfcdae411ac1e752bb8d3eb46668611f81f903905c1b1731"
+}

@@ -2,10 +2,10 @@
 id: 0020-provider-aware-review-output
 sequence: 20
 slug: provider-aware-review-output
-status: todo
+status: done
 created_at: 2026-09-18T15:52:49+02:00
 started_at: 2026-09-18T17:06:50+02:00
-finished_at:
+finished_at: 2026-09-18T17:47:05+02:00
 branch: change/0020-provider-aware-review-output
 project_flavor: python-lib
 contact_surfaces:
