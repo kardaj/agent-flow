@@ -8,12 +8,16 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import agent_flow
 from agent_flow import __version__
 from agent_flow.adapters import PROVIDERS, resolve_provider
 from agent_flow.adapters.agent_cli import resolve_executable
@@ -104,7 +108,14 @@ def init_project(
     return sync_project(root)
 
 
-def sync_project(root: Path) -> ProjectConfig:
+ToolRunner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
+
+
+def _run_tool_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def sync_project(root: Path, *, tool_runner: ToolRunner = _run_tool_command) -> ProjectConfig:
     """Refresh project-local agent-flow managed files and embedded CLI."""
 
     root = root.resolve()
@@ -113,11 +124,59 @@ def sync_project(root: Path) -> ProjectConfig:
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
     config = load_config(root)
     _raise_for_config_validation(validate_config(root, config_path, current_flavor=config.flavor))
-    return _refresh_project_files(config, _build_embedded_artifact())
+    if _refresh_project_files(config, _build_embedded_artifact()):
+        notice = _refresh_global_tool(config, tool_runner)
+        if notice:
+            print(notice, file=sys.stderr)
+    return config
 
 
-def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> ProjectConfig:
+def _refresh_global_tool(config: ProjectConfig, runner: ToolRunner) -> str | None:
+    """Reinstall the global `uv tool` copy of agent-flow after a sync run from its own source checkout."""
+
+    root = config.paths.root
+    if not _running_from_source_checkout(root, config.paths.agent_flow_dir) or not _global_tool_installed(root):
+        return None
+    command = ["uv", "tool", "install", "--force", "--reinstall", str(root)]
+    try:
+        completed = runner(command)
+    except OSError as exc:
+        return f"Warning: could not refresh global agent-flow tool: {exc}"
+    if completed.returncode != 0:
+        lines = (completed.stderr or "").strip().splitlines()
+        detail = lines[-1].strip() if lines else f"exit status {completed.returncode}"
+        return f"Warning: could not refresh global agent-flow tool: {detail}"
+    return f"Refreshed global agent-flow tool from {root}"
+
+
+def _running_from_source_checkout(root: Path, agent_flow_dir: Path) -> bool:
+    """Return whether the running package is imported from source files under this project root."""
+
+    source = Path(agent_flow.__file__)
+    if not source.is_file():
+        return False
+    source = source.resolve()
+    return source.is_relative_to(root.resolve()) and not source.is_relative_to(agent_flow_dir.resolve())
+
+
+def _global_tool_installed(root: Path) -> bool:
+    """Return whether an `agent-flow` executable outside this project root is on PATH."""
+
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = Path(entry) / "agent-flow"
+        if not entry or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            continue
+        if not candidate.resolve().is_relative_to(root.resolve()):
+            return True
+    return False
+
+
+def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> bool:
+    """Rewrite managed project files; return whether the embedded artifact changed."""
+
     agent_flow_dir = config.paths.agent_flow_dir
+    artifact_path = agent_flow_dir / EMBEDDED_ARTIFACT_NAME
+    previous_artifact = hash_file(artifact_path) if artifact_path.exists() else None
     _prune_default_template_copies(agent_flow_dir / "templates")
     if agent_flow_dir.exists():
         _reset_agent_flow_dir(agent_flow_dir)
@@ -125,7 +184,7 @@ def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> Proj
 
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
-    _install_embedded_artifact(cached_artifact, agent_flow_dir / EMBEDDED_ARTIFACT_NAME)
+    _install_embedded_artifact(cached_artifact, artifact_path)
     _write_local_cli(config)
     if config.integration.manage_gitignore:
         ensure_current_gitignored(config)
@@ -133,7 +192,7 @@ def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> Proj
         update_pyproject_metadata(config)
     if config.instructions.update_agents_md:
         update_agents_md_instruction(config)
-    return config
+    return hash_file(artifact_path) != previous_artifact
 
 
 def render_prompt(config: ProjectConfig, mode: str) -> str:

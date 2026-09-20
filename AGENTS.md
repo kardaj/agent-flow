@@ -10,6 +10,7 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
 ## agent-flow Project Maintenance
 
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
+- `agent-flow sync` run from this source checkout also refreshes the global `uv tool` install when all three hold: the package is imported from source files under the checkout (not from the embedded zipapp), the embedded artifact bytes changed during that sync, and an `agent-flow` executable outside the checkout is on `PATH`. It runs `uv tool install --force --reinstall <checkout>`; a missing `uv` or a failed install prints a `Warning: could not refresh global agent-flow tool` line and never changes sync's exit status.
 
 ## Design Philosophy
 

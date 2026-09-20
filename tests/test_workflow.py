@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tomllib
 import zipfile
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from click.testing import CliRunner
 from jinja2 import TemplateNotFound, TemplateSyntaxError
 from pytest import MonkeyPatch
 
+import agent_flow
 import agent_flow.structured_surfaces as structured_surfaces
 from agent_flow import __version__
 from agent_flow.adapters import resolve_provider
@@ -762,6 +764,110 @@ def test_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
     assert {path: path.stat().st_mtime_ns for path in managed_paths} == {
         path: mtime for path, (_content, mtime) in before.items()
     }
+
+
+def _prepare_source_checkout_sync(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
+    """Create a synced project that looks like the agent-flow source checkout with a global tool on PATH."""
+
+    root = tmp_path / "checkout"
+    Project.init(root, name="agent-flow", flavor="python-lib", update_agents_md=False)
+    package_init = root / "agent_flow" / "__init__.py"
+    package_init.parent.mkdir()
+    package_init.write_text("")
+    monkeypatch.setattr(agent_flow, "__file__", str(package_init))
+    global_bin = tmp_path / "global-bin"
+    global_bin.mkdir()
+    tool = global_bin / "agent-flow"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{global_bin}{os.pathsep}{os.environ['PATH']}")
+    (root / ".agent-flow" / "agent-flow.pyz").unlink()
+    return root
+
+
+def _recording_tool_runner(
+    calls: list[list[str]], *, returncode: int = 0, stderr: str = ""
+) -> Callable[[list[str]], subprocess.CompletedProcess[str]]:
+    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, returncode, stdout="", stderr=stderr)
+
+    return run
+
+
+def test_sync_from_source_checkout_refreshes_global_tool_only_when_artifact_changes(
+    tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+
+    sync_project(root, tool_runner=_recording_tool_runner(calls))
+
+    assert calls == [["uv", "tool", "install", "--force", "--reinstall", str(root.resolve())]]
+    assert f"Refreshed global agent-flow tool from {root.resolve()}" in capsys.readouterr().err
+
+    sync_project(root, tool_runner=_recording_tool_runner(calls))
+
+    assert len(calls) == 1
+    assert "global agent-flow tool" not in capsys.readouterr().err
+
+
+def test_sync_skips_global_tool_refresh_outside_a_source_checkout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+    elsewhere = tmp_path / "elsewhere" / "agent_flow" / "__init__.py"
+    elsewhere.parent.mkdir(parents=True)
+    elsewhere.write_text("")
+    monkeypatch.setattr(agent_flow, "__file__", str(elsewhere))
+
+    sync_project(root, tool_runner=_recording_tool_runner(calls))
+
+    assert calls == []
+
+    (root / ".agent-flow" / "agent-flow.pyz").unlink()
+    monkeypatch.setattr(agent_flow, "__file__", str(root / ".agent-flow" / "cli.sh"))
+
+    sync_project(root, tool_runner=_recording_tool_runner(calls))
+
+    assert calls == []
+
+
+def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+    project_bin = root / ".venv" / "bin"
+    project_bin.mkdir(parents=True)
+    (project_bin / "agent-flow").write_text("#!/bin/sh\n")
+    (project_bin / "agent-flow").chmod(0o755)
+    monkeypatch.setenv("PATH", str(project_bin))
+
+    sync_project(root, tool_runner=_recording_tool_runner(calls))
+
+    assert calls == []
+
+
+def test_sync_reports_but_survives_a_failed_global_tool_refresh(
+    tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+
+    synced = sync_project(
+        root, tool_runner=_recording_tool_runner(calls, returncode=2, stderr="resolving\nerror: boom\n")
+    )
+
+    assert synced.name == "agent-flow"
+    assert "Warning: could not refresh global agent-flow tool: error: boom" in capsys.readouterr().err
+
+    (root / ".agent-flow" / "agent-flow.pyz").unlink()
+
+    def missing_uv(command: list[str]) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("uv")
+
+    sync_project(root, tool_runner=missing_uv)
+
+    assert "Warning: could not refresh global agent-flow tool: uv" in capsys.readouterr().err
+    assert (root / ".agent-flow" / "agent-flow.pyz").exists()
 
 
 def test_embedded_cli_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
