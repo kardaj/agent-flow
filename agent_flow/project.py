@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,6 @@ from agent_flow.workflow import (
     finish_change,
     init_project,
     new_change,
-    render_prompts,
     start_change,
     status,
     sync_project,
@@ -53,29 +53,11 @@ class Project:
         """Create a new managed Change Brief."""
 
         if flavor and flavor != self.config.flavor:
-            self.config.flavor = flavor
+            self.config = replace(self.config, flavor=flavor)
         path = new_change(self.config, slug)
         from agent_flow.brief import read_brief
 
         return read_brief(path)
-
-    def clarify(self, brief_or_request: str) -> dict[str, Any]:
-        """Return clarification handoff context.
-
-        The actual clarification loop is owned by an agent using the rendered prompt.
-        This method deliberately does not claim readiness without a quality-gate record.
-        """
-
-        try:
-            brief_path = resolve_brief_path(self.config, brief_or_request)
-        except FileNotFoundError:
-            brief_path = new_change(self.config, brief_or_request)
-        validation = validate_brief(self.config, brief_path)
-        return {
-            "brief_path": str(brief_path),
-            "prompt_path": str(self.config.paths.prompts / "agent-flow-clarify.md"),
-            "validation": validation.to_dict(),
-        }
 
     def start(self, brief_or_id: str) -> dict[str, Any]:
         """Start a managed change."""
@@ -91,11 +73,6 @@ class Project:
         """Return mechanical status."""
 
         return status(self.config)
-
-    def render_prompts(self) -> list[Path]:
-        """Render project prompts."""
-
-        return render_prompts(self.config)
 
     def sync(self) -> "Project":
         """Refresh the project-local embedded installation."""

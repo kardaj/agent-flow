@@ -11,8 +11,42 @@ from pathlib import Path
 
 import pytest
 
-from agent_flow.config import write_config
 from agent_flow.project import Project
+
+
+def toml_text(data: dict[str, object]) -> str:
+    """Render a small config document as TOML text without a TOML writer dependency."""
+
+    lines: list[str] = []
+    _emit_table(lines, (), data)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def write_config_text(path: Path, data: dict[str, object]) -> None:
+    path.write_text(toml_text(data))
+
+
+def _emit_table(lines: list[str], prefix: tuple[str, ...], table: dict[str, object]) -> None:
+    scalars = {key: value for key, value in table.items() if not isinstance(value, dict)}
+    nested = {key: value for key, value in table.items() if isinstance(value, dict)}
+    if prefix:
+        lines.append(f"[{'.'.join(prefix)}]")
+    for key, value in scalars.items():
+        lines.append(f"{key} = {_emit_value(value)}")
+    if scalars:
+        lines.append("")
+    for key, value in nested.items():
+        _emit_table(lines, (*prefix, key), value)
+
+
+def _emit_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_emit_value(item) for item in value) + "]"
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 @pytest.fixture
@@ -44,19 +78,18 @@ def configure_review(root: Path, **overrides: object) -> None:
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data.update(
         {
-            "quality_gate": {
-                "review_agent_model": "legacy model",
-                "review_agent_reasoning_effort": "medium",
-                "providers": {"claude": {"model": "claude review model"}},
+            "review": {
+                "codex": {"model": "legacy model", "effort": "medium"},
+                "claude": {"model": "claude review model"},
             },
             "adapters": {
-                provider: {"command": str(root / "provider tools" / provider), "enabled": True, "args": []}
+                provider: {"command": str(root / "provider tools" / provider), "args": []}
                 for provider in ("codex", "claude")
             },
         }
     )
     data.update(overrides)
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
 
 
 def invoke(root: Path, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess[str]:
@@ -111,8 +144,8 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
     assert f"provider={provider}" in result.stderr
     assert (root / "provider-cwd").read_text().strip() == str(root.resolve())
     prompt = (root / "provider-prompt").read_text()
-    authority = "agent-flow-review-brief.md" if gate == "brief" else "agent-flow-review.md"
-    assert prompt.startswith((root / "prompts" / authority).read_text().rstrip())
+    authority = invoke(root, "agent", "prompt", "review-brief" if gate == "brief" else "review")
+    assert prompt.startswith(authority.stdout.rstrip())
     assert "Do not edit files." in prompt
     assert "mark gates clean" in prompt
     assert "spawn further agents" in prompt
@@ -148,29 +181,25 @@ def test_configured_default_override_settings_and_sync_are_durable(review_projec
     root = review_project
     configure_review(
         root,
-        quality_gate={
-            "review_agent": "claude",
-            "review_agent_model": "legacy",
-            "review_agent_reasoning_effort": "low",
-            "providers": {
-                "codex": {"model": "codex dedicated", "reasoning_effort": "max"},
-                "claude": {"model": "claude dedicated", "reasoning_effort": "high"},
-            },
+        review={
+            "provider": "claude",
+            "codex": {"model": "codex dedicated", "effort": "max"},
+            "claude": {"model": "claude dedicated", "effort": "high"},
         },
     )
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["adapters"]["codex"]["args"] = ["--profile", "review team", "-c", 'features.example="literal value"']
     data["adapters"]["claude"]["args"] = ["--settings", "settings with spaces.json"]
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     validation = invoke(root, "agent", "validate", "config", "--intended", str(root / "agent-flow.config"))
     assert json.loads(validation.stdout)["ok"], validation.stdout
     for _ in range(2):
         result = invoke(root, "sync")
         assert result.returncode == 0, result.stderr
         saved = tomllib.loads((root / "agent-flow.config").read_text())
-        assert saved["quality_gate"] == data["quality_gate"]
+        assert saved["review"] == data["review"]
         for provider in ("codex", "claude"):
-            assert {"enabled": provider == "codex", **saved["adapters"][provider]} == data["adapters"][provider]
+            assert saved["adapters"][provider] == data["adapters"][provider]
     before = (root / "agent-flow.config").read_bytes()
     result = invoke(root, "agent", "review", "implementation")
     assert result.returncode == 0
@@ -216,9 +245,6 @@ def test_review_failure_keeps_exact_exit_code_and_partial_output(
     [
         "missing-target",
         "outside-target",
-        "missing-prompt",
-        "disabled-codex",
-        "disabled-claude",
         "missing-command",
         "missing-claude-model",
         "invalid-effort",
@@ -235,23 +261,17 @@ def test_invalid_inputs_preserve_existing_log_and_do_not_launch(review_project: 
         outside = root.parent / "outside.md"
         outside.write_text("outside")
         command += ["--target", str(outside)]
-    elif scenario == "missing-prompt":
-        data["review"] = {"diff": {"prompt_path": "unavailable.md"}}
-    elif scenario in ("disabled-codex", "disabled-claude"):
-        provider = scenario.split("-", 1)[1]
-        data["adapters"][provider]["enabled"] = False
-        command += ["--agent", provider]
     elif scenario == "missing-command":
         data["adapters"]["codex"]["command"] = str(root / "unavailable executable")
     elif scenario == "missing-claude-model":
-        del data["quality_gate"]["providers"]["claude"]["model"]
+        del data["review"]["claude"]["model"]
         command += ["--agent", "claude"]
     elif scenario == "invalid-effort":
-        data["quality_gate"]["providers"]["claude"]["reasoning_effort"] = "invalid"
+        data["review"]["claude"]["effort"] = "invalid"
         command += ["--agent", "claude"]
     elif scenario == "invalid-agent":
         command += ["--agent", "unknown"]
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     log = root / "review.log"
     log.write_text("preserve me")
     result = invoke(root, *command, "-o", str(log))
@@ -261,20 +281,26 @@ def test_invalid_inputs_preserve_existing_log_and_do_not_launch(review_project: 
     assert not (root / "provider-launched").exists()
 
 
-def test_omitted_claude_enabled_stays_disabled_after_repeated_sync(review_project: Path) -> None:
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_provider_without_installed_command_blocks_review_and_survives_sync(
+    review_project: Path, provider: str
+) -> None:
     root = review_project
     data = tomllib.loads((root / "agent-flow.config").read_text())
-    del data["adapters"]["claude"]["enabled"]
-    write_config(root / "agent-flow.config", data)
+    missing = str(root / "provider tools" / f"uninstalled {provider}")
+    data["adapters"][provider]["command"] = missing
+    write_config_text(root / "agent-flow.config", data)
+    before = (root / "agent-flow.config").read_bytes()
     for _ in range(2):
         assert invoke(root, "sync").returncode == 0
         saved = tomllib.loads((root / "agent-flow.config").read_text())
-        assert not saved["adapters"]["claude"].get("enabled", False)
+        assert saved["adapters"][provider]["command"] == missing
+        assert (root / "agent-flow.config").read_bytes() == before
     log = root / "existing.log"
     log.write_text("preserve")
-    result = invoke(root, "agent", "review", "implementation", "--agent", "claude", "-o", str(log))
+    result = invoke(root, "agent", "review", "implementation", "--agent", provider, "-o", str(log))
     assert result.returncode == 1
-    assert "Claude adapter is disabled" in result.stderr
+    assert f"configured {provider} command not found: {missing}" in result.stderr
     assert log.read_text() == "preserve"
     assert not (root / "provider-launched").exists()
 
@@ -302,9 +328,7 @@ def test_output_open_failure_prevents_provider_launch(review_project: Path, prov
     "scenario",
     [
         "brief-target",
-        "brief-prompt",
         "implementation-target-only",
-        "implementation-prompt",
         "implementation-current-no-target",
         "implementation-current-distinct-target",
         "implementation-target-distinct-current",
@@ -315,7 +339,7 @@ def test_logs_cannot_overwrite_review_inputs(review_project: Path, alias: str, s
     target = make_target(root)
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["workflow"] = {"current_dir": "custom current"}
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     active = root / "custom current" / "CHANGE.md"
     command = review_command("brief" if scenario.startswith("brief") else "implementation")
     if "current" in scenario:
@@ -324,13 +348,7 @@ def test_logs_cannot_overwrite_review_inputs(review_project: Path, alias: str, s
     if scenario.startswith("brief") or "target" in scenario and "no-target" not in scenario:
         command += ["--target", str(target)]
     protected = target
-    if "prompt" in scenario:
-        protected = (
-            root
-            / "prompts"
-            / ("agent-flow-review-brief.md" if scenario.startswith("brief") else "agent-flow-review.md")
-        )
-    elif "current" in scenario and "target-distinct-current" not in scenario:
+    if "current" in scenario and "target-distinct-current" not in scenario:
         protected = active
     before = {path: path.read_bytes() for path in (target, protected) if path.exists()}
     log = protected if alias == "equal" else root / "alias.log"
@@ -412,7 +430,7 @@ def test_protected_review_options_are_rejected_before_truncation(
     root = review_project
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["adapters"][provider]["args"] = extra_args
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     # Sync must preserve owner configuration rather than migrate or reject it globally.
     assert invoke(root, "sync").returncode == 0
     assert tomllib.loads((root / "agent-flow.config").read_text())["adapters"][provider]["args"] == extra_args
@@ -421,7 +439,7 @@ def test_protected_review_options_are_rejected_before_truncation(
     result = invoke(root, "agent", "review", "implementation", "--agent", provider, "-o", str(log))
     assert result.returncode == 1
     assert "conflicts with the review invocation" in result.stderr
-    assert "dedicated quality_gate.providers" in result.stderr
+    assert f"dedicated review.{provider}" in result.stderr
     assert log.read_text() == "previous review"
     assert not (root / "provider-launched").exists()
 
@@ -478,12 +496,13 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
     root = review_project
     result = invoke(root, "agent", "config", "help")
     fields = {entry["table"]: entry["fields"] for entry in json.loads(result.stdout)["extension_points"]}
-    assert fields["quality_gate"]["review_agent"] == ["codex", "claude"]
+    assert fields["review"]["provider"] == ["codex", "claude"]
     for provider in ("codex", "claude"):
-        assert set(fields[f"quality_gate.providers.{provider}"]) == {"model", "reasoning_effort"}
-    assert set(fields["adapters.claude"]) == {"enabled", "command", "args"}
+        assert set(fields[f"review.{provider}"]) == {"model", "effort"}
+    assert set(fields["adapters.claude"]) == {"command", "args", "mode"}
+    assert fields["adapters"]["default"] == ["codex", "claude"]
     for name, command in (("clarify", "brief --target <brief>"), ("implement", "implementation")):
-        prompt = (root / "prompts" / f"agent-flow-{name}.md").read_text()
+        prompt = invoke(root, "agent", "prompt", name).stdout
         assert f"agent review {command} -o <log>" in prompt
         assert "--agent codex|claude" in prompt
         assert "-o/--output" in prompt
@@ -498,12 +517,13 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
 @pytest.mark.parametrize(
     ("table", "field", "value"),
     [
-        ("quality_gate", "review_agent", "other"),
-        ("quality_gate.providers.codex", "model", 42),
-        ("quality_gate.providers.codex", "reasoning_effort", ""),
-        ("quality_gate.providers.claude", "model", ""),
-        ("quality_gate.providers.claude", "reasoning_effort", "unsupported"),
-        ("adapters.claude", "enabled", "true"),
+        ("review", "provider", "other"),
+        ("review.codex", "model", 42),
+        ("review.codex", "effort", ""),
+        ("review.claude", "model", ""),
+        ("review.claude", "effort", "unsupported"),
+        ("adapters", "default", "gemini"),
+        ("adapters.claude", "mode", "batch"),
         ("adapters.claude", "command", ""),
         ("adapters.claude", "args", [3]),
     ],
@@ -518,7 +538,7 @@ def test_new_settings_are_validated_without_rewriting_configuration(
         settings = settings.setdefault(key, {})
     settings[field] = value
     intended = root / "intended.config"
-    write_config(intended, data)
+    write_config_text(intended, data)
     before = (root / "agent-flow.config").read_bytes()
     result = invoke(root, "agent", "validate", "config", "--intended", str(intended))
     validation = json.loads(result.stdout)
@@ -527,15 +547,11 @@ def test_new_settings_are_validated_without_rewriting_configuration(
     assert (root / "agent-flow.config").read_bytes() == before
 
 
-def test_custom_claude_prompt_relative_executable_and_native_events(review_project: Path) -> None:
+def test_claude_relative_executable_and_native_events(review_project: Path) -> None:
     root = review_project
-    prompt = root / "custom prompt" / "implementation.md"
-    prompt.parent.mkdir()
-    prompt.write_text("Custom authoritative review contract.\n")
     data = tomllib.loads((root / "agent-flow.config").read_text())
-    data["review"] = {"diff": {"prompt_path": "custom prompt/implementation.md"}}
     data["adapters"]["claude"]["command"] = "provider tools/claude"
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     provider = root / "provider tools" / "claude"
     provider.write_text(
         provider.read_text().replace(
@@ -548,7 +564,7 @@ def test_custom_claude_prompt_relative_executable_and_native_events(review_proje
     assert result.returncode == 0, result.stderr
     assert (nested / "events.log").read_text() == result.stdout
     assert '{"type":"system","session_id":"review-123"}' in result.stdout
-    assert (root / "provider-prompt").read_text().startswith(prompt.read_text().rstrip())
+    assert (root / "provider-prompt").read_text().startswith(invoke(root, "agent", "prompt", "review").stdout.rstrip())
     assert (root / "provider-cwd").read_text().strip() == str(root.resolve())
 
 
@@ -556,7 +572,7 @@ def test_review_argument_rejection_does_not_change_owner_launches(review_project
     root = review_project
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["adapters"]["codex"]["args"] = ["--model", "owner model"]
-    write_config(root / "agent-flow.config", data)
+    write_config_text(root / "agent-flow.config", data)
     result = invoke(root, "implement", "Inspect ad hoc objective")
     assert result.returncode == 0, result.stderr
     assert (root / "provider-args").read_text().splitlines() == ["--model", "owner model"]
@@ -569,7 +585,7 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     review_project: Path, gate: str, legacy: bool
 ) -> None:
     root = review_project
-    configure_review(root, quality_gate={"review_agent": "claude"})
+    configure_review(root, review={"provider": "claude"})
     target = make_target(root)
     before = (root / "agent-flow.config").read_bytes()
     log = root / "override.log"

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol
@@ -44,6 +44,15 @@ class AgentCliResult:
 
     returncode: int
     log_error: str | None = None
+
+
+def resolve_executable(command: str, root: Path | None = None) -> str | None:
+    """Return the resolved executable path for a configured adapter command, if it exists."""
+
+    executable = command
+    if root is not None and os.path.dirname(executable):
+        executable = str(root / executable)
+    return shutil.which(executable)
 
 
 class AgentCliCommandNotFoundError(RuntimeError):
@@ -95,10 +104,7 @@ def _open_review_log(path: Path) -> BinaryIO:
 
 def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener) -> AgentCliResult:
     # Open before launching; merge the child streams without interpreting its native format.
-    executable = invocation.command
-    if invocation.cwd is not None and os.path.dirname(executable):
-        executable = str(invocation.cwd / executable)
-    if shutil.which(executable) is None:
+    if resolve_executable(invocation.command, invocation.cwd) is None:
         raise AgentCliCommandNotFoundError(invocation.command)
     assert invocation.output_path is not None
     log = log_opener(invocation.output_path)
@@ -161,14 +167,17 @@ def _drain_review_output(stdout: IO[bytes], log: BinaryIO) -> str | None:
 
 
 def reject_review_arguments(
-    args: list[str], provider: str, protected: set[str], config_keys: set[str] | None = None
+    args: list[str],
+    provider: str,
+    protected: Collection[str],
+    config_keys: Collection[str] | None = None,
 ) -> None:
     """Reject extra options owned by the review invocation, including attached short values."""
 
     def reject(argument: str) -> None:
         raise ValueError(
             f"{provider} review argument {argument!r} conflicts with the review invocation; "
-            "use dedicated quality_gate.providers model/effort settings or remove the protected argument"
+            f"use the dedicated review.{provider} model/effort settings or remove the protected argument"
         )
 
     arguments = iter(args)
@@ -188,7 +197,11 @@ def reject_review_arguments(
 
 
 def _short_review_argument(
-    argument: str, arguments: Iterator[str], provider: str, protected: set[str], reject: Callable[[str], None]
+    argument: str,
+    arguments: Iterator[str],
+    provider: str,
+    protected: Collection[str],
+    reject: Callable[[str], None],
 ) -> str | None:
     value_flags = {"-c", "-p", "-a"} if provider == "codex" else {"-r"}
     for offset, letter in enumerate(argument[1:], 2):

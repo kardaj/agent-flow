@@ -18,25 +18,17 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Create virtual environment
-        run: uv venv --python 3.11
+      - name: Install dependencies
+        run: uv sync --python 3.11
 
       - name: Check formatting
-        run: |
-          . .venv/bin/activate
-          uv run --active --with black black --check agent_flow tests
+        run: uv run --active ruff format --check agent_flow tests
 
       - name: Check lint
-        run: |
-          . .venv/bin/activate
-          uv run --active --with ruff ruff check agent_flow tests
+        run: uv run --active ruff check agent_flow tests
+
+      - name: Check types
+        run: uv run --active mypy agent_flow
 
       - name: Run tests
-        run: |
-          . .venv/bin/activate
-          uv run --active --with pytest pytest -o addopts='' tests
+        run: uv run --active pytest tests

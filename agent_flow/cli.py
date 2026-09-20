@@ -7,6 +7,7 @@ from pathlib import Path
 
 import click
 
+from agent_flow.adapters import PROVIDERS
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
     AgentCliCommandNotFoundError,
@@ -14,11 +15,12 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
 )
 from agent_flow.brief import resolve_brief_path, validate_brief
-from agent_flow.config import config_help, load_config, validate_config
-from agent_flow.models import GateName
+from agent_flow.config import CONFIG_FILE_NAME, config_help, default_config, load_config, validate_config
+from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
 from agent_flow.workflow import (
+    PROMPT_NAMES,
     artifacts_add,
     artifacts_list,
     artifacts_validate,
@@ -27,19 +29,17 @@ from agent_flow.workflow import (
     finish_change,
     gate_review_plan,
     gate_status,
-    init_project,
     install_codex,
     invalidate_gate,
     launch_plan,
     mark_gate_clean,
     new_change,
     paths_dict,
-    render_prompts,
+    render_prompt,
     start_change,
     status,
     sync_project,
     template_sources,
-    uninstall_local,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -77,42 +77,44 @@ def embedded_cli() -> None:
     show_default=True,
 )
 @click.option("--agents-md/--no-agents-md", default=True, help="Update AGENTS.md with a workflow nudge.")
-@click.option("--local", "local_installation", is_flag=True, help="Install clone-local ignored workflow assets.")
 @click.option(
     "--agent/--no-agent", "launch_agent", default=True, help="Launch the configuration assistant after bootstrap."
 )
-def init(name: str | None, flavor: str, agents_md: bool, local_installation: bool, launch_agent: bool) -> None:
+@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+def init(
+    name: str | None,
+    flavor: str,
+    agents_md: bool,
+    launch_agent: bool,
+    provider: str | None,
+) -> None:
     """Initialize agent-flow in the current repository."""
 
-    if local_installation and not agents_md:
-        raise click.UsageError("--local cannot be combined with --no-agents-md")
     try:
-        if local_installation:
-            root = Path.cwd().resolve()
-            project = Project(
-                root,
-                init_project(root, name=name, flavor=flavor, installation_mode="local"),
-            )
-        else:
-            project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+        project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
-    click.echo(f"Installation mode: {project.config.installation_mode}")
     click.echo(f"Config: {project.config.paths.config}")
-    click.echo(f"Prompts: {project.config.paths.prompts}")
     if launch_agent:
-        launched = _launch_adapter(project.config, "init-config", required=False)
+        launched = _launch_adapter(project.config, "init-config", required=False, provider=provider)
         if not launched:
             click.echo("Agent-assisted configuration did not run; the default initialized workflow remains usable.")
 
 
 @cli.command()
-def configure() -> None:
+@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+def configure(provider: str | None) -> None:
     """Launch an agent-assisted configuration session."""
 
-    config = _existing_valid_config()
-    _launch_adapter(config, "configure")
+    config, load_error = _config_or_default()
+    if load_error is not None:
+        click.echo(
+            "Warning: agent-flow.config could not be loaded; "
+            "launching configure with defaults so the agent can repair it.",
+            err=True,
+        )
+    _launch_adapter(config, "configure", provider=provider, config_status=_config_status(load_error))
 
 
 @cli.command()
@@ -124,23 +126,8 @@ def sync() -> None:
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
-    click.echo(f"Installation mode: {config.installation_mode}")
     click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
     click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
-    if config.installation_mode == "local":
-        click.echo(f"Generated instructions: {config.paths.agents_md}")
-        click.echo("Tracked/index state verification: unchanged")
-
-
-@cli.command()
-def uninstall() -> None:
-    """Remove a clone-local agent-flow installation."""
-
-    try:
-        result = uninstall_local(_existing_valid_config())
-    except Exception as exc:
-        raise click.ClickException(str(exc)) from exc
-    click.echo(json.dumps(result, indent=2, sort_keys=True))
 
 
 @cli.command("new")
@@ -156,26 +143,26 @@ def new_command(slug: str) -> None:
 @cli.command()
 @click.argument("brief_or_request", required=False)
 @click.option("--ad-hoc", is_flag=True, help="Do not create a durable brief for raw requests.")
-def clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
+@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+def clarify(brief_or_request: str | None, ad_hoc: bool, provider: str | None) -> None:
     """Open a clarification loop."""
 
     config = _config()
     if ad_hoc:
-        _launch_adapter(config, "clarify", objective=brief_or_request)
+        _launch_adapter(config, "clarify", objective=brief_or_request, provider=provider)
         return
     if not brief_or_request:
-        _launch_adapter(config, "clarify")
+        _launch_adapter(config, "clarify", provider=provider)
         return
     try:
         brief_path = resolve_brief_path(config, brief_or_request)
     except FileNotFoundError:
         brief_path = new_change(config, brief_or_request)
     result = validate_brief(config, brief_path)
-    click.echo(f"Clarification prompt: {config.paths.prompts / 'agent-flow-clarify.md'}")
     click.echo(f"Brief: {brief_path}")
     click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
     click.echo("Clarification is not complete until a fresh ready brief quality gate is recorded.")
-    _launch_adapter(config, "clarify", brief_path=brief_path)
+    _launch_adapter(config, "clarify", brief_path=brief_path, provider=provider)
 
 
 @cli.command()
@@ -192,7 +179,8 @@ def start(brief: str) -> None:
 
 @cli.command()
 @click.argument("brief_or_objective", required=False)
-def implement(brief_or_objective: str | None) -> None:
+@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+def implement(brief_or_objective: str | None, provider: str | None) -> None:
     """Open an implementation loop."""
 
     config = _config()
@@ -209,7 +197,7 @@ def implement(brief_or_objective: str | None) -> None:
         except FileNotFoundError:
             brief_path = None
     click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
-    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective)
+    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective, provider=provider)
 
 
 @cli.command("status")
@@ -250,15 +238,6 @@ def install(adapter: str) -> None:
         click.echo(str(path))
 
 
-@cli.command()
-def upgrade() -> None:
-    """Re-render project prompts from package templates and local overrides."""
-
-    paths = render_prompts(_config())
-    for path in paths:
-        click.echo(str(path))
-
-
 @cli.group()
 def agent() -> None:
     """Machine-readable commands for agents."""
@@ -269,6 +248,17 @@ def agent_status() -> None:
     """Print JSON workflow status."""
 
     _json(status(_config()))
+
+
+@agent.command("prompt")
+@click.argument("mode", type=click.Choice(list(PROMPT_NAMES)))
+def agent_prompt(mode: str) -> None:
+    """Print one rendered workflow prompt."""
+
+    try:
+        click.echo(render_prompt(_config(), mode), nl=False)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @agent.command("paths")
@@ -324,19 +314,15 @@ def agent_validate_brief(brief: str) -> None:
 def agent_validate_config(intended: Path, initial: bool) -> None:
     """Validate an intended config file against the current config."""
 
+    root = discover_root()
     try:
-        config = _config()
+        current_flavor: str | None = load_config(root).flavor
     except Exception as exc:
-        from agent_flow.models import ValidationMessage, ValidationResult
-
-        _json(
-            ValidationResult(
-                ok=False,
-                errors=[ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}")],
-            ).to_dict()
-        )
+        result = validate_config(root, intended, allow_initial_flavor_change=True)
+        result.warnings.append(ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}"))
+        _json(result.to_dict())
         return
-    _json(validate_config(config, intended, allow_initial_flavor_change=initial).to_dict())
+    _json(validate_config(root, intended, current_flavor=current_flavor, allow_initial_flavor_change=initial).to_dict())
 
 
 @agent_validate.command("brief-review")
@@ -346,18 +332,6 @@ def agent_validate_brief_review(brief: str) -> None:
 
     config = _config()
     _json(gate_status(config, GateName.BRIEF_REVIEW.value, resolve_brief_path(config, brief)))
-
-
-@agent.group("render")
-def agent_render() -> None:
-    """Rendering commands."""
-
-
-@agent_render.command("prompts")
-def agent_render_prompts() -> None:
-    """Render prompts and print paths."""
-
-    _json({"prompts": [str(path) for path in render_prompts(_config())]})
 
 
 @agent.command("templates")
@@ -475,8 +449,8 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     try:
         resolved_target = _review_target(config.paths.root, target)
         plan = gate_review_plan(config, gate_name, review_agent)
-        prompt = Path(str(plan["prompt_path"])).read_text()
-        protected = [Path(str(plan["prompt_path"]))]
+        prompt = str(plan["prompt"])
+        protected: list[Path] = []
         if resolved_target is not None:
             protected.append(resolved_target)
         active_brief = config.paths.current / "CHANGE.md"
@@ -495,7 +469,7 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         args=list(plan["args"]),
         prompt=prompt,
         mode=gate_name,
-        prompt_via_stdin=plan["adapter"] == "codex",
+        prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
         cwd=config.paths.root,
         output_path=output_path,
     )
@@ -567,16 +541,35 @@ def _config():
     return load_config(discover_root())
 
 
+def _config_or_default() -> tuple[ProjectConfig, str | None]:
+    """Return the loaded config, or a default config plus the load error message."""
+
+    root = discover_root()
+    config_path = root / CONFIG_FILE_NAME
+    if not config_path.exists():
+        return default_config(root), f"missing {CONFIG_FILE_NAME}: {config_path}"
+    try:
+        return load_config(root), None
+    except (OSError, ValueError) as exc:
+        return default_config(root), str(exc)
+
+
+def _config_status(load_error: str | None) -> str:
+    if load_error is None:
+        return "Config status: loaded"
+    return "Config status: agent-flow.config could not be loaded\n\n```\n" + load_error + "\n```"
+
+
 def _existing_valid_config(*, review_agent: str | None = None):
     root = discover_root()
-    config_path = root / "agent-flow.config"
+    config_path = root / CONFIG_FILE_NAME
     if not config_path.exists():
-        raise click.ClickException(f"missing agent-flow.config: {config_path}")
+        raise click.ClickException(f"missing {CONFIG_FILE_NAME}: {config_path}")
     try:
         config = load_config(root)
     except Exception as exc:
         raise click.ClickException(f"agent-flow.config cannot be loaded: {exc}") from exc
-    result = validate_config(config, config_path, review_agent=review_agent)
+    result = validate_config(root, config_path, current_flavor=config.flavor, review_provider=review_agent)
     if not result.ok:
         raise click.ClickException(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return config
@@ -594,13 +587,15 @@ def _launch_adapter(
     objective: str | None = None,
     agent_cli: AgentCliAdapter | None = None,
     required: bool = True,
+    provider: str | None = None,
+    config_status: str | None = None,
 ) -> bool:
-    plan = launch_plan(config, mode, brief_path)
+    plan = launch_plan(config, brief_path, provider=provider)
     if not plan.get("enabled"):
         click.echo(json.dumps(plan, indent=2))
         return False
 
-    prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
+    prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective, config_status=config_status)
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
         command=str(plan["command"]),
@@ -631,9 +626,9 @@ def _launch_prompt(
     *,
     brief_path: Path | None = None,
     objective: str | None = None,
+    config_status: str | None = None,
 ) -> str:
-    prompt_path = config.paths.prompts / f"agent-flow-{mode}.md"
-    prompt = prompt_path.read_text() if prompt_path.exists() else ""
+    prompt = render_prompt(config, mode)
     mode_label = {
         "clarify": "clarification",
         "implement": "implementation",
@@ -647,6 +642,8 @@ def _launch_prompt(
         context_lines.extend([f"Mode: ad hoc {mode_label}", f"Objective: {objective}"])
     else:
         context_lines.append(f"Mode: raw {mode_label} chat. No Change Brief was provided.")
+    if config_status is not None:
+        context_lines.extend(["", config_status])
     return prompt.rstrip() + "\n" + "\n".join(context_lines) + "\n"
 
 

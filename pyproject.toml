@@ -12,7 +12,6 @@ dependencies = [
     "click",
     "jinja2",
     "pydbml>=1.2.1",
-    "tomli-w; python_version < '3.11'",
 ]
 
 [project.scripts]
@@ -20,13 +19,9 @@ agent-flow = "agent_flow.cli:main"
 
 [dependency-groups]
 dev = [
-    "black",
     "mypy",
     "pytest<9",
-    "pytest-black",
     "pytest-cov",
-    "pytest-mypy",
-    "pytest-ruff",
     "pytest-xdist",
     "ruff",
 ]
@@ -41,14 +36,10 @@ allow-direct-references = true
 packages = ["agent_flow"]
 
 [tool.hatch.build.targets.sdist]
-include = ["agent_flow", "brainstorm", "pyproject.toml"]
+include = ["agent_flow", "pyproject.toml"]
 
 [tool.pytest.ini_options]
-addopts = "--disable-warnings --black --ruff --mypy --cov=agent_flow --cov-report=term-missing --no-cov-on-fail --dist=loadscope"
-
-[tool.black]
-line-length = 120
-target-version = ["py311"]
+addopts = "--disable-warnings --cov=agent_flow --cov-report=term-missing --no-cov-on-fail --dist=loadscope"
 
 [tool.ruff]
 line-length = 120
@@ -63,7 +54,7 @@ select = [
     "B", # flake8-bugbear
 ]
 ignore = [
-    "E501", # line too long, handled by black
+    "E501", # line too long, handled by the formatter
     "B904", # forces the use of 'raise EXCEPTION from e'
     "B028", # forces the use warn with stacklevel 2+
 ]

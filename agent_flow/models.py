@@ -39,7 +39,6 @@ class ProjectPaths:
     agent_flow_dir: Path
     config: Path
     templates: Path
-    prompts: Path
     briefs: Path
     current: Path
     done: Path
@@ -55,7 +54,6 @@ class ProjectPaths:
         briefs_dir: str = "changes/briefs",
         current_dir: str = "changes/current",
         done_dir: str = "changes/done",
-        prompts_dir: str = "prompts",
         agents_md_path: str = "AGENTS.md",
     ) -> "ProjectPaths":
         agent_flow_dir = root / ".agent-flow"
@@ -64,7 +62,6 @@ class ProjectPaths:
             agent_flow_dir=agent_flow_dir,
             config=root / "agent-flow.config",
             templates=agent_flow_dir / "templates",
-            prompts=root / prompts_dir,
             briefs=root / briefs_dir,
             current=root / current_dir,
             done=root / done_dir,
@@ -74,40 +71,103 @@ class ProjectPaths:
         )
 
 
-@dataclass
+@dataclass(frozen=True)
+class WorkflowSettings:
+    """Durable workflow paths and launch behavior."""
+
+    briefs_dir: str = "changes/briefs"
+    current_dir: str = "changes/current"
+    done_dir: str = "changes/done"
+    sequence_digits: int = 4
+    start_launches_agent: bool = True
+    workbook_required_for_managed_changes: bool = True
+
+
+@dataclass(frozen=True)
+class ProviderSettings:
+    """Launch adapter settings for one agent provider."""
+
+    command: str = ""
+    args: tuple[str, ...] = ()
+    mode: str = "interactive"
+    skill_dir: str = ""
+
+
+@dataclass(frozen=True)
+class AdapterSettings:
+    """Launch adapter selection and per-provider settings."""
+
+    default: str = "codex"
+    codex: ProviderSettings = ProviderSettings(command="codex", skill_dir=".agents/skills/agent-flow")
+    claude: ProviderSettings = ProviderSettings(command="claude")
+
+
+@dataclass(frozen=True)
+class ReviewerSettings:
+    """Read-only reviewer settings for one provider."""
+
+    model: str | None = None
+    effort: str | None = None
+
+
+@dataclass(frozen=True)
+class ReviewSettings:
+    """Independent read-only review configuration."""
+
+    provider: str = "codex"
+    codex: ReviewerSettings = ReviewerSettings(model="gpt-5.5", effort="high")
+    claude: ReviewerSettings = ReviewerSettings()
+
+
+@dataclass(frozen=True)
+class InstructionSettings:
+    """Managed repository instruction block settings."""
+
+    update_agents_md: bool = True
+    agents_md_path: str = "AGENTS.md"
+
+
+@dataclass(frozen=True)
+class IntegrationSettings:
+    """Tracked repository integrations."""
+
+    update_pyproject: bool = True
+    manage_gitignore: bool = True
+
+
+@dataclass(frozen=True)
+class GitSettings:
+    """Git branch behavior for managed changes."""
+
+    enabled: bool = True
+    branch_prefix: str = "change/"
+    create_branch_on_start: bool = True
+
+
+@dataclass(frozen=True)
+class TestReviewSettings:
+    """Checklist applied to new or edited test scenarios during review."""
+
+    checklist_path: str
+    checklist_section: str | None = None
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     """Project configuration used by CLI and library workflows."""
 
     name: str
     flavor: str
     paths: ProjectPaths
-    sequence_digits: int = 4
-    start_launches_agent: bool = True
-    workbook_required_for_managed_changes: bool = True
-    workbook_required_for_ad_hoc_tasks: bool = False
-    archive_include: list[str] = field(default_factory=lambda: ["CHANGE.md", "SUMMARY.md", "artifacts/**"])
-    archive_include_if_exists: list[str] = field(default_factory=lambda: ["WORKBOOK.md"])
-    archive_exclude: list[str] = field(default_factory=lambda: ["notes/tmp/**", "logs/raw/**", "*.scratch.md"])
-    enabled_surfaces: list[str] = field(default_factory=list)
-    installation_mode: str = "shared"
-    update_agents_md: bool = True
-    agents_md_mode: str = "managed_block"
-    agents_md_source_path: str = "AGENTS.md"
-    implementation_prompt_path: str = "prompts/agent-flow-implement.md"
-    update_pyproject: bool = True
-    manage_gitignore: bool = True
-    require_generated_files_ignored: bool = False
-    git_enabled: bool = True
-    trunk_branch: str = "develop"
-    branch_prefix: str = "change/"
-    create_branch_on_start: bool = True
-    merge_on_finish: bool = True
-    codex_enabled: bool = True
-    codex_command: str = "codex"
-    codex_args: list[str] = field(default_factory=list)
-    codex_mode: str = "interactive"
-    codex_skill_dir: str = ".agents/skills/agent-flow"
-    raw: dict[str, Any] = field(default_factory=dict)
+    surfaces: tuple[str, ...] = ()
+    workflow: WorkflowSettings = WorkflowSettings()
+    adapters: AdapterSettings = AdapterSettings()
+    review: ReviewSettings = ReviewSettings()
+    instructions: InstructionSettings = InstructionSettings()
+    integration: IntegrationSettings = IntegrationSettings()
+    git: GitSettings = GitSettings()
+    canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    test_review: TestReviewSettings | None = None
 
 
 @dataclass

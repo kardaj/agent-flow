@@ -43,7 +43,7 @@ def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
 
     normalized_slug = slugify(slug)
     sequence = allocate_sequence(config)
-    sequence_text = f"{sequence:0{config.sequence_digits}d}"
+    sequence_text = f"{sequence:0{config.workflow.sequence_digits}d}"
     change_id = f"{sequence_text}-{normalized_slug}"
     path = config.paths.briefs / f"{change_id}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,9 +58,9 @@ def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
         "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "started_at": "",
         "finished_at": "",
-        "branch": f"{config.branch_prefix}{change_id}" if config.git_enabled else "",
+        "branch": f"{config.git.branch_prefix}{change_id}" if config.git.enabled else "",
         "project_flavor": config.flavor,
-        "contact_surfaces": config.enabled_surfaces,
+        "contact_surfaces": list(config.surfaces),
     }
     body = _render_brief_body(config)
     path.write_text(format_brief(frontmatter, body))
@@ -204,7 +204,7 @@ def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, er
     path = brief.path
     sequence = brief.frontmatter.get("sequence")
     slug = brief.frontmatter.get("slug")
-    expected_prefix = f"{int(sequence):0{config.sequence_digits}d}" if isinstance(sequence, int) else None
+    expected_prefix = f"{int(sequence):0{config.workflow.sequence_digits}d}" if isinstance(sequence, int) else None
     if not isinstance(sequence, int) or sequence < 1:
         errors.append(
             ValidationMessage("sequence_invalid", "frontmatter sequence must be a positive integer", str(path))

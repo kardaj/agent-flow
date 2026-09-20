@@ -1,4 +1,4 @@
-"""Project discovery and path helpers."""
+"""Project discovery helpers."""
 
 from __future__ import annotations
 
@@ -10,15 +10,6 @@ def discover_root(start: Path | None = None) -> Path:
 
     current = (start or Path.cwd()).resolve()
     for candidate in (current, *current.parents):
-        if (candidate / "agent-flow.config").exists() or (candidate / ".agent-flow" / "config.toml").exists():
+        if (candidate / "agent-flow.config").exists():
             return candidate
     return current
-
-
-def ensure_relative(path: Path, root: Path) -> str:
-    """Return a stable project-relative path where possible."""
-
-    try:
-        return str(path.resolve().relative_to(root.resolve()))
-    except ValueError:
-        return str(path)
