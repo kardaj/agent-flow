@@ -7,12 +7,13 @@ Authoritative mechanics:
 - Use `{{ cli }} agent status` to inspect bootstrap workflow state.
 - Use `{{ cli }} agent paths` for paths.
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
-- Read the bootstrap `agent-flow.config`, rendered prompts under `prompts/`, template source metadata, and relevant repository files.
+- Read the bootstrap `agent-flow.config`, inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, and read template source metadata and relevant repository files.
+- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during initial configuration.
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
 - Write the intended initial config to a temporary file first.
 - Run `{{ cli }} agent validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, prompts, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
+- After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
 - If validation or sync fails, report the failure and do not claim initialization tailoring is complete.
 
 Enabled contact surfaces:
@@ -33,9 +34,9 @@ Initialization loop:
 1. Inspect repository files, package metadata, existing docs, test commands, and obvious app/library/service boundaries.
 2. Determine whether the bootstrap project flavor should remain or whether a supported initial flavor better matches the repository.
 3. Select focused contact surfaces and workflow settings that match how the repository should be maintained, using repository ownership boundaries rather than treating every HTTP call as an owned API contract.
-4. Preserve the durable config design: committed configuration belongs in `agent-flow.config`; generated workflow assets belong under `.agent-flow/` and rendered prompt paths.
+4. Preserve the durable config design: committed configuration belongs in `agent-flow.config`, generated workflow assets belong under `.agent-flow/`, and prompts are rendered on demand.
 5. Validate an intended initial config before replacement.
 6. Replace `agent-flow.config` only after validation succeeds.
-7. Run sync and verify the generated prompt files are up to date.
+7. Run sync and verify the generated workflow assets and on-demand prompt output are up to date.
 
 Report the final config choices, validation result, sync result, and any remaining assumptions.

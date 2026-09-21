@@ -1340,6 +1340,27 @@ def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Pa
         assert "stays within `backend_integration`" in prompt
 
 
+def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    for mode in ("init-config", "configure"):
+        result = subprocess.run(
+            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", mode],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+        prompt = result.stdout
+
+        assert ".agent-flow/cli.sh agent prompt <mode>" in prompt
+        assert "Do not create or refresh `prompts/agent-flow-*.md`" in prompt
+        assert "recommend removing them in a separate explicit cleanup change" in prompt
+        assert "rendered prompts under `prompts/`" not in prompt
+        assert "generated prompt files" not in prompt
+        assert "`.agent-flow/`, prompts" not in prompt
+
+
 def test_contact_surface_documentation_matches_prompt_ownership_model() -> None:
     text = Path("docs/contact-surfaces.md").read_text()
 

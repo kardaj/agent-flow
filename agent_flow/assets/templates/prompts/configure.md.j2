@@ -9,11 +9,12 @@ Authoritative mechanics:
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
 - Read `agent-flow.config` before proposing edits.
 - If the invocation context reports that `agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
-- Read rendered prompts under `prompts/`, template source metadata, and repository code or docs when they materially affect configuration.
+- Inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
+- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
 - Write intended config edits to a temporary file first.
 - Run `{{ cli }} agent validate config --intended <path>` before applying the intended config.
 - Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, prompts, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
+- After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
 - If validation or sync fails, report the failure and do not claim configuration is complete.
 
 Enabled contact surfaces:
@@ -31,12 +32,12 @@ Contact-surface ownership model:
 
 Configuration loop:
 
-1. Inspect the current config, generated prompts, template source metadata, canonical docs, and repository structure.
+1. Inspect the current config, on-demand prompt output, template source metadata, canonical docs, and repository structure.
 2. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
 3. Keep edits focused on the durable root `agent-flow.config`; `.agent-flow/` is regenerable.
 4. Do not change `[project].flavor` for an initialized project.
 5. Validate an intended config before replacement.
 6. Replace `agent-flow.config` only after validation succeeds.
-7. Run sync and verify the generated prompt files are up to date.
+7. Run sync and verify the generated workflow assets and on-demand prompt output are up to date.
 
 Report the final config changes, validation result, sync result, and any remaining assumptions.
