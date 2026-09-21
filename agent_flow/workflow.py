@@ -557,6 +557,17 @@ def doctor(config: ProjectConfig) -> ValidationResult:
                 "embedded_wrapper_invalid", f"embedded CLI wrapper is missing or unusable: {wrapper}", str(wrapper)
             )
         )
+    for doc_id, paths in config.canonical_docs.items():
+        for relative_path in paths:
+            canonical_doc = config.paths.root / relative_path
+            if not canonical_doc.is_file():
+                warnings.append(
+                    ValidationMessage(
+                        "canonical_doc_missing",
+                        f"canonical document {doc_id!r} does not exist: {relative_path}",
+                        str(canonical_doc),
+                    )
+                )
     if not current_is_gitignored(config):
         warnings.append(
             ValidationMessage(

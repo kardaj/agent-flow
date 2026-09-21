@@ -390,6 +390,44 @@ def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
     assert data["checks"]["config_exists"] is True
 
 
+def test_embedded_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "testing.md").write_text("# Testing\n")
+    write_minimal_config(
+        tmp_path / "agent-flow.config",
+        extra=[
+            "[canonical_docs.architecture]",
+            'paths = ["ARCHITECTURE.md"]',
+            "",
+            "[canonical_docs.testing]",
+            'paths = ["docs/testing.md"]',
+            "",
+        ],
+    )
+    sync_project(tmp_path)
+
+    result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    data = json.loads(result.stdout)
+
+    assert data["ok"] is True
+    assert data["errors"] == []
+    assert data["warnings"] == [
+        {
+            "code": "canonical_doc_missing",
+            "message": "canonical document 'architecture' does not exist: ARCHITECTURE.md",
+            "path": str(tmp_path / "ARCHITECTURE.md"),
+        }
+    ]
+
+
 def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
