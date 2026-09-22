@@ -557,6 +557,19 @@ def doctor(config: ProjectConfig) -> ValidationResult:
                 "embedded_wrapper_invalid", f"embedded CLI wrapper is missing or unusable: {wrapper}", str(wrapper)
             )
         )
+    legacy_prompts = config.paths.root / "prompts"
+    for legacy_prompt in sorted(legacy_prompts.glob("agent-flow-*.md")):
+        if not legacy_prompt.is_file():
+            continue
+        relative_path = legacy_prompt.relative_to(config.paths.root).as_posix()
+        warnings.append(
+            ValidationMessage(
+                "deprecated_prompt_file",
+                "deprecated generated prompt file is unused and should be deleted in a separate explicit cleanup "
+                f"change: {relative_path}",
+                str(legacy_prompt),
+            )
+        )
     for doc_id, paths in config.canonical_docs.items():
         for relative_path in paths:
             canonical_doc = config.paths.root / relative_path

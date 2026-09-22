@@ -428,6 +428,45 @@ def test_embedded_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) ->
     ]
 
 
+def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    (prompts / "agent-flow-implement.md").write_text("legacy\n")
+    (prompts / "agent-flow-clarify.md").write_text("legacy\n")
+    (prompts / "project-prompt.md").write_text("keep\n")
+
+    result = subprocess.run(
+        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    data = json.loads(result.stdout)
+
+    assert data["ok"] is True
+    assert data["errors"] == []
+    assert data["warnings"] == [
+        {
+            "code": "deprecated_prompt_file",
+            "message": (
+                "deprecated generated prompt file is unused and should be deleted in a separate explicit cleanup "
+                "change: prompts/agent-flow-clarify.md"
+            ),
+            "path": str(prompts / "agent-flow-clarify.md"),
+        },
+        {
+            "code": "deprecated_prompt_file",
+            "message": (
+                "deprecated generated prompt file is unused and should be deleted in a separate explicit cleanup "
+                "change: prompts/agent-flow-implement.md"
+            ),
+            "path": str(prompts / "agent-flow-implement.md"),
+        },
+    ]
+
+
 def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
@@ -1353,6 +1392,7 @@ def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_pa
         )
         prompt = result.stdout
 
+        assert ".agent-flow/cli.sh agent doctor" in prompt
         assert ".agent-flow/cli.sh agent prompt <mode>" in prompt
         assert "Do not create or refresh `prompts/agent-flow-*.md`" in prompt
         assert "recommend removing them in a separate explicit cleanup change" in prompt

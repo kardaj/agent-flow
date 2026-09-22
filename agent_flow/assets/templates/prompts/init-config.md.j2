@@ -5,6 +5,7 @@ Your goal is to tailor the initial `agent-flow.config` to the repository, valida
 Authoritative mechanics:
 
 - Use `{{ cli }} agent status` to inspect bootstrap workflow state.
+- Use `{{ cli }} agent doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
 - Use `{{ cli }} agent paths` for paths.
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
 - Read the bootstrap `agent-flow.config`, inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, and read template source metadata and relevant repository files.
