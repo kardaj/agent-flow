@@ -13,7 +13,7 @@ Authoritative mechanics:
 Enabled contact surfaces:
 
 {% for surface in surfaces -%}
-- `{{ surface.id }}`: {{ surface.label }}
+- `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
 {% include "partials/implementation-workflow.md.j2" %}

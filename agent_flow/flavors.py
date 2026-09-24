@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 
@@ -179,13 +180,21 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
 
 
 def surface_rows(surface_ids: list[str] | tuple[str, ...]) -> list[dict[str, object]]:
-    """Return prompt-friendly surface metadata for known surface ids."""
+    """Return prompt-friendly surface metadata, flagging unknown configured ids."""
 
-    return [
-        {"id": surface_id, "label": SURFACE_CATALOG[surface_id].label, "aliases": SURFACE_CATALOG[surface_id].aliases}
-        for surface_id in surface_ids
-        if surface_id in SURFACE_CATALOG
-    ]
+    rows: list[dict[str, object]] = []
+    for surface_id in surface_ids:
+        surface = SURFACE_CATALOG.get(surface_id)
+        display_id = surface_id if surface is not None else json.dumps(surface_id).replace("`", r"\u0060")
+        rows.append(
+            {
+                "id": surface_id,
+                "display_id": display_id,
+                "label": surface.label if surface is not None else "Unknown configured surface (requires repair)",
+                "aliases": surface.aliases if surface is not None else (),
+            }
+        )
+    return rows
 
 
 def default_surfaces_for_flavor(flavor: str) -> list[str]:

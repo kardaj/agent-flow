@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import click
@@ -16,6 +18,7 @@ from agent_flow.adapters.agent_cli import (
 )
 from agent_flow.brief import resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, config_help, default_config, load_config, validate_config
+from agent_flow.flavors import FLAVOR_SURFACES
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
@@ -111,7 +114,7 @@ def configure(provider: str | None) -> None:
     if load_error is not None:
         click.echo(
             "Warning: agent-flow.config could not be loaded; "
-            "launching configure with defaults so the agent can repair it.",
+            "launching configure with repair context so the agent can repair it.",
             err=True,
         )
     _launch_adapter(config, "configure", provider=provider, config_status=_config_status(load_error))
@@ -542,7 +545,7 @@ def _config():
 
 
 def _config_or_default() -> tuple[ProjectConfig, str | None]:
-    """Return the loaded config, or a default config plus the load error message."""
+    """Return the loaded config, or a repair config plus the load error message."""
 
     root = discover_root()
     config_path = root / CONFIG_FILE_NAME
@@ -551,7 +554,31 @@ def _config_or_default() -> tuple[ProjectConfig, str | None]:
     try:
         return load_config(root), None
     except (OSError, ValueError) as exc:
-        return default_config(root), str(exc)
+        return _repair_config_context(root, config_path), str(exc)
+
+
+def _repair_config_context(root: Path, config_path: Path) -> ProjectConfig:
+    """Recover safe prompt context when unrelated config keys prevent loading."""
+
+    fallback = default_config(root)
+    try:
+        data = tomllib.loads(config_path.read_text())
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return fallback
+    project = data.get("project")
+    if isinstance(project, dict):
+        raw_name = project.get("name")
+        raw_flavor = project.get("flavor")
+        name = raw_name if isinstance(raw_name, str) and raw_name.strip() else fallback.name
+        flavor = raw_flavor if isinstance(raw_flavor, str) and raw_flavor in FLAVOR_SURFACES else fallback.flavor
+        fallback = default_config(root, name=name, flavor=flavor)
+    surfaces = data.get("surfaces")
+    if not isinstance(surfaces, dict):
+        return fallback
+    enabled = surfaces.get("enabled")
+    if not isinstance(enabled, list):
+        return fallback
+    return replace(fallback, surfaces=tuple(surface for surface in enabled if isinstance(surface, str)))
 
 
 def _config_status(load_error: str | None) -> str:

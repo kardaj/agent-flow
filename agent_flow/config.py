@@ -633,7 +633,12 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "surfaces",
-                "use": "Select contact surfaces the workflow should emphasize.",
+                "use": (
+                    "Select contact surfaces the workflow should emphasize. The existing enabled list is user-owned "
+                    "and config migrations preserve its valid values and ordering unless the user explicitly changes "
+                    "it; invalid IDs or non-string entries require an explicit repair decision instead of default "
+                    "replacement."
+                ),
                 "fields": {"enabled": sorted(SURFACE_CATALOG)},
             },
             {

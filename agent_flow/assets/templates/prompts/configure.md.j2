@@ -10,6 +10,7 @@ Authoritative mechanics:
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
 - Read `agent-flow.config` before proposing edits.
 - If the invocation context reports that `agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
+- Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `agent-flow.config`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
 - Inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
 - Write intended config edits to a temporary file first.
@@ -18,10 +19,10 @@ Authoritative mechanics:
 - After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
 - If validation or sync fails, report the failure and do not claim configuration is complete.
 
-Enabled contact surfaces:
+Current enabled contact surfaces:
 
 {% for surface in surfaces -%}
-- `{{ surface.id }}`: {{ surface.label }}
+- `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
 Contact-surface ownership model:
