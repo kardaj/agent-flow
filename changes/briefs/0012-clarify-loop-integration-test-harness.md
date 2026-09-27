@@ -9,11 +9,7 @@ finished_at:
 branch: change/0012-clarify-loop-integration-test-harness
 project_flavor: python-lib
 contact_surfaces:
-  - public_api
   - packaging
-  - configuration
-  - observability
-  - tests
 ---
 # Change Brief
 
@@ -35,56 +31,7 @@ This change is scoped to the clarify loop because that is where the current prom
 
 ### Packaging
 
-- New clarify-loop integration test folder
-  - dependencies: use existing Python, pytest, subprocess, and agent-flow test utilities where practical; do not add a runtime dependency for the library.
-  - entrypoints/scripts: pytest should discover and run the tests through the normal `uv run --active` test commands.
-  - generated assets: dummy project files, fake agent scripts, prompt captures, gate records, and scenario fixtures are created under pytest temporary directories at runtime.
-  - compatibility constraints: no change to public CLI arguments, prompt file names, gate names, readiness values, adapter config keys, or production package exports.
-  - release/backward-compatibility expectations: test-only folder and fixtures must not be installed as package runtime assets unless the existing packaging rules already include tests.
-
-### Tests
-
-- `tests/clarify_loop_harness/`
-  - behavior under test: clarify-loop behavior is exercised from dummy project state through the real embedded `.agent-flow/cli.sh clarify ...` command.
-  - fixture/fake boundary: all reusable harness code, fake agents, dummy project builders, scenario files, and expected-output assets live under this new folder.
-  - command or gate expectation: tests invoke the embedded CLI with `subprocess.run` from the dummy project root and validate results using `.agent-flow/cli.sh agent validate brief <path>` and `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` where relevant.
-  - material negative cases: a missing required prompt guidance cue should fail the scenario through the fake agent rather than passing because the command launched.
-
-- fake clarify agent
-  - behavior under test: the fake agent receives the complete rendered clarify prompt as the adapter argument and records it in the scenario output directory.
-  - fixture/fake boundary: the fake agent is deterministic and scenario-driven; it may inspect and mutate only the dummy project files declared by the scenario.
-  - command or gate expectation: the dummy project config points the Codex adapter command to this fake executable or places a `codex` shim on `PATH`, then runs the normal clarify command.
-  - material negative cases: the fake agent exits nonzero with a useful captured reason when the prompt omits required guidance, when the expected brief path is absent from the invocation context, or when a scripted workflow command fails.
-
-- clarify-loop scenario: pointed-at brief re-review
-  - behavior under test: a pointed-at brief with an already fresh `brief-review` gate still drives a new clarify pass that requires and observes guidance to rerun the independent brief reviewer.
-  - fixture/fake boundary: the dummy project starts with a valid brief, a clean gate for that brief, and a fake agent scenario that records the prompt and writes a new clean gate only after confirming the re-review guidance exists.
-  - command or gate expectation: after `.agent-flow/cli.sh clarify <brief>`, the target brief remains valid and the `brief-review` gate is fresh for the current target hash with the fake review-agent id used by the scenario.
-  - material negative cases: if the prompt lets a fresh gate short-circuit the pointed-at clarify request, the fake agent reports missing guidance and the test fails.
-
-- clarify-loop scenario: structural readability cleanup
-  - behavior under test: a brief with duplicated contract detail or dense multi-field contact-surface shapes can be improved by a clarify loop when the rendered prompt contains the specific structural-fix guidance.
-  - fixture/fake boundary: the dummy project includes a deliberately valid-but-hard-to-review brief fixture and a fake agent scenario that rewrites it into the expected clearer shape only after finding the relevant guidance in the prompt.
-  - command or gate expectation: the rewritten brief validates mechanically, the old gate becomes stale after the edit until the fake scenario marks a fresh clean gate, and the final gate status is `QUALITY_GATE_FRESH`.
-  - material negative cases: the scenario should fail if the prompt lacks guidance to move duplicated contract detail into `Critical Contact Surfaces`, expand dense `request`/`response`/`columns`/`args` shapes into nested bullets, or avoid unnecessary questions for clear structural fixes.
-
-- clarify-loop scenario: brief-only boundary
-  - behavior under test: the clarify loop handles Change Brief creation or editing and does not perform implementation changes.
-  - fixture/fake boundary: the dummy project includes representative non-brief files such as source code, tests, and packaging/config files with before-and-after fingerprints recorded by the harness.
-  - command or gate expectation: after `.agent-flow/cli.sh clarify ...`, only allowed brief workflow paths may change: `changes/briefs/**`, `changes/current/CHANGE.md` when explicitly targeted by the scenario, and `changes/current/gates/brief-review.json`.
-  - material negative cases: the scenario fails if the fake clarify agent or clarify command path modifies application source, test files, package metadata, generated prompts, or unrelated workflow state.
-
-- legacy prompt rendering tests
-  - behavior under test: keep narrow substring tests only for low-level rendering and configuration interpolation that the integration harness cannot localize cheaply.
-  - fixture/fake boundary: do not expand `tests/test_workflow.py` with more broad prompt substring checks for clarify-loop behavior when a scenario can cover the same contract.
-  - command or gate expectation: focused tests still run through `uv run --active`.
-  - material negative cases: avoid tests that pass solely because a phrase exists while the clarify command path, fake agent boundary, or gate behavior is broken.
-
-- harness self-test for missing guidance
-  - behavior under test: the fake-agent harness fails when a scenario requires a guidance cue that is absent from the prompt it receives.
-  - fixture/fake boundary: use a controlled prompt fixture or controlled fake-agent invocation in the new harness folder rather than mutating production prompt templates.
-  - command or gate expectation: the fake agent exits nonzero and records a clear missing-guidance reason.
-  - material negative cases: do not model this by omitting the cue from the fake agent expectation, because an unchecked cue cannot prove the harness catches guidance regressions.
+- A person installing or importing agent-flow after the harness is added gets the same runtime dependencies, CLI entrypoints, prompt assets, and public exports. The new test folder and fixtures do not appear as runtime package assets unless the package already includes tests. If they leak into the installed runtime package or add an install requirement, the package has changed unexpectedly and this compatibility promise fails.
 
 ## Context
 
@@ -111,6 +58,8 @@ Recent prompt changes made the clarify loop responsible for re-reviewing pointed
 - A dummy project includes representative source, test, packaging, and config files; running `.agent-flow/cli.sh clarify <brief>` may update the target brief and brief-review gate, but the harness verifies all representative implementation files are unchanged.
 - A harness self-test or controlled scenario gives the fake agent a prompt that lacks one required guidance cue while the fake agent still requires that cue; the fake agent fails with a clear captured reason, proving the harness would catch guidance regressions rather than merely command launch success.
 - Existing narrow prompt-rendering tests continue to cover configured model, reasoning effort, and prompt path interpolation when those facts are cheaper to verify directly than through a full scenario.
+- The fake clarify agent reports a missing brief path or failed scripted workflow command clearly; a successful adapter launch alone never passes a scenario.
+- Building and installing the package after the harness is added leaves its runtime dependencies, CLI entrypoints, prompt assets, and public exports unchanged; test-only assets do not enter the installed runtime package unless existing packaging rules already include tests.
 
 ## Non-Goals
 
@@ -138,9 +87,12 @@ None.
 ## High-Level Implementation Notes
 
 - Add a new test folder such as `tests/clarify_loop_harness/` for the harness, scenario fixtures, fake agent scripts, and clarify-loop integration tests.
+- Use existing Python, pytest, subprocess, and agent-flow test utilities where practical. Let the normal `uv run --active` test command discover the new tests, and create dummy project files, fake scripts, prompt captures, and gate records under pytest temporary directories.
 - Prefer subprocess calls against the embedded `.agent-flow/cli.sh` from dummy project roots so installed assets, rendered prompts, adapter config, and gate files are exercised as users and agents see them.
 - Reuse existing project initialization and gate helper APIs where they keep the harness compact, but keep scenario assets and expected fixture files inside the new folder.
 - Configure the dummy project adapter through project config or `PATH` so the clarify command launches the fake agent without requiring real external tools.
+- Make the fake agent deterministic and scenario-driven: it records the complete rendered prompt, edits only declared dummy project files, and creates a clean gate only after the required guidance and brief effects are observed. Check representative source, test, packaging, and config file fingerprints to enforce the brief-only boundary.
+- Keep low-level substring checks only for rendering or interpolation that the integration scenarios cannot localize cheaply. Use a controlled missing-guidance prompt for the harness self-test, without mutating production templates.
 - Keep or trim existing prompt substring tests based on whether the new integration scenarios make them redundant.
 - Run focused tests with `uv run --active` and apply `uv run --active black` plus `uv run --active ruff check --fix` for edited Python files.
 

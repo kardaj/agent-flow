@@ -7,7 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR, SURFACE_CATALOG
+from agent_flow.config import RETIRED_ONLY_SURFACES_MESSAGE, ConfigError, has_only_retired_surfaces
+from agent_flow.flavors import CANONICAL_SLOT_HEADINGS, REQUIRED_SLOTS_BY_FLAVOR, RETIRED_SURFACE_IDS, SURFACE_CATALOG
 from agent_flow.models import BriefStatus, ChangeBrief, ProjectConfig, ValidationMessage, ValidationResult
 from agent_flow.structured_surfaces import validate_structured_surfaces
 from agent_flow.templates import render_optional_template
@@ -41,6 +42,8 @@ def allocate_sequence(config: ProjectConfig) -> int:
 def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
     """Create a todo Change Brief from the configured template."""
 
+    if has_only_retired_surfaces(config):
+        raise ConfigError("surfaces.enabled", f"surfaces_retired_only: {RETIRED_ONLY_SURFACES_MESSAGE}")
     normalized_slug = slugify(slug)
     sequence = allocate_sequence(config)
     sequence_text = f"{sequence:0{config.workflow.sequence_digits}d}"
@@ -251,7 +254,15 @@ def _validate_surfaces(
         )
         return
     for surface in surfaces:
-        if surface not in SURFACE_CATALOG:
+        if surface in RETIRED_SURFACE_IDS:
+            warnings.append(
+                ValidationMessage(
+                    "surface_retired",
+                    f"{surface} is retired; put its behavior in Behavioral Test Scenarios",
+                    str(brief.path),
+                )
+            )
+        elif surface not in SURFACE_CATALOG:
             warnings.append(
                 ValidationMessage("surface_unknown", f"unknown contact surface: {surface}", str(brief.path))
             )

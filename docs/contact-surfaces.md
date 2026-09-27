@@ -1,14 +1,16 @@
 # Contact Surface Selection
 
-Contact surfaces describe the repository boundary a change touches. Select them by ownership, not merely by transport or technology.
+A contact surface is a part of the change that someone outside the change depends on. Name that person, then describe what they do, what they observe, and what fails and how. A brief lists a surface only when the change alters that person's experience or contract. Select the surface by whose contract changes, not merely by transport or technology.
+
+The person may run a CLI command, write configuration, import a library, call an API, operate a service, or use an app. An adapter, test fake, argument table, or internal retry loop is not a contact surface by itself. Put material implementation choices in `High-Level Implementation Notes` and behavior to prove in `Behavioral Test Scenarios`.
 
 ## HTTP And Service Boundaries
 
-- Use `api` when the change owns, introduces, or modifies an HTTP contract. A brief that selects `api` uses the strict structured `### api` grammar so the owned endpoint contract is explicit and mechanically validated.
-- Use `backend_integration` when a client application consumes its first-party application backend without owning or changing that backend contract. Describe only material client-consumption behavior and name the authoritative backend API specification rather than copying unchanged request schemas, response schemas, or server-side validation rules.
-- Use `external_integrations` when the application talks directly to a third-party provider or service, such as a payment, mapping, or analytics provider. Provider-specific transport, failures, retries, timeouts, and test fakes belong there.
+- Use `api` when the change owns, introduces, or modifies an HTTP contract that an API client calls. Describe what the client sends, receives, and sees on failure. The strict structured `### api` grammar remains required so that client can read the schema and the CLI can validate it.
+- Use `backend_integration` when a client application consumes its first-party application backend without owning or changing that backend contract. Describe what the app user sees when the client selects data, displays it, or handles a failure. Name the authoritative backend API specification instead of copying unchanged schemas or server-side validation rules.
+- Use `external_integrations` when an application user depends on a direct third-party provider or service, such as a payment, mapping, or analytics provider. Describe what that user sees when provider data arrives, is delayed, or fails. Put provider transport and test fake details in implementation notes only when material.
 
-A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and has independently material client-adapter behavior. Keep each subsection focused on its ownership boundary and do not duplicate unchanged schemas.
+A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and independently changes what the app user sees. Keep each subsection focused on its user and do not duplicate unchanged schemas.
 
 ## Installed Review Providers (`external_integrations`)
 
@@ -20,10 +22,10 @@ Use `agent review brief --target <brief>` or `agent review implementation`, opti
 
 ## Backend Integration Detail
 
-When material, a `backend_integration` contract identifies the client/backend adapter boundary, links the authoritative API specification, records endpoint selection or routing, distinguishes inherited and endpoint-specific request headers, and describes request serialization, response/domain-model mapping, client-side error mapping, caching, retries, timeouts, and test fake expectations.
+When material, a `backend_integration` entry links the authoritative API specification and explains which existing data the app user receives, when it changes, and what error they see if the backend fails. Endpoint selection belongs here when it changes the user's result. Header forwarding, serialization, mapping, caching, and test fake design belong in implementation notes only if they guide a material implementation choice.
 
-For example, a client may route global filter requests to `/filters` and system-scoped requests to `/systems/{system_id}/filters`. The brief records that routing decision, the established headers it forwards, mapping and failure behavior, and fake expectations. The backend API specification remains authoritative for unchanged endpoint schemas and validation rules.
+For example, a user asking for global filters sees results from `/filters`, while a user asking for one system sees results from `/systems/{system_id}/filters`. The brief records that visible selection and what happens if either request fails. The backend API specification remains authoritative for unchanged endpoint schemas and validation rules.
 
 ## Authentication Boundary
 
-Forwarding an established authentication header exactly as the backend specification defines it, or mapping an existing backend authentication failure into a client error, stays within `backend_integration`. Select `auth` in addition only when the change modifies login or session behavior, credentials, authorization policy, permissions, or another authentication contract.
+Forwarding an established authentication header exactly as the backend specification defines it, or showing an existing backend authentication failure to the app user, stays within `backend_integration`. Select `auth` in addition only when a user sees changed login or session behavior, credentials, authorization policy, permissions, or another authentication contract.

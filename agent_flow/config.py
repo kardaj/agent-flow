@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, NoReturn
 
-from agent_flow.flavors import FLAVOR_SURFACES, SURFACE_CATALOG, default_surfaces_for_flavor
+from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS, SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
     GitSettings,
@@ -25,6 +25,7 @@ from agent_flow.models import (
 )
 
 CONFIG_FILE_NAME = "agent-flow.config"
+RETIRED_ONLY_SURFACES_MESSAGE = "tests is retired; choose other contact surfaces, for example by running configure"
 
 _ADAPTER_PROVIDERS = ("codex", "claude")
 _ADAPTER_MODES = ("exec", "interactive")
@@ -166,6 +167,9 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         codex=_reviewer_settings(review_data, "codex", model="gpt-5.5", effort="high"),
         claude=_reviewer_settings(review_data, "claude", model=None, effort=None),
     )
+    configured_surfaces = _string_tuple(
+        surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))
+    )
 
     return ProjectConfig(
         name=_string(project, "name", "project.name", root.name),
@@ -177,7 +181,8 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
             done_dir=workflow.done_dir,
             agents_md_path=instructions.agents_md_path,
         ),
-        surfaces=_string_tuple(surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))),
+        surfaces=tuple(surface for surface in configured_surfaces if surface not in RETIRED_SURFACE_IDS),
+        configured_surfaces=configured_surfaces,
         workflow=workflow,
         adapters=adapters,
         review=review,
@@ -443,6 +448,14 @@ def _validate_project(
 
 
 def _validate_surfaces(intended: ProjectConfig, errors: list[ValidationMessage]) -> None:
+    if has_only_retired_surfaces(intended):
+        errors.append(
+            ValidationMessage(
+                "surfaces_retired_only",
+                RETIRED_ONLY_SURFACES_MESSAGE,
+                "surfaces.enabled",
+            )
+        )
     invalid = sorted(surface for surface in intended.surfaces if surface not in SURFACE_CATALOG)
     if invalid:
         errors.append(
@@ -452,6 +465,13 @@ def _validate_surfaces(intended: ProjectConfig, errors: list[ValidationMessage])
                 "surfaces.enabled",
             )
         )
+
+
+def has_only_retired_surfaces(config: ProjectConfig) -> bool:
+    """Return whether configured preferences have no remaining supported surface."""
+
+    configured = config.configured_surfaces if config.configured_surfaces is not None else config.surfaces
+    return bool(configured) and all(surface in RETIRED_SURFACE_IDS for surface in configured)
 
 
 def _validate_workflow(intended: ProjectConfig, errors: list[ValidationMessage]) -> None:

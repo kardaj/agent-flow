@@ -37,7 +37,7 @@ from agent_flow.config import (
     validate_config,
     validate_test_review,
 )
-from agent_flow.flavors import surface_rows
+from agent_flow.flavors import RETIRED_SURFACE_IDS, surface_rows
 from agent_flow.models import (
     GateName,
     GateState,
@@ -540,7 +540,7 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     """Run project setup diagnostics."""
 
     errors: list[ValidationMessage] = []
-    warnings: list[ValidationMessage] = []
+    warnings = _doctor_retired_surface_warnings(config)
     if not config.paths.config.exists():
         errors.append(ValidationMessage("config_missing", "missing agent-flow.config", str(config.paths.config)))
     artifact = config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME
@@ -588,6 +588,19 @@ def doctor(config: ProjectConfig) -> ValidationResult:
             )
         )
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def _doctor_retired_surface_warnings(config: ProjectConfig) -> list[ValidationMessage]:
+    configured_surfaces = config.configured_surfaces if config.configured_surfaces is not None else config.surfaces
+    return [
+        ValidationMessage(
+            "surface_retired",
+            f"{surface} is retired; configure will remove it, or you can delete it from surfaces.enabled",
+            "surfaces.enabled",
+        )
+        for surface in configured_surfaces
+        if surface in RETIRED_SURFACE_IDS
+    ]
 
 
 def update_pyproject_metadata(config: ProjectConfig) -> Path | None:
@@ -937,6 +950,7 @@ def _write_text_if_changed(path: Path, text: str) -> bool:
 
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
+    configured_surfaces = config.configured_surfaces if config.configured_surfaces is not None else config.surfaces
     return {
         "project_name": config.name,
         "project_flavor": config.flavor,
@@ -944,6 +958,9 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         "cli": LOCAL_CLI_PATH,
         "paths": paths_dict(config),
         "surfaces": surface_rows(config.surfaces),
+        "retired_configured_surfaces": [surface for surface in configured_surfaces if surface in RETIRED_SURFACE_IDS],
+        "has_only_retired_surfaces": bool(configured_surfaces)
+        and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),
         "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in config.canonical_docs.items()},
         "test_review": config.test_review,
         "config": config,

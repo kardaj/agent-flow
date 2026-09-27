@@ -17,8 +17,8 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
 )
 from agent_flow.brief import resolve_brief_path, validate_brief
-from agent_flow.config import CONFIG_FILE_NAME, config_help, default_config, load_config, validate_config
-from agent_flow.flavors import FLAVOR_SURFACES
+from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
+from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
@@ -139,7 +139,10 @@ def new_command(slug: str) -> None:
     """Create a todo Change Brief."""
 
     config = _config()
-    path = new_change(config, slug)
+    try:
+        path = new_change(config, slug)
+    except ConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(str(path))
 
 
@@ -160,7 +163,10 @@ def clarify(brief_or_request: str | None, ad_hoc: bool, provider: str | None) ->
     try:
         brief_path = resolve_brief_path(config, brief_or_request)
     except FileNotFoundError:
-        brief_path = new_change(config, brief_or_request)
+        try:
+            brief_path = new_change(config, brief_or_request)
+        except ConfigError as exc:
+            raise click.ClickException(str(exc)) from exc
     result = validate_brief(config, brief_path)
     click.echo(f"Brief: {brief_path}")
     click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
@@ -578,7 +584,12 @@ def _repair_config_context(root: Path, config_path: Path) -> ProjectConfig:
     enabled = surfaces.get("enabled")
     if not isinstance(enabled, list):
         return fallback
-    return replace(fallback, surfaces=tuple(surface for surface in enabled if isinstance(surface, str)))
+    configured_surfaces = tuple(surface for surface in enabled if isinstance(surface, str))
+    return replace(
+        fallback,
+        surfaces=tuple(surface for surface in configured_surfaces if surface not in RETIRED_SURFACE_IDS),
+        configured_surfaces=configured_surfaces,
+    )
 
 
 def _config_status(load_error: str | None) -> str:

@@ -11,6 +11,12 @@ Authoritative mechanics:
 - Read `agent-flow.config` before proposing edits.
 - If the invocation context reports that `agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
 - Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `agent-flow.config`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
+{% if retired_configured_surfaces %}
+- The raw `[surfaces].enabled` list contains `tests`, which is retired and no longer supported. Drop `tests` from the intended config while keeping every other entry in its original order, and tell the user you removed it without asking first. This retirement is the sole exception to preserving valid surface preferences.
+{% if has_only_retired_surfaces %}
+- `tests` is the only configured surface. Ask the user which supported surfaces to enable before writing the intended config; the config remains invalid until they choose replacements.
+{% endif %}
+{% endif %}
 - Inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
 - Write intended config edits to a temporary file first.

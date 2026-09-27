@@ -168,6 +168,7 @@ class ProjectConfig:
     git: GitSettings = GitSettings()
     canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
     test_review: TestReviewSettings | None = None
+    configured_surfaces: tuple[str, ...] | None = None
 
 
 @dataclass

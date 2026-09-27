@@ -49,8 +49,9 @@ SURFACE_CATALOG: dict[str, Surface] = {
         "External integrations",
         ("third-party services", "webhooks", "external APIs"),
     ),
-    "tests": Surface("tests", "Tests", ("test expectations", "test coverage", "verification")),
 }
+
+RETIRED_SURFACE_IDS = frozenset({"tests"})
 
 FLAVOR_SURFACES: dict[str, tuple[str, ...]] = {
     "swift-app": (
@@ -65,7 +66,6 @@ FLAVOR_SURFACES: dict[str, tuple[str, ...]] = {
         "accessibility",
         "localization",
         "analytics",
-        "tests",
     ),
     "web-app": (
         "ui",
@@ -77,7 +77,6 @@ FLAVOR_SURFACES: dict[str, tuple[str, ...]] = {
         "configuration",
         "analytics",
         "accessibility",
-        "tests",
     ),
     "python-backend": (
         "api",
@@ -87,14 +86,12 @@ FLAVOR_SURFACES: dict[str, tuple[str, ...]] = {
         "auth",
         "observability",
         "configuration",
-        "tests",
     ),
     "python-lib": (
         "public_api",
         "packaging",
         "configuration",
         "observability",
-        "tests",
     ),
 }
 

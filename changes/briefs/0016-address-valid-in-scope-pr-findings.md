@@ -13,7 +13,6 @@ contact_surfaces:
   - packaging
   - configuration
   - observability
-  - tests
 ---
 # Change Brief
 
@@ -56,20 +55,6 @@ Scope remains bounded by the active Change Brief or ad hoc objective. Valid find
   - generated assets: rendered prompts are regenerated from durable template/configuration sources.
   - compatibility constraints: package data must continue to include the updated template asset wherever existing prompt templates are packaged.
   - release/backward-compatibility expectations: existing projects keep the same public workflow commands and can receive the updated prompt text through the normal sync flow.
-
-### Tests
-
-- rendered implementation prompt behavior
-  - behavior under test: the generated implementation prompt tells agents handling PR/reviewer findings to investigate, validate against scope and canonical sources, fix confirmed valid in-scope findings, verify, and report.
-  - fixture/fake boundary: render or sync prompts using existing workflow test helpers rather than invoking a real GitHub PR or model.
-  - command or gate expectation: focused tests run through `uv run --active`; edited Python test files are formatted and linted with `uv run --active black` and `uv run --active ruff check --fix`.
-  - material negative cases: the prompt should not imply that agents must edit on explicit read-only requests, nor that valid out-of-scope findings can be applied without user confirmation.
-
-- prompt philosophy alignment
-  - behavior under test: tests should protect the type of request and decision path, not the exact phrase “check PR comments.”
-  - fixture/fake boundary: assert durable guidance cues or rendered prompt structure only where needed to prevent regression; avoid broad snapshot tests.
-  - command or gate expectation: existing prompt rendering or sync tests remain the preferred boundary unless an implementation-loop harness already exists.
-  - material negative cases: avoid tests that pass solely because one literal user phrase appears while the prompt no longer communicates the general finding-resolution behavior.
 
 ## Context
 
@@ -121,6 +106,7 @@ None.
 - Update the shared implementation-workflow template partial and run `.agent-flow/cli.sh sync` so `prompts/agent-flow-implement.md` is regenerated.
 - Keep the added prompt text short and operational, consistent with `docs/prompt-workflow-philosophy.md`.
 - Add or adjust focused tests near existing prompt rendering tests to protect the behavior without introducing brittle prompt snapshots.
+- Use existing prompt rendering or sync helpers rather than a real GitHub PR or model. Protect the general request type and decision path with durable guidance cues, including explicit read-only and out-of-scope cases, rather than one literal user phrase.
 - Run `.agent-flow/cli.sh agent validate config --intended <path>` only if the implementation changes `agent-flow.config`; otherwise the durable prompt source is the template partial.
 - Run focused tests with `uv run --active` and apply required Python formatting/linting for edited test files.
 

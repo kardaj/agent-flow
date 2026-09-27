@@ -4,7 +4,7 @@ sequence: 21
 slug: user-centered-contact-surfaces
 status: todo
 created_at: 2026-09-27T07:55:25+02:00
-started_at:
+started_at: 2026-09-27T13:32:35+02:00
 finished_at:
 branch: change/0021-user-centered-contact-surfaces
 project_flavor: python-lib
