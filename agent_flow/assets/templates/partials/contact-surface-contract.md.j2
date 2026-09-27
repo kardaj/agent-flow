@@ -36,4 +36,7 @@ Critical Contact Surfaces contract shape:
 - `observability`: name the operator who reads a log, metric, status field, health check, or alert; say what they can diagnose and what remains visible on failure.
 - `packaging`: name the installer or importer, what they install or run, what compatibility they rely on, and what happens when a dependency or asset is missing.
 - `ui`, `navigation`, `accessibility`, `localization`, `offline_behavior`, and `state_ownership`: describe the app user's action and visible result, including the relevant failure, accessibility, language, or offline behavior.
+{% if project_flavor in ["swift-app", "web-app"] %}
+- For app UI, write the full UI contract in `Copy` and `Design And Layout`. A `### ui` contact-surface entry refers to those sections and adds only behavior they cannot express, such as an accessibility identifier a test depends on; do not repeat copy or layout there.
+{% endif %}
 - `analytics` and `notifications`: describe what the recipient or operator notices and what happens when delivery or recording fails.

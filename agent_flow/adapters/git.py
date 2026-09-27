@@ -44,6 +44,13 @@ class GitAdapter(Protocol):
     def ensure_branch(self, branch: str) -> GitBranchMutation:
         """Create or switch to ``branch``."""
 
+    def workspace_files(self) -> tuple[str, ...]:
+        """List tracked and untracked, non-ignored paths without changing Git state."""
+
+
+class GitWorkspaceError(RuntimeError):
+    """Git cannot list the project files needed for a workspace fingerprint."""
+
 
 GitRunner = Callable[[list[str], Path], GitCommandResult]
 
@@ -68,6 +75,15 @@ class SubprocessGitAdapter:
             return GitBranchMutation("switched", branch, previous_branch=current)
         self._checked_run(["switch", "-c", branch])
         return GitBranchMutation("created", branch, previous_branch=current)
+
+    def workspace_files(self) -> tuple[str, ...]:
+        """Ask Git for tracked paths and untracked paths it does not ignore."""
+
+        result = self._run(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or "git ls-files failed"
+            raise GitWorkspaceError(detail)
+        return tuple(path for path in result.stdout.split("\0") if path)
 
     def _current_branch(self) -> str | None:
         result = self._run(["branch", "--show-current"])
@@ -97,5 +113,5 @@ class SubprocessGitAdapter:
 
 
 def _run_git(command: list[str], cwd: Path) -> GitCommandResult:
-    completed = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
+    completed = subprocess.run(command, cwd=cwd, text=True, errors="surrogateescape", capture_output=True, check=False)
     return GitCommandResult(completed.returncode, completed.stdout, completed.stderr)

@@ -17,6 +17,10 @@ Authoritative mechanics:
 - `tests` is the only configured surface. Ask the user which supported surfaces to enable before writing the intended config; the config remains invalid until they choose replacements.
 {% endif %}
 {% endif %}
+{% if retired_settings %}
+- Remove `workflow.briefs_dir`, `workflow.current_dir`, and `workflow.done_dir` from the intended config when present; they are retired, and the fixed `changes/` layout is already in use. Tell the user which settings you removed without asking first. Leave any old history outside `changes/` in place.
+- This config sets retired workflow path settings: {% for key in retired_settings %}`{{ key }}`{% if not loop.last %}, {% endif %}{% endfor %}. Remove these entries in the next intended config.
+{% endif %}
 - Inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
 - Write intended config edits to a temporary file first.

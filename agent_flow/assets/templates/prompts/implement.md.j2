@@ -21,7 +21,7 @@ Enabled contact surfaces:
 Repository-specific focus:
 
 {% if project_flavor == "swift-app" -%}
-Preserve behavior-first Swift app contracts: current behavior, desired behavior, copy, layout, navigation, state ownership, persistence, accessibility, localization, visual moments, and focused tests/builds.
+Preserve behavior-first Swift app contracts: current behavior, desired behavior, copy, layout, navigation, state ownership, persistence, accessibility, localization, and focused tests/builds. The change is not complete until the app builds successfully and every new source file is included in the Xcode project.
 {% elif project_flavor == "web-app" -%}
 Preserve route/page behavior, component contracts, client/server boundaries, forms, auth, cache behavior, loading/error/empty states, responsiveness, accessibility, and browser-visible verification.
 {% elif project_flavor == "python-backend" -%}

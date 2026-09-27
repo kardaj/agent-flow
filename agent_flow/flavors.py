@@ -117,6 +117,7 @@ CANONICAL_SLOT_HEADINGS: dict[str, tuple[str, ...]] = {
 REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     "swift-app": (
         "request",
+        "current_behavior",
         "desired_behavior",
         "contact_surfaces",
         "copy",
@@ -133,6 +134,7 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     ),
     "web-app": (
         "request",
+        "current_behavior",
         "desired_behavior",
         "contact_surfaces",
         "user_flows",

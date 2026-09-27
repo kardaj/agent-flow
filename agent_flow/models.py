@@ -7,6 +7,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+BRIEFS_DIR = Path("changes/briefs")
+CURRENT_DIR = Path("changes/current")
+DONE_DIR = Path("changes/done")
+
 
 class BriefStatus(StrEnum):
     """Durable status values for managed change briefs."""
@@ -51,9 +55,6 @@ class ProjectPaths:
         cls,
         root: Path,
         *,
-        briefs_dir: str = "changes/briefs",
-        current_dir: str = "changes/current",
-        done_dir: str = "changes/done",
         agents_md_path: str = "AGENTS.md",
     ) -> "ProjectPaths":
         agent_flow_dir = root / ".agent-flow"
@@ -62,22 +63,19 @@ class ProjectPaths:
             agent_flow_dir=agent_flow_dir,
             config=root / "agent-flow.config",
             templates=agent_flow_dir / "templates",
-            briefs=root / briefs_dir,
-            current=root / current_dir,
-            done=root / done_dir,
+            briefs=root / BRIEFS_DIR,
+            current=root / CURRENT_DIR,
+            done=root / DONE_DIR,
             agents_md=root / agents_md_path,
-            gate_dir=root / current_dir / "gates",
-            artifacts_registry=root / current_dir / "artifacts.json",
+            gate_dir=root / CURRENT_DIR / "gates",
+            artifacts_registry=root / CURRENT_DIR / "artifacts.json",
         )
 
 
 @dataclass(frozen=True)
 class WorkflowSettings:
-    """Durable workflow paths and launch behavior."""
+    """Durable workflow numbering and launch behavior."""
 
-    briefs_dir: str = "changes/briefs"
-    current_dir: str = "changes/current"
-    done_dir: str = "changes/done"
     sequence_digits: int = 4
     start_launches_agent: bool = True
     workbook_required_for_managed_changes: bool = True
@@ -169,6 +167,8 @@ class ProjectConfig:
     canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
     test_review: TestReviewSettings | None = None
     configured_surfaces: tuple[str, ...] | None = None
+    retired_settings: dict[str, Any] = field(default_factory=dict)
+    visual_moments_instruction: str | None = None
 
 
 @dataclass

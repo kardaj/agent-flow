@@ -340,10 +340,10 @@ def test_logs_cannot_overwrite_review_inputs(review_project: Path, alias: str, s
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["workflow"] = {"current_dir": "custom current"}
     write_config_text(root / "agent-flow.config", data)
-    active = root / "custom current" / "CHANGE.md"
+    active = root / "changes" / "current" / "CHANGE.md"
     command = review_command("brief" if scenario.startswith("brief") else "implementation")
     if "current" in scenario:
-        active.parent.mkdir()
+        active.parent.mkdir(exist_ok=True)
         active.write_text("# Current brief\n")
     if scenario.startswith("brief") or "target" in scenario and "no-target" not in scenario:
         command += ["--target", str(target)]

@@ -15,7 +15,19 @@ from agent_flow.templates import render_optional_template
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<frontmatter>.*?)\n---\n(?P<body>.*)\Z", re.DOTALL)
 _HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*$", re.MULTILINE)
-_SEQ_RE = re.compile(r"^(?P<sequence>\d{4})-(?P<slug>.+?)(?:\.md)?$")
+_SEQ_RE = re.compile(r"^(?P<sequence>\d+)-(?P<slug>.+)$")
+_VISUAL_MOMENT_SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+_VISUAL_MOMENT_BULLET_RE = re.compile(r"^\s*-\s+`(?P<slug>[^`]*)`:\s+.+$")
+
+
+def _sequence_parts(name: str) -> tuple[int, str, str] | None:
+    """Read a numbered brief or archive name without imposing the current width."""
+
+    stem = name.removesuffix(".md")
+    match = _SEQ_RE.fullmatch(stem)
+    if match is None:
+        return None
+    return int(match.group("sequence")), match.group("slug"), match.group("sequence")
 
 
 def slugify(value: str) -> str:
@@ -33,9 +45,9 @@ def allocate_sequence(config: ProjectConfig) -> int:
         if not directory.exists():
             continue
         for child in directory.iterdir():
-            match = _SEQ_RE.match(child.name)
-            if match:
-                sequences.add(int(match.group("sequence")))
+            parts = _sequence_parts(child.name)
+            if parts:
+                sequences.add(parts[0])
     return max(sequences, default=0) + 1
 
 
@@ -127,10 +139,53 @@ def validate_brief(config: ProjectConfig, path: Path) -> ValidationResult:
     _validate_frontmatter_identity(config, brief, errors)
     _validate_required_sections(config, brief, errors)
     _validate_surfaces(config, brief, errors, warnings)
+    if config.visual_moments_instruction and config.visual_moments_instruction.strip():
+        _, moment_errors = parse_visual_moments(brief.body, path)
+        errors.extend(moment_errors)
     errors.extend(validate_structured_surfaces(path, path.read_text(), brief.frontmatter.get("contact_surfaces", [])))
     _warn_empty_contract_sections(brief, warnings)
 
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def parse_visual_moments(body: str, path: Path) -> tuple[list[str], list[ValidationMessage]]:
+    """Read named screenshot moments from scenario lists in a brief."""
+
+    moments: list[str] = []
+    errors: list[ValidationMessage] = []
+    in_list = False
+    list_indent = 0
+    for line in body.splitlines():
+        if line.strip() == "Visual moments:":
+            in_list = True
+            list_indent = len(line) - len(line.lstrip())
+            continue
+        if not in_list or not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent < list_indent or line.lstrip().startswith("#"):
+            in_list = False
+            continue
+        if not line.lstrip().startswith("-"):
+            errors.append(
+                ValidationMessage(
+                    "visual_moment_slug_invalid", f"invalid visual moment item: {line.strip()}", str(path)
+                )
+            )
+            continue
+        match = _VISUAL_MOMENT_BULLET_RE.fullmatch(line)
+        slug = match.group("slug") if match else line.strip()
+        if not match or not _VISUAL_MOMENT_SLUG_RE.fullmatch(slug):
+            errors.append(
+                ValidationMessage("visual_moment_slug_invalid", f"invalid visual moment slug: {slug}", str(path))
+            )
+        elif slug in moments:
+            errors.append(
+                ValidationMessage("visual_moment_slug_duplicate", f"duplicate visual moment slug: {slug}", str(path))
+            )
+        else:
+            moments.append(slug)
+    return moments, errors
 
 
 def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
@@ -207,24 +262,29 @@ def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, er
     path = brief.path
     sequence = brief.frontmatter.get("sequence")
     slug = brief.frontmatter.get("slug")
-    expected_prefix = f"{int(sequence):0{config.workflow.sequence_digits}d}" if isinstance(sequence, int) else None
+    identity = _sequence_parts(brief.id)
+    filename = identity if path.name == "CHANGE.md" else _sequence_parts(path.name)
     if not isinstance(sequence, int) or sequence < 1:
         errors.append(
             ValidationMessage("sequence_invalid", "frontmatter sequence must be a positive integer", str(path))
         )
     if not slug:
         errors.append(ValidationMessage("slug_missing", "frontmatter slug is required", str(path)))
-    if expected_prefix and not path.stem.startswith(f"{expected_prefix}-") and path.name != "CHANGE.md":
+    if path.name != "CHANGE.md" and (filename is None or filename[0] != sequence or filename[1] != slug):
         errors.append(
             ValidationMessage(
                 "filename_sequence_mismatch",
-                f"filename must start with {expected_prefix}- or be changes/current/CHANGE.md",
+                "filename must contain the frontmatter sequence and slug or be changes/current/CHANGE.md",
                 str(path),
             )
         )
-    expected_id = f"{expected_prefix}-{slug}" if expected_prefix and slug else None
-    if expected_id and brief.frontmatter.get("id") != expected_id:
-        errors.append(ValidationMessage("id_mismatch", f"frontmatter id should be {expected_id}", str(path)))
+    if (
+        identity is None
+        or identity[0] != sequence
+        or identity[1] != slug
+        or (path.name != "CHANGE.md" and brief.id != path.stem)
+    ):
+        errors.append(ValidationMessage("id_mismatch", "frontmatter id must match the numbered filename", str(path)))
     if brief.frontmatter.get("status") not in {BriefStatus.TODO.value, BriefStatus.DONE.value}:
         errors.append(ValidationMessage("status_invalid", "status must be todo or done", str(path)))
 

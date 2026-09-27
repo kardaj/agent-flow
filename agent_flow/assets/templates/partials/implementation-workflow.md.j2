@@ -7,6 +7,16 @@
 5. Apply the completion rule.
 6. Report what changed, what was verified, and any remaining risk or follow-up.
 
+Keep implementing a brief with no open questions until it is complete. Size, missing infrastructure, and several coordinated changes are work to do, not blockers. Name the specific requirement and reason when a genuine blocker prevents implementation or verification; never label unfinished brief scope as a follow-up.
+
+For a bug found in implementation review or reported in a PR, first reproduce the behavior with a focused failing test. If that is impractical, explain why in the workbook before the fix. In the `implementation` workbook entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
+
+For PR comments, find the active brief from the current change, diff, or PR. Check each proposed change against that brief and canonical docs, then record its disposition as valid, already addressed, invalid, out of scope, or blocked in a `pr-comment` workbook entry. During ongoing implementation work, requests to check, handle, address, or fix comments include fixing confirmed valid, in-scope findings. A standalone request only to investigate, inspect, look at, or triage comments, or an explicit request for a status report, summary, inventory, or no edits, calls for reporting without changes; investigation alone does not authorize edits. Ask the user before changing behavior the brief does not settle or expanding the active scope. Run a new review only when files changed.
+
+{% if visual_moments_instruction and visual_moments_instruction.strip() %}
+Capture every visual moment named in the active brief using this exact project instruction: "{{ visual_moments_instruction }}". Inspect each screenshot, then register it with `{{ cli }} agent artifacts add <path> --kind visual-moment --name <slug>`.
+{% endif %}
+
 ## Completion Rule
 
 If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.

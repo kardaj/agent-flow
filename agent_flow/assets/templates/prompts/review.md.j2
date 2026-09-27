@@ -10,6 +10,9 @@ This is a read-only implementation quality gate:
 - Do not require staging, committing, or any other Git mutation to make work reviewable. An untracked, unstaged, or uncommitted file is not by itself a finding or blocker.
 - Use only the Change Brief reported by `{{ cli }} agent current` as an active brief contract. Queued briefs under `changes/briefs/` are not contracts for ad hoc work; when no current brief exists, infer the objective from the current diff and repository state.
 - Report only actionable issues that matter for current readiness.
+{% if visual_moments_instruction and visual_moments_instruction.strip() %}
+- Run `{{ cli }} agent artifacts validate`, open every registered visual-moment screenshot, and judge each image against its moment's brief instruction. Missing, stale, or unconvincing evidence is a blocking Test Gap. The project capture instruction is "{{ visual_moments_instruction }}".
+{% endif %}
 
 ## Canonical alignment
 

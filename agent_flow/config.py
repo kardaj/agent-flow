@@ -42,6 +42,7 @@ _ROOT_TABLES = (
     "git",
     "canonical_docs",
     "test_review",
+    "visual_moments",
 )
 
 _TABLE_KEYS: dict[str, tuple[str, ...]] = {
@@ -66,6 +67,7 @@ _TABLE_KEYS: dict[str, tuple[str, ...]] = {
     "integration": ("update_pyproject", "manage_gitignore"),
     "git": ("enabled", "branch_prefix", "create_branch_on_start"),
     "test_review": ("checklist_path", "checklist_section"),
+    "visual_moments": ("instruction",),
 }
 
 RETIRED_CONFIG_KEYS: dict[str, str] = {
@@ -141,9 +143,6 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
 
     flavor = _string(project, "flavor", "project.flavor", "python-lib")
     workflow = WorkflowSettings(
-        briefs_dir=_string(workflow_data, "briefs_dir", "workflow.briefs_dir", "changes/briefs"),
-        current_dir=_string(workflow_data, "current_dir", "workflow.current_dir", "changes/current"),
-        done_dir=_string(workflow_data, "done_dir", "workflow.done_dir", "changes/done"),
         sequence_digits=_integer(workflow_data, "sequence_digits", "workflow.sequence_digits", 4),
         start_launches_agent=_boolean(workflow_data, "start_launches_agent", "workflow.start_launches_agent", True),
         workbook_required_for_managed_changes=_boolean(
@@ -174,15 +173,17 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     return ProjectConfig(
         name=_string(project, "name", "project.name", root.name),
         flavor=flavor,
-        paths=ProjectPaths.from_root(
-            root,
-            briefs_dir=workflow.briefs_dir,
-            current_dir=workflow.current_dir,
-            done_dir=workflow.done_dir,
-            agents_md_path=instructions.agents_md_path,
-        ),
+        paths=ProjectPaths.from_root(root, agents_md_path=instructions.agents_md_path),
         surfaces=tuple(surface for surface in configured_surfaces if surface not in RETIRED_SURFACE_IDS),
         configured_surfaces=configured_surfaces,
+        retired_settings={
+            f"workflow.{key}": workflow_data[key]
+            for key in ("briefs_dir", "current_dir", "done_dir")
+            if key in workflow_data
+        },
+        visual_moments_instruction=_optional_string(
+            _table(data, "visual_moments"), "instruction", "visual_moments.instruction", None
+        ),
         workflow=workflow,
         adapters=adapters,
         review=review,
@@ -372,7 +373,21 @@ def validate_config(
     _validate_review(intended, review_provider, errors)
     _validate_relative_paths(intended, errors)
     errors.extend(validate_test_review(intended).errors)
-    return ValidationResult(ok=not errors, errors=errors)
+    warnings = retired_setting_warnings(intended)
+    return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def retired_setting_warnings(config: ProjectConfig) -> list[ValidationMessage]:
+    """Describe old path settings that are accepted but no longer used."""
+
+    return [
+        ValidationMessage(
+            "setting_retired",
+            f"{key} is retired and ignored; agent-flow uses changes/ paths, not {value!r}; configure will remove it",
+            key,
+        )
+        for key, value in config.retired_settings.items()
+    ]
 
 
 def validate_test_review(config: ProjectConfig) -> ValidationResult:
@@ -561,9 +576,6 @@ def _validate_review(intended: ProjectConfig, review_provider: str | None, error
 
 def _validate_relative_paths(intended: ProjectConfig, errors: list[ValidationMessage]) -> None:
     fields = (
-        ("workflow.briefs_dir", intended.workflow.briefs_dir),
-        ("workflow.current_dir", intended.workflow.current_dir),
-        ("workflow.done_dir", intended.workflow.done_dir),
         ("instructions.agents_md_path", intended.instructions.agents_md_path),
         ("adapters.codex.skill_dir", intended.adapters.codex.skill_dir),
         *(
@@ -663,15 +675,17 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "workflow",
-                "use": "Configure durable workflow paths and launch/workbook behavior.",
+                "use": "Configure numbering and launch/workbook behavior; change folders always live under changes/.",
                 "fields": {
-                    "briefs_dir": "project-relative path",
-                    "current_dir": "project-relative path",
-                    "done_dir": "project-relative path",
                     "sequence_digits": "positive integer",
                     "start_launches_agent": "boolean",
                     "workbook_required_for_managed_changes": "boolean",
                 },
+            },
+            {
+                "table": "visual_moments",
+                "use": "Opt in to screenshot evidence for named visual moments in app briefs.",
+                "fields": {"instruction": "optional project-specific screenshot capture instruction string"},
             },
             {
                 "table": "adapters",

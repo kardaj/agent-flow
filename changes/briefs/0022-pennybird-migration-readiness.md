@@ -4,14 +4,13 @@ sequence: 22
 slug: pennybird-migration-readiness
 status: todo
 created_at: 2026-09-27T09:10:00+02:00
-started_at:
+started_at: 2026-09-27T16:09:48+02:00
 finished_at:
 branch: change/0022-pennybird-migration-readiness
 project_flavor: python-lib
 contact_surfaces:
   - public_api
   - configuration
-  - packaging
 ---
 # Change Brief
 
@@ -23,15 +22,15 @@ Give agent-flow everything PennyBird's own brief-and-implement process relies on
 
 A PennyBird maintainer runs `configure` in the PennyBird repository and writes the next feature as `changes/briefs/0001-<slug>.md`. PennyBird's existing `docs/features/` folders stay where they are, as ordinary project files. From then on, clarifying, implementing, and reviewing a feature holds agents to the same bar PennyBird's prompts do today. The change has six parts.
 
-**1. A clean implementation review covers the code that exists now.** Once a review is marked clean, adding, editing, or removing a tracked file or an untracked file Git does not ignore, a prompt override, or the brief makes the gate required again, and `gate status` says which files changed. Workbook entries and other files in the current change directory, other untracked ignored files, and a `sync` rebuild of the embedded CLI do not.
+**1. A clean implementation review covers the code that exists now.** Once a review is marked clean, adding, editing, or removing a tracked file or an untracked file Git does not ignore, a prompt override, or the brief makes the gate required again, and `gate status` says which files changed. Workbook entries and other files in the current change directory, other untracked ignored files, and a `sync` rebuild of the embedded CLI do not unless one of those files is the explicit review target; a changed target always makes its gate required.
 
 **2. The change layout is fixed.** Queued briefs, the current change, and finished changes always live in `changes/briefs/`, `changes/current/`, and `changes/done/`. The `workflow.briefs_dir`, `workflow.current_dir`, and `workflow.done_dir` settings are retired: a config that still sets them keeps working, `doctor` warns, and `configure` removes them. Sequence numbers are read at any digit width, so `workflow.sequence_digits` values other than 4 work.
 
 **3. App briefs show today and tomorrow.** `swift-app` and `web-app` briefs gain a required `Current Behavior` section right after `Request`. Their UI contract lives in `Copy` and `Design And Layout`, and `### ui` refers to those sections instead of repeating them.
 
-**4. Visual moments are opt-in.** A project turns them on with one instruction in `agent-flow.config` saying how to capture a moment. Briefs then name the moments a reviewer must see, the implementer captures and registers one screenshot per moment, and the reviewer opens each one. Without the instruction, nothing about visual moments appears anywhere.
+**4. Visual moments are opt-in.** A project turns them on with one instruction in `agent-flow.config` saying how to capture a moment. Briefs then name the moments a reviewer must see, the implementer captures and registers one screenshot per moment, and the reviewer opens each one. Without the instruction, prompts have no visual-moment guidance and brief and artifact validation impose no moment requirements; `agent config help` still documents the optional setting.
 
-**5. Implementation and review hold PennyBird's bar, for every flavor.** Agents keep going on large briefs, reproduce a bug found in review or reported in a PR with a failing test before fixing it, account for every behavioral test scenario, and write workbook entries with fixed sections. Reviews list test gaps apart from findings. Each PR comment gets a recorded disposition and is implemented only when the user asks to address or fix it.
+**5. Implementation and review hold PennyBird's bar, for every flavor.** Agents keep going on large briefs, reproduce a bug found in review or reported in a PR with a failing test before fixing it, account for every behavioral test scenario, and write workbook entries with fixed sections. Reviews list test gaps apart from findings. When an ongoing implementation request asks to check, handle, or address PR feedback, agents fix confirmed in-scope findings and record each comment's disposition; a standalone investigation or explicit read-only request gets a report without edits.
 
 **6. The swift-app flavor fits iOS work.** Implementation of a swift-app change is not done until the app builds, and new source files are part of the Xcode project. Project-specific rules, such as PennyBird's `xcodebuild` prefix, test naming, and SwiftUI conventions, stay in PennyBird's canonical docs, which the reviewer already enforces.
 
@@ -54,11 +53,11 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
 - `agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>`
   - purpose: the owner records that an independent reviewer found the current project state ready.
   - inputs: unchanged.
-  - outputs: unchanged record path. The record now also holds the target hash, an aggregate workspace fingerprint, and one hash per fingerprinted file.
+  - outputs: unchanged record path. The record now also holds the target hash, an active-brief hash when a current brief exists, an aggregate workspace fingerprint, and one hash per fingerprinted file.
     - Fingerprinted files: every file Git tracks plus untracked files Git does not ignore, plus every file under `.agent-flow/templates/` even when Git ignores it.
-    - Excluded: `changes/current/` and the rest of `.agent-flow/`, such as `agent-flow.pyz` and `cli.sh`. Untracked files Git ignores are never fingerprinted; a tracked file is fingerprinted even when it matches an ignore pattern.
+    - Excluded from the workspace fingerprint: `changes/current/` and the rest of `.agent-flow/`, such as `agent-flow.pyz` and `cli.sh`. Untracked files Git ignores are never fingerprinted; a tracked file is fingerprinted even when it matches an ignore pattern. An explicitly selected `--target` is hashed separately even if excluded here.
     - Each file's hash covers its content and its executable bit. A symlink is hashed by its link text without being followed, as Git stores it, so a link to a directory or a missing target still fingerprints. A tracked file missing from disk counts as removed.
-    - The active brief lives in the excluded `changes/current/`, so the separate target hash is what covers it.
+    - The active brief lives in the excluded `changes/current/`, so its separate hash covers it even when `--target` names another path.
   - errors: when the project is not a Git repository, `git` cannot run, or a fingerprinted file exists but cannot be read, it fails with `workspace_unfingerprintable` naming the cause (for an unreadable file, its path and the OS error), and writes no record.
   - compatibility: `brief-review` records are unchanged.
   - side effects: writes the gate record under the current change's gate directory, as today.
@@ -66,9 +65,12 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
   - purpose: anyone checking workflow state learns whether the recorded clean review still covers the current project.
   - inputs: unchanged; `--target` stays optional and defaults to the recorded target.
   - outputs:
-    - `QUALITY_GATE_FRESH` only when the record is `ready` and both the target hash and the workspace fingerprint still match.
-    - Otherwise `QUALITY_GATE_REQUIRED` with `reason` set to `no_record`, `not_ready`, `target_changed`, `workspace_changed`, `record_outdated`, or `workspace_unfingerprintable`.
-    - The gate object always gains two keys. `reason` holds the code above, or `null` when fresh. `workspace_changes` holds `{"added": [...], "changed": [...], "removed": [...]}` for `workspace_changed`, or `null` otherwise; paths are relative to the project root, use `/` separators, and are sorted.
+    - `QUALITY_GATE_FRESH` only when the record is `ready` and the target hash, active-brief hash, and workspace fingerprint still match.
+    - Otherwise `QUALITY_GATE_REQUIRED` with `reason` set to `no_record`, `not_ready`, `target_changed`, `workspace_changed`, `record_outdated`, or `workspace_unfingerprintable`. When the target is also fingerprinted and both hashes change, `workspace_changed` takes precedence and lists the target path; `target_changed` applies when the target or active brief changes without a workspace fingerprint change.
+    - The gate object always gains two keys. `reason` holds the code above, or `null` when fresh. `workspace_changes` is `null` unless `reason` is `workspace_changed`; then it contains sorted project-root-relative paths with `/` separators:
+      - `added: string[]`: paths present now but absent from the clean record.
+      - `changed: string[]`: paths present in both states whose content or executable bit changed.
+      - `removed: string[]`: paths present in the clean record but absent now.
     - `agent status` embeds the same object, with the same keys and path lists, under `checks.implementation_review_gate`.
     - `brief-review` status objects, including `checks.brief_review_gate`, also gain `reason`, limited to `no_record`, `not_ready`, or `target_changed`, and always have `workspace_changes: null`.
   - errors: none new; an unfingerprintable workspace is reported as a required gate.
@@ -86,7 +88,7 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
   - inputs: unchanged.
   - outputs:
     - App-flavor briefs without `Current Behavior` fail with `required_slot_missing` for `current_behavior`. Validation checks presence only, not position, as for every other section.
-    - With visual moments enabled, each `Visual moments:` list under a scenario is read as bullets of the form `` - `slug`: what to check ``. A slug must be lowercase ASCII letters and digits separated by single hyphens (`[a-z0-9]+(?:-[a-z0-9]+)*`) and is never normalized; any other slug fails with `visual_moment_slug_invalid`; a slug used twice in the brief fails with `visual_moment_slug_duplicate`.
+    - With visual moments enabled, each `Visual moments:` list under a scenario is read as bullets of the form `` - `slug`: what to check ``. A slug must be lowercase ASCII letters and digits separated by single hyphens (`[a-z0-9]+(?:-[a-z0-9]+)*`) and is never normalized; any other slug or malformed item in that list fails with `visual_moment_slug_invalid`; a slug used twice in the brief fails with `visual_moment_slug_duplicate`.
   - errors: the codes above, each naming the section or slug.
   - compatibility: `python-lib` and `python-backend` briefs are unaffected. Queued app-flavor briefs written before this change fail until `Current Behavior` is added. With visual moments not configured, `Visual moments:` lists are ignored.
   - side effects: none.
@@ -131,12 +133,13 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
       - A bug found in review or reported in a PR is reproduced with a focused failing test before the fix, or the workbook explains why that was not practical.
       - The `implementation` workbook entry accounts for every behavioral test scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work is never not applicable.
       - PR-comment intake: find the active brief from the current change, diff, or PR; treat each comment as a proposed change checked against the brief and canonical docs; record each disposition (valid, already addressed, invalid, out of scope, or blocked) in a `pr-comment` entry; ask the user when a comment needs behavior the brief does not settle; run a new review only when files changed.
-      - PR-comment authority: only an explicit request to address or fix comments lets the agent change code, and it then implements the valid, in-scope ones. Any other wording, such as check, investigate, handle, or look at, means the agent records dispositions and reports without changing code.
+    - PR-comment authority: within ongoing implementation work, a request to check, handle, address, or fix comments authorizes the agent to fix confirmed valid, in-scope findings. A standalone request only to investigate, inspect, look at, or triage comments, or an explicit request for a status report, summary, inventory, or no edits, authorizes reporting without changes. Investigation alone is not edit authority. Findings outside the active brief or ad hoc objective require a scope decision before edits.
     - `implement`, `swift-app`: the change is not complete until the app builds and every new source file is part of the Xcode project.
-    - `review`, all flavors: output gains a `## Test Gaps` section between `## Findings` and `## Scope Notes`. Missing coverage for a scenario or acceptance criterion, or a missing pre-fix reproducer, is a blocking test gap. Each scope note is labelled `introduced-by-current-diff`, `pre-existing-blocking`, `pre-existing-non-blocking`, or `needs-user-scope-decision`; blocking notes also appear in `Findings`.
+    - `review`, all flavors: output gains a `## Test Gaps` section between `## Findings` and `## Scope Notes`. Missing coverage for a scenario or acceptance criterion is a blocking test gap. A missing pre-fix reproducer is blocking unless the workbook explains why one was impractical. Each scope note is labelled `introduced-by-current-diff`, `pre-existing-blocking`, `pre-existing-non-blocking`, or `needs-user-scope-decision`; blocking notes also appear in `Findings`.
     - `clarify` and `review-brief`, `swift-app` and `web-app`: the UI contract is written in `Copy` and `Design And Layout`; a `### ui` entry refers to those sections and adds only what they cannot express, such as an accessibility identifier tests depend on.
     - Visual moments, only when `[visual_moments].instruction` is set:
       - `clarify` asks for named moments under scenarios whose outcome needs visual inspection, in the brief format above.
+      - `review-brief` checks that scenarios needing visual inspection name unique moments and say what each screenshot must show.
       - `implement` tells the agent to capture every moment in the active brief using the configured instruction, quoted exactly, inspect each screenshot, and register it with `agent artifacts add <path> --kind visual-moment --name <slug>`.
       - `review` tells the reviewer to run `agent artifacts validate`, open every registered visual-moment screenshot, and judge it against the moment's instruction; a missing, stale, or unconvincing screenshot is a blocking test gap.
       - When the instruction is unset, no prompt mentions visual moments, including today's swift-app one-liner.
@@ -146,9 +149,11 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
 
 ### configuration
 
+The project maintainer writes `agent-flow.config` and sees optional visual-moment guidance when enabled. When the maintainer sets a retired workflow path, agent-flow warns and continues to use the fixed `changes/` layout, leaving files at the old path untouched.
+
 - `[visual_moments].instruction: string?`
   - The project's own instruction for capturing a moment. agent-flow quotes it exactly and adds nothing tool-specific. PennyBird's will be "Capture with captureVisualMoment(_:in:); files land in Build/UITestScreenshots/<test file>/<testname>/<moment>.png".
-  - Absent or empty turns visual moments off everywhere.
+  - Absent or empty disables moment guidance and requirements in prompts and validation; `agent config help` still documents the setting.
   - Available in every flavor.
   - Listed in `agent config help`, accepted by `validate config --intended`, and preserved by `sync`.
 - `workflow.briefs_dir`, `workflow.current_dir`, `workflow.done_dir`: retired. agent-flow always uses `changes/briefs/`, `changes/current/`, and `changes/done/`.
@@ -156,16 +161,11 @@ The pieces below are what PennyBird's prompts and `tools/feature-workflow` do to
   - `agent config help` no longer lists them, and `sync` leaves `agent-flow.config` as it is.
 - `workflow.sequence_digits` is unchanged: it sets the width of new sequence numbers.
 
-### packaging
-
-- Dependencies, the `agent-flow` entrypoint, and the wheel and sdist targets are unchanged. New and edited prompt templates live under `agent_flow/assets/templates/`, which the wheel already ships as part of the `agent_flow` package.
-- Installed projects receive the change through `agent-flow sync`, which rebuilds `.agent-flow/agent-flow.pyz` from the installed package, as today. No new generated asset is written into projects.
-
 ## Edge Cases
 
 A renamed file shows as one removed and one added path. Setting or clearing a file's executable bit is a change even when its content is identical; other permission bits are ignored, as Git ignores them.
 
-The artifact registry and screenshots usually sit outside the fingerprint, so registering screenshots after a clean review does not invalidate it, and staleness is the reviewer's judgment.
+The artifact registry and screenshots usually sit outside the fingerprint, so registering screenshots after a clean review does not invalidate it unless a changed artifact is the explicit target; staleness is otherwise the reviewer's judgment.
 
 When visual moments are configured, a brief with no `Visual moments:` lists is still valid; not every change has UI.
 
@@ -184,7 +184,11 @@ Gate freshness:
 - Given a clean gate and a tracked file that matches a `.gitignore` pattern, when that file is edited, then the gate is required and the file is listed as changed.
 - Given a clean gate and a Git-ignored `.agent-flow/`, when a file under `.agent-flow/templates/` is added, edited, or removed, then the gate is required and the file is listed.
 - Given a clean gate recorded with `--target changes/current/CHANGE.md`, when the active brief is edited, then the gate is required with `target_changed`.
+- Given a clean gate whose explicit target is a workbook, another file under `changes/current/`, or `.agent-flow/cli.sh`, when that target changes, then the gate is required with `target_changed` even though the file is excluded from the workspace fingerprint.
+- Given a clean gate recorded with `--target source.py` where `source.py` is fingerprinted, when that file is edited, then status reports `workspace_changed` with `source.py` in `workspace_changes.changed`, even though the target hash also changed.
+- Given a clean gate recorded with `--target source.py` while `changes/current/CHANGE.md` exists, when only that active brief is edited, then status reports `target_changed` with `workspace_changes: null`.
 - Given a clean gate, when the user runs `agent status` before and after a source edit, then `checks.implementation_review_gate.state` goes from `QUALITY_GATE_FRESH` to `QUALITY_GATE_REQUIRED`.
+- Given no gate record, when the user runs `gate status`, then the gate is required with `reason: "no_record"`; given a record whose readiness is not `ready`, it is required with `reason: "not_ready"`.
 - Given a directory that is not a Git repository, or a Git repository where the `git` command fails, when the owner runs `mark-clean` for the implementation gate, then it fails with `workspace_unfingerprintable` naming the cause and writes no record; `gate status` in the same situation reports `QUALITY_GATE_REQUIRED` with `workspace_unfingerprintable`.
 - Given a clean gate, when a fingerprinted file is made unreadable, then `mark-clean` fails with `workspace_unfingerprintable` naming that path and writes no record, and `gate status` reports `QUALITY_GATE_REQUIRED` with `workspace_unfingerprintable`.
 - Given a tracked symlink to a directory and another to a missing target, when the owner runs `mark-clean`, then it succeeds; retargeting either link makes the gate required with the link listed as changed.
@@ -192,7 +196,10 @@ Gate freshness:
 
 Layout and numbering:
 - Given `workflow.sequence_digits = 3` and queued briefs `001-a.md` and `0003-b.md`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/004-<slug>.md`.
+- Given `workflow.sequence_digits = 3` and an archived folder `changes/done/0007-old-change/`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/008-<slug>.md`.
+- Given `workflow.sequence_digits = 3` and an existing brief file `changes/briefs/0008-next-feature.md` whose frontmatter sequence is `8` and id is `0008-next-feature`, when the user runs `validate brief`, then it passes the identity checks despite the four-digit filename prefix.
 - Given a PennyBird-shaped project whose config sets `workflow.done_dir = "docs/features"` and whose `docs/features/` holds folders `001-…` to `030-…`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/0001-<slug>.md`, and `agent doctor` reports `ok: true` with a `setting_retired` warning naming `workflow.done_dir` and `docs/features`.
+- Given non-default retired `workflow.briefs_dir` and `workflow.current_dir` settings with a queued brief and active `CHANGE.md` in those old directories, when the maintainer runs `agent current` and `agent-flow new`, then no old active change is detected, numbering uses only `changes/`, the new brief appears under `changes/briefs/`, and the old files remain untouched.
 - Given that project with a started change, when the owner runs `finish`, then the change is archived under `changes/done/<id>/` and `docs/features/` is untouched.
 - Given a config that sets all three retired path settings to their old defaults, when the user runs `agent doctor` and `validate config --intended`, then each reports one `setting_retired` warning per setting and `ok: true`; `agent config help` lists none of them.
 - Given such a config, when the user runs `agent-flow sync`, then it succeeds and `agent-flow.config` is byte-for-byte unchanged.
@@ -201,25 +208,29 @@ Layout and numbering:
 Briefs and prompts:
 - Given `swift-app` or `web-app` briefs without `Current Behavior`, when the user runs `validate brief`, then it fails with `required_slot_missing`; a `python-lib` brief without it passes.
 - Given a new `swift-app` project, when the user runs `agent-flow new`, then `## Current Behavior` follows `## Request`.
-- Given any flavor, when the user renders `implement`, then it contains the completion rules, scenario accounting, the pre-fix reproducer rule with its workbook exception, the PR-comment intake with all five dispositions, and the check-versus-address authority rule; for `swift-app` it also requires a successful build and Xcode project membership.
-- Given any flavor, when the user renders `review`, then its output format has `## Test Gaps` between `## Findings` and `## Scope Notes` and the four scope-note labels.
+- Given any flavor, when the user renders `implement`, then it contains the completion rules, scenario accounting, the pre-fix reproducer rule with its workbook exception, and the PR-comment intake with all five dispositions; within ongoing implementation it fixes confirmed valid in-scope findings for requests to check or handle comments, treats standalone investigation and explicit read-only requests as reporting, and asks before expanding scope. For `swift-app` it also requires a successful build and Xcode project membership.
+- Given any flavor, when the user renders `review`, then its output format has `## Test Gaps` between `## Findings` and `## Scope Notes` and the four scope-note labels; it treats missing scenario or acceptance-criteria coverage as blocking and a missing pre-fix reproducer as blocking unless the workbook explains why one was impractical.
 - Given `swift-app` or `web-app`, when the user renders `clarify` and `review-brief`, then they place the UI contract in `Copy` and `Design And Layout` and limit `### ui` to what those cannot express.
 
 Visual moments:
 - Given a config with `[visual_moments].instruction` set, when the user runs `agent config help`, `validate config --intended`, and `sync`, then help lists the setting, validation returns `ok: true`, and the setting is still present after sync.
 - Given no `[visual_moments].instruction`, when the user renders every prompt, then none mentions visual moments.
+- Given `[visual_moments].instruction = ""`, when the user renders every prompt and validates a brief and artifacts containing unregistered or malformed moment lists, then prompts have no moment guidance and validation imposes no moment errors.
 - Given the instruction is set, when the user renders `implement`, then it contains the instruction exactly and the `agent artifacts add ... --kind visual-moment` step; `clarify` asks for moments and `review` requires opening every registered screenshot.
+- Given the instruction is set, when the user renders `review-brief`, then it tells the reviewer to check that scenarios needing visual inspection name unique moments and specify what each screenshot must show.
 - Given visual moments are configured and a brief repeats a slug or uses a slug such as `Account_Rows`, `rows--zero`, or `a/b`, when the user runs `validate brief`, then it fails with `visual_moment_slug_duplicate` or `visual_moment_slug_invalid`; the same brief passes when the setting is absent.
+- Given visual moments are configured and a `Visual moments:` list contains an item outside the required bullet form, when the user runs `validate brief`, then it fails with `visual_moment_slug_invalid` naming that item.
 - Given visual moments are configured and the active brief names a moment with no registered screenshot, when the user runs `agent artifacts validate`, then it fails with `visual_moment_missing`; a registered screenshot whose file was deleted fails with `artifact_missing`.
 
 Workbook:
 - Given a current change, when the owner runs `workbook append` with each of `--kind implementation`, `review`, `review-resolution`, and `pr-comment`, then each entry has that kind's section headings in the order listed under `public_api`; `--kind note` writes no section headings.
-- Given the latest entry is an `implementation` entry with an empty `Tests And Verification`, when the owner runs `workbook validate`, then it fails with `workbook_entry_incomplete` naming that section; filling it, even with `None`, makes validation pass.
+- Given the latest entry is any structured kind with a missing or empty required section, when the owner runs `workbook validate`, then it fails with `workbook_entry_incomplete` naming that kind and section; filling every section, even with `None`, makes validation pass.
 - Given the latest entry has an unstructured kind or predates this change, when the owner runs `workbook validate`, then no section is required.
 
 ## Non-Goals
 
-- Change the `brief-review` gate, which correctly covers a single brief file.
+- Change how the `brief-review` gate judges freshness or what it covers; its status object gains the common `reason` and `workspace_changes` fields specified above.
+- Exclude a future `changes/briefs/.gates/` directory from the implementation fingerprint; change `0023-per-brief-review-records` introduces that directory and its matching exclusion after this change.
 - Fingerprint without Git, reimplement `.gitignore` matching, or add fingerprint include or exclude settings.
 - Detect stale screenshots mechanically, or make `mark-clean` check artifacts or workbooks.
 - Ship tool-specific or Xcode-specific commands; those belong in each project's canonical docs.
@@ -247,9 +258,9 @@ None.
 
 Build this in the order of the six parts, with each part's tests passing before the next begins.
 
-Add a read-only file-listing method to the existing Git adapter, returning tracked files and untracked, non-ignored files, and extend its fake to model a missing repository and a failing `git`. Add files under `.agent-flow/templates/` by walking that directory directly, since Git may ignore it. Hash listed files outside the excluded directories, derive the aggregate from sorted path-and-hash pairs, and store both beside the target hash in the implementation gate record; `gate_status` compares all three and falls back to the recorded target.
+Add a read-only file-listing method to the existing Git adapter, returning tracked files and untracked, non-ignored files, and extend its fake to model a missing repository and a failing `git`. Add files under `.agent-flow/templates/` by walking that directory directly, since Git may ignore it. Hash listed files outside `changes/current/` and the rest of `.agent-flow/`, derive the aggregate from sorted path-and-hash pairs, and store both beside the target and active-brief hashes in the implementation gate record; `gate_status` compares them and falls back to the recorded target.
 
-State the fingerprint boundary in `docs/prompt-workflow-philosophy.md` beside the rule on reviewing the final filesystem state: fingerprinted are tracked files, untracked files Git does not ignore, and `.agent-flow/templates/` overrides; excluded are the current change directory, the regenerated embedded CLI and wrapper, and other untracked ignored files.
+State the fingerprint boundary in `docs/prompt-workflow-philosophy.md` beside the rule on reviewing the final filesystem state: fingerprinted are tracked files, untracked files Git does not ignore, and `.agent-flow/templates/` overrides; excluded are the current change directory, the rest of `.agent-flow/`, and other untracked ignored files.
 
 Make sequence parsing accept any digit width in one shared helper used by allocation and validation. Make the three change paths constants, drop the retired settings from the config model and help, and report them as `setting_retired` through the mechanism `0021` adds for retired surfaces.
 
@@ -257,12 +268,14 @@ Add `current_behavior` to the app flavors' required slots and to the app branch 
 
 Keep workbook section lists by kind in one table used by both `append` and `validate`. Put the completion rules, scenario accounting, reproducer rule, and PR-comment intake in `partials/implementation-workflow.md.j2`, the `Test Gaps` section and scope-note labels in `partials/review-output.md.j2`, the `### ui` rule in the app-flavor part of the contact-surface partial, and the swift-app build rule in the implement prompt's swift-app branch.
 
+Dependencies, entrypoints, and wheel and sdist targets stay unchanged. Edited prompt templates live under `agent_flow/assets/templates/`, which the wheel already ships, and `sync` rebuilds the embedded CLI without adding another generated asset.
+
 ## Acceptance Criteria
 
 - A clean implementation gate becomes required after any added, changed, or removed fingerprinted file, names those paths, and counts `.agent-flow/templates/` overrides even when Git ignores them, and survives workbook edits, embedded CLI rebuilds, and changes to other untracked ignored files; `agent status` agrees with `gate status`.
 - The change folders are fixed under `changes/`; configs that set the retired path settings keep working with a `setting_retired` warning, and `configure` removes them; sequence numbers of any digit width are read.
 - App-flavor briefs require `Current Behavior`, and the template places it after `Request`.
-- Visual moments are absent everywhere without the setting and fully enforced with it.
+- Without the setting, prompts have no visual-moment guidance and validation imposes no moment requirements; with it, moments are fully enforced.
 - Structured workbook entries are written and checked by kind.
 - Rendered `implement` and `review` prompts contain the completion rules, scenario accounting, reproducer rule, PR-comment intake, `Test Gaps`, and scope-note labels; swift-app prompts contain the build rule; swift-app and web-app `clarify` and `review-brief` prompts contain the `### ui` rule.
 - Focused subprocess tests in disposable projects cover the scenarios above, and the full test suite and Ruff checks pass through `uv run --active`.

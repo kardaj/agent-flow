@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -21,10 +22,11 @@ import agent_flow
 from agent_flow import __version__
 from agent_flow.adapters import PROVIDERS, resolve_provider
 from agent_flow.adapters.agent_cli import resolve_executable
-from agent_flow.adapters.git import GitAdapter, GitBranchMutation, SubprocessGitAdapter
+from agent_flow.adapters.git import GitAdapter, GitBranchMutation, GitWorkspaceError, SubprocessGitAdapter
 from agent_flow.brief import (
     create_brief,
     format_brief,
+    parse_visual_moments,
     read_brief,
     resolve_brief_path,
     validate_brief,
@@ -34,11 +36,13 @@ from agent_flow.config import (
     CONFIG_FILE_NAME,
     initial_config_text,
     load_config,
+    retired_setting_warnings,
     validate_config,
     validate_test_review,
 )
 from agent_flow.flavors import RETIRED_SURFACE_IDS, surface_rows
 from agent_flow.models import (
+    CURRENT_DIR,
     GateName,
     GateState,
     ProjectConfig,
@@ -56,6 +60,20 @@ from agent_flow.templates import (
 )
 
 PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
+WORKBOOK_SECTIONS: dict[str, tuple[str, ...]] = {
+    "implementation": (
+        "What Changed",
+        "Canonical And Brief Alignment",
+        "Tests And Verification",
+        "Surprises And Struggles",
+        "Workflow Learnings",
+        "Follow-Ups",
+    ),
+    "review": ("Review", "Findings", "Scope Notes"),
+    "review-resolution": ("Dispositions", "Changes", "Verification"),
+    "pr-comment": ("Comments And Dispositions", "Changes", "Verification"),
+}
+STRUCTURED_WORKBOOK_MARKER = "<!-- agent-flow:structured-entry -->"
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
 EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing")
 EMBEDDED_MAIN = "\n".join(
@@ -427,13 +445,126 @@ def gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> d
 
     record_path = _gate_record_path(config, gate_name)
     if not record_path.exists():
-        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": None}
+        return _gate_result(gate_name, None, "no_record")
     record = json.loads(record_path.read_text())
-    if target and record.get("target_hash") != hash_file(target):
-        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": record}
     if record.get("readiness") != "ready":
-        return {"gate": gate_name, "state": GateState.REQUIRED.value, "record": record}
-    return {"gate": gate_name, "state": GateState.FRESH.value, "record": record}
+        return _gate_result(gate_name, record, "not_ready")
+    if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+        if any(key not in record for key in ("workspace_fingerprint", "workspace_files", "active_brief_hash")):
+            return _gate_result(gate_name, record, "record_outdated")
+        try:
+            fingerprint, files = _workspace_fingerprint(config)
+            active_brief_hash = _active_brief_hash(config)
+        except (GitWorkspaceError, OSError) as exc:
+            return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
+        recorded_files = record["workspace_files"]
+        if fingerprint != record["workspace_fingerprint"]:
+            changes = {
+                "added": sorted(files.keys() - recorded_files.keys()),
+                "changed": sorted(
+                    path for path in files.keys() & recorded_files.keys() if files[path] != recorded_files[path]
+                ),
+                "removed": sorted(recorded_files.keys() - files.keys()),
+            }
+            return _gate_result(gate_name, record, "workspace_changed", changes=changes)
+        if active_brief_hash != record["active_brief_hash"]:
+            return _gate_result(gate_name, record, "target_changed")
+    return _gate_target_status(config, gate_name, record, target)
+
+
+def _gate_target_status(
+    config: ProjectConfig, gate_name: str, record: dict[str, Any], target: Path | None
+) -> dict[str, Any]:
+    recorded_target = (
+        Path(record["target"]) if gate_name == GateName.IMPLEMENTATION_REVIEW.value and record.get("target") else None
+    )
+    checked_target = target or recorded_target
+    if checked_target is not None and not checked_target.is_absolute():
+        checked_target = config.paths.root / checked_target
+    if checked_target:
+        if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+            try:
+                target_hash = _hash_workspace_path(checked_target, str(checked_target))
+            except OSError as exc:
+                return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
+        else:
+            target_hash = hash_file(checked_target) if checked_target.is_file() else None
+        if target_hash is None or record.get("target_hash") != target_hash:
+            return _gate_result(gate_name, record, "target_changed")
+    return _gate_result(gate_name, record, None)
+
+
+def _gate_result(
+    gate_name: str,
+    record: dict[str, Any] | None,
+    reason: str | None,
+    *,
+    changes: dict[str, list[str]] | None = None,
+    detail: str | None = None,
+) -> dict[str, Any]:
+    result = {
+        "gate": gate_name,
+        "state": GateState.REQUIRED.value if reason else GateState.FRESH.value,
+        "record": record,
+        "reason": reason,
+        "workspace_changes": changes,
+    }
+    if detail is not None:
+        result["detail"] = detail
+    return result
+
+
+def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
+    root = config.paths.root
+    files = set(SubprocessGitAdapter(root).workspace_files())
+    templates = config.paths.templates
+    if templates.exists():
+        for directory, child_dirs, child_files in os.walk(templates, followlinks=False, onerror=_raise_walk_error):
+            for name in (*child_dirs, *child_files):
+                path = Path(directory) / name
+                if path.is_file() or path.is_symlink():
+                    files.add(path.relative_to(root).as_posix())
+    hashes: dict[str, str] = {}
+    for relative in sorted(files):
+        if relative.startswith(f"{CURRENT_DIR.as_posix()}/") or (
+            relative.startswith(".agent-flow/") and not relative.startswith(".agent-flow/templates/")
+        ):
+            continue
+        path = root / relative
+        digest = _hash_workspace_path(path, relative)
+        if digest is not None:
+            hashes[relative] = digest
+    aggregate = hashlib.sha256()
+    for relative, digest in hashes.items():
+        aggregate.update(relative.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
+    return aggregate.hexdigest(), hashes
+
+
+def _raise_walk_error(exc: OSError) -> None:
+    raise OSError(f"{exc.filename}: {exc}") from exc
+
+
+def _hash_workspace_path(path: Path, relative: str) -> str | None:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    try:
+        if stat.S_ISLNK(mode):
+            content = os.readlink(path).encode("utf-8", "surrogateescape")
+        elif stat.S_ISREG(mode):
+            content = path.read_bytes()
+        else:
+            raise OSError("unsupported fingerprinted file type")
+    except OSError as exc:
+        raise OSError(f"{relative}: {exc}") from exc
+    executable = b"1" if mode & stat.S_IXUSR else b"0"
+    return hashlib.sha256(executable + b"\0" + content).hexdigest()
+
+
+def _active_brief_hash(config: ProjectConfig) -> str | None:
+    path = config.paths.current / "CHANGE.md"
+    return _hash_workspace_path(path, path.relative_to(config.paths.root).as_posix())
 
 
 def mark_gate_clean(
@@ -441,15 +572,36 @@ def mark_gate_clean(
 ) -> Path:
     """Record a clean quality gate for a target file."""
 
-    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
+    recorded_target = str(target)
+    if not target.is_absolute():
+        target = config.paths.root / target
+    if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+        try:
+            target_hash = _hash_workspace_path(target, str(target))
+            if target_hash is None:
+                raise OSError(f"{target}: file missing")
+        except OSError as exc:
+            raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
+    else:
+        target_hash = hash_file(target)
     record = {
         "gate": gate_name,
-        "target": str(target),
-        "target_hash": hash_file(target),
+        "target": recorded_target,
+        "target_hash": target_hash,
         "review_agent_id": review_agent_id,
         "readiness": readiness,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+        try:
+            fingerprint, files = _workspace_fingerprint(config)
+            active_brief_hash = _active_brief_hash(config)
+        except (GitWorkspaceError, OSError) as exc:
+            raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
+        record["workspace_fingerprint"] = fingerprint
+        record["workspace_files"] = files
+        record["active_brief_hash"] = active_brief_hash
+    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
     path = _gate_record_path(config, gate_name)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     return path
@@ -475,7 +627,10 @@ def workbook_append(config: ProjectConfig, kind: str, title: str, body: str = ""
 
     workbook = _ensure_workbook(config)
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    entry = f"\n### {timestamp} - {kind}: {title}\n\n{body.rstrip()}\n"
+    sections = WORKBOOK_SECTIONS.get(kind, ())
+    section_text = "".join(f"#### {heading}\n\n" for heading in sections)
+    marker = f"{STRUCTURED_WORKBOOK_MARKER}\n\n" if sections else ""
+    entry = f"\n### {timestamp} - {kind}: {title}\n\n{marker}{body.rstrip()}\n\n{section_text}"
     with workbook.open("a") as file:
         file.write(entry)
     return workbook
@@ -497,7 +652,37 @@ def validate_workbook(config: ProjectConfig) -> ValidationResult:
                 )
             ],
         )
-    return ValidationResult(ok=True)
+    if not workbook.exists():
+        return ValidationResult(ok=True)
+    text = workbook.read_text()
+    entries = list(re.finditer(r"^### (?P<title>.+?) - (?P<kind>[\w-]+): (?P<name>.+)$", text, re.MULTILINE))
+    if not entries:
+        return ValidationResult(ok=True)
+    entry = entries[-1]
+    kind = entry.group("kind")
+    required = WORKBOOK_SECTIONS.get(kind)
+    if required is None:
+        return ValidationResult(ok=True)
+    body = text[entry.end() :]
+    if STRUCTURED_WORKBOOK_MARKER not in body:
+        return ValidationResult(ok=True)
+    headings = list(re.finditer(r"^#### (?P<heading>.+)$", body, re.MULTILINE))
+    sections = {
+        match.group("heading"): body[
+            match.end() : headings[index + 1].start() if index + 1 < len(headings) else len(body)
+        ].strip()
+        for index, match in enumerate(headings)
+    }
+    errors = [
+        ValidationMessage(
+            "workbook_entry_incomplete",
+            f"{entry.group('name')} ({kind}) is missing or has an empty section: {heading}",
+            str(workbook),
+        )
+        for heading in required
+        if not sections.get(heading)
+    ]
+    return ValidationResult(ok=not errors, errors=errors)
 
 
 def artifacts_list(config: ProjectConfig) -> list[dict[str, Any]]:
@@ -524,7 +709,8 @@ def artifacts_validate(config: ProjectConfig) -> ValidationResult:
     """Validate registered artifact paths and names."""
 
     errors: list[ValidationMessage] = []
-    for entry in artifacts_list(config):
+    entries = artifacts_list(config)
+    for entry in entries:
         path = Path(str(entry.get("path", "")))
         name = str(entry.get("name", ""))
         if not path.exists():
@@ -533,6 +719,20 @@ def artifacts_validate(config: ProjectConfig) -> ValidationResult:
             errors.append(
                 ValidationMessage("artifact_name_invalid", f"artifact name is not filesystem-safe: {name}", str(path))
             )
+    active_brief = config.paths.current / "CHANGE.md"
+    if config.visual_moments_instruction and config.visual_moments_instruction.strip() and active_brief.exists():
+        moments, moment_errors = parse_visual_moments(read_brief(active_brief).body, active_brief)
+        errors.extend(moment_errors)
+        registered = {str(entry.get("name")) for entry in entries if entry.get("kind") == "visual-moment"}
+        for slug in moments:
+            if slug not in registered:
+                errors.append(
+                    ValidationMessage(
+                        "visual_moment_missing",
+                        f"no screenshot registered for visual moment: {slug}",
+                        str(active_brief),
+                    )
+                )
     return ValidationResult(ok=not errors, errors=errors)
 
 
@@ -540,7 +740,7 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     """Run project setup diagnostics."""
 
     errors: list[ValidationMessage] = []
-    warnings = _doctor_retired_surface_warnings(config)
+    warnings = [*_doctor_retired_surface_warnings(config), *retired_setting_warnings(config)]
     if not config.paths.config.exists():
         errors.append(ValidationMessage("config_missing", "missing agent-flow.config", str(config.paths.config)))
     artifact = config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME
@@ -961,6 +1161,8 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         "retired_configured_surfaces": [surface for surface in configured_surfaces if surface in RETIRED_SURFACE_IDS],
         "has_only_retired_surfaces": bool(configured_surfaces)
         and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),
+        "retired_settings": config.retired_settings,
+        "visual_moments_instruction": config.visual_moments_instruction,
         "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in config.canonical_docs.items()},
         "test_review": config.test_review,
         "config": config,

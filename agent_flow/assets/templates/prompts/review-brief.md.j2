@@ -8,6 +8,9 @@ This is a read-only brief quality gate:
 - Do not rewrite the brief.
 - Do not broaden the requested change.
 - Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
+{% if visual_moments_instruction and visual_moments_instruction.strip() %}
+- Check that scenarios needing visual inspection name unique `Visual moments:` slugs and say what each screenshot must show. The capture instruction is "{{ visual_moments_instruction }}".
+{% endif %}
 
 Human-readability review contract:
 

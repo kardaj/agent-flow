@@ -533,12 +533,13 @@ def test_sync_never_rewrites_the_durable_config_and_still_refreshes_managed_file
     assert not stale_file.exists()
     assert synced.name == "Custom Name"
     assert synced.flavor == "web-app"
-    assert synced.workflow.briefs_dir == "work/items"
+    assert synced.paths.briefs == tmp_path / "changes/briefs"
+    assert synced.retired_settings == {"workflow.briefs_dir": "work/items"}
     assert synced.workflow.sequence_digits == 4
     assert synced.surfaces == tuple(default_surfaces_for_flavor("web-app"))
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
     assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
-    assert (tmp_path / "work" / "items").is_dir()
+    assert not (tmp_path / "work" / "items").exists()
 
 
 def test_sync_requires_an_existing_config_and_init_refuses_to_overwrite_one(tmp_path: Path) -> None:
@@ -2889,7 +2890,8 @@ def test_agent_validate_config_rejects_invalid_surface_and_adapter_mode(
     codes = {error["code"] for error in data["errors"]}
 
     assert data["ok"] is False
-    assert {"surface_id_invalid", "adapter_mode_invalid", "sequence_digits_invalid", "path_value_invalid"} <= codes
+    assert {"surface_id_invalid", "adapter_mode_invalid", "sequence_digits_invalid"} <= codes
+    assert any(warning["code"] == "setting_retired" for warning in data["warnings"])
 
 
 def test_agent_validate_config_rejects_invalid_canonical_doc_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -3087,6 +3089,7 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
         "git",
         "canonical_docs.<id>",
         "test_review",
+        "visual_moments",
     }
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
     assert not [entry for entry in data["do_not_edit_directly"] if "prompts/agent-flow-" in entry]
