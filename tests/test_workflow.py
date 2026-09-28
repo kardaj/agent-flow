@@ -2053,13 +2053,13 @@ def test_start_requires_fresh_brief_gate(tmp_path: Path) -> None:
     assert result["state"] == "QUALITY_GATE_REQUIRED"
 
 
-def test_gate_records_are_current_work_state(tmp_path: Path) -> None:
+def test_queued_brief_gate_records_are_per_brief(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
 
     record = mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
 
-    assert record == tmp_path / "changes" / "current" / "gates" / "brief-review.json"
+    assert record == tmp_path / "changes" / "briefs" / ".gates" / f"{brief.id}.json"
     assert not (tmp_path / ".agent-flow" / "gates").exists()
     assert gate_status(project.config, GateName.BRIEF_REVIEW.value, brief.path)["state"] == "QUALITY_GATE_FRESH"
 

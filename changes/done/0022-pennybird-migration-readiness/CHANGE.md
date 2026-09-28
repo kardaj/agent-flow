@@ -2,10 +2,10 @@
 id: 0022-pennybird-migration-readiness
 sequence: 22
 slug: pennybird-migration-readiness
-status: todo
+status: done
 created_at: 2026-09-27T09:10:00+02:00
 started_at: 2026-09-27T16:09:48+02:00
-finished_at:
+finished_at: 2026-09-27T20:08:24+02:00
 branch: change/0022-pennybird-migration-readiness
 project_flavor: python-lib
 contact_surfaces:

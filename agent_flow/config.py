@@ -745,7 +745,7 @@ def config_help() -> dict[str, Any]:
                 "use": "Control tracked repository integrations independently of workflow branch mutation.",
                 "fields": {
                     "update_pyproject": "boolean; write agent-flow metadata into pyproject.toml",
-                    "manage_gitignore": "boolean; keep the current-change directory listed in .gitignore",
+                    "manage_gitignore": "boolean; keep changes/current/ and changes/briefs/.gates/ listed in .gitignore",
                 },
             },
             {

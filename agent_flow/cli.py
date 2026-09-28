@@ -533,10 +533,11 @@ def agent_gate_mark_clean(gate_name: str, target: Path, review_agent_id: str, re
 @agent_gate.command("invalidate")
 @click.option("--gate", "gate_name", default=GateName.BRIEF_REVIEW.value)
 @click.option("--reason", required=True)
-def agent_gate_invalidate(gate_name: str, reason: str) -> None:
+@click.option("--target", type=click.Path(path_type=Path), default=None)
+def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> None:
     """Invalidate a gate."""
 
-    _json({"record": str(invalidate_gate(_config(), gate_name, reason))})
+    _json({"record": str(invalidate_gate(_config(), gate_name, reason, target))})
 
 
 @agent.command("doctor")

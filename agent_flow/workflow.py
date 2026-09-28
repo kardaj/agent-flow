@@ -202,6 +202,7 @@ def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> bool
 
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
+    _migrate_queued_brief_gate(config)
     _install_embedded_artifact(cached_artifact, artifact_path)
     _write_local_cli(config)
     if config.integration.manage_gitignore:
@@ -318,28 +319,49 @@ def start_change(config: ProjectConfig, brief_or_id: str, git_adapter: GitAdapte
     gate = gate_status(config, GateName.BRIEF_REVIEW.value, source)
     if gate["state"] != GateState.FRESH.value:
         raise RuntimeError("fresh ready brief quality gate is required before start")
+    current_gate = _gate_record_path(config, GateName.BRIEF_REVIEW.value)
+    if current_gate.exists():
+        raise FileExistsError(f"brief review record already exists: {current_gate}")
 
     brief = read_brief(source)
+    source_before = source.read_bytes()
     branch = _start_branch_name(config, brief.frontmatter)
     branch_mutation = _ensure_start_branch(config, branch, git_adapter)
 
-    brief.frontmatter["started_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
-    brief.frontmatter["branch"] = branch
-    write_brief(brief)
-
     config.paths.current.mkdir(parents=True, exist_ok=True)
     current_brief = config.paths.current / "CHANGE.md"
-    current_brief.write_text(format_brief(brief.frontmatter, brief.body))
-    if config.workflow.workbook_required_for_managed_changes:
-        _ensure_workbook(config)
-
-    return {
-        "current": current(config),
-        "source_brief": str(source),
-        "branch_action": branch_mutation.action,
-        "git": branch_mutation.to_dict(),
-        "agent_launch": launch_plan(config, current_brief),
-    }
+    queued_gate = _gate_record_path(config, GateName.BRIEF_REVIEW.value, source)
+    workbook = config.paths.current / "WORKBOOK.md"
+    workbook_existed = workbook.exists()
+    gate_dir_existed = current_gate.parent.exists()
+    try:
+        brief.frontmatter["started_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        brief.frontmatter["branch"] = branch
+        write_brief(brief)
+        current_brief.write_text(format_brief(brief.frontmatter, brief.body))
+        if config.workflow.workbook_required_for_managed_changes:
+            _ensure_workbook(config)
+        result = {
+            "current": current(config),
+            "source_brief": str(source),
+            "branch_action": branch_mutation.action,
+            "git": branch_mutation.to_dict(),
+            "agent_launch": launch_plan(config, current_brief),
+        }
+        current_gate.parent.mkdir(parents=True, exist_ok=True)
+        queued_gate.replace(current_gate)
+    except Exception:
+        current_brief.unlink(missing_ok=True)
+        if not workbook_existed:
+            workbook.unlink(missing_ok=True)
+        if not gate_dir_existed:
+            try:
+                current_gate.parent.rmdir()
+            except OSError:
+                pass
+        source.write_bytes(source_before)
+        raise
+    return result
 
 
 def _start_branch_name(config: ProjectConfig, frontmatter: dict[str, Any]) -> str:
@@ -443,7 +465,12 @@ def validate_all(config: ProjectConfig) -> ValidationResult:
 def gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> dict[str, Any]:
     """Return quality-gate freshness for a target."""
 
-    record_path = _gate_record_path(config, gate_name)
+    try:
+        record_path = _gate_record_path(config, gate_name, target)
+    except ValueError:
+        if gate_name != GateName.BRIEF_REVIEW.value:
+            raise
+        record_path = _gate_record_path(config, gate_name)
     if not record_path.exists():
         return _gate_result(gate_name, None, "no_record")
     record = json.loads(record_path.read_text())
@@ -526,8 +553,10 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
                     files.add(path.relative_to(root).as_posix())
     hashes: dict[str, str] = {}
     for relative in sorted(files):
-        if relative.startswith(f"{CURRENT_DIR.as_posix()}/") or (
-            relative.startswith(".agent-flow/") and not relative.startswith(".agent-flow/templates/")
+        if (
+            relative.startswith(f"{CURRENT_DIR.as_posix()}/")
+            or relative.startswith("changes/briefs/.gates/")
+            or (relative.startswith(".agent-flow/") and not relative.startswith(".agent-flow/templates/"))
         ):
             continue
         path = root / relative
@@ -572,6 +601,7 @@ def mark_gate_clean(
 ) -> Path:
     """Record a clean quality gate for a target file."""
 
+    path = _gate_record_path(config, gate_name, target)
     recorded_target = str(target)
     if not target.is_absolute():
         target = config.paths.root / target
@@ -601,17 +631,16 @@ def mark_gate_clean(
         record["workspace_fingerprint"] = fingerprint
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
-    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
-    path = _gate_record_path(config, gate_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     return path
 
 
-def invalidate_gate(config: ProjectConfig, gate_name: str, reason: str) -> Path:
+def invalidate_gate(config: ProjectConfig, gate_name: str, reason: str, target: Path | None = None) -> Path:
     """Invalidate a quality gate."""
 
-    config.paths.gate_dir.mkdir(parents=True, exist_ok=True)
-    path = _gate_record_path(config, gate_name)
+    path = _gate_record_path(config, gate_name, target)
+    path.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "gate": gate_name,
         "readiness": "invalidated",
@@ -787,7 +816,29 @@ def doctor(config: ProjectConfig) -> ValidationResult:
                 "current_not_gitignored", "changes/current is not ignored by .gitignore", str(config.paths.current)
             )
         )
+    warnings.extend(_doctor_brief_gate_warnings(config))
     return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def _doctor_brief_gate_warnings(config: ProjectConfig) -> list[ValidationMessage]:
+    warnings: list[ValidationMessage] = []
+    brief_gate_dir = config.paths.briefs / ".gates"
+    if not _gitignore_lists(config, brief_gate_dir):
+        warnings.append(
+            ValidationMessage(
+                "brief_gates_not_gitignored",
+                "changes/briefs/.gates is not ignored by .gitignore",
+                str(brief_gate_dir),
+            )
+        )
+    for record in sorted(brief_gate_dir.glob("*.json")):
+        if not (config.paths.briefs / f"{record.stem}.md").is_file():
+            warnings.append(
+                ValidationMessage(
+                    "brief_review_record_orphaned", f"brief review record has no queued brief: {record}", str(record)
+                )
+            )
+    return warnings
 
 
 def _doctor_retired_surface_warnings(config: ProjectConfig) -> list[ValidationMessage]:
@@ -1036,27 +1087,39 @@ def _copy_import_package(package: str, destination_root: Path) -> None:
 
 
 def ensure_current_gitignored(config: ProjectConfig) -> None:
-    """Ensure the current workspace is ignored by Git."""
+    """Ensure local change state is ignored by Git."""
 
     gitignore = config.paths.root / ".gitignore"
-    ignore_value = str(config.paths.current.relative_to(config.paths.root)).rstrip("/") + "/"
     if gitignore.exists():
         lines = gitignore.read_text().splitlines()
     else:
         lines = []
-    if ignore_value not in lines:
-        lines.append(ignore_value)
+    expected = (
+        _gitignore_entry(config, config.paths.current),
+        _gitignore_entry(config, config.paths.briefs / ".gates"),
+    )
+    if any(entry not in lines for entry in expected):
+        for entry in expected:
+            if entry not in lines:
+                lines.append(entry)
         gitignore.write_text("\n".join(lines).rstrip() + "\n")
 
 
 def current_is_gitignored(config: ProjectConfig) -> bool:
     """Check whether the current workspace is listed in .gitignore."""
 
+    return _gitignore_lists(config, config.paths.current)
+
+
+def _gitignore_entry(config: ProjectConfig, path: Path) -> str:
+    return path.relative_to(config.paths.root).as_posix().rstrip("/") + "/"
+
+
+def _gitignore_lists(config: ProjectConfig, path: Path) -> bool:
     gitignore = config.paths.root / ".gitignore"
     if not gitignore.exists():
         return False
-    ignore_value = str(config.paths.current.relative_to(config.paths.root)).rstrip("/") + "/"
-    return ignore_value in gitignore.read_text().splitlines()
+    return _gitignore_entry(config, path) in gitignore.read_text().splitlines()
 
 
 def update_agents_md_instruction(config: ProjectConfig) -> None:
@@ -1218,6 +1281,32 @@ def _archive_optional_files(config: ProjectConfig, archive_dir: Path) -> None:
         shutil.copytree(config.paths.gate_dir, archive_dir / "gates")
 
 
-def _gate_record_path(config: ProjectConfig, gate_name: str) -> Path:
+def _gate_record_path(config: ProjectConfig, gate_name: str, target: Path | None = None) -> Path:
+    if gate_name == GateName.BRIEF_REVIEW.value and target is not None:
+        selected = Path(os.path.abspath(config.paths.root / target))
+        if selected == config.paths.current / "CHANGE.md" and selected.is_file():
+            return config.paths.gate_dir / "brief-review.json"
+        if selected.parent == config.paths.briefs and selected.suffix == ".md" and selected.is_file():
+            return config.paths.briefs / ".gates" / f"{selected.stem}.json"
+        raise ValueError(f"brief_review_target_invalid: {target}")
     safe_name = gate_name.replace("/", "-")
     return config.paths.gate_dir / f"{safe_name}.json"
+
+
+def _migrate_queued_brief_gate(config: ProjectConfig) -> None:
+    """Move a legacy queued brief review record without replacing a newer per-brief record."""
+
+    if (config.paths.current / "CHANGE.md").exists():
+        return
+    legacy = config.paths.gate_dir / "brief-review.json"
+    if not legacy.is_file():
+        return
+    try:
+        record = json.loads(legacy.read_text())
+        target = Path(record["target"])
+        destination = _gate_record_path(config, GateName.BRIEF_REVIEW.value, target)
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if destination != legacy and not destination.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        legacy.replace(destination)
