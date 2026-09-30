@@ -59,9 +59,11 @@ def review_project(tmp_path: Path) -> Path:
             "#!/bin/sh\n"
             "pwd > provider-cwd\n"
             ": > provider-args\n"
-            'while [ "$#" -gt 1 ]; do printf "%s\\n" "$1" >> provider-args; shift; done\n'
+            'structured=""\n'
+            'while [ "$#" -gt 1 ]; do case "$1" in --json|--json-schema) structured=1;; esac; printf "%s\\n" "$1" >> provider-args; shift; done\n'
             'if [ "$1" = "-" ]; then cat > provider-prompt; else printf "%s" "$1" > provider-prompt; fi\n'
             "touch provider-launched\n"
+            'if [ "$structured" ]; then cat structured-events; printf "%s\\n" "provider diagnostic" >&2; touch provider-finished; exit "${REVIEW_EXIT:-0}"; fi\n'
             'printf "%s\\n" "session-id: review-123" "progress: inspecting workspace"\n'
             'printf "%s\\n" "provider diagnostic" >&2\n'
             'if [ "${REVIEW_LARGE_OUTPUT:-}" ]; then head -c 200000 /dev/zero | tr "\\000" x; fi\n'
@@ -71,6 +73,7 @@ def review_project(tmp_path: Path) -> Path:
         )
         executable.chmod(0o755)
     configure_review(tmp_path)
+    write_alignment_events(tmp_path)
     return tmp_path
 
 
@@ -93,10 +96,13 @@ def configure_review(root: Path, **overrides: object) -> None:
 
 
 def invoke(root: Path, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess[str]:
+    controlled_environment = {
+        key: value for key, value in os.environ.items() if key not in {"REVIEW_EXIT", "REVIEW_LARGE_OUTPUT"}
+    }
     return subprocess.run(
         [str(root / ".agent-flow" / "cli.sh"), *args],
         cwd=cwd or root,
-        env={**os.environ, **env},
+        env={**controlled_environment, **env},
         capture_output=True,
         text=True,
         check=False,
@@ -113,6 +119,705 @@ def make_target(root: Path) -> Path:
     target = root / "target brief.md"
     target.write_text("# Explicit target\n")
     return target
+
+
+ALIGNMENT_COMMANDS = [("alignment-review",), ("agent", "alignment-review"), ("agent", "review", "alignment")]
+
+
+def alignment_report() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "status": "blocked",
+        "summary": "One configured document is missing.",
+        "findings": [],
+        "coverage": [
+            {
+                "document": "docs/policy.md",
+                "status": "reviewed",
+                "areas": ["CLI"],
+                "evidence": "Inspected CLI errors.",
+                "limitations": [],
+            },
+            {
+                "document": "docs/unavailable.md",
+                "status": "unavailable",
+                "areas": [],
+                "evidence": "Missing file.",
+                "limitations": ["Missing document."],
+            },
+        ],
+        "documentation_coherence": {
+            "reviewer": "docs-reviewer",
+            "status": "incomplete",
+            "documents": ["docs/policy.md", "docs/unavailable.md"],
+            "comparisons": ["CLI rules"],
+            "limitations": ["Missing document."],
+        },
+        "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
+        "limitations": ["Tests were not run."],
+    }
+
+
+def write_alignment_events(root: Path, report: object | None = None, provider: str = "codex") -> None:
+    report = alignment_report() if report is None else report
+    if provider == "codex":
+        events = [
+            {"type": "thread.started", "thread_id": "review-123"},
+            {
+                "type": "item.completed",
+                "item": {"type": "command_execution", "aggregated_output": "WHOLE REPO TRANSCRIPT\n" * 1000},
+            },
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "Progress: reading documents."}},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
+            {"type": "turn.completed"},
+        ]
+    else:
+        events = [
+            {"type": "system", "subtype": "init", "session_id": "review-123"},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "WHOLE REPO TRANSCRIPT"}]}},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": "review-123",
+                "structured_output": report,
+            },
+        ]
+    (root / "structured-events").write_text("".join(json.dumps(event) + "\n" for event in events))
+
+
+def configure_alignment(root: Path) -> Path:
+    document = root / "docs" / "policy.md"
+    document.parent.mkdir()
+    document.write_text("# Policy\nCLI errors must be actionable.\n")
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["canonical_docs"] = {"policy": {"paths": ["docs/policy.md", "docs/unavailable.md"]}}
+    write_config_text(root / "agent-flow.config", data)
+    return document
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("command", ALIGNMENT_COMMANDS)
+def test_alignment_review_covers_repository_without_active_change(
+    review_project: Path, provider: str, command: tuple[str, ...]
+) -> None:
+    root = review_project
+    configure_alignment(root)
+    write_alignment_events(root, provider=provider)
+    nested = root / "nested"
+    nested.mkdir()
+    result = invoke(root, *command, "--agent", provider, "-o", "alignment.log", cwd=nested)
+    assert result.returncode == 0, result.stderr
+    transcript = (nested / "alignment.log").read_text()
+    assert "WHOLE REPO TRANSCRIPT" in transcript and "provider diagnostic" in transcript
+    assert "WHOLE REPO TRANSCRIPT" not in result.stdout + result.stderr
+    assert "provider diagnostic" not in result.stdout + result.stderr
+    if command[0] == "agent":
+        report = json.loads(result.stdout)
+        assert report["status"] == "blocked"
+        assert report["reviewer"]["session_id"] == "review-123"
+        assert report["documentation_coherence"]["reviewer"] == "docs-reviewer"
+    else:
+        assert result.stdout.startswith("Alignment: blocked")
+        assert "Documentation coherence: incomplete" in result.stdout
+        assert len(result.stdout.splitlines()) < 15
+    assert (root / "provider-cwd").read_text().strip() == str(root.resolve())
+    assert f"provider={provider}" in result.stderr
+    args = (root / "provider-args").read_text().splitlines()
+    assert ("--sandbox" in args and "read-only" in args) if provider == "codex" else "plan" in args
+    if provider == "codex":
+        assert args[:-3] == [
+            "exec",
+            "--ephemeral",
+            "--sandbox",
+            "read-only",
+            "--model",
+            "gpt-6-luna",
+            "-c",
+            'model_reasoning_effort="high"',
+            "-c",
+            "agents.enabled=true",
+            "-c",
+            'agents.default_subagent_model="gpt-6-luna"',
+            "-c",
+            'agents.default_subagent_reasoning_effort="high"',
+        ]
+        assert args[-3:-1] == ["--json", "--output-schema"]
+        assert not Path(args[-1]).exists()
+    else:
+        assert args[-2] == "--json-schema"
+        assert json.loads(args[-1])["properties"]["status"]["enum"] == ["aligned", "needs work", "blocked"]
+    authority = invoke(root, "agent", "prompt", "alignment-review")
+    assert authority.returncode == 0, authority.stderr
+    prompt = (root / "provider-prompt").read_text()
+    assert prompt.startswith(authority.stdout.rstrip())
+    assert "docs/policy.md" in prompt and "docs/unavailable.md" in prompt
+    assert "Review: alignment-review" in prompt
+    assert "Gate:" not in prompt
+    for contract in (
+        "Do not edit files.",
+        "Do not implement fixes or mark gates clean",
+        "Beyond the required documentation reviewer",
+        "Always launch one dedicated read-only documentation coherence sub-agent",
+        "agent prompt review-docs",
+        "complete configured canonical-document inventory",
+        "Assign this sub-agent only the coherence of the canonical documents among themselves",
+        "Do not claim this independent pass was completed by the parent",
+        "independent documentation coherence pass completed",
+        "generic `default` agent with model `gpt-6-luna` and reasoning effort `high`",
+        "Wait for all delegated work",
+        "Divide checklist work by disjoint test areas",
+        "Review the whole repository",
+        "including pre-existing behavior",
+        "Active and queued Change Briefs are context only",
+        "cite the canonical document and rule or section",
+        "Account for every listed document",
+        "unavailable documents",
+        "`aligned`",
+        "`needs work`",
+        "Return only one JSON object",
+        "`blocked`",
+        "does not record or satisfy",
+    ):
+        assert contract in prompt
+    assert not (root / "changes" / "current" / "CHANGE.md").exists()
+    assert not list((root / "changes" / "current" / "gates").glob("*.json"))
+
+
+@pytest.mark.parametrize("command", ALIGNMENT_COMMANDS)
+def test_alignment_review_requires_configured_docs_before_opening_log(
+    review_project: Path, command: tuple[str, ...]
+) -> None:
+    root = review_project
+    log = root / "review.log"
+    log.write_text("previous review")
+    result = invoke(root, *command, "-o", str(log))
+    assert result.returncode == 1
+    assert "canonical_docs.<id>.paths" in result.stderr
+    assert log.read_text() == "previous review"
+    assert not (root / "provider-launched").exists()
+
+
+@pytest.mark.parametrize("input_name", ["config", "document", "missing-document", "active-brief", "checklist"])
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
+def test_alignment_log_cannot_overwrite_review_inputs(review_project: Path, input_name: str, alias: str) -> None:
+    root = review_project
+    document = configure_alignment(root)
+    active = root / "changes" / "current" / "CHANGE.md"
+    active.write_text("# Active brief\n")
+    checklist = root / "docs" / "test-checklist.md"
+    checklist.write_text("# Test checklist\n- Test observable behavior.\n")
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["test_review"] = {"checklist_path": "docs/test-checklist.md"}
+    write_config_text(root / "agent-flow.config", data)
+    inputs = {
+        "config": root / "agent-flow.config",
+        "document": document,
+        "missing-document": root / "docs" / "unavailable.md",
+        "active-brief": active,
+        "checklist": checklist,
+    }
+    target = inputs[input_name]
+    if input_name == "missing-document" and alias == "hardlink":
+        pytest.skip("A missing file cannot have a hard-link alias")
+    before = target.read_bytes() if target.exists() else None
+    output = target
+    if alias != "direct":
+        output = root / "alias.log"
+        if alias == "symlink":
+            output.symlink_to(target)
+        else:
+            output.hardlink_to(target)
+    result = invoke(root, "agent", "alignment-review", "-o", str(output))
+    assert result.returncode != 0
+    assert "protected review input" in result.stderr
+    assert (target.read_bytes() if target.exists() else None) == before
+    assert not (root / "provider-launched").exists()
+
+
+def test_alignment_review_uses_default_provider_and_prompt_override(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["review"]["provider"] = "claude"
+    write_alignment_events(root, provider="claude")
+    write_config_text(root / "agent-flow.config", data)
+    override = root / ".agent-flow" / "templates" / "prompts" / "alignment-review.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("Custom alignment review: {{ canonical_docs.policy.paths | join(', ') }}\n")
+    assert invoke(root, "sync").returncode == 0
+    result = invoke(root, "alignment-review")
+    assert result.returncode == 0, result.stderr
+    assert "provider=claude" in result.stderr
+    assert (
+        (root / "provider-prompt")
+        .read_text()
+        .startswith("Custom alignment review: docs/policy.md, docs/unavailable.md")
+    )
+
+
+def test_alignment_reviewer_failure_preserves_exit_status_and_log(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    result = invoke(root, "alignment-review", "-o", "review.log", REVIEW_EXIT="7")
+    assert result.returncode == 7
+    assert "WHOLE REPO TRANSCRIPT" in (root / "review.log").read_text()
+    assert result.stdout == ""
+    assert "provider diagnostic" not in result.stderr
+    assert (root / "provider-finished").exists()
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_verbose_alignment_keeps_stdout_machine_readable(review_project: Path, provider: str) -> None:
+    configure_alignment(review_project)
+    write_alignment_events(review_project, provider=provider)
+    result = invoke(review_project, "agent", "alignment-review", "--agent", provider, "--verbose")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "blocked"
+    assert "WHOLE REPO TRANSCRIPT" in result.stderr
+    assert "provider diagnostic" in result.stderr
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize(
+    "failure", ["malformed", "missing-result", "wrong-schema", "false-aligned", "wrong-inventory", "provider-failure"]
+)
+def test_agent_alignment_returns_json_errors_without_transcript(
+    review_project: Path, provider: str, failure: str
+) -> None:
+    root = review_project
+    configure_alignment(root)
+    report = alignment_report()
+    if failure == "wrong-schema":
+        report["findings"] = "not an array"
+    elif failure == "false-aligned":
+        report["status"] = "aligned"
+    elif failure == "wrong-inventory":
+        report["coverage"] = []
+    write_alignment_events(root, report, provider)
+    if failure == "malformed":
+        (root / "structured-events").write_text("not JSON\n")
+    elif failure == "missing-result":
+        (root / "structured-events").write_text('{"type":"tool","text":"WHOLE REPO TRANSCRIPT"}\n')
+    result = invoke(
+        root,
+        "agent",
+        "alignment-review",
+        "--agent",
+        provider,
+        REVIEW_EXIT="7" if failure == "provider-failure" else "0",
+    )
+    assert result.returncode == (7 if failure == "provider-failure" else 1)
+    error = json.loads(result.stdout)
+    assert error["schema_version"] == 1
+    assert error["error"]["code"] == "alignment_review_failed"
+    assert "status" not in error
+    assert "WHOLE REPO TRANSCRIPT" not in result.stdout + result.stderr
+    assert (root / "provider-finished").exists()
+
+
+def test_alignment_human_report_shows_findings_and_coverage_limits(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    report = alignment_report()
+    report["status"] = "needs work"
+    report["findings"] = [
+        {
+            "category": "documentation",
+            "severity": "high",
+            "title": "Conflicting rules",
+            "rule": "Both rules apply to CLI errors",
+            "document_locations": ["docs/policy.md:3", "docs/unavailable.md:4"],
+            "repository_locations": [],
+            "expected": "One rule",
+            "observed": "The rules conflict.",
+            "evidence": "Both apply to every CLI error.",
+            "correction": "Clarify the required behavior.",
+        }
+    ]
+    write_alignment_events(root, report)
+    result = invoke(root, "alignment-review")
+    assert result.returncode == 0, result.stderr
+    assert "Alignment: needs work" in result.stdout
+    assert "[high] Conflicting rules" in result.stdout
+    assert "docs/policy.md:3; docs/unavailable.md:4" in result.stdout
+    assert "Next: Clarify the required behavior." in result.stdout
+    assert "Coverage: 1/2 documents" in result.stdout
+    assert "Limitation: Tests were not run." in result.stdout
+    assert len(result.stdout.splitlines()) < 20
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("status", ["aligned", "blocked"])
+def test_alignment_validates_complete_coherent_report_status(review_project: Path, provider: str, status: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    (root / "docs/unavailable.md").write_text("# More policy\nCLI errors must be clear.\n")
+    report = alignment_report()
+    report["status"] = status
+    report["summary"] = "All configured rules were reviewed."
+    report["limitations"] = []
+    for entry in report["coverage"]:
+        entry["status"] = "reviewed"
+        entry["limitations"] = []
+    report["documentation_coherence"]["status"] = "coherent"
+    report["documentation_coherence"]["limitations"] = []
+    write_alignment_events(root, report, provider)
+    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    if status == "aligned":
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["status"] == "aligned"
+    else:
+        assert result.returncode == 1
+        assert "blocked requires incomplete verification" in json.loads(result.stdout)["error"]["message"]
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_alignment_rejects_false_complete_coverage_of_missing_document(review_project: Path, provider: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    report = alignment_report()
+    report["status"] = "aligned"
+    report["limitations"] = []
+    for entry in report["coverage"]:
+        entry["status"] = "reviewed"
+        entry["limitations"] = []
+    report["documentation_coherence"]["status"] = "coherent"
+    report["documentation_coherence"]["limitations"] = []
+    write_alignment_events(root, report, provider)
+    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    assert result.returncode == 1
+    assert "missing canonical document" in json.loads(result.stdout)["error"]["message"]
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("gap", ["comparisons", "blank-comparison", "checklist-items", "document-evidence"])
+def test_alignment_rejects_empty_completion_evidence(review_project: Path, provider: str, gap: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    (root / "docs/unavailable.md").write_text("# Policy\nErrors must be clear.\n")
+    report = alignment_report()
+    report["status"] = "aligned"
+    report["limitations"] = []
+    for entry in report["coverage"]:
+        entry["status"] = "reviewed"
+        entry["limitations"] = []
+    report["documentation_coherence"]["status"] = "coherent"
+    report["documentation_coherence"]["limitations"] = []
+    if gap in {"comparisons", "blank-comparison"}:
+        report["documentation_coherence"]["comparisons"] = [] if gap == "comparisons" else ["   "]
+    elif gap == "document-evidence":
+        report["coverage"][0]["evidence"] = "   "
+    else:
+        data = tomllib.loads((root / "agent-flow.config").read_text())
+        data["test_review"] = {"checklist_path": "docs/policy.md"}
+        write_config_text(root / "agent-flow.config", data)
+        report["test_checklist"] = {
+            "path": "docs/policy.md",
+            "section": None,
+            "areas": [{"area": "tests", "checked_items": [], "evidence": "", "not_applicable": [], "unverified": []}],
+            "limitations": [],
+        }
+    write_alignment_events(root, report, provider)
+    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    assert result.returncode == 1
+    assert "complete independent documentation and checklist coverage" in json.loads(result.stdout)["error"]["message"]
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("accounting", ["checked_items", "not_applicable"])
+def test_alignment_accepts_completed_checklist_evidence(review_project: Path, provider: str, accounting: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    (root / "docs/unavailable.md").write_text("# Policy\nErrors must be clear.\n")
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["test_review"] = {"checklist_path": "docs/policy.md"}
+    write_config_text(root / "agent-flow.config", data)
+    report = alignment_report()
+    report["status"] = "aligned"
+    report["limitations"] = []
+    for entry in report["coverage"]:
+        entry["status"] = "reviewed"
+        entry["limitations"] = []
+    report["documentation_coherence"]["status"] = "coherent"
+    report["documentation_coherence"]["limitations"] = []
+    area = {
+        "area": "tests",
+        "checked_items": [],
+        "evidence": "tests/test_cli.py reviewed, or no tests found in the repository inventory.",
+        "not_applicable": [],
+        "unverified": [],
+    }
+    area[accounting] = [
+        "CLI scenarios exercise the subprocess boundary."
+        if accounting == "checked_items"
+        else "No test scenarios exist; scenario requirements do not apply."
+    ]
+    report["test_checklist"] = {
+        "path": "docs/policy.md",
+        "section": None,
+        "areas": [area],
+        "limitations": [],
+    }
+    write_alignment_events(root, report, provider)
+    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "aligned"
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("command", [("alignment-review",), ("agent", "alignment-review")])
+@pytest.mark.parametrize("verbose", [False, True])
+def test_alignment_failure_diagnostics_are_opt_in(
+    review_project: Path, provider: str, command: tuple[str, ...], verbose: bool
+) -> None:
+    root = review_project
+    configure_alignment(root)
+    write_alignment_events(root, provider=provider)
+    args = [*command, "--agent", provider, "-o", "failure.log"]
+    if verbose:
+        args.append("--verbose")
+    result = invoke(root, *args, REVIEW_EXIT="7")
+    assert result.returncode == 7
+    if command[0] == "agent":
+        assert "status 7" in json.loads(result.stdout)["error"]["message"]
+        assert "provider diagnostic" not in result.stdout
+    assert ("provider diagnostic" in result.stderr) == verbose
+    assert "provider diagnostic" in (root / "failure.log").read_text()
+
+
+def test_alignment_rejects_claude_schema_override_before_launch(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["adapters"]["claude"]["args"] = ["--json-schema", "{}"]
+    write_config_text(root / "agent-flow.config", data)
+    result = invoke(root, "agent", "alignment-review", "--agent", "claude")
+    assert result.returncode == 1
+    assert "conflicts" in json.loads(result.stdout)["error"]["message"]
+    assert not (root / "provider-launched").exists()
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_alignment_transcript_failure_drains_provider_and_keeps_machine_error(
+    review_project: Path, provider: str, exit_code: int
+) -> None:
+    root = review_project
+    configure_alignment(root)
+    write_alignment_events(root, provider=provider)
+    driver = root / "alignment_log_driver.py"
+    driver.write_text("""import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / ".agent-flow/agent-flow.pyz"))
+import agent_flow.cli as cli
+from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
+class FailingWriter:
+    def __init__(self, path):
+        self.file = path.open("wb")
+    def write(self, chunk):
+        self.file.write(chunk[:10])
+        raise OSError("fake disk full")
+    def flush(self):
+        self.file.flush()
+    def close(self):
+        self.file.close()
+cli.SubprocessStructuredReviewAdapter = lambda: SubprocessStructuredReviewAdapter(log_opener=FailingWriter)
+cli.embedded_main()
+""")
+    result = subprocess.run(
+        [sys.executable, str(driver), "agent", "alignment-review", "--agent", provider, "-o", "partial.log"],
+        cwd=root,
+        env={**os.environ, "REVIEW_EXIT": str(exit_code)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (exit_code or 1)
+    error = json.loads(result.stdout)["error"]["message"]
+    assert ("status 7" if exit_code else "fake disk full") in error
+    assert (root / "provider-finished").exists()
+    assert 0 < (root / "partial.log").stat().st_size < (root / "structured-events").stat().st_size
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_alignment_native_failure_is_not_a_successful_report(review_project: Path, provider: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    write_alignment_events(root, provider=provider)
+    event_path = root / "structured-events"
+    if provider == "codex":
+        event_path.write_text(event_path.read_text() + '{"type":"turn.failed"}\n')
+    else:
+        events = [json.loads(line) for line in event_path.read_text().splitlines()]
+        events[-1]["is_error"] = True
+        event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    assert result.returncode == 1
+    assert "failed" in json.loads(result.stdout)["error"]["message"]
+
+
+def test_global_alignment_review_entrypoint(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    result = subprocess.run(
+        [sys.executable, "-c", "from agent_flow.cli import main; main()", "alignment-review", "--agent", "codex"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "provider=codex" in result.stderr
+    assert "Review: alignment-review" in (root / "provider-prompt").read_text()
+
+
+@pytest.mark.parametrize("section", [None, "Behavior"])
+def test_alignment_applies_test_checklist_to_unchanged_tests(review_project: Path, section: str | None) -> None:
+    root = review_project
+    configure_alignment(root)
+    checklist = root / "docs" / "test-checklist.md"
+    checklist.write_text("# Checklist\n## Behavior\n- Test observable outcomes.\n## Style\n- Keep fixtures small.\n")
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["test_review"] = {"checklist_path": "docs/test-checklist.md"}
+    if section is not None:
+        data["test_review"]["checklist_section"] = section
+    write_config_text(root / "agent-flow.config", data)
+    report = alignment_report()
+    report["test_checklist"] = {
+        "path": "docs/test-checklist.md",
+        "section": section,
+        "areas": [
+            {
+                "area": "tests",
+                "checked_items": ["Behavior"],
+                "evidence": "Read tests.",
+                "not_applicable": [],
+                "unverified": [],
+            }
+        ],
+        "limitations": [],
+    }
+    write_alignment_events(root, report)
+    result = invoke(root, "agent", "alignment-review")
+    assert result.returncode == 0, result.stderr
+    prompt = (root / "provider-prompt").read_text()
+    assert "Checklist file: `docs/test-checklist.md`" in prompt
+    assert "all existing test scenarios" in prompt
+    assert "including unchanged tests" in prompt
+    assert "Include checklist coverage in Coverage" in prompt
+    if section is None:
+        assert "Apply the entire checklist file" in prompt
+        assert "Checklist section:" not in prompt
+    else:
+        assert "Checklist section: `Behavior`" in prompt
+        assert "Apply only the configured section and its nested content" in prompt
+
+
+def test_alignment_rejects_missing_checklist_before_opening_log(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["test_review"] = {"checklist_path": "docs/missing-checklist.md"}
+    write_config_text(root / "agent-flow.config", data)
+    log = root / "review.log"
+    log.write_text("previous review")
+    result = invoke(root, "alignment-review", "-o", str(log))
+    assert result.returncode == 1
+    assert "test_review_checklist_missing" in result.stderr
+    assert log.read_text() == "previous review"
+    assert not (root / "provider-launched").exists()
+
+
+def test_alignment_settings_are_independent_of_quality_gate_review(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["alignment_review"] = {"model": "alignment model", "effort": "medium"}
+    write_config_text(root / "agent-flow.config", data)
+    assert invoke(root, "alignment-review").returncode == 0
+    alignment_args = (root / "provider-args").read_text().splitlines()
+    assert "alignment model" in alignment_args
+    assert 'model_reasoning_effort="medium"' in alignment_args
+    assert 'agents.default_subagent_model="alignment model"' in alignment_args
+    assert 'agents.default_subagent_reasoning_effort="medium"' in alignment_args
+    assert invoke(root, "agent", "review", "implementation").returncode == 0
+    gate_args = (root / "provider-args").read_text().splitlines()
+    assert "legacy model" in gate_args
+    assert 'model_reasoning_effort="medium"' in gate_args
+    assert not any("agents." in arg for arg in gate_args)
+
+
+def test_documentation_coherence_prompt_serves_an_isolated_complete_doc_contract(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["canonical_docs"]["workflow"] = {"paths": ["docs/workflow.md"]}
+    write_config_text(root / "agent-flow.config", data)
+    (root / "docs/workflow.md").write_text("# Workflow\nCLI errors are optional.\n")
+    result = invoke(root, "agent", "prompt", "review-docs")
+    assert result.returncode == 0, result.stderr
+    prompt = result.stdout
+    for path in ("docs/policy.md", "docs/unavailable.md", "docs/workflow.md"):
+        assert f"`{path}`" in prompt
+    for contract in (
+        "dedicated read-only documentation coherence reviewer",
+        "Review only the configured canonical documents",
+        "Read every listed document",
+        "Do not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents",
+        "Do not edit files, implement fixes, mark gates clean, or spawn further agents",
+        "internal consistency within each document as well as consistency across documents",
+        "One available document still requires an internal coherence pass",
+        "shared condition where both rules apply",
+        "explicit precedence or exception",
+        "Cite both document paths and their sections or line locations",
+        "Label material unresolved ambiguity separately",
+        "unavailable documents or unreviewed comparisons",
+        "## Findings",
+        "## Coverage",
+        "## Coherence",
+        "`coherent`",
+        "`needs clarification`",
+        "`incomplete`",
+        "does not establish implementation alignment or record a quality gate",
+    ):
+        assert contract in prompt
+    assert not (root / "provider-launched").exists()
+
+
+def test_documentation_coherence_contract_supports_local_overrides(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    override = root / ".agent-flow/templates/prompts/review-docs.md.j2"
+    override.parent.mkdir(parents=True)
+    override.write_text("Documentation only: {{ canonical_docs.policy.paths | join(', ') }}\n")
+    assert invoke(root, "sync").returncode == 0
+    served = invoke(root, "agent", "prompt", "review-docs")
+    assert served.returncode == 0, served.stderr
+    assert served.stdout == "Documentation only: docs/policy.md, docs/unavailable.md"
+    assert invoke(root, "alignment-review").returncode == 0
+    parent_prompt = (root / "provider-prompt").read_text()
+    assert "canned contract from `.agent-flow/cli.sh agent prompt review-docs`" in parent_prompt
+    assert "Do not claim this independent pass was completed by the parent" in parent_prompt
+
+
+@pytest.mark.parametrize(
+    "key", ["agents", "agents.enabled", "agents.default_subagent_model", "agents.default_subagent_reasoning_effort"]
+)
+def test_alignment_rejects_conflicting_delegation_arguments(review_project: Path, key: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    data = tomllib.loads((root / "agent-flow.config").read_text())
+    data["adapters"]["codex"]["args"] = ["-c", f'{key}="override"']
+    write_config_text(root / "agent-flow.config", data)
+    log = root / "review.log"
+    log.write_text("previous review")
+    result = invoke(root, "alignment-review", "-o", str(log))
+    assert result.returncode == 1
+    assert "conflicts with the review invocation" in result.stderr
+    assert "alignment_review" in result.stderr
+    assert log.read_text() == "previous review"
+    assert not (root / "provider-launched").exists()
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])

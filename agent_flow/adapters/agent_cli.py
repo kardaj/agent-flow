@@ -171,13 +171,15 @@ def reject_review_arguments(
     provider: str,
     protected: Collection[str],
     config_keys: Collection[str] | None = None,
+    *,
+    settings_table: str | None = None,
 ) -> None:
     """Reject extra options owned by the review invocation, including attached short values."""
 
     def reject(argument: str) -> None:
         raise ValueError(
             f"{provider} review argument {argument!r} conflicts with the review invocation; "
-            f"use the dedicated review.{provider} model/effort settings or remove the protected argument"
+            f"use the dedicated {settings_table or f'review.{provider}'} model/effort settings or remove the protected argument"
         )
 
     arguments = iter(args)

@@ -16,6 +16,8 @@ from agent_flow.adapters.agent_cli import (
     AgentCliInvocation,
     SubprocessAgentCliAdapter,
 )
+from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
+from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
 from agent_flow.brief import resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
@@ -24,6 +26,7 @@ from agent_flow.paths import discover_root
 from agent_flow.project import Project
 from agent_flow.workflow import (
     PROMPT_NAMES,
+    alignment_review_plan,
     artifacts_add,
     artifacts_list,
     artifacts_validate,
@@ -451,6 +454,80 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
     _run_review(GateName.IMPLEMENTATION_REVIEW.value, target, review_agent, output)
 
 
+@cli.command("alignment-review")
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option(
+    "-o", "--output", type=click.Path(path_type=Path), default=None, help="Save the complete provider transcript."
+)
+@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr.")
+def alignment_review(review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Review canonical alignment and print a concise human report."""
+
+    _run_alignment(review_agent, output, verbose, json_output=False)
+
+
+@agent.command("alignment-review")
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option(
+    "-o", "--output", type=click.Path(path_type=Path), default=None, help="Save the complete provider transcript."
+)
+@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr; stdout stays JSON.")
+def agent_alignment_review(review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Review canonical alignment and return one validated JSON result."""
+
+    _run_alignment(review_agent, output, verbose, json_output=True)
+
+
+agent_review.add_command(agent_alignment_review, "alignment")
+
+
+def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
+    exit_code = 1
+    try:
+        config = _existing_valid_config(review_agent=review_agent)
+        plan = alignment_review_plan(config, review_agent)
+        output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None))
+        invocation = AgentCliInvocation(
+            adapter=str(plan["adapter"]),
+            command=str(plan["command"]),
+            args=list(plan["args"]),
+            prompt=str(plan["prompt"]).rstrip()
+            + "\n\n## agent-flow review invocation context\n\nReview: alignment-review\n",
+            mode="alignment-review",
+            prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
+            cwd=config.paths.root,
+            output_path=output_path,
+        )
+        click.echo(f"Reviewing alignment: provider={plan['adapter']} model={plan['model']}", err=True)
+        if output_path is not None:
+            click.echo(f"Review transcript: {output_path}", err=True)
+        result = SubprocessStructuredReviewAdapter().review(invocation, ALIGNMENT_SCHEMA, verbose=verbose)
+        exit_code = result.returncode or 1
+        if result.error:
+            raise ValueError(result.error)
+        if result.log_error:
+            raise OSError(f"review transcript failed: {result.log_error}")
+        report = validate_alignment_report(result.report, config)
+        report["reviewer"] = {
+            "provider": plan["adapter"],
+            "model": plan["model"],
+            "effort": plan["reasoning_effort"],
+            "session_id": result.session_id,
+        }
+        if json_output:
+            _json(report)
+        else:
+            click.echo(human_alignment_report(report))
+    except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        message = str(exc)
+        if json_output:
+            _json({"schema_version": 1, "error": {"code": "alignment_review_failed", "message": message}})
+            click.echo(f"Error: {message}", err=True)
+            raise click.exceptions.Exit(exit_code) from exc
+        click.echo(f"Error: {message}", err=True)
+        raise click.exceptions.Exit(exit_code) from exc
+
+
 def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
     config = _existing_valid_config(review_agent=review_agent)
     if gate_name == GateName.BRIEF_REVIEW.value and target is None:
@@ -459,16 +536,15 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         resolved_target = _review_target(config.paths.root, target)
         plan = gate_review_plan(config, gate_name, review_agent)
         prompt = str(plan["prompt"])
-        protected: list[Path] = []
-        if resolved_target is not None:
-            protected.append(resolved_target)
-        active_brief = config.paths.current / "CHANGE.md"
-        if gate_name == GateName.IMPLEMENTATION_REVIEW.value and active_brief.is_file():
-            protected.append(active_brief)
-        output_path = _review_output_path(output, protected)
+        output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target))
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
-    context = ["", "## agent-flow review invocation context", "", f"Gate: {gate_name}"]
+    context = [
+        "",
+        "## agent-flow review invocation context",
+        "",
+        f"Gate: {gate_name}",
+    ]
     if resolved_target is not None:
         context.append(f"Target: {resolved_target.relative_to(config.paths.root.resolve())}")
     prompt = prompt.rstrip() + "\n" + "\n".join(context) + "\n"
@@ -496,6 +572,19 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         raise click.ClickException(f"review output log failed: {result.log_error}")
 
 
+def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None) -> list[Path]:
+    protected = [target] if target is not None else []
+    active_brief = config.paths.current / "CHANGE.md"
+    if review_name in {"alignment-review", GateName.IMPLEMENTATION_REVIEW.value} and active_brief.is_file():
+        protected.append(active_brief)
+    if review_name == "alignment-review":
+        protected.append(config.paths.config)
+        protected.extend(config.paths.root / path for paths in config.canonical_docs.values() for path in paths)
+        if config.test_review is not None:
+            protected.append(config.paths.root / config.test_review.checklist_path)
+    return protected
+
+
 def _review_target(root: Path, target: Path | None) -> Path | None:
     if target is None:
         return None
@@ -514,7 +603,9 @@ def _review_output_path(output: Path | None, protected: list[Path]) -> Path | No
         return None
     resolved = output.resolve()
     for input_path in protected:
-        if resolved == input_path.resolve() or (resolved.exists() and resolved.samefile(input_path)):
+        if resolved == input_path.resolve() or (
+            resolved.exists() and input_path.exists() and resolved.samefile(input_path)
+        ):
             raise click.UsageError(f"--output would overwrite protected review input: {input_path}")
     return resolved
 
@@ -692,6 +783,7 @@ embedded_cli.add_command(configure)
 embedded_cli.add_command(clarify)
 embedded_cli.add_command(start)
 embedded_cli.add_command(implement)
+embedded_cli.add_command(alignment_review)
 embedded_cli.add_command(status_command, "status")
 embedded_cli.add_command(finish)
 embedded_cli.add_command(agent)

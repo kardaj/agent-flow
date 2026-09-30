@@ -37,6 +37,7 @@ _ROOT_TABLES = (
     "workflow",
     "adapters",
     "review",
+    "alignment_review",
     "instructions",
     "integration",
     "git",
@@ -63,6 +64,7 @@ _TABLE_KEYS: dict[str, tuple[str, ...]] = {
     "review": ("provider", "codex", "claude"),
     "review.codex": ("model", "effort"),
     "review.claude": ("model", "effort"),
+    "alignment_review": ("model", "effort"),
     "instructions": ("update_agents_md", "agents_md_path"),
     "integration": ("update_pyproject", "manage_gitignore"),
     "git": ("enabled", "branch_prefix", "create_branch_on_start"),
@@ -137,6 +139,7 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     workflow_data = _table(data, "workflow")
     adapters_data = _table(data, "adapters")
     review_data = _table(data, "review")
+    alignment_review_data = _table(data, "alignment_review")
     instructions_data = _table(data, "instructions")
     integration_data = _table(data, "integration")
     git_data = _table(data, "git")
@@ -166,6 +169,10 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         codex=_reviewer_settings(review_data, "codex", model="gpt-5.5", effort="high"),
         claude=_reviewer_settings(review_data, "claude", model=None, effort=None),
     )
+    alignment_review = ReviewerSettings(
+        model=_string(alignment_review_data, "model", "alignment_review.model", "gpt-6-luna"),
+        effort=_string(alignment_review_data, "effort", "alignment_review.effort", "high"),
+    )
     configured_surfaces = _string_tuple(
         surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))
     )
@@ -187,6 +194,7 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         workflow=workflow,
         adapters=adapters,
         review=review,
+        alignment_review=alignment_review,
         instructions=instructions,
         integration=IntegrationSettings(
             update_pyproject=_boolean(integration_data, "update_pyproject", "integration.update_pyproject", True),
@@ -371,6 +379,7 @@ def validate_config(
     _validate_workflow(intended, errors)
     _validate_adapters(intended, errors)
     _validate_review(intended, review_provider, errors)
+    _validate_alignment_review(intended, errors)
     _validate_relative_paths(intended, errors)
     errors.extend(validate_test_review(intended).errors)
     warnings = retired_setting_warnings(intended)
@@ -574,6 +583,22 @@ def _validate_review(intended: ProjectConfig, review_provider: str | None, error
         )
 
 
+def _validate_alignment_review(intended: ProjectConfig, errors: list[ValidationMessage]) -> None:
+    for key, value in (
+        ("model", intended.alignment_review.model),
+        ("effort", intended.alignment_review.effort),
+    ):
+        if value is not None and not value.strip():
+            dotted = f"alignment_review.{key}"
+            errors.append(
+                ValidationMessage(
+                    f"alignment_review_{key}_invalid",
+                    f"{dotted} must be a non-empty string",
+                    dotted,
+                )
+            )
+
+
 def _validate_relative_paths(intended: ProjectConfig, errors: list[ValidationMessage]) -> None:
     fields = (
         ("instructions.agents_md_path", intended.instructions.agents_md_path),
@@ -733,6 +758,14 @@ def config_help() -> dict[str, Any]:
                 },
             },
             {
+                "table": "alignment_review",
+                "use": "Configure the standalone alignment review. It uses review.provider; Codex uses these independent settings, while Claude uses review.claude.",
+                "fields": {
+                    "model": "model identifier string; default: gpt-6-luna",
+                    "effort": "reasoning effort string; default: high",
+                },
+            },
+            {
                 "table": "instructions",
                 "use": "Configure the managed repository instruction block.",
                 "fields": {
@@ -766,7 +799,7 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "test_review",
-                "use": "Configure a checklist that implementation review applies to every new or edited test scenario.",
+                "use": "Configure a checklist that implementation review applies to new or edited test scenarios and alignment review applies to all existing tests across the repository.",
                 "fields": {
                     "checklist_path": "required project-relative Markdown checklist file path",
                     "checklist_section": "optional Markdown heading text inside checklist_path",

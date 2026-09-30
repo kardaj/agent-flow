@@ -144,7 +144,7 @@ class GitSettings:
 
 @dataclass(frozen=True)
 class TestReviewSettings:
-    """Checklist applied to new or edited test scenarios during review."""
+    """Test checklist for changed scenarios or a repository-wide alignment review."""
 
     checklist_path: str
     checklist_section: str | None = None
@@ -169,6 +169,7 @@ class ProjectConfig:
     configured_surfaces: tuple[str, ...] | None = None
     retired_settings: dict[str, Any] = field(default_factory=dict)
     visual_moments_instruction: str | None = None
+    alignment_review: ReviewerSettings = ReviewerSettings(model="gpt-6-luna", effort="high")
 
 
 @dataclass

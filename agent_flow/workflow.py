@@ -20,8 +20,8 @@ from typing import Any
 
 import agent_flow
 from agent_flow import __version__
-from agent_flow.adapters import PROVIDERS, resolve_provider
-from agent_flow.adapters.agent_cli import resolve_executable
+from agent_flow.adapters import PROVIDERS, codex_review_args, resolve_provider
+from agent_flow.adapters.agent_cli import reject_review_arguments, resolve_executable
 from agent_flow.adapters.git import GitAdapter, GitBranchMutation, GitWorkspaceError, SubprocessGitAdapter
 from agent_flow.brief import (
     create_brief,
@@ -59,7 +59,16 @@ from agent_flow.templates import (
     render_template,
 )
 
-PROMPT_NAMES = ("clarify", "review-brief", "implement", "review", "configure", "init-config")
+PROMPT_NAMES = (
+    "clarify",
+    "review-brief",
+    "implement",
+    "review",
+    "alignment-review",
+    "review-docs",
+    "configure",
+    "init-config",
+)
 WORKBOOK_SECTIONS: dict[str, tuple[str, ...]] = {
     "implementation": (
         "What Changed",
@@ -906,25 +915,46 @@ def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = 
     except ValueError as exc:
         known_gates = ", ".join(item.value for item in GateName)
         raise ValueError(f"unknown quality gate {gate_name!r}; expected one of: {known_gates}") from exc
+    plan = _review_plan(config, "review-brief" if gate is GateName.BRIEF_REVIEW else "review", agent)
+    return {**plan, "gate": gate.value}
+
+
+def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
+    """Return a standalone repository review against configured canonical docs."""
+
+    if not any(config.canonical_docs.values()):
+        raise ValueError("alignment-review requires documentation paths configured under canonical_docs.<id>.paths")
+    return _review_plan(config, "alignment-review", agent)
+
+
+def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> dict[str, Any]:
+    """Resolve the shared read-only provider invocation and canned review prompt."""
+
     provider = agent if agent is not None else config.review.provider
     if provider not in PROVIDERS:
         raise ValueError(f"unknown review agent: {provider!r}; expected codex or claude")
-    settings: ReviewerSettings = getattr(config.review, provider)
+    is_codex_alignment = prompt_mode == "alignment-review" and provider == "codex"
+    settings: ReviewerSettings = config.alignment_review if is_codex_alignment else getattr(config.review, provider)
     model = (settings.model or "").strip()
     if not model:
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
+    if prompt_mode == "alignment-review" and provider == "claude":
+        reject_review_arguments(extra_args, provider, {"--json-schema"})
     if resolve_executable(command, config.paths.root) is None:
         raise RuntimeError(f"configured {provider} command not found: {command}")
 
     return {
         "adapter": provider,
         "command": command,
-        "args": PROVIDERS[provider].review_args(extra_args, model, effort),
-        "gate": gate.value,
+        "args": (
+            codex_review_args(extra_args, model, effort, delegation=True)
+            if is_codex_alignment
+            else PROVIDERS[provider].review_args(extra_args, model, effort)
+        ),
         "model": model,
-        "prompt": render_prompt(config, "review-brief" if gate is GateName.BRIEF_REVIEW else "review"),
+        "prompt": render_prompt(config, prompt_mode),
         "reasoning_effort": effort,
     }
 

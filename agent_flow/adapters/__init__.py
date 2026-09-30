@@ -54,10 +54,22 @@ CLAUDE_REVIEW_OWNED_FLAGS = frozenset(
 )
 
 
-def codex_review_args(args: list[str], model: str, effort: str | None) -> list[str]:
+def codex_review_args(args: list[str], model: str, effort: str | None, *, delegation: bool = False) -> list[str]:
     """Build the native isolated, read-only Codex reviewer options."""
 
-    reject_review_arguments(args, "codex", CODEX_REVIEW_OWNED_FLAGS, CODEX_REVIEW_OWNED_CONFIG_KEYS)
+    delegation_keys = {
+        "agents",
+        "agents.enabled",
+        "agents.default_subagent_model",
+        "agents.default_subagent_reasoning_effort",
+    }
+    reject_review_arguments(
+        args,
+        "codex",
+        CODEX_REVIEW_OWNED_FLAGS,
+        CODEX_REVIEW_OWNED_CONFIG_KEYS | delegation_keys if delegation else CODEX_REVIEW_OWNED_CONFIG_KEYS,
+        settings_table="alignment_review" if delegation else None,
+    )
     return [
         "exec",
         *args,
@@ -68,6 +80,18 @@ def codex_review_args(args: list[str], model: str, effort: str | None) -> list[s
         model,
         "-c",
         f"model_reasoning_effort={json.dumps(effort)}",
+        *(
+            [
+                "-c",
+                "agents.enabled=true",
+                "-c",
+                f"agents.default_subagent_model={json.dumps(model)}",
+                "-c",
+                f"agents.default_subagent_reasoning_effort={json.dumps(effort)}",
+            ]
+            if delegation
+            else []
+        ),
     ]
 
 

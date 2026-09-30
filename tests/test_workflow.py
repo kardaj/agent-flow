@@ -578,6 +578,8 @@ def test_minimal_config_loads_every_default(tmp_path: Path) -> None:
     assert config.workflow == WorkflowSettings()
     assert config.adapters == AdapterSettings()
     assert config.review == ReviewSettings()
+    assert config.alignment_review.model == "gpt-6-luna"
+    assert config.alignment_review.effort == "high"
     assert config.instructions == InstructionSettings()
     assert config.integration == IntegrationSettings()
     assert config.git == GitSettings()
@@ -2963,6 +2965,42 @@ def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Pa
         assert data["ok"] is True
 
 
+def test_alignment_review_config_validates_through_disposable_project_cli(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    cli_path = tmp_path / ".agent-flow" / "cli.sh"
+    assert load_config(tmp_path).alignment_review.model == "gpt-6-luna"
+    assert load_config(tmp_path).alignment_review.effort == "high"
+
+    intended = tmp_path / "alignment.config"
+    write_minimal_config(
+        intended,
+        extra=["[alignment_review]", 'model = "gpt-6-luna-custom"', 'effort = "medium"', ""],
+    )
+    valid = subprocess.run(
+        [str(cli_path), "agent", "validate", "config", "--intended", str(intended)],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert json.loads(valid.stdout)["ok"] is True
+
+    for key in ("model", "effort"):
+        write_minimal_config(
+            intended,
+            extra=["[alignment_review]", f'{key} = "   "', ""],
+        )
+        invalid = subprocess.run(
+            [str(cli_path), "agent", "validate", "config", "--intended", str(intended)],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+        errors = json.loads(invalid.stdout)["errors"]
+        assert any(error["path"] == f"alignment_review.{key}" for error in errors)
+
+
 def test_agent_validate_config_rejects_invalid_test_review_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
@@ -3069,6 +3107,13 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     test_review_help = next(entry for entry in data["extension_points"] if entry["table"] == "test_review")
     assert "checklist_path" in test_review_help["fields"]
     assert "checklist_section" in test_review_help["fields"]
+    assert "alignment review applies to all existing tests across the repository" in test_review_help["use"]
+    alignment_help = next(entry for entry in data["extension_points"] if entry["table"] == "alignment_review")
+    assert alignment_help["fields"] == {
+        "model": "model identifier string; default: gpt-6-luna",
+        "effort": "reasoning effort string; default: high",
+    }
+    assert "review.provider" in alignment_help["use"]
     surfaces_help = next(entry for entry in data["extension_points"] if entry["table"] == "surfaces")
     assert "backend_integration" in surfaces_help["fields"]["enabled"]
     assert "user-owned" in surfaces_help["use"]
@@ -3084,6 +3129,7 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
         "review",
         "review.codex",
         "review.claude",
+        "alignment_review",
         "instructions",
         "integration",
         "git",
