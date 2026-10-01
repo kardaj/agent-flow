@@ -101,12 +101,9 @@ AGENTS_SNIPPET_IMPLEMENT_BULLET = (
     "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, run "
     f"`{LOCAL_CLI_PATH} agent prompt implement` and follow its output."
 )
-AGENTS_SNIPPET_CONFIG_BULLET = (
-    "- For requests to change quality gates, prompts, or project knowledge, treat it as configuration work: update "
-    f"durable hooks in `agent-flow.config` after inspecting `{LOCAL_CLI_PATH} agent config help`, validate with "
-    f"`{LOCAL_CLI_PATH} agent validate config --intended <path>`, then run `{LOCAL_CLI_PATH} sync`; durable prompt "
-    "behavior lives in package templates and `.agent-flow/templates` overrides; inspect prompts with "
-    f"`{LOCAL_CLI_PATH} agent prompt <mode>`."
+AGENTS_SNIPPET_CLARIFY_BULLET = (
+    "- Before drafting or editing a Change Brief (`changes/briefs/*.md` or `changes/current/CHANGE.md`), run "
+    f"`{LOCAL_CLI_PATH} agent prompt clarify` and follow its output."
 )
 AGENTS_SNIPPET_MANAGED_NOTE = (
     "This section is managed by `agent-flow sync`; do not edit it directly. Add project-specific instructions outside "
@@ -1179,7 +1176,7 @@ def _agents_md_managed_block(config: ProjectConfig) -> str:
             AGENTS_SNIPPET_MANAGED_NOTE,
             "",
             AGENTS_SNIPPET_IMPLEMENT_BULLET,
-            AGENTS_SNIPPET_CONFIG_BULLET,
+            AGENTS_SNIPPET_CLARIFY_BULLET,
             AGENTS_SNIPPET_END,
         ]
     )

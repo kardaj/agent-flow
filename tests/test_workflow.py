@@ -316,11 +316,8 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert "<!-- agent-flow:end -->" in agents_md
     assert "This section is managed by `agent-flow sync`" in agents_md
     assert ".agent-flow/cli.sh agent prompt implement" in agents_md
-    assert "quality gates, prompts, or project knowledge" in agents_md
-    assert ".agent-flow/cli.sh agent config help" in agents_md
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in agents_md
-    assert "durable prompt behavior lives in package templates and `.agent-flow/templates` overrides" in agents_md
-    assert ".agent-flow/cli.sh agent prompt <mode>" in agents_md
+    assert ".agent-flow/cli.sh agent prompt clarify" in agents_md
+    assert "quality gates, prompts, or project knowledge" not in agents_md
     assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
 
 
@@ -1625,8 +1622,7 @@ def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tm
     assert "Stale managed instruction" not in text
     assert "This section is managed by `agent-flow sync`" in text
     assert ".agent-flow/cli.sh agent prompt implement" in text
-    assert "durable hooks in `agent-flow.config`" in text
-    assert ".agent-flow/cli.sh agent config help" in text
+    assert ".agent-flow/cli.sh agent prompt clarify" in text
     assert "## Project Instructions" in text
     assert "- Keep local project guidance here." in text
 
@@ -1667,8 +1663,7 @@ def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path
     assert "<!-- agent-flow:start -->" in first_update
     assert "<!-- agent-flow:end -->" in first_update
     assert "This section is managed by `agent-flow sync`" in first_update
-    assert ".agent-flow/cli.sh agent config help" in first_update
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in first_update
+    assert ".agent-flow/cli.sh agent prompt clarify" in first_update
     assert "Old agent-flow instruction" not in first_update
 
 
