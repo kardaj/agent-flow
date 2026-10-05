@@ -7,6 +7,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
+
 BRIEFS_DIR = Path("changes/briefs")
 CURRENT_DIR = Path("changes/current")
 DONE_DIR = Path("changes/done")
@@ -113,7 +115,7 @@ class ReviewSettings:
     """Independent read-only review configuration."""
 
     provider: str = "codex"
-    codex: ReviewerSettings = ReviewerSettings(model="gpt-5.5", effort="high")
+    codex: ReviewerSettings = ReviewerSettings(model=REVIEW.model, effort=REVIEW.effort)
     claude: ReviewerSettings = ReviewerSettings()
 
 
@@ -169,7 +171,7 @@ class ProjectConfig:
     configured_surfaces: tuple[str, ...] | None = None
     retired_settings: dict[str, Any] = field(default_factory=dict)
     visual_moments_instruction: str | None = None
-    alignment_review: ReviewerSettings = ReviewerSettings(model="gpt-6-luna", effort="high")
+    alignment_review: ReviewerSettings = ReviewerSettings(model=ALIGNMENT_REVIEW.model, effort=ALIGNMENT_REVIEW.effort)
 
 
 @dataclass

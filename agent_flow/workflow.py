@@ -37,6 +37,7 @@ from agent_flow.config import (
     initial_config_text,
     load_config,
     retired_setting_warnings,
+    sync_model_defaults,
     validate_config,
     validate_test_review,
 )
@@ -84,7 +85,7 @@ WORKBOOK_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 STRUCTURED_WORKBOOK_MARKER = "<!-- agent-flow:structured-entry -->"
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
-EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing")
+EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing", "tomlkit")
 EMBEDDED_MAIN = "\n".join(
     [
         "from agent_flow.cli import embedded_main",
@@ -140,7 +141,7 @@ def _run_tool_command(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def sync_project(root: Path, *, tool_runner: ToolRunner = _run_tool_command) -> ProjectConfig:
-    """Refresh project-local agent-flow managed files and embedded CLI."""
+    """Refresh shared model policy, project-local managed files, and embedded CLI."""
 
     root = root.resolve()
     config_path = root / CONFIG_FILE_NAME
@@ -148,6 +149,8 @@ def sync_project(root: Path, *, tool_runner: ToolRunner = _run_tool_command) -> 
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
     config = load_config(root)
     _raise_for_config_validation(validate_config(root, config_path, current_flavor=config.flavor))
+    sync_model_defaults(config_path)
+    config = load_config(root)
     if _refresh_project_files(config, _build_embedded_artifact()):
         notice = _refresh_global_tool(config, tool_runner)
         if notice:

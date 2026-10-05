@@ -9,6 +9,7 @@ Authoritative mechanics:
 - Use `{{ cli }} agent paths` for paths.
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
 - Read the bootstrap `agent-flow.config`, inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, and read template source metadata and relevant repository files.
+- Codex model versions and reasoning effort are shared policy: sync writes `[review.codex]` and `[alignment_review]` model/effort values from the defaults shipped by the installed agent-flow version. Use `{{ cli }} agent config help` to inspect them; per-repository overrides of these values are overwritten by sync.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during initial configuration.
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
 - Write the intended initial config to a temporary file first.

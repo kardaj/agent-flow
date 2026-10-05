@@ -125,7 +125,7 @@ def configure(provider: str | None) -> None:
 
 @cli.command()
 def sync() -> None:
-    """Refresh the project-local embedded agent-flow installation."""
+    """Refresh shared model defaults and the project-local embedded installation."""
 
     try:
         config = sync_project(discover_root())

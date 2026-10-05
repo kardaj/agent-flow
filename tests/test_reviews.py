@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_flow.defaults import REVIEW
 from agent_flow.project import Project
 
 
@@ -234,13 +235,13 @@ def test_alignment_review_covers_repository_without_active_change(
             "--model",
             "gpt-6-luna",
             "-c",
-            'model_reasoning_effort="high"',
+            'model_reasoning_effort="xhigh"',
             "-c",
             "agents.enabled=true",
             "-c",
             'agents.default_subagent_model="gpt-6-luna"',
             "-c",
-            'agents.default_subagent_reasoning_effort="high"',
+            'agents.default_subagent_reasoning_effort="xhigh"',
         ]
         assert args[-3:-1] == ["--json", "--output-schema"]
         assert not Path(args[-1]).exists()
@@ -264,7 +265,7 @@ def test_alignment_review_covers_repository_without_active_change(
         "Assign this sub-agent only the coherence of the canonical documents among themselves",
         "Do not claim this independent pass was completed by the parent",
         "independent documentation coherence pass completed",
-        "generic `default` agent with model `gpt-6-luna` and reasoning effort `high`",
+        "generic `default` agent with model `gpt-6-luna` and reasoning effort `xhigh`",
         "Wait for all delegated work",
         "Divide checklist work by disjoint test areas",
         "Review the whole repository",
@@ -882,7 +883,7 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
     assert not list((root / "changes" / "current" / "gates").glob("*.json"))
 
 
-def test_configured_default_override_settings_and_sync_are_durable(review_project: Path) -> None:
+def test_sync_refreshes_codex_policy_and_preserves_provider_and_adapter_choices(review_project: Path) -> None:
     root = review_project
     configure_review(
         root,
@@ -902,7 +903,7 @@ def test_configured_default_override_settings_and_sync_are_durable(review_projec
         result = invoke(root, "sync")
         assert result.returncode == 0, result.stderr
         saved = tomllib.loads((root / "agent-flow.config").read_text())
-        assert saved["review"] == data["review"]
+        assert saved["review"] == {**data["review"], "codex": {"model": REVIEW.model, "effort": REVIEW.effort}}
         for provider in ("codex", "claude"):
             assert saved["adapters"][provider] == data["adapters"][provider]
     before = (root / "agent-flow.config").read_bytes()
@@ -915,7 +916,7 @@ def test_configured_default_override_settings_and_sync_are_durable(review_projec
     assert result.returncode == 0
     args = (root / "provider-args").read_text().splitlines()
     assert args[:5] == ["exec", "--profile", "review team", "-c", 'features.example="literal value"']
-    assert args[-4:] == ["--model", "codex dedicated", "-c", 'model_reasoning_effort="max"']
+    assert args[-4:] == ["--model", REVIEW.model, "-c", f'model_reasoning_effort="{REVIEW.effort}"']
     assert (root / "agent-flow.config").read_bytes() == before
 
 
@@ -995,6 +996,7 @@ def test_provider_without_installed_command_blocks_review_and_survives_sync(
     missing = str(root / "provider tools" / f"uninstalled {provider}")
     data["adapters"][provider]["command"] = missing
     write_config_text(root / "agent-flow.config", data)
+    assert invoke(root, "sync").returncode == 0
     before = (root / "agent-flow.config").read_bytes()
     for _ in range(2):
         assert invoke(root, "sync").returncode == 0
@@ -1305,9 +1307,9 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
         "--sandbox",
         "read-only",
         "--model",
-        "gpt-5.5",
+        "gpt-6-luna",
         "-c",
-        'model_reasoning_effort="high"',
+        'model_reasoning_effort="xhigh"',
     ]
     assert log.read_text() == result.stdout
     assert (root / "agent-flow.config").read_bytes() == before

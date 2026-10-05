@@ -7,6 +7,9 @@ import tomllib
 from pathlib import Path
 from typing import Any, NoReturn
 
+import tomlkit
+
+from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS, SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
@@ -166,12 +169,12 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     )
     review = ReviewSettings(
         provider=_string(review_data, "provider", "review.provider", adapters.default),
-        codex=_reviewer_settings(review_data, "codex", model="gpt-5.5", effort="high"),
+        codex=_reviewer_settings(review_data, "codex", model=REVIEW.model, effort=REVIEW.effort),
         claude=_reviewer_settings(review_data, "claude", model=None, effort=None),
     )
     alignment_review = ReviewerSettings(
-        model=_string(alignment_review_data, "model", "alignment_review.model", "gpt-6-luna"),
-        effort=_string(alignment_review_data, "effort", "alignment_review.effort", "high"),
+        model=_string(alignment_review_data, "model", "alignment_review.model", ALIGNMENT_REVIEW.model),
+        effort=_string(alignment_review_data, "effort", "alignment_review.effort", ALIGNMENT_REVIEW.effort),
     )
     configured_surfaces = _string_tuple(
         surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))
@@ -640,6 +643,25 @@ def _markdown_headings(text: str) -> set[str]:
     return headings
 
 
+def sync_model_defaults(config_path: Path) -> None:
+    """Update only Codex model/effort settings, preserving other TOML and comments.
+
+    The caller validates the existing config before allowing this write.
+    """
+
+    before = config_path.read_bytes().decode("utf-8")
+    document = tomlkit.parse(before)
+    review = document.setdefault("review", tomlkit.table())
+    codex = review.setdefault("codex", tomlkit.table())
+    alignment = document.setdefault("alignment_review", tomlkit.table())
+    for table, defaults in ((codex, REVIEW), (alignment, ALIGNMENT_REVIEW)):
+        table["model"] = defaults.model
+        table["effort"] = defaults.effort
+    after = tomlkit.dumps(document)
+    if after != before:
+        config_path.write_bytes(after.encode("utf-8"))
+
+
 def initial_config_text(project_name: str, flavor: str, *, update_agents_md: bool = True) -> str:
     """Return the durable config document written by ``init``."""
 
@@ -745,8 +767,8 @@ def config_help() -> dict[str, Any]:
                 "table": "review.codex",
                 "use": "Configure Codex reviews. Review-only settings never affect owner launches.",
                 "fields": {
-                    "model": "model identifier string; required when Codex is selected",
-                    "effort": "reasoning effort string passed as model_reasoning_effort",
+                    "model": f"model identifier string; sync overwrites with {REVIEW.model}",
+                    "effort": f"reasoning effort string passed as model_reasoning_effort; sync overwrites with {REVIEW.effort}",
                 },
             },
             {
@@ -761,8 +783,8 @@ def config_help() -> dict[str, Any]:
                 "table": "alignment_review",
                 "use": "Configure the standalone alignment review. It uses review.provider; Codex uses these independent settings, while Claude uses review.claude.",
                 "fields": {
-                    "model": "model identifier string; default: gpt-6-luna",
-                    "effort": "reasoning effort string; default: high",
+                    "model": f"model identifier string; default: {ALIGNMENT_REVIEW.model}; sync overwrites this setting",
+                    "effort": f"reasoning effort string; default: {ALIGNMENT_REVIEW.effort}; sync overwrites this setting",
                 },
             },
             {

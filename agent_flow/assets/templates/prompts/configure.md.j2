@@ -9,6 +9,7 @@ Authoritative mechanics:
 - Use `{{ cli }} agent paths` for paths.
 - Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
 - Read `agent-flow.config` before proposing edits.
+- Codex model versions and reasoning effort are shared policy: sync overwrites `[review.codex]` and `[alignment_review]` model/effort values with the defaults shipped by the installed agent-flow version. Do not promise persistent per-repository overrides of these values. Use `{{ cli }} agent config help` to inspect the shipped defaults.
 - If the invocation context reports that `agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
 - Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `agent-flow.config`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
 {% if retired_configured_surfaces %}

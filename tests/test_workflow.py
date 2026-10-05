@@ -31,6 +31,7 @@ from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import cli
 from agent_flow.config import ConfigError, config_from_data, default_config, load_config
+from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
@@ -295,6 +296,8 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert config_data == {
         "project": {"name": "Example", "flavor": "python-backend"},
         "surfaces": {"enabled": default_surfaces_for_flavor("python-backend")},
+        "review": {"codex": {"model": REVIEW.model, "effort": REVIEW.effort}},
+        "alignment_review": {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort},
     }
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
@@ -504,7 +507,7 @@ def test_embedded_cli_rejects_python_older_than_311(tmp_path: Path) -> None:
     assert "Python 3.9.18" in result.stderr
 
 
-def test_sync_never_rewrites_the_durable_config_and_still_refreshes_managed_files(tmp_path: Path) -> None:
+def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     config_path = tmp_path / "agent-flow.config"
     config_path.write_text(
@@ -526,7 +529,10 @@ def test_sync_never_rewrites_the_durable_config_and_still_refreshes_managed_file
 
     synced = sync_project(tmp_path)
 
-    assert config_path.read_bytes() == before
+    config_data = tomllib.loads(config_path.read_text())
+    assert config_data.pop("review") == {"codex": {"model": REVIEW.model, "effort": REVIEW.effort}}
+    assert config_data.pop("alignment_review") == {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort}
+    assert config_data == tomllib.loads(before.decode())
     assert not stale_file.exists()
     assert synced.name == "Custom Name"
     assert synced.flavor == "web-app"
@@ -576,7 +582,7 @@ def test_minimal_config_loads_every_default(tmp_path: Path) -> None:
     assert config.adapters == AdapterSettings()
     assert config.review == ReviewSettings()
     assert config.alignment_review.model == "gpt-6-luna"
-    assert config.alignment_review.effort == "high"
+    assert config.alignment_review.effort == "xhigh"
     assert config.instructions == InstructionSettings()
     assert config.integration == IntegrationSettings()
     assert config.git == GitSettings()
@@ -743,7 +749,7 @@ def test_sync_preserves_explicit_client_api_surface_configuration(tmp_path: Path
 
     config_data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
     clarify_prompt = rendered_prompt(tmp_path, "clarify")
-    assert (tmp_path / "agent-flow.config").read_bytes() == before
+    assert config_data["surfaces"] == tomllib.loads(before.decode())["surfaces"]
     assert config_data["surfaces"]["enabled"] == ["api", "tests"]
     assert "- `api`: API contracts" in clarify_prompt
     assert "`api`: keep the `### api` subsection as strict Markdown bullets" in clarify_prompt
@@ -761,7 +767,8 @@ def test_embedded_cli_ignores_retired_surface_without_rewriting_config(tmp_path:
     before = config_path.read_bytes()
 
     subprocess.run([str(cli_path), "sync"], cwd=tmp_path, capture_output=True, check=True, text=True)
-    assert config_path.read_bytes() == before
+    assert tomllib.loads(config_path.read_text())["surfaces"] == tomllib.loads(before.decode())["surfaces"]
+    before = config_path.read_bytes()
 
     for mode in ("clarify", "review-brief", "implement", "review", "configure", "init-config"):
         with_retired = subprocess.run(
@@ -2398,7 +2405,7 @@ def test_embedded_cli_agent_gate_review_runs_configured_read_only_reviewer(tmp_p
 
     assert "review complete" in result.stdout
     assert (tmp_path / "review-args.txt").read_text().strip() == (
-        'exec --ephemeral --sandbox read-only --model gpt-5.5 -c model_reasoning_effort="high" -'
+        'exec --ephemeral --sandbox read-only --model gpt-6-luna -c model_reasoning_effort="xhigh" -'
     )
     review_prompt = (tmp_path / "review-prompt.txt").read_text()
     assert review_prompt.startswith("You are reviewing a Change Brief.")
@@ -2964,7 +2971,7 @@ def test_alignment_review_config_validates_through_disposable_project_cli(tmp_pa
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     cli_path = tmp_path / ".agent-flow" / "cli.sh"
     assert load_config(tmp_path).alignment_review.model == "gpt-6-luna"
-    assert load_config(tmp_path).alignment_review.effort == "high"
+    assert load_config(tmp_path).alignment_review.effort == "xhigh"
 
     intended = tmp_path / "alignment.config"
     write_minimal_config(
@@ -3105,8 +3112,8 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     assert "alignment review applies to all existing tests across the repository" in test_review_help["use"]
     alignment_help = next(entry for entry in data["extension_points"] if entry["table"] == "alignment_review")
     assert alignment_help["fields"] == {
-        "model": "model identifier string; default: gpt-6-luna",
-        "effort": "reasoning effort string; default: high",
+        "model": "model identifier string; default: gpt-6-luna; sync overwrites this setting",
+        "effort": "reasoning effort string; default: xhigh; sync overwrites this setting",
     }
     assert "review.provider" in alignment_help["use"]
     surfaces_help = next(entry for entry in data["extension_points"] if entry["table"] == "surfaces")
