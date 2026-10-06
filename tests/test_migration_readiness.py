@@ -38,6 +38,7 @@ def _fake_git(root: Path, files: list[str]) -> Path:
     git = directory / "git"
     git.write_text(
         "#!/bin/sh\n"
+        'if [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
         'if [ "$1" = ls-files ]; then cat fake-git-files; exit 0; fi\n'
         "echo unsupported git request >&2\nexit 1\n"
     )

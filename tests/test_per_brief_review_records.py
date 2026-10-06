@@ -404,7 +404,10 @@ def test_brief_gate_files_do_not_stale_implementation_review(tmp_path: Path) -> 
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     fake_git = fake_bin / "git"
-    fake_git.write_text('#!/bin/sh\nif [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n')
+    fake_git.write_text(
+        '#!/bin/sh\nif [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
+        'if [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n'
+    )
     fake_git.chmod(0o755)
     (tmp_path / "fake-git-tracked-files").write_bytes(b"changes/briefs/.gates/0001-first.json\0")
     marked = _cli(
@@ -434,7 +437,10 @@ def test_explicit_queued_record_target_stales_after_review_update(tmp_path: Path
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     fake_git = fake_bin / "git"
-    fake_git.write_text('#!/bin/sh\nif [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n')
+    fake_git.write_text(
+        '#!/bin/sh\nif [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
+        'if [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n'
+    )
     fake_git.chmod(0o755)
     (tmp_path / "fake-git-tracked-files").write_bytes(f"{record.relative_to(tmp_path)}\0".encode())
     marked = _cli(

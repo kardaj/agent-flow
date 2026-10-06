@@ -552,7 +552,9 @@ def _gate_result(
 
 def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
     root = config.paths.root
-    files = set(SubprocessGitAdapter(root).workspace_files())
+    git = SubprocessGitAdapter(root)
+    gitlinks = git.workspace_gitlinks()
+    files = set(git.workspace_files()) | gitlinks.keys()
     templates = config.paths.templates
     if templates.exists():
         for directory, child_dirs, child_files in os.walk(templates, followlinks=False, onerror=_raise_walk_error):
@@ -569,13 +571,52 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
         ):
             continue
         path = root / relative
-        digest = _hash_workspace_path(path, relative)
+        digest = (
+            _hash_gitlink(root, relative, gitlinks[relative])
+            if relative in gitlinks
+            else _hash_workspace_path(path, relative)
+        )
         if digest is not None:
             hashes[relative] = digest
     aggregate = hashlib.sha256()
     for relative, digest in hashes.items():
         aggregate.update(relative.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
     return aggregate.hexdigest(), hashes
+
+
+def _hash_gitlink(root: Path, relative: str, commit: str) -> str:
+    """Hash indexed identity and recursively inspect the checkout without Git mutations."""
+
+    aggregate = hashlib.sha256(b"gitlink\0" + commit.encode() + b"\0")
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            aggregate.update(b"uninitialized:absent")
+            return aggregate.hexdigest()
+        if not stat.S_ISDIR(mode):
+            raise OSError(f"{relative}: gitlink path is not a directory")
+    try:
+        (path / ".git").lstat()
+    except FileNotFoundError:
+        if any(path.iterdir()):
+            raise OSError(f"{relative}: uninitialized gitlink contains files")
+        aggregate.update(b"uninitialized:empty")
+        return aggregate.hexdigest()
+    git = SubprocessGitAdapter(path)
+    aggregate.update(b"initialized\0" + git.workspace_head().encode() + b"\0")
+    gitlinks = git.workspace_gitlinks()
+    for child in sorted(set(git.workspace_files()) | gitlinks.keys()):
+        digest = (
+            _hash_gitlink(path, child, gitlinks[child])
+            if child in gitlinks
+            else _hash_workspace_path(path / child, f"{relative}/{child}")
+        )
+        if digest is not None:
+            aggregate.update(child.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
+    return aggregate.hexdigest()
 
 
 def _raise_walk_error(exc: OSError) -> None:
@@ -623,7 +664,7 @@ def mark_gate_clean(
             raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
     else:
         target_hash = hash_file(target)
-    record = {
+    record: dict[str, Any] = {
         "gate": gate_name,
         "target": recorded_target,
         "target_hash": target_hash,
