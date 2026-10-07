@@ -2501,7 +2501,7 @@ def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypa
     assert ".agent-flow/cli.sh agent templates" in invocations[0].prompt
     assert ".agent-flow/templates guidance" not in invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in invocations[0].prompt
-    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
     assert "raw configuration chat" in invocations[0].prompt
     assert "Config status: loaded" in invocations[0].prompt
 
@@ -2728,7 +2728,7 @@ def test_cli_init_bootstraps_and_launches_initial_configuration_assistant(
     assert invocations[0].mode == "init-config"
     assert "first-run agent-flow configuration" in invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in invocations[0].prompt
-    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
 
 
 def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(

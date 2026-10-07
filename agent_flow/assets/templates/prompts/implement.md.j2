@@ -1,14 +1,14 @@
 You are implementing a repository change.
 
-Before implementation changes, inspect workflow state with `{{ cli }} agent status`. If a current Change Brief exists, read `changes/current/CHANGE.md` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
+Before implementation changes, inspect workflow state with `{{ agent_cli }} status`. If a current Change Brief exists, read the brief path reported by `{{ agent_cli }} current` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
 
 Authoritative mechanics:
 
-- Use `{{ cli }} agent paths` for workflow paths.
-- Use `{{ cli }} agent current` for current change metadata.
-- Use `{{ cli }} agent validate brief <path>` when working from a brief.
-- Use `{{ cli }} agent workbook append --kind <kind> --title <title>` when a managed workbook is required.
-- Use `{{ cli }} agent gate status` before claiming completion after non-workbook edits.
+- Use `{{ agent_cli }} paths` for workflow paths.
+- Use `{{ agent_cli }} current` for current change metadata.
+- Use `{{ agent_cli }} validate brief <path>` when working from a brief.
+- Use `{{ agent_cli }} workbook append --kind <kind> --title <title>` when a managed workbook is required.
+- Use `{{ agent_cli }} gate status` before claiming completion after non-workbook edits.
 
 Enabled contact surfaces:
 

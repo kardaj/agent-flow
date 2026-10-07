@@ -1,0 +1,598 @@
+"""Exercise remote discovery and external workflow state through disposable CLIs."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+
+class Workspace:
+    """Stateful Git/provider process fake; all workflow code runs in real subprocesses."""
+
+    def __init__(self, root: Path):
+        self.base = root
+        self.source = root / "checkout"
+        self.source.mkdir()
+        (self.source / "source.txt").write_text("original\n")
+        self.home = root / "work"
+        self.state = root / "state"
+        self.git_state = root / "git.json"
+        self.checkouts = {}
+        self.add_checkout(self.source)
+        binaries = root / "bin"
+        binaries.mkdir()
+        git = binaries / "git"
+        git.write_text(
+            f"#!{sys.executable}\n"
+            + """import json, os, pathlib, sys
+state = json.loads(pathlib.Path(os.environ["FAKE_GIT_STATE"]).read_text())
+cwd = pathlib.Path.cwd()
+root = next((p for p in [cwd, *cwd.parents] if str(p) in state), None)
+if root is None:
+    print("fatal: not a git repository", file=sys.stderr)
+    sys.exit(128)
+data = state[str(root)]
+args = sys.argv[1:]
+if args == ["rev-parse", "--show-toplevel"]: print(root)
+elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
+elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
+    if not data["branch"]: sys.exit(1)
+    print(data["branch"])
+elif args == ["remote"]: print("\\n".join(data["remotes"]))
+elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
+elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
+    sys.stdout.write("source.txt\\0")
+elif args == ["ls-files", "--stage", "-z"]: pass
+else:
+    print("Unexpected Git operation: " + repr(args), file=sys.stderr)
+    sys.exit(90)
+"""
+        )
+        git.chmod(0o755)
+        for provider in ("codex", "claude"):
+            executable = binaries / provider
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                + """import json, os, pathlib, sys
+pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}))
+"""
+            )
+            executable.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+            "AGENT_FLOW_HOME": str(self.home),
+            "AGENT_FLOW_STATE_HOME": str(self.state),
+            "AGENT_FLOW_USER_CONFIG": str(root / "settings.toml"),
+            "FAKE_GIT_STATE": str(self.git_state),
+            "FAKE_PROVIDER_LOG": str(root / "provider.json"),
+        }
+
+    def add_checkout(self, path: Path, remote: str = "git@github.com:example/project.git"):
+        path.mkdir(exist_ok=True)
+        (path / "source.txt").write_text("original\n")
+        self.checkouts[str(path)] = {
+            "branch": "main",
+            "git_dir": str(self.base / "gitdirs" / path.name),
+            "head": "a" * 40,
+            "remotes": {"origin": remote},
+        }
+        self.save()
+
+    def save(self):
+        self.git_state.write_text(json.dumps(self.checkouts))
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+            assert result.returncode != 0, result.stdout
+        return result
+
+    def json(self, *args: str, **kwargs):
+        return json.loads(self.run(*args, **kwargs).stdout)
+
+    def init(self):
+        self.run("init", "--mode", "stealth", "--no-agent")
+        return self.json("agent", "paths")
+
+    def brief(self, slug="example"):
+        path = Path(self.run("new", slug).stdout.strip())
+        self.mark("brief-review", path)
+        return path
+
+    def mark(self, gate: str, path: Path, **kwargs):
+        return self.json(
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            gate,
+            "--target",
+            str(path),
+            "--review-agent-id",
+            "fake-reviewed",
+            **kwargs,
+        )
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    return Workspace(tmp_path)
+
+
+def test_discovery_and_registration_leave_no_source_trace(workspace):
+    w = workspace
+    assert w.json("agent", "discover")["configured"] is False
+    assert not w.home.exists() and not w.state.exists()
+    paths = w.init()
+    assert Path(paths["config"]).is_relative_to(w.home)
+    before = Path(paths["config"]).read_bytes()
+    w.run("sync")
+    w.run("agent", "doctor")
+    w.run("init", "--mode", "stealth", "--no-agent")
+    assert Path(paths["config"]).read_bytes() == before
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+    prompt = w.run("agent", "prompt", "implement").stdout
+    assert ".agent-flow/cli.sh" not in prompt
+    assert "Stealth storage contract" in prompt
+    assert str(w.home) in prompt
+    assert w.json("agent", "discover")["configured"] is True
+
+
+def test_clones_protocols_and_branches_share_briefs_but_not_executions(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    content = brief.read_bytes()
+    first = w.json("start", brief.stem)["current"]
+    other = w.base / "second"
+    w.add_checkout(other, "https://user:secret@github.com/example/project.git")
+    assert w.json("agent", "current", cwd=other) == {}
+    second = w.json("start", brief.stem, cwd=other)["current"]
+    assert first["execution"]["id"] != second["execution"]["id"]
+    assert brief.read_bytes() == content
+    assert "secret" not in json.dumps(w.json("agent", "discover", cwd=other))
+    w.checkouts[str(w.source)]["branch"] = "feature"
+    w.save()
+    assert w.json("agent", "current") == {}
+    third = w.json("start", brief.stem)["current"]
+    assert third["execution"]["id"] != first["execution"]["id"]
+    w.checkouts[str(w.source)]["branch"] = "main"
+    w.save()
+    assert w.json("agent", "current")["execution"]["id"] == first["execution"]["id"]
+    w.run("start", brief.stem, ok=False)
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+def test_attempt_completion_is_separate_from_closing_the_brief(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    w.run("finish", ok=False)
+    w.mark("implementation-review", Path(active["brief_path"]))
+    assert w.json("finish")["status"] == "completed"
+    assert w.json("agent", "current") == {}
+    assert "status: todo" in brief.read_text()
+    assert w.json("close", brief.stem)["status"] == "done"
+    assert "status: done" in brief.read_text()
+    assert Path(active["brief_path"]).exists()
+
+
+def test_revision_adoption_and_head_changes_invalidate_gates(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    target = Path(active["brief_path"])
+    w.mark("implementation-review", target)
+    brief.write_text(brief.read_text() + "\nNew requirement.\n")
+    assert w.json("agent", "current")["brief_changed"]
+    w.run("finish", ok=False)
+    w.run("implement", ok=False)
+    w.run("agent", "execution", "update", "adopt", ok=False)
+    w.mark("brief-review", brief)
+    w.run("agent", "execution", "update", "adopt")
+    assert not w.json("agent", "current")["brief_changed"]
+    w.run("finish", ok=False)
+    w.mark("implementation-review", target)
+    w.checkouts[str(w.source)]["head"] = "b" * 40
+    w.save()
+    w.run("finish", ok=False)
+
+
+def test_forks_aliases_and_remote_ambiguity(workspace):
+    w = workspace
+    w.init()
+    fork = w.base / "fork"
+    w.add_checkout(fork, "git@github.com:someone/fork.git")
+    w.checkouts[str(fork)]["remotes"]["upstream"] = "git@github.com:example/project.git"
+    w.save()
+    assert not w.json("agent", "discover", cwd=fork)["configured"]
+    w.run("remote-alias", "ssh://git@github-alias/example/project.git")
+    w.checkouts[str(fork)]["remotes"] = {"origin": "git@github-alias:example/project.git"}
+    w.save()
+    assert w.json("agent", "discover", cwd=fork)["configured"]
+    w.checkouts[str(fork)]["remotes"] = {"origin": "git@github.com:someone/fork.git"}
+    w.save()
+    w.run("init", "--mode", "stealth", "--no-agent", cwd=fork)
+    w.checkouts[str(fork)]["remotes"] = {
+        "one": "git@github.com:example/project.git",
+        "two": "git@github.com:someone/fork.git",
+    }
+    w.save()
+    assert "multiple configured remotes" in w.run("agent", "discover", cwd=fork, ok=False).stderr
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_provider_launch_uses_source_cwd_and_external_access(workspace, provider):
+    w = workspace
+    paths = w.init()
+    child = w.source / "subdir"
+    child.mkdir()
+    w.run("implement", "--provider", provider, cwd=child)
+    invocation = json.loads((w.base / "provider.json").read_text())
+    assert invocation["cwd"] == str(w.source)
+    assert "--add-dir" in invocation["args"]
+    assert str(Path(paths["config"]).parent) in invocation["args"]
+    assert str(w.home) in invocation["args"][-1]
+
+
+def test_pause_abandon_detached_selection_and_rebind(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    attempt = w.json("start", brief.stem)["current"]["execution"]["id"]
+    w.run("agent", "execution", "update", "pause")
+    w.run("implement", ok=False)
+    w.run("agent", "execution", "update", "resume")
+    w.checkouts[str(w.source)]["branch"] = ""
+    w.save()
+    w.run("start", brief.stem, ok=False)
+    assert w.json("--execution", attempt, "agent", "current")["execution"]["id"] == attempt
+    w.checkouts[str(w.source)]["branch"] = "renamed"
+    w.save()
+    w.run("agent", "--execution", attempt, "execution", "update", "rebind")
+    assert w.json("agent", "current")["execution"]["branch"] == "renamed"
+    w.run("agent", "execution", "update", "abandon")
+    assert w.json("agent", "current") == {}
+    assert "status: todo" in brief.read_text()
+
+
+def test_stealth_rejects_in_checkout_storage(workspace):
+    w = workspace
+    w.env["AGENT_FLOW_HOME"] = str(w.source / "hidden")
+    assert "outside the source checkout" in w.run("init", "--mode", "stealth", "--no-agent", ok=False).stderr
+    assert not (w.source / "hidden").exists()
+
+
+def test_local_config_precedence_and_explicit_stealth_selection(workspace):
+    w = workspace
+    external = w.init()["config"]
+    (w.source / "agent-flow.config").write_text('[project]\nname = "embedded-name"\nflavor = "python-lib"\n')
+    assert w.json("agent", "discover")["storage"]["mode"] == "embedded"
+    selected = w.json("--mode", "stealth", "agent", "discover")
+    assert selected["storage"]["config"] == external
+    assert w.json("--config", external, "agent", "discover")["storage"]["mode"] == "stealth"
+    assert w.json("--mode", "embedded", "agent", "discover")["storage"]["mode"] == "embedded"
+
+
+def test_external_config_repair_help_and_review_targets(workspace):
+    w = workspace
+    paths = w.init()
+    help_data = w.json("agent", "config", "help")
+    assert paths["config"] in str(help_data["safe_update_flow"])
+    brief = w.brief()
+    w.run("agent", "review", "brief", "--target", str(brief))
+    invocation = json.loads((w.base / "provider.json").read_text())
+    assert invocation["cwd"] == str(w.source)
+    w.run("agent", "review", "brief", "--target", str(brief), "-o", "review.log", ok=False)
+    assert not (w.source / "review.log").exists()
+    configuration = Path(paths["config"])
+    configuration.write_text(configuration.read_text() + "\n[unknown]\nx = true\n")
+    w.run("configure")
+    prompt = json.loads((w.base / "provider.json").read_text())["args"][-1]
+    assert str(configuration) in prompt
+    assert "could not be loaded" in prompt
+
+
+def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
+    w = workspace
+    paths = w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    target = Path(active["brief_path"])
+    w.mark("implementation-review", target)
+    config_path = Path(paths["config"])
+    config_path.write_text(config_path.read_text() + "\n# edited policy\n")
+    w.run("finish", ok=False)
+    other = w.base / "worktree"
+    w.add_checkout(other)
+    w.checkouts[str(other)]["git_dir"] = str(w.base / "gitdirs/checkout/worktrees/second")
+    w.save()
+    assert (
+        "another checkout"
+        in w.run("--execution", active["execution"]["id"], "agent", "current", cwd=other, ok=False).stderr
+    )
+    assert w.json("agent", "current", cwd=other) == {}
+
+
+def test_failed_start_preserves_brief_and_leaves_no_binding(workspace):
+    w = workspace
+    w.init()
+    brief = Path(w.run("new", "not-reviewed").stdout.strip())
+    before = brief.read_bytes()
+    w.run("start", brief.stem, ok=False)
+    assert brief.read_bytes() == before
+    assert not list(w.state.rglob("binding.json"))
+    assert not list(w.home.rglob("execution.json"))
+
+
+def test_home_selection_is_portable_and_does_not_mutate_git(workspace):
+    w = workspace
+    w.run("home", "init", str(w.home))
+    del w.env["AGENT_FLOW_HOME"]
+    paths = w.init()
+    assert Path(paths["config"]).is_relative_to(w.home)
+    assert (w.home / "agent-flow.toml").is_file()
+    assert not (w.home / ".git").exists()
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_home_init_rejects_in_checkout_destination_before_writing(workspace, symlink):
+    w = workspace
+    destination = w.source / "work"
+    if symlink:
+        destination = w.base / "work-link"
+        destination.symlink_to(w.source / "work", target_is_directory=True)
+    result = w.run("home", "init", str(destination), ok=False)
+    assert "outside the source checkout" in result.stderr
+    assert not (w.source / "work").exists()
+    assert not Path(w.env["AGENT_FLOW_USER_CONFIG"]).exists()
+
+
+def test_template_and_branch_changes_stale_implementation_gates(workspace):
+    w = workspace
+    paths = w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    target = Path(active["brief_path"])
+    w.mark("implementation-review", target)
+
+    def gate(*prefix):
+        return w.json(*prefix, "agent", "gate", "status", "--gate", "implementation-review")
+
+    assert gate()["state"] == "QUALITY_GATE_FRESH"
+    template = Path(paths["templates"]) / "prompts/implement.md.j2"
+    template.parent.mkdir(parents=True)
+    template.write_text("Additional implementation requirement.\n")
+    assert gate()["state"] == "QUALITY_GATE_REQUIRED"
+    w.mark("implementation-review", target)
+    w.checkouts[str(w.source)]["branch"] = "renamed"
+    w.save()
+    assert gate()["state"] == "QUALITY_GATE_REQUIRED"
+    attempt = active["execution"]["id"]
+    assert gate("--execution", attempt)["state"] == "QUALITY_GATE_REQUIRED"
+    w.run("agent", "--execution", attempt, "execution", "update", "rebind")
+    assert gate()["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_execution_records_are_portable_while_bindings_gates_and_locks_are_local(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    paths = w.json("agent", "paths")
+    record = w.mark("implementation-review", Path(active["brief_path"]))
+    assert Path(record["record"]).is_relative_to(w.state)
+    assert Path(paths["gates"]).is_relative_to(w.state)
+    assert list(w.state.rglob("binding.json"))
+    assert list(w.state.rglob("*.lock"))
+    assert list(w.state.rglob("owner.json"))
+    assert Path(active["brief_path"]).is_relative_to(w.home)
+    execution = Path(active["brief_path"]).parent / "execution.json"
+    assert execution.is_file()
+    assert str(w.source) not in execution.read_text()
+    for pattern in ("binding.json", "owner.json", "*.lock", "*review.json"):
+        assert not list(w.home.rglob(pattern))
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+def test_configure_rejects_missing_explicit_external_config_before_launch(workspace):
+    w = workspace
+    missing = w.base / "missing.config"
+    result = w.run("--config", str(missing), "configure", ok=False)
+    assert "missing" in result.stderr and str(missing) in result.stderr
+    assert not (w.base / "provider.json").exists()
+    assert not missing.exists()
+    assert not w.home.exists() and not w.state.exists()
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_init_rejects_explicit_config_before_writing_embedded_files(workspace, existing):
+    w = workspace
+    selected = w.base / "selected.config"
+    if existing:
+        selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+    before = selected.read_bytes() if existing else None
+    result = w.run("--config", str(selected), "init", "--no-agent", ok=False)
+    assert "--config" in result.stderr
+    assert (selected.read_bytes() if selected.exists() else None) == before
+    assert not w.home.exists() and not w.state.exists()
+    assert not (w.base / "provider.json").exists()
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("action", ["implement", "finish"])
+def test_explicit_execution_requires_rebind_before_work_on_another_branch(workspace, action):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    attempt = active["execution"]["id"]
+    w.checkouts[str(w.source)]["branch"] = "other"
+    w.save()
+    # A review on the new branch is not a substitute for transferring the binding.
+    w.json(
+        "--execution",
+        attempt,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        active["brief_path"],
+        "--review-agent-id",
+        "fresh-review-on-other-branch",
+    )
+    result = w.run("--execution", attempt, action, ok=False)
+    assert "rebind" in result.stderr
+    assert not (w.base / "provider.json").exists()
+    w.run("agent", "--execution", attempt, "execution", "update", "rebind")
+    assert w.json("agent", "current")["execution"]["branch"] == "other"
+    w.mark("implementation-review", Path(active["brief_path"]))
+    w.run(action)
+
+
+@pytest.mark.parametrize("subdirectory", ["briefs", "executions", "checkouts", "brief-gates"])
+def test_storage_subdirectory_symlinks_cannot_redirect_writes_into_checkout(workspace, subdirectory):
+    w = workspace
+    paths = w.init()
+    brief = w.brief() if subdirectory in {"executions", "checkouts"} else None
+    if subdirectory == "brief-gates":
+        brief = Path(w.run("new", "redirected").stdout.strip())
+    discovery = w.json("agent", "discover")["storage"]
+    parent = (
+        Path(paths["config"]).parent if subdirectory in {"briefs", "executions"} else Path(discovery["local_state"])
+    )
+    parent.mkdir(parents=True, exist_ok=True)
+    (parent / subdirectory).symlink_to(w.source, target_is_directory=True)
+    if subdirectory == "brief-gates":
+        result = w.run(
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "brief-review",
+            "--target",
+            str(brief),
+            "--review-agent-id",
+            "test-reviewer",
+            ok=False,
+        )
+    else:
+        result = w.run("start", brief.stem, ok=False) if brief else w.run("new", "redirected", ok=False)
+    assert "outside the source checkout" in result.stderr
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+def test_symlinked_gate_file_cannot_overwrite_source_file(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    gates = Path(w.json("agent", "paths")["gates"])
+    source = w.source / "source.txt"
+    (gates / "implementation-review.json").symlink_to(source)
+    result = w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        active["brief_path"],
+        "--review-agent-id",
+        "test-reviewer",
+        ok=False,
+    )
+    assert "outside the source checkout" in result.stderr
+    assert source.read_text() == "original\n"
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("registered", [False, True])
+def test_explicit_config_owner_launch_receives_access_to_its_directory(workspace, provider, registered):
+    w = workspace
+    if registered:
+        w.init()
+    selected = w.base / "separate-configs/project.config"
+    selected.parent.mkdir()
+    selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+    w.run("--config", str(selected), "configure", "--provider", provider)
+    invocation = json.loads((w.base / "provider.json").read_text())
+    args = invocation["args"]
+    granted = [Path(args[i + 1]) for i, value in enumerate(args[:-1]) if value == "--add-dir"]
+    assert selected.parent in granted
+    assert all(path.is_dir() for path in granted)
+    assert invocation["cwd"] == str(w.source)
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+def test_repair_prompt_uses_explicit_config_path_for_user_owned_surfaces(workspace):
+    w = workspace
+    w.init()
+    selected = w.base / "custom-policy.toml"
+    selected.write_text(
+        '[project]\nname = "custom"\nflavor = "python-lib"\n[surfaces]\nenabled = ["configuration", "public_api"]\n[unknown]\nvalue = true\n'
+    )
+    before = selected.read_bytes()
+    w.run("--config", str(selected), "configure")
+    prompt = json.loads((w.base / "provider.json").read_text())["args"][-1]
+    repair = next(line for line in prompt.splitlines() if "treat repairing it as the first task" in line)
+    preservation = next(line for line in prompt.splitlines() if "inspect the exact raw list" in line)
+    assert f"`{selected}`" in repair
+    assert f"`{selected}`" in preservation
+    assert "`agent-flow.config`" not in repair + preservation
+    assert "- `configuration`:" in prompt and "- `public_api`:" in prompt
+    assert selected.read_bytes() == before
+
+
+def test_agent_storage_options_and_emitted_commands_keep_allowlisted_prefix(workspace):
+    w = workspace
+    paths = w.init()
+    brief = w.brief()
+    active = w.json("start", brief.stem)["current"]
+    selection = [
+        "--mode",
+        "stealth",
+        "--home",
+        str(w.home),
+        "--config",
+        paths["config"],
+        "--execution",
+        active["execution"]["id"],
+    ]
+    assert w.json("agent", *selection, "current") == w.json(*selection, "agent", "current")
+    discovered = w.json("agent", *selection, "discover")
+    command = shlex.split(re.findall(r"`([^`]+)`", discovered["instruction"])[0])
+    assert command[:2] == ["agent-flow", "agent"]
+    assert w.run(*command[1:]).returncode == 0
+    prompt = w.run("agent", *selection, "prompt", "configure").stdout
+    assert "agent-flow --" not in prompt
+    assert "agent-flow agent --mode stealth" in prompt
+    guidance = w.json("agent", *selection, "config", "help")
+    assert all("agent-flow --" not in step for step in guidance["safe_update_flow"])
+    w.run("agent", *selection, "sync")
+    assert len(w.json("agent", "execution", "list")) == 1
+    assert "No such command" in w.run("execution", "list", ok=False).stderr
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]

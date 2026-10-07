@@ -62,12 +62,44 @@ class GitWorkspaceError(RuntimeError):
 GitRunner = Callable[[list[str], Path], GitCommandResult]
 
 
+@dataclass(frozen=True)
+class CheckoutInfo:
+    root: Path
+    git_dir: Path
+    branch: str
+    remotes: dict[str, str]
+
+
 class SubprocessGitAdapter:
     """Git adapter backed by the local ``git`` executable."""
 
     def __init__(self, root: Path, runner: GitRunner | None = None) -> None:
         self.root = root
         self._runner = runner or _run_git
+
+    def checkout_info(self) -> CheckoutInfo | None:
+        """Inspect checkout identity and fetch remotes without network or mutations."""
+        if not self.root.is_dir():
+            return None
+        top = self._run(["rev-parse", "--show-toplevel"])
+        if top.returncode:
+            if top.returncode == 128 and "not a git repository" in top.stderr.lower():
+                return None
+            if top.returncode == 1 and not top.stderr:
+                return None
+            raise GitWorkspaceError(top.stderr.strip() or "cannot discover Git checkout")
+        root = Path(top.stdout.strip())
+        if not root.is_absolute():
+            raise GitWorkspaceError("invalid Git checkout root")
+        git_dir = self._workspace_result(["rev-parse", "--absolute-git-dir"]).stdout.strip()
+        if not Path(git_dir).is_absolute():
+            raise GitWorkspaceError("invalid Git directory")
+        branch = self._run(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        if branch.returncode not in {0, 1}:
+            raise GitWorkspaceError("cannot inspect current branch")
+        names = self._workspace_result(["remote"]).stdout.splitlines()
+        remotes = {name: self._workspace_result(["remote", "get-url", name]).stdout.strip() for name in names}
+        return CheckoutInfo(root.resolve(), Path(git_dir).resolve(), branch.stdout.strip(), remotes)
 
     def ensure_branch(self, branch: str) -> GitBranchMutation:
         """Create ``branch`` if needed, then make it current."""

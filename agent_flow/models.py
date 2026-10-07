@@ -51,6 +51,20 @@ class ProjectPaths:
     agents_md: Path
     gate_dir: Path
     artifacts_registry: Path
+    mode: str = "embedded"
+    project_id: str = ""
+    remote: str = ""
+    branch: str = ""
+    checkout_id: str = ""
+    execution_id: str = ""
+    work_home: Path | None = None
+    project_store: Path | None = None
+    local_state: Path | None = None
+    binding: Path | None = None
+
+    def display(self, path: Path) -> str:
+        """Use relative source paths and absolute external workflow paths."""
+        return str(path.relative_to(self.root)) if path.is_relative_to(self.root) else str(path)
 
     @classmethod
     def from_root(

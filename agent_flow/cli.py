@@ -55,7 +55,11 @@ from agent_flow.workflow import (
 def main() -> None:
     """Run the CLI."""
 
-    cli()
+    try:
+        cli()
+    except (OSError, ValueError, RuntimeError) as exc:
+        click.ClickException(str(exc)).show()
+        raise SystemExit(1) from exc
 
 
 def embedded_main() -> None:
@@ -65,13 +69,82 @@ def embedded_main() -> None:
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
-def cli() -> None:
+@click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
+@click.option(
+    "--config", "config_path", type=click.Path(path_type=Path), help="Explicit external repository configuration."
+)
+@click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
+@click.option("--execution", default=None, help="Explicitly select an execution owned by this checkout.")
+@click.pass_context
+def cli(
+    ctx: click.Context, home: Path | None, config_path: Path | None, mode: str | None, execution: str | None
+) -> None:
     """Manage agentic coding workflows."""
+    from agent_flow.storage import OPTIONS, StorageOptions
+
+    token = OPTIONS.set(StorageOptions(home, config_path, mode, execution))
+    ctx.call_on_close(lambda: OPTIONS.reset(token))
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 def embedded_cli() -> None:
     """Run project-local agent-flow workflows."""
+
+
+@cli.group("home")
+def home_commands() -> None:
+    """Manage the personal work repository location."""
+
+
+@home_commands.command("init")
+@click.argument("path", type=click.Path(path_type=Path))
+def home_init(path: Path) -> None:
+    """Select a work directory without initializing or changing Git."""
+    from agent_flow.storage import initialize_home
+
+    click.echo(str(initialize_home(path)))
+
+
+@click.group("execution")
+def execution_commands() -> None:
+    """Manage independent stealth execution attempts."""
+
+
+@execution_commands.command("list")
+def execution_list() -> None:
+    from agent_flow.executions import require_stealth
+    from agent_flow.storage import read_json
+
+    config = _config()
+    require_stealth(config)
+    _json([read_json(path) for path in sorted((config.paths.project_store / "executions").glob("*/execution.json"))])
+
+
+@execution_commands.command("update")
+@click.argument("action", type=click.Choice(["pause", "resume", "abandon", "adopt", "rebind"]))
+def execution_update(action: str) -> None:
+    """Update the selected execution; use --execution ID for explicit selection."""
+    from agent_flow.executions import update_execution
+
+    _json(update_execution(_config(), action))
+
+
+@cli.command("close")
+@click.argument("brief")
+def close_command(brief: str) -> None:
+    """Close a stealth brief after completing an execution of its current revision."""
+    from agent_flow.executions import close_brief
+
+    _json(close_brief(_config(), brief))
+
+
+@cli.command("remote-alias")
+@click.argument("remote")
+def remote_alias(remote: str) -> None:
+    """Associate another remote URL with the current stealth project."""
+    from agent_flow.storage import add_remote_alias
+
+    click.echo(add_remote_alias(_config().paths, remote))
 
 
 @cli.command()
@@ -87,17 +160,31 @@ def embedded_cli() -> None:
     "--agent/--no-agent", "launch_agent", default=True, help="Launch the configuration assistant after bootstrap."
 )
 @click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+@click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
 def init(
     name: str | None,
     flavor: str,
     agents_md: bool,
     launch_agent: bool,
     provider: str | None,
+    mode: str | None,
 ) -> None:
     """Initialize agent-flow in the current repository."""
 
     try:
-        project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+        from agent_flow.storage import OPTIONS, register_project
+
+        if OPTIONS.get().config is not None:
+            raise click.UsageError(
+                "init does not accept --config; use init --mode stealth to register a project, or configure to edit the selected config"
+            )
+        selected_mode = mode or OPTIONS.get().mode or "embedded"
+        if selected_mode == "stealth":
+            OPTIONS.set(replace(OPTIONS.get(), mode="stealth"))
+            paths = register_project(discover_root(), name=name, flavor=flavor)
+            project = Project(paths.root, load_config(paths.root))
+        else:
+            project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
@@ -132,6 +219,9 @@ def sync() -> None:
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
+    if config.paths.mode == "stealth":
+        click.echo(f"External config: {config.paths.config}")
+        return
     click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
     click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
 
@@ -213,11 +303,14 @@ def implement(brief_or_objective: str | None, provider: str | None) -> None:
 
 
 @cli.command("status")
-def status_command() -> None:
+@click.option("--explain", "explain_storage", is_flag=True, help="Show configuration and execution resolution.")
+def status_command(explain_storage: bool) -> None:
     """Show workflow status."""
 
     config = _config()
     data = status(config)
+    if explain_storage:
+        _json(data["storage"])
     click.echo(f"Project: {config.name} ({config.flavor})")
     if data["current"]:
         click.echo(f"Current: {data['current']['id']}")
@@ -251,8 +344,68 @@ def install(adapter: str) -> None:
 
 
 @cli.group()
-def agent() -> None:
+@click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
+@click.option("--config", "config_path", type=click.Path(path_type=Path), help="Explicit external configuration.")
+@click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
+@click.option("--execution", default=None, help="Select an execution owned by this checkout.")
+@click.pass_context
+def agent(
+    ctx: click.Context, home: Path | None, config_path: Path | None, mode: str | None, execution: str | None
+) -> None:
     """Machine-readable commands for agents."""
+    from agent_flow.storage import OPTIONS, StorageOptions
+
+    inherited = OPTIONS.get()
+    token = OPTIONS.set(
+        StorageOptions(
+            home if home is not None else inherited.home,
+            config_path if config_path is not None else inherited.config,
+            mode if mode is not None else inherited.mode,
+            execution if execution is not None else inherited.execution,
+        )
+    )
+    ctx.call_on_close(lambda: OPTIONS.reset(token))
+
+
+agent.add_command(execution_commands)
+agent.add_command(sync)
+
+
+@cli.command("lockdown")
+def lockdown_command() -> None:
+    """Export the harness-neutral command policy without inspecting a project."""
+    from agent_flow.harness import command_policy
+
+    _json(command_policy(cli, embedded_cli))
+
+
+@cli.command("instructions")
+def instructions_command() -> None:
+    """Export minimal user-level agent instructions as Markdown bullets."""
+    from agent_flow.harness import INSTRUCTIONS
+
+    click.echo(INSTRUCTIONS, nl=False)
+
+
+@agent.command("discover")
+def agent_discover() -> None:
+    """Read-only discovery for user-level agent instructions."""
+    from agent_flow.storage import agent_command, explain
+
+    config = _config()
+    configured = config.paths.config.is_file()
+    _json(
+        {
+            "configured": configured,
+            "storage": explain(config.paths),
+            "instruction": (
+                f"Before implementation or PR work run `{agent_command(config.paths)} prompt implement`; "
+                f"before creating or editing briefs run `{agent_command(config.paths)} prompt clarify` and follow its output."
+            )
+            if configured
+            else None,
+        }
+    )
 
 
 @agent.command("status")
@@ -301,7 +454,28 @@ def agent_config() -> None:
 def agent_config_help() -> None:
     """Print machine-readable config edit guidance."""
 
-    _json(config_help())
+    from agent_flow.storage import agent_command
+
+    data = config_help()
+    config = _config()
+    if config.paths.mode == "stealth":
+        command = agent_command(config.paths)
+        data["purpose"] = (
+            "Edit the selected external configuration; stealth creates no workflow files in the source checkout."
+        )
+        data["safe_update_flow"] = [
+            f"Read {config.paths.config}.",
+            f"Write an intended config outside {config.paths.root}.",
+            f"Run {command} validate config --intended <path>.",
+            f"Replace {config.paths.config} only when validation returns ok: true.",
+            f"Run {command} sync.",
+        ]
+        data["do_not_edit_directly"] = [
+            "Execution snapshots; edit and review the canonical brief, then adopt its revision."
+        ]
+        data["template_sources"]["inspect_command"] = f"{command} templates"
+        data["template_sources"]["local_override_dir"] = str(config.paths.templates)
+    _json(data)
 
 
 @agent_validate.command("all")
@@ -486,7 +660,7 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
     try:
         config = _existing_valid_config(review_agent=review_agent)
         plan = alignment_review_plan(config, review_agent)
-        output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None))
+        output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None), config=config)
         invocation = AgentCliInvocation(
             adapter=str(plan["adapter"]),
             command=str(plan["command"]),
@@ -533,10 +707,14 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     if gate_name == GateName.BRIEF_REVIEW.value and target is None:
         raise click.UsageError("--target is required for brief-review")
     try:
-        resolved_target = _review_target(config.paths.root, target)
+        resolved_target = _review_target(
+            config.paths.root,
+            target,
+            extra_roots=[config.paths.briefs, config.paths.current] if config.paths.mode == "stealth" else [],
+        )
         plan = gate_review_plan(config, gate_name, review_agent)
         prompt = str(plan["prompt"])
-        output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target))
+        output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     context = [
@@ -546,7 +724,7 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         f"Gate: {gate_name}",
     ]
     if resolved_target is not None:
-        context.append(f"Target: {resolved_target.relative_to(config.paths.root.resolve())}")
+        context.append(f"Target: {config.paths.display(resolved_target)}")
     prompt = prompt.rstrip() + "\n" + "\n".join(context) + "\n"
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
@@ -585,23 +763,25 @@ def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None)
     return protected
 
 
-def _review_target(root: Path, target: Path | None) -> Path | None:
+def _review_target(root: Path, target: Path | None, extra_roots: list[Path] | None = None) -> Path | None:
     if target is None:
         return None
     resolved = (root / target).resolve()
-    try:
-        resolved.relative_to(root.resolve())
-    except ValueError as exc:
-        raise click.UsageError("--target must be inside the project") from exc
+    if not any(resolved.is_relative_to(directory.resolve()) for directory in [root, *(extra_roots or [])]):
+        raise click.UsageError("--target must be inside the project or its resolved brief/execution store")
     if not resolved.is_file():
         raise click.UsageError(f"--target does not exist or is not a file: {target}")
     return resolved
 
 
-def _review_output_path(output: Path | None, protected: list[Path]) -> Path | None:
+def _review_output_path(
+    output: Path | None, protected: list[Path], *, config: ProjectConfig | None = None
+) -> Path | None:
     if output is None:
         return None
     resolved = output.resolve()
+    if config is not None and config.paths.mode == "stealth" and resolved.is_relative_to(config.paths.root):
+        raise click.UsageError("stealth review logs must be outside the source checkout")
     for input_path in protected:
         if resolved == input_path.resolve() or (
             resolved.exists() and input_path.exists() and resolved.samefile(input_path)
@@ -639,20 +819,28 @@ def agent_doctor() -> None:
 
 
 def _config():
-    return load_config(discover_root())
+    try:
+        return load_config(discover_root())
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def _config_or_default() -> tuple[ProjectConfig, str | None]:
     """Return the loaded config, or a repair config plus the load error message."""
 
     root = discover_root()
-    config_path = root / CONFIG_FILE_NAME
+    from agent_flow.storage import resolve_paths
+
+    paths = resolve_paths(root)
+    config_path = paths.config
     if not config_path.exists():
+        if paths.mode == "stealth":
+            raise click.ClickException(f"missing configuration: {config_path}")
         return default_config(root), f"missing {CONFIG_FILE_NAME}: {config_path}"
     try:
         return load_config(root), None
     except (OSError, ValueError) as exc:
-        return _repair_config_context(root, config_path), str(exc)
+        return replace(_repair_config_context(root, config_path), paths=paths), str(exc)
 
 
 def _repair_config_context(root: Path, config_path: Path) -> ProjectConfig:
@@ -692,7 +880,9 @@ def _config_status(load_error: str | None) -> str:
 
 def _existing_valid_config(*, review_agent: str | None = None):
     root = discover_root()
-    config_path = root / CONFIG_FILE_NAME
+    from agent_flow.storage import resolve_paths
+
+    config_path = resolve_paths(root).config
     if not config_path.exists():
         raise click.ClickException(f"missing {CONFIG_FILE_NAME}: {config_path}")
     try:
@@ -720,6 +910,18 @@ def _launch_adapter(
     provider: str | None = None,
     config_status: str | None = None,
 ) -> bool:
+    if config.paths.mode == "stealth":
+        from agent_flow.executions import brief_changed, execution_record, require_execution_branch
+
+        record = execution_record(config)
+        if mode == "implement":
+            require_execution_branch(config)
+        if mode == "implement" and record and (record["status"] != "active" or brief_changed(config)):
+            raise click.ClickException(
+                "execution is paused or its brief changed; resume or review and adopt before implementation"
+            )
+        config.paths.local_state.mkdir(parents=True, exist_ok=True)
+        config.paths.project_store.mkdir(parents=True, exist_ok=True)
     plan = launch_plan(config, brief_path, provider=provider)
     if not plan.get("enabled"):
         click.echo(json.dumps(plan, indent=2))
@@ -732,6 +934,7 @@ def _launch_adapter(
         args=list(plan["args"]),
         prompt=prompt,
         mode=mode,
+        cwd=config.paths.root,
     )
     click.echo(f"Launching {plan['adapter']} {mode} session...")
     try:
@@ -787,3 +990,5 @@ embedded_cli.add_command(alignment_review)
 embedded_cli.add_command(status_command, "status")
 embedded_cli.add_command(finish)
 embedded_cli.add_command(agent)
+embedded_cli.add_command(lockdown_command)
+embedded_cli.add_command(instructions_command)

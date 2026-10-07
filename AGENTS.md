@@ -14,11 +14,11 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
 
 ## Design Philosophy
 
-- The workflow should support repositories where the generated workflow install and active change state are not committed. Treat workflow files and current change files as derivable from committed configuration whenever practical; keep `agent-flow.config` at the repo root as the durable contract so a user can commit only that file and later run `agent-flow sync` to restore a working local workflow.
+- The workflow supports embedded configuration at the repository root and stealth configuration in a personal work repository, selected by Git remote. Embedded files remain derivable from the committed `agent-flow.config`. Stealth must leave no workflow files or setup changes in the source checkout; configuration and briefs belong in the external work repository, while checkout bindings and verification state remain machine-local.
 
 ## Design Guidelines
 
-- Current-work-related artifacts and state belong under `changes/current/`; committed project configuration lives in `agent-flow.config`; keep `.agent-flow/` focused on regenerable embedded installation assets and templates.
+- Embedded current-work artifacts and state belong under `changes/current/`; committed project configuration lives in `agent-flow.config`; keep `.agent-flow/` focused on regenerable installation assets and templates. Use resolved workflow paths in shared code so stealth can store durable execution artifacts externally and local verification records separately. See `docs/storage-modes.md`.
 
 ## Testable Boundaries
 
