@@ -12,4 +12,7 @@ def discover_root(start: Path | None = None) -> Path:
     for candidate in (current, *current.parents):
         if (candidate / "agent-flow.config").exists():
             return candidate
-    return current
+    from agent_flow.adapters.git import SubprocessGitAdapter
+
+    checkout = SubprocessGitAdapter(current).checkout_info()
+    return checkout.root if checkout else current

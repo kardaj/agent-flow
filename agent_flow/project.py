@@ -42,10 +42,22 @@ class Project:
         name: str | None = None,
         flavor: str = "python-lib",
         update_agents_md: bool = True,
+        mode: str = "embedded",
     ) -> "Project":
         """Initialize and return an agent-flow project."""
 
         project_root = (root or Path.cwd()).resolve()
+        if mode == "stealth":
+            from agent_flow.storage import OPTIONS, register_project
+
+            token = OPTIONS.set(replace(OPTIONS.get(), mode="stealth"))
+            try:
+                paths = register_project(project_root, name=name, flavor=flavor)
+                return cls(root=paths.root, config=load_config(paths.root))
+            finally:
+                OPTIONS.reset(token)
+        if mode != "embedded":
+            raise ValueError("mode must be embedded or stealth")
         config = init_project(project_root, name=name, flavor=flavor, update_agents_md=update_agents_md)
         return cls(root=project_root, config=config)
 
@@ -62,12 +74,18 @@ class Project:
     def start(self, brief_or_id: str) -> dict[str, Any]:
         """Start a managed change."""
 
-        return start_change(self.config, brief_or_id)
+        result = start_change(self.config, brief_or_id)
+        if self.config.paths.mode == "stealth":
+            self._reload_stealth()
+        return result
 
     def finish(self) -> dict[str, Any]:
         """Finish and archive the current managed change."""
 
-        return finish_change(self.config)
+        result = finish_change(self.config)
+        if self.config.paths.mode == "stealth":
+            self._reload_stealth()
+        return result
 
     def status(self) -> dict[str, Any]:
         """Return mechanical status."""
@@ -77,8 +95,21 @@ class Project:
     def sync(self) -> "Project":
         """Refresh the project-local embedded installation."""
 
-        self.config = sync_project(self.root)
+        if self.config.paths.mode == "stealth":
+            self._reload_stealth(sync=True)
+        else:
+            self.config = sync_project(self.root)
         return self
+
+    def _reload_stealth(self, *, sync: bool = False) -> None:
+        from agent_flow.storage import OPTIONS, StorageOptions
+
+        paths = self.config.paths
+        token = OPTIONS.set(StorageOptions(home=paths.work_home, config=paths.config, mode="stealth"))
+        try:
+            self.config = sync_project(self.root) if sync else load_config(self.root)
+        finally:
+            OPTIONS.reset(token)
 
     def validate_brief(self, brief_or_id: str) -> ValidationResult:
         """Validate one brief."""

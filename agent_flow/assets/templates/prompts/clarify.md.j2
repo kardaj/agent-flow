@@ -20,11 +20,11 @@ Human-readable brief guidance:
 
 Authoritative mechanics:
 
-- Use `{{ cli }} agent status` for workflow state.
-- Use `{{ cli }} agent paths` for paths.
-- Use `{{ cli }} agent validate brief <path>` before considering the brief ready.
+- Use `{{ agent_cli }} status` for workflow state.
+- Use `{{ agent_cli }} paths` for paths.
+- Use `{{ agent_cli }} validate brief <path>` before considering the brief ready.
 - Clarification is not complete until a read-only brief quality gate is fresh and `ready`.
-- The brief quality gate must use `{{ cli }} agent review brief --target <brief> -o <log>` to run the canned review-brief prompt (`{{ cli }} agent prompt review-brief`) with the configured independent read-only reviewer.
+- The brief quality gate must use `{{ agent_cli }} review brief --target <brief> -o <log>` to run the canned review-brief prompt (`{{ agent_cli }} prompt review-brief`) with the configured independent read-only reviewer.
 
 Enabled contact surfaces:
 
@@ -44,15 +44,15 @@ Clarification loop:
 5. Update the same pointed-at brief only after user answers, explicit approval of recommended answers, or an explicitly delegated low-risk assumption that does not conflict with canonical docs, reviewer findings, or the user's stated intent.
 6. Keep open questions separate from accepted assumptions and risks.
 7. Run the read-only brief review gate before reporting clarification complete.
-8. For a pointed-at brief, run the independent brief reviewer even if `{{ cli }} agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`; the new user-requested pass must inspect the current brief before `Clarification Complete`.
+8. For a pointed-at brief, run the independent brief reviewer even if `{{ agent_cli }} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`; the new user-requested pass must inspect the current brief before `Clarification Complete`.
 
 Brief quality-gate loop:
 
-1. When you believe the brief is ready, run `{{ cli }} agent review brief --target <brief> -o <log>` to invoke the configured separate independent read-only review agent with the canned review-brief prompt (`{{ cli }} agent prompt review-brief`) as the review contract. The command resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation from `agent-flow.config`, and runs a separate non-interactive read-only process. Optional `--agent codex|claude` overrides the provider for this call; `-o/--output` streams and saves the complete emitted output. Saved output does not record a clean gate.
+1. When you believe the brief is ready, run `{{ agent_cli }} review brief --target <brief> -o <log>` to invoke the configured separate independent read-only review agent with the canned review-brief prompt (`{{ agent_cli }} prompt review-brief`) as the review contract. The command resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation from `agent-flow.config`, and runs a separate non-interactive read-only process. Optional `--agent codex|claude` overrides the provider for this call; `-o/--output` streams and saves the complete emitted output. Saved output does not record a clean gate.
 2. Wait for the reviewer result and inspect the findings. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. If the reviewer reports `needs clarification` or `conflicted`, convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits; do not silently convert material reviewer findings into accepted assumptions. Mechanical no-behavior-change findings may be fixed directly before another independent review.
-5. If the reviewer reports `ready`, the clarification owner records the clean gate with `{{ cli }} agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready`, then verifies `{{ cli }} agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH` before saying `Clarification Complete`.
+5. If the reviewer reports `ready`, the clarification owner records the clean gate with `{{ agent_cli }} gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready`, then verifies `{{ agent_cli }} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH` before saying `Clarification Complete`.
 6. If the configured review agent, model, reasoning effort, or provider invocation is unavailable, report a blocker and do not claim `Clarification Complete`.
 
 For unanswered clarification rounds, respond with:

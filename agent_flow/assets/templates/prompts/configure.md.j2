@@ -1,17 +1,17 @@
 You are configuring an initialized repository for agent-flow.
 
-Your goal is to create the smallest safe update to `agent-flow.config`, then refresh generated workflow assets with sync.
+Your goal is to create the smallest safe update to the resolved configuration at `{{ paths.config }}`, then run sync.
 
 Authoritative mechanics:
 
-- Use `{{ cli }} agent status` to inspect workflow state.
-- Use `{{ cli }} agent doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
-- Use `{{ cli }} agent paths` for paths.
-- Use `{{ cli }} agent templates` to inspect package template sources and active local overrides.
-- Read `agent-flow.config` before proposing edits.
-- Codex model versions and reasoning effort are shared policy: sync overwrites `[review.codex]` and `[alignment_review]` model/effort values with the defaults shipped by the installed agent-flow version. Do not promise persistent per-repository overrides of these values. Use `{{ cli }} agent config help` to inspect the shipped defaults.
-- If the invocation context reports that `agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
-- Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `agent-flow.config`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
+- Use `{{ agent_cli }} status` to inspect workflow state.
+- Use `{{ agent_cli }} doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
+- Use `{{ agent_cli }} paths` for paths.
+- Use `{{ agent_cli }} templates` to inspect package template sources and active local overrides.
+- Read the resolved configuration at `{{ paths.config }}` before proposing edits.
+- Codex model versions and reasoning effort are shared policy: sync overwrites `[review.codex]` and `[alignment_review]` model/effort values with the defaults shipped by the installed agent-flow version. Do not promise persistent per-repository overrides of these values. Use `{{ agent_cli }} config help` to inspect the shipped defaults.
+- If the invocation context reports that the configuration at `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
+- Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `{{ paths.config }}`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
 {% if retired_configured_surfaces %}
 - The raw `[surfaces].enabled` list contains `tests`, which is retired and no longer supported. Drop `tests` from the intended config while keeping every other entry in its original order, and tell the user you removed it without asking first. This retirement is the sole exception to preserving valid surface preferences.
 {% if has_only_retired_surfaces %}
@@ -22,12 +22,12 @@ Authoritative mechanics:
 - Remove `workflow.briefs_dir`, `workflow.current_dir`, and `workflow.done_dir` from the intended config when present; they are retired, and the fixed `changes/` layout is already in use. Tell the user which settings you removed without asking first. Leave any old history outside `changes/` in place.
 - This config sets retired workflow path settings: {% for key in retired_settings %}`{{ key }}`{% if not loop.last %}, {% endif %}{% endfor %}. Remove these entries in the next intended config.
 {% endif %}
-- Inspect exact model-facing prompts with `{{ cli }} agent prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
+- Inspect exact model-facing prompts with `{{ agent_cli }} prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
-- Write intended config edits to a temporary file first.
-- Run `{{ cli }} agent validate config --intended <path>` before applying the intended config.
+- Write intended config edits to a temporary file in the resolved workflow workspace first.
+- Run `{{ agent_cli }} validate config --intended <path>` before applying the intended config.
 - Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `{{ cli }} sync` so `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions are refreshed.
+- After applying a valid config, run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}This refreshes external config defaults only; do not install files in the source checkout.{% else %}This refreshes `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions.{% endif %}
 - If validation or sync fails, report the failure and do not claim configuration is complete.
 
 Current enabled contact surfaces:
@@ -47,10 +47,10 @@ Configuration loop:
 
 1. Inspect the current config, on-demand prompt output, template source metadata, canonical docs, and repository structure.
 2. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
-3. Keep edits focused on the durable root `agent-flow.config`; `.agent-flow/` is regenerable.
+3. Keep edits focused on the resolved configuration at `{{ paths.config }}`.
 4. Do not change `[project].flavor` for an initialized project.
 5. Validate an intended config before replacement.
-6. Replace `agent-flow.config` only after validation succeeds.
+6. Replace the resolved configuration only after validation succeeds.
 7. Run sync and verify the generated workflow assets and on-demand prompt output are up to date.
 
 Report the final config changes, validation result, sync result, and any remaining assumptions.

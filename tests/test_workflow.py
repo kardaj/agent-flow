@@ -473,6 +473,11 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
+    # Expose only the shell tools the wrapper needs, so host Python versions cannot win discovery.
+    for tool in ("sh", "dirname"):
+        executable = shutil.which(tool)
+        assert executable is not None
+        (fake_bin / tool).symlink_to(executable)
     write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=True)
     write_fake_python(fake_bin / "python3", version="3.9.18", version_ok=False)
 
@@ -481,7 +486,7 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         check=True,
-        env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
+        env={"PATH": str(fake_bin)},
         text=True,
     )
 
@@ -2501,7 +2506,7 @@ def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypa
     assert ".agent-flow/cli.sh agent templates" in invocations[0].prompt
     assert ".agent-flow/templates guidance" not in invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in invocations[0].prompt
-    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
     assert "raw configuration chat" in invocations[0].prompt
     assert "Config status: loaded" in invocations[0].prompt
 
@@ -2728,7 +2733,7 @@ def test_cli_init_bootstraps_and_launches_initial_configuration_assistant(
     assert invocations[0].mode == "init-config"
     assert "first-run agent-flow configuration" in invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in invocations[0].prompt
-    assert ".agent-flow/cli.sh sync" in invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
 
 
 def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(

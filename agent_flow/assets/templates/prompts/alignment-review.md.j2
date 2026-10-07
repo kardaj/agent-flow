@@ -26,7 +26,7 @@ This is a standalone read-only repository review:
 
 ## Documentation coherence review
 
-- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository. Use the canned contract from `{{ cli }} agent prompt review-docs` and supply the complete configured canonical-document inventory. Follow the model and effort settings in Delegation.
+- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository. Use the canned contract from `{{ agent_cli }} prompt review-docs` and supply the complete configured canonical-document inventory. Follow the model and effort settings in Delegation.
 - Assign this sub-agent only the coherence of the canonical documents among themselves. It must read every listed document and compare their rules, definitions, scopes, exceptions, and cross-references. It must not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents to settle documentation meaning.
 - Keep repository and test review in the parent or other sub-agents. The documentation reviewer must not edit files, implement fixes, mark gates clean, or delegate further.
 - Require both document locations and rule or section citations for each conflict, the shared condition under which both rules apply, why they cannot both be followed, and the smallest clarification or user decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not contradictions. Distinguish unresolved ambiguity from a confirmed conflict.

@@ -122,9 +122,26 @@ class ConfigError(ValueError):
 def load_config(root: Path) -> ProjectConfig:
     """Load the typed project config from ``root/agent-flow.config``."""
 
-    config_path = root / CONFIG_FILE_NAME
+    from dataclasses import replace
+
+    from agent_flow.storage import resolve_paths
+
+    paths = resolve_paths(root)
+    config_path = paths.config
     data = tomllib.loads(config_path.read_text()) if config_path.exists() else {}
-    return config_from_data(root, data)
+    config = config_from_data(paths.root, data)
+    if paths.mode == "embedded":
+        paths = replace(paths, agents_md=config.paths.agents_md)
+    else:
+        if not config_path.is_file():
+            raise FileNotFoundError(f"missing configuration: {config_path}")
+        config = replace(
+            config,
+            instructions=replace(config.instructions, update_agents_md=False),
+            integration=replace(config.integration, update_pyproject=False, manage_gitignore=False),
+            git=replace(config.git, create_branch_on_start=False),
+        )
+    return replace(config, paths=paths)
 
 
 def default_config(root: Path, *, name: str | None = None, flavor: str = "python-lib") -> ProjectConfig:
@@ -690,7 +707,7 @@ def config_help() -> dict[str, Any]:
             "Write the intended config to a temporary file.",
             "Run .agent-flow/cli.sh agent validate config --intended <path>.",
             "Replace agent-flow.config only when validation returns ok: true.",
-            "Run .agent-flow/cli.sh sync.",
+            "Run .agent-flow/cli.sh agent sync.",
         ],
         "do_not_edit_directly": [
             ".agent-flow/agent-flow.pyz",

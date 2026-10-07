@@ -14,18 +14,18 @@ For a bug found in implementation review or reported in a PR, first reproduce th
 For PR comments, find the active brief from the current change, diff, or PR. Check each proposed change against that brief and canonical docs, then record its disposition as valid, already addressed, invalid, out of scope, or blocked in a `pr-comment` workbook entry. During ongoing implementation work, requests to check, handle, address, or fix comments include fixing confirmed valid, in-scope findings. A standalone request only to investigate, inspect, look at, or triage comments, or an explicit request for a status report, summary, inventory, or no edits, calls for reporting without changes; investigation alone does not authorize edits. Ask the user before changing behavior the brief does not settle or expanding the active scope. Run a new review only when files changed.
 
 {% if visual_moments_instruction and visual_moments_instruction.strip() %}
-Capture every visual moment named in the active brief using this exact project instruction: "{{ visual_moments_instruction }}". Inspect each screenshot, then register it with `{{ cli }} agent artifacts add <path> --kind visual-moment --name <slug>`.
+Capture every visual moment named in the active brief using this exact project instruction: "{{ visual_moments_instruction }}". Inspect each screenshot, then register it with `{{ agent_cli }} artifacts add <path> --kind visual-moment --name <slug>`.
 {% endif %}
 
 ## Completion Rule
 
 If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.
 
-Use `{{ cli }} agent gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
+Use `{{ agent_cli }} gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
 
 Implementation quality-gate loop:
 
-1. Run `{{ cli }} agent review implementation -o <log>` to invoke the configured separate independent read-only review agent with the canned implementation review prompt (`{{ cli }} agent prompt review`) as the review contract. The command resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation from `agent-flow.config`, and runs a separate non-interactive read-only process. Optional `--agent codex|claude` overrides the provider for this call; `-o/--output` streams and saves the complete emitted output. Saved output does not record a clean gate; after `ready`, the owner separately uses `{{ cli }} agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and verifies freshness.
+1. Run `{{ agent_cli }} review implementation -o <log>` to invoke the configured separate independent read-only review agent with the canned implementation review prompt (`{{ agent_cli }} prompt review`) as the review contract. The command resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation from `agent-flow.config`, and runs a separate non-interactive read-only process. Optional `--agent codex|claude` overrides the provider for this call; `-o/--output` streams and saves the complete emitted output. Saved output does not record a clean gate; after `ready`, the owner separately uses `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and verifies freshness.
 2. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the configured quality gate.
 3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
 4. For managed work, immediately append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes. Do not paste the full review transcript.
