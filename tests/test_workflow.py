@@ -473,6 +473,11 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
+    # Expose only the shell tools the wrapper needs, so host Python versions cannot win discovery.
+    for tool in ("sh", "dirname"):
+        executable = shutil.which(tool)
+        assert executable is not None
+        (fake_bin / tool).symlink_to(executable)
     write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=True)
     write_fake_python(fake_bin / "python3", version="3.9.18", version_ok=False)
 
@@ -481,7 +486,7 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         check=True,
-        env={"PATH": f"{fake_bin}:/usr/bin:/bin"},
+        env={"PATH": str(fake_bin)},
         text=True,
     )
 
