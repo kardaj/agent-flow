@@ -15,6 +15,7 @@ from agent_flow.adapters.agent_cli import (
     AgentCliCommandNotFoundError,
     AgentCliInvocation,
     SubprocessAgentCliAdapter,
+    resolve_executable,
 )
 from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
@@ -924,8 +925,15 @@ def _launch_adapter(
         config.paths.project_store.mkdir(parents=True, exist_ok=True)
     plan = launch_plan(config, brief_path, provider=provider)
     if not plan.get("enabled"):
-        click.echo(json.dumps(plan, indent=2))
-        return False
+        if mode != "implement":
+            click.echo(json.dumps(plan, indent=2))
+            return False
+        if resolve_executable(str(plan["command"]), config.paths.root) is None:
+            raise click.ClickException(str(AgentCliCommandNotFoundError(str(plan["command"]))))
+        click.echo("Automatic agent launching is disabled by workflow.start_launches_agent = false.")
+        if not click.confirm(f"Start implementation with {plan['adapter']} anyway?", default=False):
+            click.echo("Implementation session was not started.")
+            return False
 
     prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective, config_status=config_status)
     invocation = AgentCliInvocation(

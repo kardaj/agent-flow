@@ -12,6 +12,7 @@ Authoritative mechanics:
 - Codex model versions and reasoning effort are shared policy: sync writes `[review.codex]` and `[alignment_review]` model/effort values from the defaults shipped by the installed agent-flow version. Use `{{ agent_cli }} config help` to inspect them; per-repository overrides of these values are overwritten by sync.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during initial configuration.
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
+- `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the saved setting.
 - Write the intended initial config to a temporary file in the resolved workflow workspace first.
 - Run `{{ agent_cli }} validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.

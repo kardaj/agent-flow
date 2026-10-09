@@ -12,6 +12,10 @@ The person may run a CLI command, write configuration, import a library, call an
 
 A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and independently changes what the app user sees. Keep each subsection focused on its user and do not duplicate unchanged schemas.
 
+## Implementation Launch
+
+Explicit `implement` invocations explain when `workflow.start_launches_agent = false` prevents launching and ask whether to launch the selected provider once anyway (default No). Accepting preserves the saved configuration and the invocation's brief or objective. Declining starts no session; missing confirmation input aborts. A missing provider command is an error rather than a successful disabled launch plan. Automatic launching and other commands retain their configured behavior.
+
 ## Installed Review Providers (`external_integrations`)
 
 The following embedded paths have resolved external equivalents in stealth mode; see [storage modes](storage-modes.md). Both modes use the same review commands and read-only provider controls. Stealth allows targets in its resolved external brief and execution stores and requires output logs outside the source checkout. Config, template, and active-brief references use their resolved locations; canonical documentation and test checklists continue to use source-checkout-relative paths.
