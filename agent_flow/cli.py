@@ -27,6 +27,7 @@ from agent_flow.paths import discover_root
 from agent_flow.project import Project
 from agent_flow.workflow import (
     PROMPT_NAMES,
+    activate_change,
     alignment_review_plan,
     artifacts_add,
     artifacts_list,
@@ -43,7 +44,6 @@ from agent_flow.workflow import (
     new_change,
     paths_dict,
     render_prompt,
-    start_change,
     status,
     sync_project,
     template_sources,
@@ -103,7 +103,10 @@ def home_init(path: Path) -> None:
     """Select a work directory without initializing or changing Git."""
     from agent_flow.storage import initialize_home
 
-    click.echo(str(initialize_home(path)))
+    try:
+        click.echo(str(initialize_home(path)))
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @click.group("execution")
@@ -269,22 +272,10 @@ def clarify(brief_or_request: str | None, ad_hoc: bool, provider: str | None) ->
 
 
 @cli.command()
-@click.argument("brief")
-def start(brief: str) -> None:
-    """Start a reviewed managed change."""
-
-    try:
-        result = start_change(_config(), brief)
-    except Exception as exc:
-        raise click.ClickException(str(exc)) from exc
-    click.echo(json.dumps(result, indent=2))
-
-
-@cli.command()
 @click.argument("brief_or_objective", required=False)
 @click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
 def implement(brief_or_objective: str | None, provider: str | None) -> None:
-    """Open an implementation loop."""
+    """Activate a reviewed brief and open an implementation loop, leaving Git unchanged."""
 
     config = _config()
     brief_path: Path | None = None
@@ -742,7 +733,7 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         click.echo(f"Review output log: {output_path}", err=True)
     try:
         result = SubprocessAgentCliAdapter().launch(invocation)
-    except (AgentCliCommandNotFoundError, OSError) as exc:
+    except (AgentCliCommandNotFoundError, OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     if result.returncode:
         click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
@@ -911,30 +902,29 @@ def _launch_adapter(
     provider: str | None = None,
     config_status: str | None = None,
 ) -> bool:
-    if config.paths.mode == "stealth":
-        from agent_flow.executions import brief_changed, execution_record, require_execution_branch
+    _prepare_launch_workspace(config, mode)
+    plan = launch_plan(config, brief_path, provider=provider)
+    if not _confirm_agent_launch(plan, mode, config.paths.root):
+        return False
 
-        record = execution_record(config)
+    if mode == "implement" and brief_path is not None:
+        config, brief_path = _activate_implementation(config, brief_path)
+        plan = launch_plan(config, brief_path, provider=provider)
+
+    return _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, required, config_status)
+
+
+def _prepare_launch_workspace(config: ProjectConfig, mode: str) -> None:
+    if config.paths.mode == "stealth":
+        from agent_flow.executions import require_implementation_execution
+
         if mode == "implement":
-            require_execution_branch(config)
-        if mode == "implement" and record and (record["status"] != "active" or brief_changed(config)):
-            raise click.ClickException(
-                "execution is paused or its brief changed; resume or review and adopt before implementation"
-            )
+            require_implementation_execution(config)
         config.paths.local_state.mkdir(parents=True, exist_ok=True)
         config.paths.project_store.mkdir(parents=True, exist_ok=True)
-    plan = launch_plan(config, brief_path, provider=provider)
-    if not plan.get("enabled"):
-        if mode != "implement":
-            click.echo(json.dumps(plan, indent=2))
-            return False
-        if resolve_executable(str(plan["command"]), config.paths.root) is None:
-            raise click.ClickException(str(AgentCliCommandNotFoundError(str(plan["command"]))))
-        click.echo("Automatic agent launching is disabled by workflow.start_launches_agent = false.")
-        if not click.confirm(f"Start implementation with {plan['adapter']} anyway?", default=False):
-            click.echo("Implementation session was not started.")
-            return False
 
+
+def _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, required, config_status) -> bool:
     prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective, config_status=config_status)
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
@@ -952,6 +942,8 @@ def _launch_adapter(
             raise click.ClickException(str(exc)) from exc
         click.echo(f"Agent launch unavailable: {exc}")
         return False
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
     if result.returncode:
         message = f"adapter exited with status {result.returncode}"
         if required:
@@ -959,6 +951,30 @@ def _launch_adapter(
         click.echo(f"Agent launch failed: {message}")
         return False
     return True
+
+
+def _activate_implementation(config: ProjectConfig, brief_path: Path) -> tuple[ProjectConfig, Path]:
+    try:
+        activate_change(config, str(brief_path))
+        config = load_config(config.paths.root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    return config, config.paths.current / "CHANGE.md"
+
+
+def _confirm_agent_launch(plan: dict, mode: str, root: Path) -> bool:
+    if plan.get("enabled"):
+        return True
+    if mode != "implement":
+        click.echo(json.dumps(plan, indent=2))
+        return False
+    if resolve_executable(str(plan["command"]), root) is None:
+        raise click.ClickException(str(AgentCliCommandNotFoundError(str(plan["command"]))))
+    click.echo("Automatic agent launching is disabled by workflow.start_launches_agent = false.")
+    if click.confirm(f"Start implementation with {plan['adapter']} anyway?", default=False):
+        return True
+    click.echo("Implementation session was not started.")
+    return False
 
 
 def _launch_prompt(
@@ -992,7 +1008,6 @@ embedded_cli.add_command(new_command, "new")
 embedded_cli.add_command(sync)
 embedded_cli.add_command(configure)
 embedded_cli.add_command(clarify)
-embedded_cli.add_command(start)
 embedded_cli.add_command(implement)
 embedded_cli.add_command(alignment_review)
 embedded_cli.add_command(status_command, "status")

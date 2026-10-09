@@ -11,10 +11,10 @@ from agent_flow.config import load_config
 from agent_flow.models import ProjectConfig, ValidationResult
 from agent_flow.paths import discover_root
 from agent_flow.workflow import (
+    activate_change,
     finish_change,
     init_project,
     new_change,
-    start_change,
     status,
     sync_project,
 )
@@ -71,10 +71,10 @@ class Project:
 
         return read_brief(path)
 
-    def start(self, brief_or_id: str) -> dict[str, Any]:
-        """Start a managed change."""
+    def implement(self, brief_or_id: str) -> dict[str, Any]:
+        """Activate a reviewed managed change without launching a provider or changing Git."""
 
-        result = start_change(self.config, brief_or_id)
+        result = activate_change(self.config, brief_or_id)
         if self.config.paths.mode == "stealth":
             self._reload_stealth()
         return result

@@ -20,6 +20,7 @@ from agent_flow.adapters.agent_cli import (
     _open_review_log,
     resolve_executable,
 )
+from agent_flow.user_settings import provider_environment
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ class SubprocessStructuredReviewAdapter:
     ) -> StructuredReviewResult:
         if resolve_executable(invocation.command, invocation.cwd) is None:
             raise AgentCliCommandNotFoundError(invocation.command)
+        environment = provider_environment(invocation.adapter)
         with tempfile.TemporaryDirectory(prefix="agent-flow-review-") as directory:
             if invocation.adapter == "codex":
                 path = Path(directory) / "schema.json"
@@ -116,16 +118,17 @@ class SubprocessStructuredReviewAdapter:
             log = self._log_opener(invocation.output_path) if invocation.output_path is not None else None
             sink = _Transcript(log, verbose)
             try:
-                return self._run(invocation, sink)
+                return self._run(invocation, sink, environment)
             finally:
                 sink.close()
 
-    def _run(self, invocation: AgentCliInvocation, sink: _Transcript) -> StructuredReviewResult:
+    def _run(self, invocation: AgentCliInvocation, sink: _Transcript, env: dict[str, str]) -> StructuredReviewResult:
         events = ReviewEvents(invocation.adapter)
         try:
             with subprocess.Popen(
                 invocation.command_line(),
                 cwd=invocation.cwd,
+                env=env,
                 stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

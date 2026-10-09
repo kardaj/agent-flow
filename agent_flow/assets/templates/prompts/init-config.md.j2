@@ -8,11 +8,13 @@ Authoritative mechanics:
 - Use `{{ agent_cli }} doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
 - Use `{{ agent_cli }} paths` for paths.
 - Use `{{ agent_cli }} templates` to inspect package template sources and active local overrides.
+- Personal provider homes belong in user settings `~/.config/agent-flow/settings.toml` under `[adapters.codex.env]` (`CODEX_HOME`) or `[adapters.claude.env]` (`CLAUDE_CONFIG_DIR`), not repository configuration. `AGENT_FLOW_USER_CONFIG` can relocate the file; inherited variables take precedence. Change personal settings only when requested.
 - Read the bootstrap configuration at `{{ paths.config }}`, inspect exact model-facing prompts with `{{ agent_cli }} prompt <mode>`, and read template source metadata and relevant repository files.
 - Codex model versions and reasoning effort are shared policy: sync writes `[review.codex]` and `[alignment_review]` model/effort values from the defaults shipped by the installed agent-flow version. Use `{{ agent_cli }} config help` to inspect them; per-repository overrides of these values are overwritten by sync.
 - Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during initial configuration.
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
 - `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the saved setting.
+- `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. Agent-flow never creates or switches Git branches. Legacy `[git]` settings cannot enable branch mutations.
 - Write the intended initial config to a temporary file in the resolved workflow workspace first.
 - Run `{{ agent_cli }} validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.

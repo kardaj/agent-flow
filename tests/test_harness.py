@@ -72,7 +72,6 @@ def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tm
             "sync",
             "configure",
             "clarify",
-            "start",
             "implement",
             "finish",
             "status",
@@ -82,6 +81,7 @@ def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tm
             "-h",
         ):
             assert decision(policy, [executable, name]) == "deny"
+        assert decision(policy, [executable, "start"]) is None
         assert decision(policy, [executable]) is None
     for name in ("home", "init", "close", "remote-alias", "install", "--home", "--config", "--mode", "--execution"):
         assert decision(policy, ["agent-flow", name]) == "deny"

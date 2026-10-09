@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import tomlkit
 
 
 class Workspace:
@@ -63,6 +64,9 @@ else:
                 f"#!{sys.executable}\n"
                 + """import json, os, pathlib, sys
 pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}))
+pathlib.Path(os.environ["FAKE_PROVIDER_LOG"] + ".home").write_text(os.environ.get("CODEX_HOME" if pathlib.Path(sys.argv[0]).name == "codex" else "CLAUDE_CONFIG_DIR", ""))
+if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
+    sys.stdout.write(pathlib.Path(events).read_text())
 """
             )
             executable.chmod(0o755)
@@ -91,12 +95,13 @@ pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys
     def save(self):
         self.git_state.write_text(json.dumps(self.checkouts))
 
-    def run(self, *args: str, cwd: Path | None = None, ok: bool = True):
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
         result = subprocess.run(
             [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
             cwd=cwd or self.source,
             env=self.env,
             text=True,
+            input=input_text,
             capture_output=True,
         )
         if ok:
@@ -106,6 +111,9 @@ pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys
         return result
 
     def json(self, *args: str, **kwargs):
+        if args[0] == "implement":
+            self.run(*args, **kwargs)
+            return {"current": self.json("agent", "current", **kwargs)}
         return json.loads(self.run(*args, **kwargs).stdout)
 
     def init(self):
@@ -161,23 +169,23 @@ def test_clones_protocols_and_branches_share_briefs_but_not_executions(workspace
     w.init()
     brief = w.brief()
     content = brief.read_bytes()
-    first = w.json("start", brief.stem)["current"]
+    first = w.json("implement", brief.stem)["current"]
     other = w.base / "second"
     w.add_checkout(other, "https://user:secret@github.com/example/project.git")
     assert w.json("agent", "current", cwd=other) == {}
-    second = w.json("start", brief.stem, cwd=other)["current"]
+    second = w.json("implement", brief.stem, cwd=other)["current"]
     assert first["execution"]["id"] != second["execution"]["id"]
     assert brief.read_bytes() == content
     assert "secret" not in json.dumps(w.json("agent", "discover", cwd=other))
     w.checkouts[str(w.source)]["branch"] = "feature"
     w.save()
     assert w.json("agent", "current") == {}
-    third = w.json("start", brief.stem)["current"]
+    third = w.json("implement", brief.stem)["current"]
     assert third["execution"]["id"] != first["execution"]["id"]
     w.checkouts[str(w.source)]["branch"] = "main"
     w.save()
     assert w.json("agent", "current")["execution"]["id"] == first["execution"]["id"]
-    w.run("start", brief.stem, ok=False)
+    w.run("implement", brief.stem)
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
 
 
@@ -185,7 +193,7 @@ def test_attempt_completion_is_separate_from_closing_the_brief(workspace):
     w = workspace
     w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     w.run("finish", ok=False)
     w.mark("implementation-review", Path(active["brief_path"]))
     assert w.json("finish")["status"] == "completed"
@@ -200,7 +208,7 @@ def test_revision_adoption_and_head_changes_invalidate_gates(workspace):
     w = workspace
     w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
     brief.write_text(brief.read_text() + "\nNew requirement.\n")
@@ -255,17 +263,212 @@ def test_provider_launch_uses_source_cwd_and_external_access(workspace, provider
     assert str(w.home) in invocation["args"][-1]
 
 
+@pytest.mark.parametrize("provider,variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
+def test_stealth_provider_launch_uses_user_home(workspace, provider, variable):
+    w = workspace
+    w.env.pop(variable, None)
+    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text(
+        f'[adapters.{provider}.env]\n{variable} = "/personal/provider home"\n'
+    )
+    w.init()
+    w.run("implement", "--provider", provider)
+    assert Path(w.env["FAKE_PROVIDER_LOG"] + ".home").read_text() == "/personal/provider home"
+
+
+@pytest.mark.parametrize("provider,variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
+@pytest.mark.parametrize("mode", ["review", "logged-review", "alignment"])
+def test_stealth_reviews_use_personal_provider_home(workspace, provider, variable, mode):
+    w = workspace
+    w.env.pop(variable, None)
+    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text(
+        f'[adapters.{provider}.env]\n{variable} = "/personal/reviewer home"\n'
+    )
+    paths = w.init()
+    config_path = Path(paths["config"])
+    config = tomlkit.parse(config_path.read_text())
+    config["review"] = {"claude": {"model": "fake-review-model"}}
+    config["canonical_docs"] = {"policy": {"paths": ["docs/unavailable.md"]}}
+    config_path.write_text(tomlkit.dumps(config))
+    if mode == "alignment":
+        report = {
+            "schema_version": 1,
+            "status": "blocked",
+            "summary": "The fixture document is unavailable.",
+            "findings": [],
+            "coverage": [
+                {
+                    "document": "docs/unavailable.md",
+                    "status": "unavailable",
+                    "areas": [],
+                    "evidence": "Missing document.",
+                    "limitations": ["Missing document."],
+                }
+            ],
+            "documentation_coherence": {
+                "reviewer": None,
+                "status": "incomplete",
+                "documents": ["docs/unavailable.md"],
+                "comparisons": [],
+                "limitations": ["Missing document."],
+            },
+            "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
+            "limitations": ["Missing document."],
+        }
+        events = (
+            [
+                {"type": "thread.started", "thread_id": "fake-review"},
+                {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
+                {"type": "turn.completed"},
+            ]
+            if provider == "codex"
+            else [
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "session_id": "fake-review",
+                    "is_error": False,
+                    "structured_output": report,
+                }
+            ]
+        )
+        event_path = w.base / "review-events.jsonl"
+        event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+        w.env["FAKE_PROVIDER_EVENTS"] = str(event_path)
+        args = ["agent", "review", "alignment", "--agent", provider]
+    else:
+        brief = w.brief()
+        args = ["agent", "review", "implementation", "--agent", provider, "--target", str(brief)]
+    if mode in {"logged-review", "alignment"}:
+        args.extend(["-o", str(w.base / "review.log")])
+
+    w.run(*args)
+
+    assert Path(w.env["FAKE_PROVIDER_LOG"] + ".home").read_text() == "/personal/reviewer home"
+    assert w.json("agent", "current") == {}
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_implement_activates_and_reuses_reviewed_brief_without_git_mutations(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    paths = w.json("agent", "paths")
+    config_path = Path(paths["config"])
+    config = tomlkit.parse(config_path.read_text())
+    config["git"] = {"enabled": True, "create_branch_on_start": True, "branch_prefix": "never-create/"}
+    config_path.write_text(tomlkit.dumps(config))
+    brief = w.brief()
+    assert "branch:\n" in brief.read_text()
+    w.run("implement", brief.stem)
+    active = w.json("agent", "current")
+    assert active["id"] == brief.stem
+    assert (Path(active["workbook_path"])).is_file()
+    if mode == "embedded":
+        assert active["branch"] == "main"
+    else:
+        assert active["execution"]["branch"] == "main"
+    workbook = Path(active["workbook_path"])
+    workbook.write_text(workbook.read_text() + "\nPreserve my work.\n")
+    before = workbook.read_bytes()
+    snapshot = Path(active["brief_path"])
+    evidence = snapshot.parent / "proof.txt"
+    evidence.write_text("Preserve this evidence.\n")
+    w.run("agent", "artifacts", "add", str(evidence), "--kind", "note", "--name", "proof")
+    registry = snapshot.parent / "artifacts.json"
+    gate = Path(w.mark("implementation-review", snapshot)["record"])
+    preserved = {path: path.read_bytes() for path in (snapshot, evidence, registry, gate)}
+    w.run("implement", brief.stem)
+    w.run("implement")
+    assert w.json("agent", "current") == active
+    assert workbook.read_bytes() == before
+    assert {path: path.read_bytes() for path in preserved} == preserved
+    assert w.json("agent", "gate", "status", "--gate", "implementation-review")["state"] == "QUALITY_GATE_FRESH"
+    other = w.brief("other")
+    result = w.run("implement", other.stem, ok=False)
+    assert "another change is active" in result.stderr
+    assert w.json("agent", "current") == active
+    assert w.checkouts[str(w.source)]["branch"] == "main"
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_implement_requires_review_before_activation(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = Path(w.run("new", "unreviewed").stdout.strip())
+    before = brief.read_bytes()
+    result = w.run("implement", brief.stem, ok=False)
+    assert "fresh ready brief quality gate" in result.stderr
+    assert w.json("agent", "current") == {}
+    assert brief.read_bytes() == before
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_declining_implementation_does_not_activate_a_reviewed_brief(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    config_path = Path(w.json("agent", "paths")["config"])
+    config = tomlkit.parse(config_path.read_text())
+    config.setdefault("workflow", {})["start_launches_agent"] = False
+    config_path.write_text(tomlkit.dumps(config))
+    brief = w.brief()
+    before = brief.read_bytes()
+    w.run("implement", brief.stem, input_text="n\n")
+    assert w.json("agent", "current") == {}
+    assert brief.read_bytes() == before
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("condition", ["stale-review", "invalid-brief", "done-brief"])
+def test_implementation_rejects_ineligible_briefs_before_activation(workspace, mode, condition):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief()
+    text = brief.read_text()
+    if condition == "stale-review":
+        text += "\nChanged requirement.\n"
+    elif condition == "invalid-brief":
+        text = text.replace("## Desired Behavior", "## Missing required heading")
+    else:
+        text = text.replace("status: todo", "status: done")
+    brief.write_text(text)
+    w.run("implement", brief.stem, ok=False)
+    assert w.json("agent", "current") == {}
+    assert brief.read_text() == text
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_start_command_is_removed(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    result = w.run("start", "0001", ok=False)
+    assert "No such command 'start'" in result.stderr
+    assert "  start " not in w.run("--help").stdout
+    if mode == "embedded":
+        result = subprocess.run(
+            [str(w.source / ".agent-flow/cli.sh"), "start", "0001"],
+            cwd=w.source,
+            env=w.env,
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode == 2
+        assert "No such command 'start'" in result.stderr
+
+
 def test_pause_abandon_detached_selection_and_rebind(workspace):
     w = workspace
     w.init()
     brief = w.brief()
-    attempt = w.json("start", brief.stem)["current"]["execution"]["id"]
+    attempt = w.json("implement", brief.stem)["current"]["execution"]["id"]
     w.run("agent", "execution", "update", "pause")
     w.run("implement", ok=False)
     w.run("agent", "execution", "update", "resume")
     w.checkouts[str(w.source)]["branch"] = ""
     w.save()
-    w.run("start", brief.stem, ok=False)
+    w.run("implement", brief.stem, ok=False)
     assert w.json("--execution", attempt, "agent", "current")["execution"]["id"] == attempt
     w.checkouts[str(w.source)]["branch"] = "renamed"
     w.save()
@@ -317,7 +520,7 @@ def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
     w = workspace
     paths = w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
     config_path = Path(paths["config"])
@@ -334,12 +537,12 @@ def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
     assert w.json("agent", "current", cwd=other) == {}
 
 
-def test_failed_start_preserves_brief_and_leaves_no_binding(workspace):
+def test_failed_activation_preserves_brief_and_leaves_no_binding(workspace):
     w = workspace
     w.init()
     brief = Path(w.run("new", "not-reviewed").stdout.strip())
     before = brief.read_bytes()
-    w.run("start", brief.stem, ok=False)
+    w.run("implement", brief.stem, ok=False)
     assert brief.read_bytes() == before
     assert not list(w.state.rglob("binding.json"))
     assert not list(w.home.rglob("execution.json"))
@@ -353,6 +556,37 @@ def test_home_selection_is_portable_and_does_not_mutate_git(workspace):
     assert Path(paths["config"]).is_relative_to(w.home)
     assert (w.home / "agent-flow.toml").is_file()
     assert not (w.home / ".git").exists()
+
+
+def test_home_init_preserves_provider_settings_comments_and_unknown_keys(workspace):
+    w = workspace
+    settings = Path(w.env["AGENT_FLOW_USER_CONFIG"])
+    original = '# Personal settings\ncustom = "keep"\n\n[adapters.codex.env]\nCODEX_HOME = "/my/codex" # Keep this\n'
+    settings.write_text(original)
+    w.run("home", "init", str(w.home))
+    assert all(line in settings.read_text().splitlines() for line in original.splitlines())
+    before = settings.stat().st_mtime_ns
+    w.run("home", "init", str(w.home))
+    assert settings.stat().st_mtime_ns == before
+    del w.env["AGENT_FLOW_HOME"]
+    assert Path(w.init()["config"]).is_relative_to(w.home)
+
+
+def test_environment_only_user_settings_allow_default_home_discovery(workspace):
+    w = workspace
+    del w.env["AGENT_FLOW_HOME"]
+    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text('[adapters.codex.env]\nCODEX_HOME = "/my/codex"\n')
+    assert w.json("agent", "discover")["configured"] is False
+
+
+def test_home_init_rejects_malformed_settings_before_writing(workspace):
+    w = workspace
+    settings = Path(w.env["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text("[broken")
+    result = w.run("home", "init", str(w.home), ok=False)
+    assert str(settings) in result.stderr
+    assert settings.read_text() == "[broken"
+    assert not w.home.exists()
 
 
 @pytest.mark.parametrize("symlink", [False, True])
@@ -372,7 +606,7 @@ def test_template_and_branch_changes_stale_implementation_gates(workspace):
     w = workspace
     paths = w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
 
@@ -398,7 +632,7 @@ def test_execution_records_are_portable_while_bindings_gates_and_locks_are_local
     w = workspace
     w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     paths = w.json("agent", "paths")
     record = w.mark("implementation-review", Path(active["brief_path"]))
     assert Path(record["record"]).is_relative_to(w.state)
@@ -446,7 +680,7 @@ def test_explicit_execution_requires_rebind_before_work_on_another_branch(worksp
     w = workspace
     w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     attempt = active["execution"]["id"]
     w.checkouts[str(w.source)]["branch"] = "other"
     w.save()
@@ -464,9 +698,10 @@ def test_explicit_execution_requires_rebind_before_work_on_another_branch(worksp
         "--review-agent-id",
         "fresh-review-on-other-branch",
     )
+    provider_before = (w.base / "provider.json").read_bytes()
     result = w.run("--execution", attempt, action, ok=False)
     assert "rebind" in result.stderr
-    assert not (w.base / "provider.json").exists()
+    assert (w.base / "provider.json").read_bytes() == provider_before
     w.run("agent", "--execution", attempt, "execution", "update", "rebind")
     assert w.json("agent", "current")["execution"]["branch"] == "other"
     w.mark("implementation-review", Path(active["brief_path"]))
@@ -500,7 +735,7 @@ def test_storage_subdirectory_symlinks_cannot_redirect_writes_into_checkout(work
             ok=False,
         )
     else:
-        result = w.run("start", brief.stem, ok=False) if brief else w.run("new", "redirected", ok=False)
+        result = w.run("implement", brief.stem, ok=False) if brief else w.run("new", "redirected", ok=False)
     assert "outside the source checkout" in result.stderr
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
 
@@ -509,7 +744,7 @@ def test_symlinked_gate_file_cannot_overwrite_source_file(workspace):
     w = workspace
     w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     gates = Path(w.json("agent", "paths")["gates"])
     source = w.source / "source.txt"
     (gates / "implementation-review.json").symlink_to(source)
@@ -571,7 +806,7 @@ def test_agent_storage_options_and_emitted_commands_keep_allowlisted_prefix(work
     w = workspace
     paths = w.init()
     brief = w.brief()
-    active = w.json("start", brief.stem)["current"]
+    active = w.json("implement", brief.stem)["current"]
     selection = [
         "--mode",
         "stealth",

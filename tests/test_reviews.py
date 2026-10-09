@@ -59,6 +59,7 @@ def review_project(tmp_path: Path) -> Path:
         executable.write_text(
             "#!/bin/sh\n"
             "pwd > provider-cwd\n"
+            'printf "%s\\n" "${CODEX_HOME-}" "${CLAUDE_CONFIG_DIR-}" "${AGENT_FLOW_TEST_PROVIDER-}" > provider-environment\n'
             ": > provider-args\n"
             'structured=""\n'
             'while [ "$#" -gt 1 ]; do case "$1" in --json|--json-schema) structured=1;; esac; printf "%s\\n" "$1" >> provider-args; shift; done\n'
@@ -195,6 +196,101 @@ def configure_alignment(root: Path) -> Path:
     data["canonical_docs"] = {"policy": {"paths": ["docs/policy.md", "docs/unavailable.md"]}}
     write_config_text(root / "agent-flow.config", data)
     return document
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("mode", ["implement", "clarify", "configure", "review", "logged-review", "alignment"])
+def test_user_provider_environment_defaults_reach_every_launch(
+    review_project: Path, monkeypatch: pytest.MonkeyPatch, provider: str, mode: str
+) -> None:
+    root = review_project
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text(
+        '[adapters.codex.env]\nCODEX_HOME = "~/$HOME/codex home"\nAGENT_FLOW_TEST_PROVIDER = "codex"\n'
+        '[adapters.claude.env]\nCLAUDE_CONFIG_DIR = "~/${HOME}/claude home"\nAGENT_FLOW_TEST_PROVIDER = "claude"\n'
+    )
+    original = settings.read_bytes()
+    if mode in {"implement", "clarify", "configure"}:
+        data = tomllib.loads((root / "agent-flow.config").read_text())
+        data.setdefault("workflow", {})["start_launches_agent"] = True
+        write_config_text(root / "agent-flow.config", data)
+        args = [mode, "--provider", provider]
+        if mode == "implement":
+            args.append("Use my personal home")
+    elif mode == "alignment":
+        configure_alignment(root)
+        write_alignment_events(root, provider=provider)
+        args = ["agent", "review", "alignment", "--agent", provider]
+    else:
+        args = ["agent", "review", "implementation", "--agent", provider, "--target", str(make_target(root))]
+        if mode == "logged-review":
+            args.extend(["-o", str(root / "review.log")])
+
+    result = invoke(root, *args)
+
+    assert result.returncode == 0, result.stderr
+    expected = ["~/$HOME/codex home", "", "codex"] if provider == "codex" else ["", "~/${HOME}/claude home", "claude"]
+    assert (root / "provider-environment").read_text().splitlines() == expected
+    assert settings.read_bytes() == original
+    assert "AGENT_FLOW_TEST_PROVIDER" not in os.environ
+
+
+@pytest.mark.parametrize("provider,variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
+@pytest.mark.parametrize("value", ["/inherited/home", ""])
+def test_inherited_provider_home_wins_even_when_empty(
+    review_project: Path, monkeypatch: pytest.MonkeyPatch, provider: str, variable: str, value: str
+) -> None:
+    Path(os.environ["AGENT_FLOW_USER_CONFIG"]).write_text(f'[adapters.{provider}.env]\n{variable} = "/default/home"\n')
+    monkeypatch.setenv(variable, value)
+    result = invoke(
+        review_project,
+        "agent",
+        "review",
+        "implementation",
+        "--agent",
+        provider,
+        "--target",
+        str(make_target(review_project)),
+    )
+    assert result.returncode == 0, result.stderr
+    captured = (review_project / "provider-environment").read_text().splitlines()
+    assert captured[0 if provider == "codex" else 1] == value
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[broken",
+        "adapters = []",
+        "[adapters.codex]\nenv = []",
+        "[adapters.codex.env]\nCODEX_HOME = 3",
+        '[adapters.codex.env]\n"BAD=NAME" = "value"',
+        '[adapters.codex.env]\nCODEX_HOME = "bad\\u0000value"',
+    ],
+)
+@pytest.mark.parametrize("mode", ["implement", "review", "alignment"])
+def test_invalid_user_settings_prevent_launch_with_clear_error(review_project: Path, content: str, mode: str) -> None:
+    root = review_project
+    settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text(content)
+    if mode == "implement":
+        data = tomllib.loads((root / "agent-flow.config").read_text())
+        data.setdefault("workflow", {})["start_launches_agent"] = True
+        write_config_text(root / "agent-flow.config", data)
+        args = ["implement", "Check settings"]
+    elif mode == "alignment":
+        configure_alignment(root)
+        args = ["agent", "review", "alignment"]
+    else:
+        args = ["agent", "review", "implementation", "--target", str(make_target(root)), "-o", str(root / "review.log")]
+    result = invoke(root, *args)
+    assert result.returncode != 0
+    assert str(settings) in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (root / "provider-launched").exists()
+    assert not (root / "review.log").exists()
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])

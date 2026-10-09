@@ -22,6 +22,7 @@ def _cli(root: Path, *args: str, git_bin: Path | None = None) -> subprocess.Comp
         env=env,
         capture_output=True,
         text=True,
+        input="y\n",
         check=False,
     )
 
@@ -493,7 +494,7 @@ def test_embedded_fixed_layout_finish_does_not_move_old_history(tmp_path: Path) 
         "--review-agent-id",
         "review-1",
     )
-    started = _cli(tmp_path, "start", str(brief))
+    started = _cli(tmp_path, "implement", str(brief))
     assert started.returncode == 0, started.stderr
     assert _json_cli(tmp_path, "agent", "status")["checks"]["brief_review_gate"]["reason"] is None
     finished = _cli(tmp_path, "finish")

@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shlex
-import tomllib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -18,6 +17,7 @@ from uuid import uuid4
 
 from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.models import ProjectPaths
+from agent_flow.user_settings import load_user_settings, user_settings
 
 
 @dataclass(frozen=True)
@@ -57,22 +57,13 @@ def normalize_remote(value: str) -> str:
     return f"{host}/{path}"
 
 
-def user_settings() -> Path:
-    return Path(
-        os.environ.get("AGENT_FLOW_USER_CONFIG", str(Path.home() / ".config/agent-flow/settings.toml"))
-    ).expanduser()
-
-
 def work_home() -> Path:
     if OPTIONS.get().home is not None:
         return OPTIONS.get().home.expanduser().resolve()  # type: ignore[union-attr]
     if value := os.environ.get("AGENT_FLOW_HOME"):
         return Path(value).expanduser().resolve()
-    settings = user_settings()
-    if settings.exists():
-        value = tomllib.loads(settings.read_text()).get("work_home")
-        if not isinstance(value, str) or not Path(value).is_absolute():
-            raise ValueError(f"invalid work_home in {settings}")
+    value = load_user_settings().get("work_home")
+    if value is not None:
         return Path(value).resolve()
     return (Path.home() / ".local/share/agent-flow/work").resolve()
 
@@ -100,6 +91,8 @@ def check_write_paths(paths: ProjectPaths, *destinations: Path) -> None:
 def initialize_home(path: Path) -> Path:
     path = path.expanduser().resolve()
     settings = user_settings()
+    document = load_user_settings()
+    document["work_home"] = str(path)
     checkout = SubprocessGitAdapter(Path.cwd()).checkout_info()
     if checkout is not None:
         outside_checkout(checkout.root, path, path / "agent-flow.toml", settings)
@@ -108,7 +101,9 @@ def initialize_home(path: Path) -> Path:
     if not marker.exists():
         marker.write_text("schema_version = 1\n")
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(f"work_home = {json.dumps(str(path))}\n")
+    content = document.as_string()
+    if not settings.exists() or settings.read_text() != content:
+        settings.write_text(content)
     return path
 
 

@@ -22,7 +22,7 @@ import agent_flow
 from agent_flow import __version__
 from agent_flow.adapters import PROVIDERS, codex_review_args, resolve_provider
 from agent_flow.adapters.agent_cli import reject_review_arguments, resolve_executable
-from agent_flow.adapters.git import GitAdapter, GitBranchMutation, GitWorkspaceError, SubprocessGitAdapter
+from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter
 from agent_flow.brief import (
     create_brief,
     format_brief,
@@ -43,8 +43,10 @@ from agent_flow.config import (
 )
 from agent_flow.executions import (
     brief_changed,
+    checked_source,
     execution_record,
     require_execution_branch,
+    require_implementation_execution,
     start_execution,
     update_execution,
 )
@@ -350,34 +352,40 @@ def new_change(config: ProjectConfig, slug: str) -> Path:
     return create_brief(config, slug).path
 
 
-def start_change(config: ProjectConfig, brief_or_id: str, git_adapter: GitAdapter | None = None) -> dict[str, Any]:
-    """Prepare ``changes/current`` for a reviewed brief."""
+def activate_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
+    """Activate a reviewed brief, or reuse the selected change without resetting it."""
 
+    source = resolve_brief_path(config, brief_or_id)
+    active = current(config)
+    if active:
+        if config.paths.mode == "stealth":
+            require_implementation_execution(config)
+        canonical = (
+            config.paths.briefs / active["execution"]["brief_file"]
+            if config.paths.mode == "stealth"
+            else config.paths.briefs / f"{active['id']}.md"
+        )
+        if source not in {config.paths.current / "CHANGE.md", canonical}:
+            raise RuntimeError("another change is active; finish or abandon it before implementing this brief")
+        return {"current": active, "source_brief": str(source), "git_action": "not_mutated"}
     if config.paths.mode == "stealth":
         return start_execution(config, brief_or_id)
-    return _start_embedded_change(config, brief_or_id, git_adapter)
+    return _activate_embedded_change(config, brief_or_id)
 
 
-def _start_embedded_change(config: ProjectConfig, brief_or_id: str, git_adapter: GitAdapter | None) -> dict[str, Any]:
+def _activate_embedded_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
     if (config.paths.current / "CHANGE.md").exists():
         raise RuntimeError("a current change already exists")
 
-    source = resolve_brief_path(config, brief_or_id)
-    validation = validate_brief(config, source)
-    if not validation.ok:
-        raise RuntimeError(f"brief validation failed: {json.dumps(validation.to_dict())}")
-
-    gate = gate_status(config, GateName.BRIEF_REVIEW.value, source)
-    if gate["state"] != GateState.FRESH.value:
-        raise RuntimeError("fresh ready brief quality gate is required before start")
+    source = checked_source(config, brief_or_id)
     current_gate = _gate_record_path(config, GateName.BRIEF_REVIEW.value)
     if current_gate.exists():
         raise FileExistsError(f"brief review record already exists: {current_gate}")
 
     brief = read_brief(source)
     source_before = source.read_bytes()
-    branch = _start_branch_name(config, brief.frontmatter)
-    branch_mutation = _ensure_start_branch(config, branch, git_adapter)
+    checkout = SubprocessGitAdapter(config.paths.root).checkout_info()
+    branch = checkout.branch if checkout is not None else ""
 
     config.paths.current.mkdir(parents=True, exist_ok=True)
     current_brief = config.paths.current / "CHANGE.md"
@@ -395,8 +403,7 @@ def _start_embedded_change(config: ProjectConfig, brief_or_id: str, git_adapter:
         result = {
             "current": current(config),
             "source_brief": str(source),
-            "branch_action": branch_mutation.action,
-            "git": branch_mutation.to_dict(),
+            "git_action": "not_mutated",
             "agent_launch": launch_plan(config, current_brief),
         }
         current_gate.parent.mkdir(parents=True, exist_ok=True)
@@ -413,25 +420,6 @@ def _start_embedded_change(config: ProjectConfig, brief_or_id: str, git_adapter:
         source.write_bytes(source_before)
         raise
     return result
-
-
-def _start_branch_name(config: ProjectConfig, frontmatter: dict[str, Any]) -> str:
-    if not config.git.enabled:
-        return ""
-    return str(frontmatter.get("branch") or f"{config.git.branch_prefix}{frontmatter['id']}")
-
-
-def _ensure_start_branch(
-    config: ProjectConfig, branch: str, git_adapter: GitAdapter | None = None
-) -> GitBranchMutation:
-    if not config.git.enabled:
-        return GitBranchMutation("not_mutated", branch, message="git integration disabled")
-    if not config.git.create_branch_on_start:
-        return GitBranchMutation("not_mutated", branch, message="branch creation on start disabled")
-    if not branch:
-        return GitBranchMutation("not_mutated", branch, message="no branch configured")
-    adapter = git_adapter or SubprocessGitAdapter(config.paths.root)
-    return adapter.ensure_branch(branch)
 
 
 def finish_change(config: ProjectConfig) -> dict[str, Any]:

@@ -54,15 +54,23 @@ def checked_source(config: ProjectConfig, target: str) -> Path:
 
     source = resolve_brief_path(config, target)
     if source.parent != config.paths.briefs:
-        raise ValueError("start requires a canonical brief from this project's brief store")
+        raise ValueError("implementation requires a canonical brief from this project's brief store")
     if read_brief(source).status != "todo":
-        raise ValueError("only a todo brief can be started")
+        raise ValueError("only a todo brief can be activated")
     validation = validate_brief(config, source)
     if not validation.ok:
         raise ValueError(f"brief validation failed: {validation.to_dict()}")
     if gate_status(config, "brief-review", source)["state"] != "QUALITY_GATE_FRESH":
-        raise ValueError("fresh ready brief quality gate is required before start")
+        raise ValueError("fresh ready brief quality gate is required before implementation")
     return source
+
+
+def require_implementation_execution(config: ProjectConfig) -> None:
+    """Keep implementation on the owned, active, reviewed execution."""
+    require_execution_branch(config)
+    record = execution_record(config)
+    if record and (record["status"] != "active" or brief_changed(config)):
+        raise ValueError("execution is paused or its brief changed; resume or review and adopt before implementation")
 
 
 def start_execution(config: ProjectConfig, target: str) -> dict:

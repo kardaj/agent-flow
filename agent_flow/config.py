@@ -223,7 +223,7 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         git=GitSettings(
             enabled=_boolean(git_data, "enabled", "git.enabled", True),
             branch_prefix=_string(git_data, "branch_prefix", "git.branch_prefix", "change/"),
-            create_branch_on_start=_boolean(git_data, "create_branch_on_start", "git.create_branch_on_start", True),
+            create_branch_on_start=_boolean(git_data, "create_branch_on_start", "git.create_branch_on_start", False),
         ),
         canonical_docs=_canonical_docs(data),
         test_review=_test_review_settings(data),
@@ -814,7 +814,7 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "integration",
-                "use": "Control tracked repository integrations independently of workflow branch mutation.",
+                "use": "Control tracked repository integrations; Git inspection is read-only.",
                 "fields": {
                     "update_pyproject": "boolean; write agent-flow metadata into pyproject.toml",
                     "manage_gitignore": "boolean; keep changes/current/ and changes/briefs/.gates/ listed in .gitignore",
@@ -822,11 +822,11 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "git",
-                "use": "Control the managed change branch created when a change starts.",
+                "use": "Legacy preferences accepted for compatibility; agent-flow never creates or switches branches.",
                 "fields": {
-                    "enabled": "boolean; use Git branches for managed changes",
-                    "branch_prefix": "branch name prefix",
-                    "create_branch_on_start": "boolean; create or switch to the change branch on start",
+                    "enabled": "legacy boolean; accepted for compatibility, Git inspection remains read-only",
+                    "branch_prefix": "legacy string; accepted for compatibility, has no effect",
+                    "create_branch_on_start": "legacy boolean; accepted for compatibility, never creates or switches branches",
                 },
             },
             {

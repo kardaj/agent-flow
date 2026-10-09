@@ -16,7 +16,13 @@ def _cli(root: Path, *args: str, git_bin: Path | None = None) -> subprocess.Comp
     if git_bin is not None:
         env["PATH"] = f"{git_bin}{os.pathsep}{env['PATH']}"
     return subprocess.run(
-        [str(root / ".agent-flow/cli.sh"), *args], cwd=root, env=env, capture_output=True, text=True, check=False
+        [str(root / ".agent-flow/cli.sh"), *args],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        input="y\n",
+        check=False,
     )
 
 
@@ -97,7 +103,7 @@ def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path
     assert _json_cli(tmp_path, "agent", "validate", "brief-review", a.id)["state"] == "QUALITY_GATE_FRESH"
 
     _disable_start_branches(tmp_path)
-    started = _cli(tmp_path, "start", a.id)
+    started = _cli(tmp_path, "implement", a.id)
     assert started.returncode == 0, started.stderr
     current_record = tmp_path / "changes/current/gates/brief-review.json"
     assert not a_record.exists()
@@ -122,7 +128,7 @@ def test_missing_or_failed_start_keeps_queued_record(tmp_path: Path) -> None:
     record = _mark(tmp_path, a.path, "review-a")
     before = record.read_bytes()
     b_before = b.path.read_bytes()
-    assert _cli(tmp_path, "start", b.id).returncode != 0
+    assert _cli(tmp_path, "implement", b.id).returncode != 0
     assert _status(tmp_path, b.path)["reason"] == "no_record"
     assert b.path.read_bytes() == b_before
     assert record.read_bytes() == before
@@ -131,16 +137,11 @@ def test_missing_or_failed_start_keeps_queued_record(tmp_path: Path) -> None:
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     fake_git = fake_bin / "git"
-    fake_git.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = branch ]; then echo main; exit 0; fi\n'
-        'if [ "$1" = rev-parse ]; then exit 1; fi\n'
-        "echo branch failure >&2; exit 1\n"
-    )
+    fake_git.write_text("#!/bin/sh\necho checkout inspection failure >&2; exit 128\n")
     fake_git.chmod(0o755)
-    failed = _cli(tmp_path, "start", a.id, git_bin=fake_bin)
+    failed = _cli(tmp_path, "implement", a.id, git_bin=fake_bin)
     assert failed.returncode != 0
-    assert "branch failure" in failed.stderr
+    assert "checkout inspection failure" in failed.stderr
     assert record.read_bytes() == before
     assert not (tmp_path / "changes/current/gates/brief-review.json").exists()
 
@@ -151,7 +152,7 @@ def test_finish_archives_the_moved_brief_review_record(tmp_path: Path) -> None:
     queued = _mark(tmp_path, brief.path, "review-a")
     before = queued.read_bytes()
     _disable_start_branches(tmp_path)
-    assert _cli(tmp_path, "start", brief.id).returncode == 0
+    assert _cli(tmp_path, "implement", brief.id).returncode == 0
     finished = _cli(tmp_path, "finish")
     assert finished.returncode == 0, finished.stderr
     assert (tmp_path / "changes/done" / brief.id / "gates/brief-review.json").read_bytes() == before
@@ -161,13 +162,13 @@ def test_finish_archives_the_moved_brief_review_record(tmp_path: Path) -> None:
 
     next_brief = project.new_change("second")
     next_record = _mark(tmp_path, next_brief.path, "review-b")
-    restarted = _cli(tmp_path, "start", next_brief.id)
+    restarted = _cli(tmp_path, "implement", next_brief.id)
     assert restarted.returncode == 0, restarted.stderr
     assert not next_record.exists()
     assert (tmp_path / "changes/current/gates/brief-review.json").exists()
 
 
-def test_late_start_failure_rolls_back_current_files_and_queued_brief(tmp_path: Path) -> None:
+def test_late_activation_failure_rolls_back_current_files_and_queued_brief(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("first")
     source_before = brief.path.read_bytes()
@@ -190,9 +191,9 @@ def test_late_start_failure_rolls_back_current_files_and_queued_brief(tmp_path: 
     )
     fake_git.chmod(0o755)
 
-    failed = _cli(tmp_path, "start", brief.id, git_bin=fake_bin)
+    failed = _cli(tmp_path, "implement", brief.id, git_bin=fake_bin)
     assert failed.returncode != 0
-    assert (tmp_path / "branch-state").read_text().strip() == f"change/{brief.id}"
+    assert not (tmp_path / "branch-state").exists()
     assert brief.path.read_bytes() == source_before
     assert queued.read_bytes() == gate_before
     assert not (tmp_path / "changes/current/CHANGE.md").exists()
@@ -201,7 +202,7 @@ def test_late_start_failure_rolls_back_current_files_and_queued_brief(tmp_path: 
     assert existing.read_text() == "keep me\n"
 
 
-def test_start_preserves_existing_current_gate_and_queued_gate(tmp_path: Path) -> None:
+def test_activation_preserves_existing_current_gate_and_queued_gate(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("first")
     source_before = brief.path.read_bytes()
@@ -216,7 +217,7 @@ def test_start_preserves_existing_current_gate_and_queued_gate(tmp_path: Path) -
     fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> git-calls\nexit 1\n')
     fake_git.chmod(0o755)
 
-    failed = _cli(tmp_path, "start", brief.id, git_bin=fake_bin)
+    failed = _cli(tmp_path, "implement", brief.id, git_bin=fake_bin)
     assert failed.returncode != 0
     assert "brief review record already exists" in failed.stderr
     assert not (tmp_path / "git-calls").exists()
@@ -354,7 +355,7 @@ def test_sync_migrates_only_unclaimed_queued_record_and_doctor_warns(tmp_path: P
     )
 
 
-def test_start_succeeds_after_sync_migrates_legacy_record(tmp_path: Path) -> None:
+def test_activation_succeeds_after_sync_migrates_legacy_record(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     a = project.new_change("first")
     legacy = tmp_path / "changes/current/gates/brief-review.json"
@@ -366,7 +367,7 @@ def test_start_succeeds_after_sync_migrates_legacy_record(tmp_path: Path) -> Non
     assert record.exists()
     assert not legacy.exists()
     _disable_start_branches(tmp_path)
-    started = _cli(tmp_path, "start", a.id)
+    started = _cli(tmp_path, "implement", a.id)
     assert started.returncode == 0, started.stderr
     assert not record.exists()
     assert legacy.exists()

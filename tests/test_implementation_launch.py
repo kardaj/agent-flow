@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from agent_flow.project import Project
+from agent_flow.workflow import mark_gate_clean
 
 
 def launch_project(root: Path, *, automatic: bool = False, available: bool = True) -> tuple[Path, bytes]:
@@ -34,8 +35,9 @@ def test_implement_offers_one_time_launch_when_automatic_launch_is_disabled(
     tmp_path: Path, answer: str, launched: bool
 ) -> None:
     local_cli, original_config = launch_project(tmp_path)
-    brief = tmp_path / "changes/briefs/0001-example.md"
-    brief.write_text("# Example\n")
+    project = Project.discover(tmp_path)
+    brief = project.new_change("example").path
+    mark_gate_clean(project.config, "brief-review", brief, "reviewer")
 
     result = subprocess.run(
         [str(local_cli), "implement", brief.stem], cwd=tmp_path, input=answer, capture_output=True, text=True
@@ -50,9 +52,11 @@ def test_implement_offers_one_time_launch_when_automatic_launch_is_disabled(
     assert capture.exists() is launched
     if launched:
         assert "brief-targeted implementation" in capture.read_text()
-        assert str(brief) in capture.read_text()
+        assert str(tmp_path / "changes/current/CHANGE.md") in capture.read_text()
+        assert (tmp_path / "changes/current/WORKBOOK.md").exists()
     else:
         assert "Implementation session was not started." in result.stdout
+        assert not (tmp_path / "changes/current/CHANGE.md").exists()
 
 
 def test_implement_keeps_automatic_launch_and_ad_hoc_objective(tmp_path: Path) -> None:
@@ -131,6 +135,27 @@ def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_pa
 
     assert result.returncode == 0, result.stderr
     assert "explicit `implement` command offers a one-time launch confirmation" in result.stdout
+    assert "[adapters.codex.env]" in result.stdout
+    assert "CODEX_HOME" in result.stdout
+    assert "[adapters.claude.env]" in result.stdout
+    assert "CLAUDE_CONFIG_DIR" in result.stdout
+    assert "inherited variables take precedence" in result.stdout
+    assert "there is no `start` command" in result.stdout
+    assert "never creates or switches Git branches" in result.stdout
+
+
+def test_disabled_launch_plan_does_not_expose_personal_environment_defaults(tmp_path: Path) -> None:
+    local_cli, _ = launch_project(tmp_path)
+    settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text(
+        '[adapters.codex.env]\nCODEX_HOME = "/private/personal-home"\nPRIVATE_DEFAULT = "do-not-print"\n'
+    )
+    result = subprocess.run([str(local_cli), "clarify"], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["enabled"] is False
+    assert "personal-home" not in result.stdout
+    assert "do-not-print" not in result.stdout
+    assert "PRIVATE_DEFAULT" not in result.stdout
 
 
 def test_other_commands_keep_automatic_launch_disabled(tmp_path: Path) -> None:

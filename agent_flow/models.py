@@ -151,11 +151,11 @@ class IntegrationSettings:
 
 @dataclass(frozen=True)
 class GitSettings:
-    """Git branch behavior for managed changes."""
+    """Legacy Git preferences retained for configuration compatibility; never mutate Git."""
 
     enabled: bool = True
     branch_prefix: str = "change/"
-    create_branch_on_start: bool = True
+    create_branch_on_start: bool = False
 
 
 @dataclass(frozen=True)

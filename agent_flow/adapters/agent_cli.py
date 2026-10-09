@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol
 
+from agent_flow.user_settings import provider_environment
+
 
 @dataclass(frozen=True)
 class AgentCliInvocation:
@@ -70,7 +72,7 @@ class AgentCliAdapter(Protocol):
         """Launch an agent process."""
 
 
-AgentCliRunner = Callable[[list[str], str | None, Path | None], AgentCliResult]
+AgentCliRunner = Callable[[list[str], str | None, Path | None, dict[str, str]], AgentCliResult]
 LogOpener = Callable[[Path], BinaryIO]
 
 
@@ -84,16 +86,17 @@ class SubprocessAgentCliAdapter:
     def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
         """Launch the requested agent CLI."""
 
+        environment = provider_environment(invocation.adapter)
         if invocation.output_path is not None:
-            return _run_logged_agent_cli(invocation, self._log_opener)
+            return _run_logged_agent_cli(invocation, self._log_opener, environment)
         try:
-            return self._runner(invocation.command_line(), invocation.stdin_text(), invocation.cwd)
+            return self._runner(invocation.command_line(), invocation.stdin_text(), invocation.cwd, environment)
         except FileNotFoundError as exc:
             raise AgentCliCommandNotFoundError(invocation.command) from exc
 
 
-def _run_agent_cli(command: list[str], stdin_text: str | None, cwd: Path | None) -> AgentCliResult:
-    completed = subprocess.run(command, check=False, cwd=cwd, input=stdin_text, text=True)
+def _run_agent_cli(command: list[str], stdin_text: str | None, cwd: Path | None, env: dict[str, str]) -> AgentCliResult:
+    completed = subprocess.run(command, check=False, cwd=cwd, input=stdin_text, text=True, env=env)
     return AgentCliResult(completed.returncode)
 
 
@@ -102,7 +105,7 @@ def _open_review_log(path: Path) -> BinaryIO:
     return path.open("wb", buffering=0)
 
 
-def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener) -> AgentCliResult:
+def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener, env: dict[str, str]) -> AgentCliResult:
     # Open before launching; merge the child streams without interpreting its native format.
     if resolve_executable(invocation.command, invocation.cwd) is None:
         raise AgentCliCommandNotFoundError(invocation.command)
@@ -113,6 +116,7 @@ def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener)
         with subprocess.Popen(
             invocation.command_line(),
             cwd=invocation.cwd,
+            env=env,
             stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

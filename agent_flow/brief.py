@@ -73,7 +73,7 @@ def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
         "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "started_at": "",
         "finished_at": "",
-        "branch": f"{config.git.branch_prefix}{change_id}" if config.git.enabled else "",
+        "branch": "",
         "project_flavor": config.flavor,
         "contact_surfaces": list(config.surfaces),
     }
