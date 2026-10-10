@@ -78,6 +78,44 @@ def test_implement_keeps_automatic_launch_and_ad_hoc_objective(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("reference", ["0001", "0001-missing", "0001-missing.md"])
+def test_missing_numbered_brief_fails_without_launch_or_confirmation(
+    tmp_path: Path, automatic: bool, reference: str
+) -> None:
+    local_cli, original_config = launch_project(tmp_path, automatic=automatic)
+    result = subprocess.run(
+        [str(local_cli), "implement", reference], cwd=tmp_path, input="y\n", capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert f"could not resolve brief: {reference}" in result.stderr
+    assert str(tmp_path / "changes/briefs") in result.stderr
+    assert "--home" in result.stderr
+    assert "anyway?" not in result.stdout
+    assert not (tmp_path / "launch.txt").exists()
+    assert not (tmp_path / "changes/current/CHANGE.md").exists()
+    assert (tmp_path / "agent-flow.config").read_bytes() == original_config
+
+
+@pytest.mark.parametrize("answer,launched", [("y\n", True), ("n\n", False)])
+def test_markdown_request_honors_confirmation_without_managed_activation(tmp_path, answer, launched):
+    local_cli, original_config = launch_project(tmp_path)
+    request = tmp_path / "PLAN.md"
+    request.write_text("# Ad hoc request\n\nAdd a frobnicator.\n")
+    result = subprocess.run(
+        [str(local_cli), "implement", "./PLAN.md"], cwd=tmp_path, input=answer, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Start implementation with codex anyway? [y/N]" in result.stdout
+    assert (tmp_path / "agent-flow.config").read_bytes() == original_config
+    assert not (tmp_path / "changes/current/CHANGE.md").exists()
+    capture = tmp_path / "launch.txt"
+    assert capture.exists() is launched
+    if launched:
+        assert "Mode: ad hoc implementation" in capture.read_text()
+        assert request.read_text() in capture.read_text()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
 def test_implement_reports_missing_command_instead_of_offering_an_unavailable_launch(
     tmp_path: Path, automatic: bool
 ) -> None:
@@ -142,6 +180,10 @@ def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_pa
     assert "inherited variables take precedence" in result.stdout
     assert "there is no `start` command" in result.stdout
     assert "never creates or switches Git branches" in result.stdout
+    assert "unique padded sequence such as `0001`" in result.stdout
+    assert "Missing numbered references fail before launch" in result.stdout
+    assert "`implement <ordinary.md>`" in result.stdout
+    assert "It needs no brief-review gate" in result.stdout
 
 
 def test_disabled_launch_plan_does_not_expose_personal_environment_defaults(tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ from agent_flow.adapters.agent_cli import (
 )
 from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
-from agent_flow.brief import resolve_brief_path, validate_brief
+from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
@@ -275,7 +275,7 @@ def clarify(brief_or_request: str | None, ad_hoc: bool, provider: str | None) ->
 @click.argument("brief_or_objective", required=False)
 @click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
 def implement(brief_or_objective: str | None, provider: str | None) -> None:
-    """Activate a reviewed brief and open an implementation loop, leaving Git unchanged."""
+    """Implement a reviewed brief, ordinary Markdown request, or ad hoc objective, leaving Git unchanged."""
 
     config = _config()
     brief_path: Path | None = None
@@ -283,15 +283,36 @@ def implement(brief_or_objective: str | None, provider: str | None) -> None:
     if brief_or_objective:
         try:
             brief_path = resolve_brief_path(config, brief_or_objective)
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            if is_numbered_brief_reference(brief_or_objective):
+                raise click.ClickException(
+                    f"{exc}. Searched brief store: {config.paths.briefs}. "
+                    "Check storage selection with --home, AGENT_FLOW_HOME, or agent-flow agent discover."
+                ) from exc
             objective = brief_or_objective
     else:
         try:
             brief_path = resolve_brief_path(config, None)
         except FileNotFoundError:
             brief_path = None
+    if brief_path is not None:
+        if _is_markdown_request(config, brief_path):
+            objective = f"Implement the ad hoc request in Markdown file {brief_path.resolve()}:\n\n{brief_path.read_text(encoding='utf-8')}"
+            brief_path = None
+        else:
+            brief_path = brief_path.resolve()
     click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
     _launch_adapter(config, "implement", brief_path=brief_path, objective=objective, provider=provider)
+
+
+def _is_markdown_request(config: ProjectConfig, path: Path) -> bool:
+    if not path.is_file() or path.suffix.lower() != ".md":
+        return False
+    managed_directories = (config.paths.briefs, config.paths.current, config.paths.done)
+    return not any(
+        path.absolute().is_relative_to(directory.absolute()) or path.resolve().is_relative_to(directory.resolve())
+        for directory in managed_directories
+    )
 
 
 @cli.command("status")

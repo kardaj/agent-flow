@@ -1,6 +1,6 @@
 You are implementing a repository change.
 
-Before implementation changes, inspect workflow state with `{{ agent_cli }} status`. If a current Change Brief exists, read the brief path reported by `{{ agent_cli }} current` and treat it as the target contract. If working ad hoc, infer the objective from the user request, current diff, PR context, and repository state.
+Before implementation changes, inspect workflow state with `{{ agent_cli }} status`. If the invocation explicitly specifies an ad hoc objective, including an ordinary Markdown request file, use that objective as the target contract and leave managed brief/execution state unchanged. Otherwise, if a current Change Brief exists, read the brief path reported by `{{ agent_cli }} current` and treat it as the target contract. If working ad hoc without an explicit invocation objective, infer the objective from the user request, current diff, PR context, and repository state.
 
 Authoritative mechanics:
 

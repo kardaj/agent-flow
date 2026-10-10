@@ -189,7 +189,7 @@ def parse_visual_moments(body: str, path: Path) -> tuple[list[str], list[Validat
 
 
 def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
-    """Resolve a brief id, slug, path, or current marker to a brief path."""
+    """Resolve a brief id, padded sequence, slug, path, or current marker."""
 
     if not brief_or_id:
         current = config.paths.current / "CHANGE.md"
@@ -202,6 +202,10 @@ def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
         return candidate
 
     value = brief_or_id.removesuffix(".md")
+    if value.isascii() and value.isdecimal():
+        sequence_match = _find_sequence_brief(config, value)
+        if sequence_match:
+            return sequence_match
     durable_match = _find_durable_brief(config, value)
     if durable_match:
         return durable_match
@@ -209,6 +213,11 @@ def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
     if current_match:
         return current_match
     raise FileNotFoundError(f"could not resolve brief: {brief_or_id}")
+
+
+def is_numbered_brief_reference(value: str) -> bool:
+    """Distinguish explicit numbered references from free-form objectives."""
+    return re.fullmatch(r"[0-9]+(?:-[^\s/\\]+)?", value.removesuffix(".md")) is not None
 
 
 def section_text_by_heading(markdown: str) -> dict[str, str]:
@@ -336,6 +345,23 @@ def _warn_empty_contract_sections(brief: ChangeBrief, warnings: list[ValidationM
             warnings.append(ValidationMessage("section_empty", f"section is empty: {title}", str(brief.path)))
 
 
+def _find_sequence_brief(config: ProjectConfig, value: str) -> Path | None:
+    matches = []
+    for directory in (config.paths.briefs, config.paths.done):
+        for child in sorted(directory.glob(f"{value}-*")):
+            if child.is_file() and child.suffix == ".md":
+                matches.append(child)
+            elif child.is_dir() and (child / "CHANGE.md").is_file():
+                matches.append(child / "CHANGE.md")
+    current = _match_current_brief(config, value)
+    stored_ids = {path.parent.name if path.name == "CHANGE.md" else path.stem for path in matches}
+    if current and read_brief(current).id not in stored_ids:
+        matches.append(current)
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous brief reference: {value}; matches: " + ", ".join(map(str, matches)))
+    return matches[0] if matches else None
+
+
 def _find_durable_brief(config: ProjectConfig, value: str) -> Path | None:
     for directory in (config.paths.briefs, config.paths.done):
         match = _find_brief_in_directory(directory, value)
@@ -362,7 +388,10 @@ def _match_current_brief(config: ProjectConfig, brief_or_id: str) -> Path | None
     if not current.exists():
         return None
     current_brief = read_brief(current)
-    if brief_or_id in {current_brief.id, current_brief.slug}:
+    value = brief_or_id.removesuffix(".md")
+    if value in {current_brief.id, current_brief.slug} or (
+        value.isascii() and value.isdecimal() and current_brief.id.startswith(f"{value}-")
+    ):
         return current
     return None
 

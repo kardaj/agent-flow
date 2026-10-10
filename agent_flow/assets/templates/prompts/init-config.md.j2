@@ -15,6 +15,8 @@ Authoritative mechanics:
 - Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
 - `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the saved setting.
 - `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. Agent-flow never creates or switches Git branches. Legacy `[git]` settings cannot enable branch mutations.
+- Brief references may use a unique padded sequence such as `0001`. Missing numbered references fail before launch; check discovery and the selected work home instead of treating them as ad hoc objectives.
+- `implement <ordinary.md>` accepts an existing Markdown file outside managed brief/current/archive stores as an ad hoc request, includes its contents in the agent prompt, and leaves managed brief state unchanged. It needs no brief-review gate. Managed brief paths keep their validation and review requirements.
 - Write the intended initial config to a temporary file in the resolved workflow workspace first.
 - Run `{{ agent_cli }} validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
 - Apply the intended config only when validation returns `ok: true`.

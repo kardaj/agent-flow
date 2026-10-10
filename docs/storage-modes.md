@@ -71,12 +71,17 @@ After a repository rename, add the new remote as an alias before replacing the o
 agent-flow new fix-login
 # Edit and validate the external brief, then run its independent brief review.
 agent-flow implement 0001-fix-login --provider codex
+# The unique padded sequence also works: agent-flow implement 0001
 # Or: agent-flow implement 0001-fix-login --provider claude
 agent-flow finish
 agent-flow close 0001-fix-login
 ```
 
 `implement <brief>` activates a valid todo brief with a fresh ready brief review before launching the provider. It creates a new execution with a snapshot of the reviewed brief, leaving the canonical brief unchanged. Repeating `implement` for that active brief reuses its execution and workbook; choosing another brief requires finishing or abandoning the active attempt first. If automatic launching is disabled, declining the one-time launch confirmation does not activate a new brief. There is no separate `start` command. Agent-flow never creates or switches Git branches in either storage mode; branch management belongs to the user. Legacy `[git]` settings remain accepted for compatibility and do not enable branch mutations. Embedded activation records the current branch when a Git checkout is available rather than proposing a new one.
+
+An unresolved numbered brief reference fails before launching; it does not become an ad hoc objective. Check `agent-flow agent discover` and its `work_home` when an existing brief is missing. Selecting a different work home does not migrate registrations or scan previous stores. Explicit `--home` takes precedence over `AGENT_FLOW_HOME`, user settings, and the default store, in that order. Sequence references such as `0001` must be unique across queued and archived briefs and the active snapshot; the snapshot and its stored copy count as one candidate. Resolving an active snapshot does not bypass stealth revision checks when its canonical source is missing or changed.
+
+For an ad hoc request, `agent-flow implement ./PLAN.md` accepts an existing ordinary Markdown file outside the managed brief/current/archive stores. Agent-flow passes its UTF-8 contents and absolute path to the provider without activating or modifying a managed brief, and no brief-review gate is needed. This also works with an external absolute file path and when a managed brief is already active. Explicit ad hoc invocation context determines the implementation target. Managed brief paths keep their review and validation requirements.
 
 Each checkout and branch has at most one selected stealth execution. Different clones and linked worktrees share project configuration and canonical briefs, but have independent selections and gates. Switching to an unbound branch selects no execution; switching back restores that branch's selection. Checkout identity is local and derived from its canonical root and Git directory; moving a checkout requires a new attempt, while the previous portable records remain available.
 

@@ -404,6 +404,177 @@ def test_implement_requires_review_before_activation(workspace, mode):
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_implement_sequence_activates_reviewed_brief_and_reuses_current(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief("implement-google-services-cli")
+    w.run("implement", "0001")
+    active = w.json("agent", "current")
+    assert active["id"] == brief.stem
+    invocation = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())
+    assert "Mode: brief-targeted implementation" in invocation["args"][-1]
+    assert active["brief_path"] in invocation["args"][-1]
+    assert "Objective: 0001" not in invocation["args"][-1]
+    w.run("implement", "0001")
+    assert w.json("agent", "current") == active
+
+
+def test_wrong_work_home_reports_missing_sequence_without_ad_hoc_launch(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief("implement-google-services-cli")
+    before = brief.read_bytes()
+    w.env["AGENT_FLOW_HOME"] = str(w.base / "unregistered-work")
+    assert w.json("agent", "discover")["configured"] is False
+    result = w.run("implement", "0001", ok=False)
+    assert "could not resolve brief: 0001" in result.stderr
+    assert str(w.source / "changes/briefs") in result.stderr
+    assert "--home" in result.stderr
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    assert brief.read_bytes() == before
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_ambiguous_sequence_fails_without_selecting_or_launching(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief("first")
+    duplicate = brief.with_name("0001-other.md")
+    duplicate.write_text(brief.read_text().replace("0001-first", "0001-other"))
+    result = w.run("implement", "0001", ok=False)
+    assert "ambiguous brief reference: 0001" in result.stderr
+    assert "0001-first" in result.stderr and "0001-other" in result.stderr
+    assert w.json("agent", "current") == {}
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("archived_directory", [False, True])
+def test_sequence_resolves_archived_brief_and_rejects_queued_collision(workspace, mode, archived_directory):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    paths = w.json("agent", "paths")
+    brief = w.brief("first")
+    archived = Path(paths["done"]) / (brief.stem + ("/CHANGE.md" if archived_directory else ".md"))
+    archived.parent.mkdir(parents=True, exist_ok=True)
+    archived.write_bytes(brief.read_bytes())
+    brief.unlink()
+    assert w.json("agent", "validate", "brief", "0001")["ok"] is True
+    brief.write_bytes(archived.read_bytes())
+    result = w.run("implement", "0001", ok=False)
+    assert "ambiguous brief reference: 0001" in result.stderr
+    assert str(brief) in result.stderr and str(archived) in result.stderr
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_sequence_resolves_current_brief_without_queued_source(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief("first")
+    w.run("implement", brief.stem)
+    brief.unlink()
+    assert w.json("agent", "validate", "brief", "0001")["ok"] is True
+    current = w.json("agent", "current")
+    if mode == "stealth":
+        result = w.run("implement", "0001", ok=False)
+        assert "brief changed" in result.stderr
+    else:
+        w.run("implement", "0001")
+    assert w.json("agent", "current") == current
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("stored", ["queued", "archived"])
+@pytest.mark.parametrize("operation", ["validate", "implement"])
+def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief("first")
+    w.run("implement", brief.stem)
+    paths = w.json("agent", "paths")
+    original = brief.read_text()
+    brief.unlink()
+    directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+    directory.mkdir(parents=True, exist_ok=True)
+    other = directory / "0001-other.md"
+    other.write_text(original.replace("0001-first", "0001-other"))
+    current = w.json("agent", "current")
+    before = {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()}
+    arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+    provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+    result = w.run(*arguments, ok=False)
+    assert "ambiguous brief reference: 0001" in result.stderr
+    assert str(other) in result.stderr and str(Path(paths["current"]) / "CHANGE.md") in result.stderr
+    assert w.json("agent", "current") == current
+    assert Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes() == provider_before
+    assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("external", [False, True])
+def test_ordinary_markdown_request_launches_ad_hoc_without_brief_review(workspace, mode, external):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    request = (w.base if external else w.source) / "Request with spaces.md"
+    content = "# Request\n\nImplement the frobnicator without a managed brief.\n"
+    request.write_text(content)
+    argument = str(request) if external else request.name
+    w.run("implement", argument)
+    invocation = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())
+    prompt = invocation["args"][-1]
+    assert "Mode: ad hoc implementation" in prompt
+    assert "Mode: brief-targeted implementation" not in prompt
+    assert str(request) in prompt and content in prompt
+    assert "explicitly specifies an ad hoc objective" in prompt
+    assert w.json("agent", "current") == {}
+    assert request.read_text() == content
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_markdown_request_preserves_existing_active_brief(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief()
+    w.run("implement", brief.stem)
+    paths = w.json("agent", "paths")
+    current = w.json("agent", "current")
+    before = {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()}
+    request = w.source / "PLAN.md"
+    request.write_text("# Separate ad hoc request\n")
+    w.run("implement", request.name)
+    prompt = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
+    assert "Mode: ad hoc implementation" in prompt
+    assert request.read_text() in prompt
+    assert w.json("agent", "current") == current
+    assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("alias", [False, True])
+def test_managed_markdown_path_cannot_bypass_brief_review(workspace, mode, alias):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = Path(w.run("new", "needs-review").stdout.strip())
+    if alias:
+        request = w.source / "PLAN.md"
+        request.symlink_to(brief)
+        argument = request.name
+    else:
+        argument = str(brief.relative_to(w.source)) if mode == "embedded" else str(brief)
+    result = w.run("implement", argument, ok=False)
+    assert "fresh ready brief quality gate" in result.stderr
+    assert w.json("agent", "current") == {}
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    w.mark("brief-review", brief)
+    w.run("implement", argument)
+    prompt = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
+    assert "Mode: brief-targeted implementation" in prompt
+    assert w.json("agent", "current")["id"] == brief.stem
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
 def test_declining_implementation_does_not_activate_a_reviewed_brief(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
