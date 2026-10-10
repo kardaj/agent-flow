@@ -419,15 +419,16 @@ def test_implement_sequence_activates_reviewed_brief_and_reuses_current(workspac
     assert w.json("agent", "current") == active
 
 
-def test_wrong_work_home_reports_missing_sequence_without_ad_hoc_launch(workspace):
+@pytest.mark.parametrize("reference", ["0001", "./0001-missing.md", "changes/briefs/0001-missing.md"])
+def test_wrong_work_home_reports_missing_sequence_without_ad_hoc_launch(workspace, reference):
     w = workspace
     w.init()
     brief = w.brief("implement-google-services-cli")
     before = brief.read_bytes()
     w.env["AGENT_FLOW_HOME"] = str(w.base / "unregistered-work")
     assert w.json("agent", "discover")["configured"] is False
-    result = w.run("implement", "0001", ok=False)
-    assert "could not resolve brief: 0001" in result.stderr
+    result = w.run("implement", reference, ok=False)
+    assert f"could not resolve brief: {reference}" in result.stderr
     assert str(w.source / "changes/briefs") in result.stderr
     assert "--home" in result.stderr
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
@@ -447,6 +448,19 @@ def test_ambiguous_sequence_fails_without_selecting_or_launching(workspace, mode
     assert "0001-first" in result.stderr and "0001-other" in result.stderr
     assert w.json("agent", "current") == {}
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_missing_numbered_path_in_registered_stealth_project_fails_before_launch(workspace, absolute):
+    w = workspace
+    paths = w.init()
+    reference = str(Path(paths["briefs"]) / "0001-missing.md") if absolute else "./0001-missing.md"
+    result = w.run("implement", reference, ok=False)
+    assert f"could not resolve brief: {reference}" in result.stderr
+    assert paths["briefs"] in result.stderr
+    assert "--home" in result.stderr
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    assert w.json("agent", "current") == {}
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -514,10 +528,11 @@ def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_bri
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize("external", [False, True])
-def test_ordinary_markdown_request_launches_ad_hoc_without_brief_review(workspace, mode, external):
+@pytest.mark.parametrize("filename", ["Request with spaces.md", "0001-request.md"])
+def test_ordinary_markdown_request_launches_ad_hoc_without_brief_review(workspace, mode, external, filename):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    request = (w.base if external else w.source) / "Request with spaces.md"
+    request = (w.base if external else w.source) / filename
     content = "# Request\n\nImplement the frobnicator without a managed brief.\n"
     request.write_text(content)
     argument = str(request) if external else request.name

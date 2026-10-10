@@ -217,7 +217,7 @@ def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
 
 def is_numbered_brief_reference(value: str) -> bool:
     """Distinguish explicit numbered references from free-form objectives."""
-    return re.fullmatch(r"[0-9]+(?:-[^\s/\\]+)?", value.removesuffix(".md")) is not None
+    return re.fullmatch(r"[0-9]+(?:-[^\s/\\]+)?", Path(value).name.removesuffix(".md")) is not None
 
 
 def section_text_by_heading(markdown: str) -> dict[str, str]:

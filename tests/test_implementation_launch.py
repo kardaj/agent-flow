@@ -78,11 +78,16 @@ def test_implement_keeps_automatic_launch_and_ad_hoc_objective(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("automatic", [False, True])
-@pytest.mark.parametrize("reference", ["0001", "0001-missing", "0001-missing.md"])
+@pytest.mark.parametrize(
+    "reference",
+    ["0001", "0001-missing", "0001-missing.md", "./0001-missing.md", "changes/briefs/0001-missing.md", "absolute"],
+)
 def test_missing_numbered_brief_fails_without_launch_or_confirmation(
     tmp_path: Path, automatic: bool, reference: str
 ) -> None:
     local_cli, original_config = launch_project(tmp_path, automatic=automatic)
+    if reference == "absolute":
+        reference = str(tmp_path / "0001-missing.md")
     result = subprocess.run(
         [str(local_cli), "implement", reference], cwd=tmp_path, input="y\n", capture_output=True, text=True
     )
