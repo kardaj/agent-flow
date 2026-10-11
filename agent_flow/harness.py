@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import tomllib
+from importlib import resources
+from importlib.resources.abc import Traversable
+from pathlib import Path
+
 import click
+from harness_manifest import ToolManifest, from_dict
 
 # No heading: consumers place the bullets in AGENTS.md or CLAUDE.md.
 INSTRUCTIONS = """\
@@ -13,6 +19,19 @@ INSTRUCTIONS = """\
 
 INSTALLED_COMMANDS = ("agent-flow",)
 EMBEDDED_COMMANDS = (".agent-flow/cli.sh", "./.agent-flow/cli.sh", "agent-flow/cli.sh", "./agent-flow/cli.sh")
+
+
+def manifest_source() -> Traversable:
+    """Find the bundled manifest, or its canonical file in a source installation."""
+    bundled = resources.files("agent_flow.assets").joinpath("tool-manifest.toml")
+    if bundled.is_file():
+        return bundled
+    return Path(__file__).resolve().parents[1] / "tool-manifest.toml"
+
+
+def tool_manifest() -> ToolManifest:
+    """Load the tool-owned manifest without resolving any environment values."""
+    return from_dict(tomllib.loads(manifest_source().read_text(encoding="utf-8")))
 
 
 def command_policy(installed: click.Group, embedded: click.Group) -> dict:

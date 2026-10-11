@@ -95,7 +95,7 @@ WORKBOOK_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 STRUCTURED_WORKBOOK_MARKER = "<!-- agent-flow:structured-entry -->"
 EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
-EMBEDDED_DEPENDENCY_PACKAGES = ("click", "jinja2", "markupsafe", "pydbml", "pyparsing", "tomlkit")
+EMBEDDED_DEPENDENCY_PACKAGES = ("click", "harness_manifest", "jinja2", "markupsafe", "pydbml", "pyparsing", "tomlkit")
 EMBEDDED_MAIN = "\n".join(
     [
         "from agent_flow.cli import embedded_main",
@@ -1200,6 +1200,9 @@ def _build_embedded_artifact() -> Path:
         staging.mkdir()
         for package in ("agent_flow", *EMBEDDED_DEPENDENCY_PACKAGES):
             _copy_import_package(package, staging)
+        from agent_flow.harness import manifest_source
+
+        (staging / "agent_flow" / "assets" / "tool-manifest.toml").write_bytes(manifest_source().read_bytes())
         (staging / "__main__.py").write_text(EMBEDDED_MAIN)
         descriptor, name = tempfile.mkstemp(prefix=f"agent-flow-{__version__}-", suffix=f"-{EMBEDDED_ARTIFACT_NAME}")
         os.close(descriptor)

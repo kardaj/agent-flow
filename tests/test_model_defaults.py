@@ -138,6 +138,7 @@ def test_upstream_policy_changes_reach_config_and_embedded_cli_on_sync(tmp_path:
         upstream / "agent_flow",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
+    shutil.copy2(Path(__file__).resolve().parents[1] / "tool-manifest.toml", upstream / "tool-manifest.toml")
     policy = upstream / "agent_flow" / "defaults.py"
     policy.write_text(
         policy.read_text()

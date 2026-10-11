@@ -392,6 +392,16 @@ def lockdown_command() -> None:
     _json(command_policy(cli, embedded_cli))
 
 
+@cli.command("manifest")
+def manifest_command() -> None:
+    """Export the versioned tool manifest without inspecting a project."""
+    from harness_manifest import to_json
+
+    from agent_flow.harness import tool_manifest
+
+    click.echo(to_json(tool_manifest()), nl=False)
+
+
 @cli.command("instructions")
 def instructions_command() -> None:
     """Export minimal user-level agent instructions as Markdown bullets."""
@@ -1035,4 +1045,5 @@ embedded_cli.add_command(status_command, "status")
 embedded_cli.add_command(finish)
 embedded_cli.add_command(agent)
 embedded_cli.add_command(lockdown_command)
+embedded_cli.add_command(manifest_command)
 embedded_cli.add_command(instructions_command)
