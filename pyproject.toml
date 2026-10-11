@@ -20,7 +20,7 @@ dependencies = [
 agent-flow = "agent_flow.cli:main"
 
 [tool.uv.sources]
-harness-manifest = { git = "ssh://git@github.com/kardaj/harness-factory.git", subdirectory = "packages/harness-manifest", rev = "ddca02881679c459f98e0942a117fcd542154c82" }
+harness-manifest = { git = "ssh://git@github.com/kardaj/harness-factory.git", subdirectory = "packages/harness-manifest", branch = "main" }
 
 [dependency-groups]
 dev = [

@@ -29,7 +29,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click" },
-    { name = "harness-manifest", git = "ssh://git@github.com/kardaj/harness-factory.git?subdirectory=packages%2Fharness-manifest&rev=ddca02881679c459f98e0942a117fcd542154c82" },
+    { name = "harness-manifest", git = "ssh://git@github.com/kardaj/harness-factory.git?subdirectory=packages%2Fharness-manifest&branch=main" },
     { name = "jinja2" },
     { name = "pydbml", specifier = ">=1.2.1" },
     { name = "tomlkit" },
@@ -207,7 +207,7 @@ wheels = [
 [[package]]
 name = "harness-manifest"
 version = "0.2.0"
-source = { git = "ssh://git@github.com/kardaj/harness-factory.git?subdirectory=packages%2Fharness-manifest&rev=ddca02881679c459f98e0942a117fcd542154c82#ddca02881679c459f98e0942a117fcd542154c82" }
+source = { git = "ssh://git@github.com/kardaj/harness-factory.git?subdirectory=packages%2Fharness-manifest&branch=main#5788b5de237df0d6e0ec7774c19f63ef9a480f62" }
 
 [[package]]
 name = "iniconfig"
