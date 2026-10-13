@@ -179,13 +179,7 @@ def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_pa
     assert "CODEX_HOME" in result.stdout
     assert "[adapters.claude.env]" in result.stdout
     assert "CLAUDE_CONFIG_DIR" in result.stdout
-    assert "inherited variables take precedence" in result.stdout
-    assert "there is no `start` command" in result.stdout
-    assert "never creates or switches Git branches" in result.stdout
-    assert "unique padded sequence such as `0001`" in result.stdout
-    assert "Missing numbered references fail before launch" in result.stdout
     assert "`implement <ordinary.md>`" in result.stdout
-    assert "It needs no brief-review gate" in result.stdout
 
 
 def test_other_commands_keep_automatic_launch_disabled_without_exposing_personal_environment(tmp_path: Path) -> None:

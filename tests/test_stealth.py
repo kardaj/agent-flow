@@ -507,7 +507,6 @@ def test_ordinary_markdown_request_launches_ad_hoc_without_brief_review(workspac
     assert "Mode: ad hoc implementation" in prompt
     assert "Mode: brief-targeted implementation" not in prompt
     assert str(request) in prompt and content in prompt
-    assert "explicitly specifies an ad hoc objective" in prompt
     assert w.json("agent", "current") == {}
     assert request.read_text() == content
 

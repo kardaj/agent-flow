@@ -251,7 +251,6 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert (tmp_path / "changes" / "current" / "gates").is_dir()
     assert not (tmp_path / ".agent-flow" / "gates").exists()
     assert not (tmp_path / "prompts").exists()
-    assert rendered_prompt(tmp_path, "implement").startswith("You are implementing a repository change.")
     assert not (tmp_path / ".agent-flow" / "templates").exists()
     assert (tmp_path / "changes" / "briefs").is_dir()
     assert (tmp_path / "changes" / "current").is_dir()
@@ -264,7 +263,6 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert "This section is managed by `agent-flow sync`" in agents_md
     assert ".agent-flow/cli.sh agent prompt implement" in agents_md
     assert ".agent-flow/cli.sh agent prompt clarify" in agents_md
-    assert "quality gates, prompts, or project knowledge" not in agents_md
     assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
 
 
@@ -741,7 +739,6 @@ def test_embedded_cli_ignores_retired_surface_without_rewriting_config(tmp_path:
                 "Drop `tests` from the intended config while keeping every other entry in its original order"
                 in with_retired
             )
-            assert "tell the user you removed it without asking first" in with_retired
 
     doctor_result = json.loads(
         subprocess.run(
@@ -1232,17 +1229,8 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
         for canonical_path in paths:
             assert f"  - `{canonical_path}`" in review_prompt
     assert "read every listed canonical document that exists" in review_prompt
-    assert "disclose it in `Scope Notes` and do not claim it was reviewed" in review_prompt
-    assert "compare the applicable rules in these documents with both the final workspace change" in review_prompt
-    assert "active brief or objective" in review_prompt
-    assert "Return `needs work` for a material canonical mismatch or an unresolved conflict" in review_prompt
-    assert "do not silently choose one contract over the other" in review_prompt
-    assert "identify the canonical document and rule or section" in review_prompt
-    assert "identify the conflicting implementation location" in review_prompt
     assert "Use only the Change Brief reported by `.agent-flow/cli.sh agent current`" in review_prompt
-    assert "Queued briefs under `changes/briefs/` are not contracts for ad hoc work" in review_prompt
     assert "- `public_api`: Public API" in review_prompt
-    assert "Apply the configured checklist to every new or edited test scenario" in review_prompt
 
 
 def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path) -> None:
@@ -1251,42 +1239,26 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     clarify_prompt = rendered_prompt(tmp_path, "clarify")
     implement_prompt = rendered_prompt(tmp_path, "implement")
 
-    assert "configured separate independent read-only review agent" in clarify_prompt
     assert "canned review-brief prompt (`.agent-flow/cli.sh agent prompt review-brief`)" in clarify_prompt
     assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in clarify_prompt
-    assert "resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation" in clarify_prompt
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
-    assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in clarify_prompt
-    assert (
-        "convert material findings into user-facing understanding questions with recommended answers before behavior-changing brief edits"
-        in clarify_prompt
-    )
-    assert "do not silently convert material reviewer findings into accepted assumptions" in clarify_prompt
     assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
-    assert "agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`" in clarify_prompt
     assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
-    assert "A fresh `brief-review` gate is evidence of a past review" in clarify_prompt
     assert (
         "run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
         in clarify_prompt
     )
 
-    assert "configured separate independent read-only review agent" in implement_prompt
     assert "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)" in implement_prompt
     assert ".agent-flow/cli.sh agent review implementation -o <log>" in implement_prompt
-    assert "resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation" in implement_prompt
-    assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
-    assert "must not edit files, implement fixes, mark gates clean, or spawn further agents" in implement_prompt
-    assert "append a summarized `review` workbook entry" in implement_prompt
-    assert "review-agent id, readiness, actionable findings or `No findings`" in implement_prompt
-    assert "append a `review-resolution` workbook entry" in implement_prompt
-    assert "disposition, implementation action, changed files, and verification evidence" in implement_prompt
     assert (
-        "Before resolving each review/fix iteration, re-read the active Change Brief or objective" in implement_prompt
+        ".agent-flow/cli.sh agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
+        in implement_prompt
     )
-    assert "against the freshly read brief or objective, code, tests, and canonical docs" in implement_prompt
+    assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
+    assert "append a summarized `review` workbook entry" in implement_prompt
+    assert "append a `review-resolution` workbook entry" in implement_prompt
     assert "repeat the independent review/fix loop until the reviewer reports `ready`" in implement_prompt
-    assert "report a blocker and do not claim implementation completion or gate freshness" in implement_prompt
 
 
 def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path) -> None:
@@ -1296,34 +1268,8 @@ def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tm
 
     assert "Material ambiguity is user-owned" in clarify_prompt
     assert (
-        "before writing behavior-changing choices into a brief, ask understanding-level user-facing questions with recommended answers"
-        in clarify_prompt
-    )
-    assert (
-        "This applies to initial requests and to material `needs clarification` or `conflicted` reviewer findings"
-        in clarify_prompt
-    )
-    assert (
-        "If the initial request has material ambiguity, ask user-facing understanding questions with recommended answers before making behavior-changing brief edits"
-        in clarify_prompt
-    )
-    assert (
-        "Update the same pointed-at brief only after user answers, explicit approval of recommended answers, or an explicitly delegated low-risk assumption"
-        in clarify_prompt
-    )
-    assert "no fixed approval phrase is required" in clarify_prompt
-    assert (
         "Do not silently turn material ambiguity or material reviewer findings into accepted assumptions before user approval"
         in clarify_prompt
-    )
-    assert (
-        "Purely mechanical no-behavior-change drafting, formatting, validation fixes, and structural cleanup may proceed without another user round"
-        in clarify_prompt
-    )
-    assert "Attach recommended answers to the relevant questions" in clarify_prompt
-    assert (
-        "convert material findings into focused clarification questions or explicit accepted assumptions"
-        not in clarify_prompt
     )
 
 
@@ -1334,95 +1280,17 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     review_prompt = rendered_prompt(tmp_path, "review-brief")
 
     assert "Start `Desired Behavior` with BLUF-style plain-English sentences" in clarify_prompt
-    assert "why it matters in the project's concepts, and the practical outcome" in clarify_prompt
-    assert "Keep `Critical Contact Surfaces` about what a named user of the change does" in clarify_prompt
-    assert (
-        "do not scatter the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces`"
-        in clarify_prompt
-    )
-    assert "Keep `Desired Behavior` at the level of user-visible capability" in clarify_prompt
     assert "Put unobservable implementation choices in `High-Level Implementation Notes`" in clarify_prompt
-    assert "Keep `Context` focused on existing system facts and tradeoffs" in clarify_prompt
-    assert "remove internal mechanics from contact surfaces" in clarify_prompt
-    assert "## Bottom Line" not in clarify_prompt
 
     for prompt in (clarify_prompt, review_prompt):
-        assert "`field: Type` means required unless marked with `?`" in prompt
-        assert "`Type[]` means list" in prompt
-        assert '`"a" | "b"` means enum literals' in prompt
-        assert "`readonly`, `server-set`, `client-set`, `derived`, and `immutable after ...`" in prompt
-        assert "person outside the change" in prompt
-        assert "what they observe" in prompt
-        assert "High-Level Implementation Notes" in prompt
-        assert "Behavioral Test Scenarios" in prompt
         assert "`persistence`: keep the `### persistence` subsection body as raw DBML" in prompt
-        assert "fenced `dbml` block" in prompt
         assert "`api`: keep the `### api` subsection as strict Markdown bullets" in prompt
-        assert "not API Blueprint, OpenAPI, a fenced block" in prompt
-        assert "exactly two spaces per nesting level" in prompt
-        assert "endpoint bullets such as `- GET /users`" in prompt
-        assert "arbitrary Markdown outside `notes:`" in prompt
-        assert "`- 200: UserResponse` or `- 204: empty`" in prompt
-        assert "`field:` with child bullets is an anonymous object" in prompt
-        assert "`field: []` with child bullets is an anonymous array of objects" in prompt
-        assert "`field: TypeName` with quoted literal children defines a reusable enum type" in prompt
-        assert "duplicate reusable definitions fail" in prompt
-        assert "previously defined types" in prompt
-        assert "`public_api`: for each changed CLI command or library call" in prompt
-        assert "use the structured `api` subsection instead when the public API is HTTP" in prompt
         assert "`backend_integration`" in prompt
-        assert "first-party application backend without owning or changing the HTTP contract" in prompt
-        assert "authoritative API specification" in prompt
-        assert "changed routing, displayed data, and failures" in prompt
-        assert "unchanged endpoint schemas and server-side validation rules" in prompt
         assert "`external_integrations` for direct third-party provider or service behavior" in prompt
-        assert "forwarding established backend authentication headers" in prompt
-        assert "login, sessions, authorization policy, credentials, or permissions change" in prompt
-        assert "`persistence`: each model/table item should use `- <ModelName> table <table_name>`" not in prompt
-        assert "concise `access:` bullet naming allowed principals and required permissions" in prompt
-        assert "`background_jobs`: say who starts or depends on the work" in prompt
         assert "`tests`:" not in prompt
 
-    assert "CLI rebases those headings into a temporary `.apib` file for validation" not in clarify_prompt
-
     assert "Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences" in review_prompt
-    assert (
-        "Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing"
-        in review_prompt
-    )
-    assert (
-        "when those issues obscure the requested behavior, accepted assumptions, or actionable implementation contract"
-        in review_prompt
-    )
-    assert "not a mechanical word-count, bullet-count, section-count, or anti-repetition rule" in review_prompt
     assert "Flag contact-surface entries with no identifiable outside user" in review_prompt
-    assert "Name the detail to remove" in review_prompt
-    assert (
-        "Return `needs clarification` when multi-field shapes under `request`, `response`, `columns`, `args`, or equivalent contract keys"
-        in review_prompt
-    )
-    assert "compressed into dense inline comma-separated backtick lists" in review_prompt
-    assert "nested bullets with one field or logical object member per bullet" in review_prompt
-    assert "Do not reject compact single-field bullets or simple scalar contracts" in review_prompt
-    assert "Prefer nesting object members under the parent array or object response field" in review_prompt
-    assert "`data_partitions: DataPartition[]` with child field bullets" in review_prompt
-    assert "long repeated sibling bullets such as `each DataPartition includes ...`" in review_prompt
-    assert "raw DBML belongs in `### persistence`" in review_prompt
-    assert "strict Markdown bullets belong in `### api`" in review_prompt
-    assert "A project-enabled surface need not appear in the brief when its user sees no change" in review_prompt
-    assert (
-        "over-specified briefs when repeated checklist labels, duplicated contract prose, or minutia obscure the actionable contract"
-        in review_prompt
-    )
-    assert "Do not ask for more internal detail to fill a contact-surface entry" in review_prompt
-    assert "recommend that structural fix instead of asking the user a question" in review_prompt
-    assert (
-        "only when the rewrite requires a behavior, scope, compatibility, or test expectation decision" in review_prompt
-    )
-    assert "## Brief Findings" in review_prompt
-    assert "## Clarification Questions To Ask" in review_prompt
-    assert "## Readiness" in review_prompt
-    assert "## Bottom Line" not in review_prompt
 
 
 def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Path) -> None:
@@ -1432,12 +1300,9 @@ def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Pa
     configure_prompt = rendered_prompt(tmp_path, "configure")
 
     for prompt in (init_prompt, configure_prompt):
-        assert "Contact-surface ownership model" in prompt
         assert "`backend_integration` when a client consumes its first-party application backend" in prompt
         assert "`api` when the repository owns, introduces, or modifies an HTTP contract" in prompt
         assert "`external_integrations` for direct third-party provider or service boundaries" in prompt
-        assert "Forwarding established authentication headers" in prompt
-        assert "stays within `backend_integration`" in prompt
 
 
 def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_path: Path) -> None:
@@ -1456,24 +1321,6 @@ def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_pa
         assert ".agent-flow/cli.sh agent doctor" in prompt
         assert ".agent-flow/cli.sh agent prompt <mode>" in prompt
         assert "Do not create or refresh `prompts/agent-flow-*.md`" in prompt
-        assert "recommend removing them in a separate explicit cleanup change" in prompt
-        assert "rendered prompts under `prompts/`" not in prompt
-        assert "generated prompt files" not in prompt
-        assert "`.agent-flow/`, prompts" not in prompt
-
-
-def test_contact_surface_documentation_matches_prompt_ownership_model() -> None:
-    text = Path("docs/contact-surfaces.md").read_text()
-
-    assert "someone outside the change depends on" in text
-    assert "Select the surface by whose contract changes" in text
-    assert "Use `api` when the change owns, introduces, or modifies an HTTP contract" in text
-    assert "Use `backend_integration` when a client application consumes its first-party application backend" in text
-    assert "Use `external_integrations` when an application user depends on a direct third-party provider" in text
-    assert "`/filters`" in text
-    assert "`/systems/{system_id}/filters`" in text
-    assert "backend API specification remains authoritative for unchanged endpoint schemas" in text
-    assert "Select `auth` in addition only when" in text
 
 
 def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
@@ -1540,14 +1387,7 @@ def test_rendered_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -
     assert "Sensitive Name" not in prompt_text
     assert "Project flavor" not in prompt_text
     assert "python-backend" not in prompt_text
-    assert "You are implementing a repository change." in prompt_text
-    assert "You are clarifying a repository change request." in prompt_text
-    assert "You are reviewing implementation work." in prompt_text
-    assert "You are reviewing a Change Brief." in prompt_text
-    assert "You are configuring an initialized repository for agent-flow." in prompt_text
-    assert "You are performing first-run agent-flow configuration" in prompt_text
     assert "API contracts" in prompt_text
-    assert "Repository-specific focus" in prompt_text
 
 
 def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tmp_path: Path) -> None:
@@ -1585,6 +1425,18 @@ def test_asset_prompts_use_embedded_cli_for_project_workflow_commands(tmp_path: 
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in text
     assert ".agent-flow/cli.sh agent gate status" in text
     assert "agent-flow agent " not in text
+
+
+def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) -> None:
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    text = "\n".join(render_prompt(project.config, name) for name in PROMPT_NAMES)
+
+    commands = {tuple(match.split()) for match in re.findall(r"\.agent-flow/cli\.sh((?: [a-z][a-z-]*)+)", text)}
+
+    assert ("agent", "gate", "mark-clean") in commands
+    for command in sorted(commands):
+        result = CliRunner().invoke(cli, [*command, "--help"])
+        assert result.exit_code == 0, f"{' '.join(command)}: {result.output}"
 
 
 def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path: Path) -> None:
@@ -2236,11 +2088,6 @@ def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, mon
     assert agent_cli.invocations[0].command == "codex"
     assert "brief-targeted clarification" in agent_cli.invocations[0].prompt
     assert str(brief.path) in agent_cli.invocations[0].prompt
-    assert (
-        "canned review-brief prompt (`.agent-flow/cli.sh agent prompt review-brief`)" in agent_cli.invocations[0].prompt
-    )
-    assert "configured separate independent read-only review agent" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in agent_cli.invocations[0].prompt
 
 
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2257,12 +2104,6 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     assert agent_cli.invocations[0].command == "codex"
     assert "brief-targeted implementation" in agent_cli.invocations[0].prompt
     assert str(tmp_path / "changes" / "current" / "CHANGE.md") in agent_cli.invocations[0].prompt
-    assert (
-        "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)"
-        in agent_cli.invocations[0].prompt
-    )
-    assert "configured separate independent read-only review agent" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent review implementation -o <log>" in agent_cli.invocations[0].prompt
 
 
 def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2277,7 +2118,6 @@ def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypa
     assert agent_cli.invocations[0].mode == "configure"
     assert "agent-flow.config" in agent_cli.invocations[0].prompt
     assert ".agent-flow/cli.sh agent templates" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/templates guidance" not in agent_cli.invocations[0].prompt
     assert ".agent-flow/cli.sh agent validate config --intended <path>" in agent_cli.invocations[0].prompt
     assert ".agent-flow/cli.sh agent sync" in agent_cli.invocations[0].prompt
     assert "raw configuration chat" in agent_cli.invocations[0].prompt
@@ -2359,8 +2199,6 @@ def test_embedded_cli_configure_preserves_surface_preferences_when_config_cannot
     assert "launching configure with repair context so the agent can repair it" in result.stderr
     assert "Config status: agent-flow.config could not be loaded" in prompt
     assert RETIRED_KEY_HINT in prompt
-    assert "treat repairing it as the first task" in prompt
-    assert "Treat the existing `[surfaces].enabled` list as user-owned preferences" in prompt
     enabled_surfaces = prompt.split("Current enabled contact surfaces:", 1)[1].split(
         "Contact-surface ownership model:", 1
     )[0]

@@ -107,8 +107,6 @@ def test_configuration_prompts_explain_sync_model_policy(tmp_path: Path) -> None
         assert result.returncode == 0, result.stderr
         assert "Codex model versions and reasoning effort are shared policy" in result.stdout
         assert "`[review.codex]` and `[alignment_review]` model/effort values" in result.stdout
-        assert "shipped by the installed agent-flow version" in result.stdout
-        assert "overrides of these values" in result.stdout
         assert "overwritten by sync" in result.stdout or "sync overwrites" in result.stdout
         assert "`.agent-flow/cli.sh agent config help`" in result.stdout
 

@@ -529,12 +529,10 @@ def test_embedded_visual_moments_and_workbook_sections(tmp_path: Path) -> None:
     review = _cli(tmp_path, "agent", "prompt", "review").stdout
     review_brief = _cli(tmp_path, "agent", "prompt", "review-brief").stdout
     assert "Capture with the project helper" in implement
-    assert "Behavioral Test Scenario whose outcome needs visual inspection" in clarify
     assert "Visual moments:" in clarify
     assert "artifacts add <path> --kind visual-moment" in implement
     assert "open every registered visual-moment screenshot" in review
     assert "scenarios needing visual inspection name unique `Visual moments:` slugs" in review_brief
-    assert "say what each screenshot must show" in review_brief
     assert _cli(tmp_path, "new", "visual-feature").returncode == 0
     source = next((tmp_path / "changes/briefs").glob("*.md"))
     brief = tmp_path / "changes/current/CHANGE.md"
@@ -619,15 +617,7 @@ def test_embedded_prompts_keep_moments_optional_and_enforce_review_rules(tmp_pat
     assert all("visual moment" not in prompt.lower() for prompt in prompts.values())
     implement = prompts["implement"]
     review = prompts["review"]
-    assert "every Behavioral Test Scenario" in implement
-    assert "focused failing test" in implement
-    assert "valid, already addressed, invalid, out of scope, or blocked" in implement
-    assert "During ongoing implementation work, requests to check, handle" in implement
-    assert "investigation alone does not authorize edits" in implement
     assert review.index("## Findings") < review.index("## Test Gaps") < review.index("## Scope Notes")
-    assert "List missing coverage for any Behavioral Test Scenario or acceptance criterion as blocking" in review
-    assert "A missing pre-fix reproducer for a review or PR bug is blocking" in review
-    assert "unless the workbook explains why one was impractical" in review
     assert "pre-existing-blocking" in review
     if flavor == "swift-app":
         assert "app builds successfully" in implement

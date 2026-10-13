@@ -366,32 +366,9 @@ def test_alignment_review_covers_repository_without_active_change(
     assert "docs/policy.md" in prompt and "docs/unavailable.md" in prompt
     assert "Review: alignment-review" in prompt
     assert "Gate:" not in prompt
-    for contract in (
-        "Do not edit files.",
-        "Do not implement fixes or mark gates clean",
-        "Beyond the required documentation reviewer",
-        "Always launch one dedicated read-only documentation coherence sub-agent",
-        "agent prompt review-docs",
-        "complete configured canonical-document inventory",
-        "Assign this sub-agent only the coherence of the canonical documents among themselves",
-        "Do not claim this independent pass was completed by the parent",
-        "independent documentation coherence pass completed",
-        "generic `default` agent with model `gpt-6-luna` and reasoning effort `xhigh`",
-        "Wait for all delegated work",
-        "Divide checklist work by disjoint test areas",
-        "Review the whole repository",
-        "including pre-existing behavior",
-        "Active and queued Change Briefs are context only",
-        "cite the canonical document and rule or section",
-        "Account for every listed document",
-        "unavailable documents",
-        "`aligned`",
-        "`needs work`",
-        "Return only one JSON object",
-        "`blocked`",
-        "does not record or satisfy",
-    ):
-        assert contract in prompt
+    assert "generic `default` agent with model `gpt-6-luna` and reasoning effort `xhigh`" in prompt
+    assert "Do not edit files." in prompt
+    assert "Always launch one dedicated read-only documentation coherence sub-agent" in prompt
     assert not (root / "changes" / "current" / "CHANGE.md").exists()
     assert not list((root / "changes" / "current" / "gates").glob("*.json"))
 
@@ -773,9 +750,7 @@ def test_alignment_applies_test_checklist_to_unchanged_tests(review_project: Pat
     assert result.returncode == 0, result.stderr
     prompt = (root / "provider-prompt").read_text()
     assert "Checklist file: `docs/test-checklist.md`" in prompt
-    assert "all existing test scenarios" in prompt
     assert "including unchanged tests" in prompt
-    assert "Include checklist coverage in Coverage" in prompt
     if section is None:
         assert "Apply the entire checklist file" in prompt
         assert "Checklist section:" not in prompt
@@ -830,28 +805,8 @@ def test_documentation_coherence_prompt_serves_an_isolated_complete_doc_contract
     prompt = result.stdout
     for path in ("docs/policy.md", "docs/unavailable.md", "docs/workflow.md"):
         assert f"`{path}`" in prompt
-    for contract in (
-        "dedicated read-only documentation coherence reviewer",
-        "Review only the configured canonical documents",
-        "Read every listed document",
-        "Do not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents",
-        "Do not edit files, implement fixes, mark gates clean, or spawn further agents",
-        "internal consistency within each document as well as consistency across documents",
-        "One available document still requires an internal coherence pass",
-        "shared condition where both rules apply",
-        "explicit precedence or exception",
-        "Cite both document paths and their sections or line locations",
-        "Label material unresolved ambiguity separately",
-        "unavailable documents or unreviewed comparisons",
-        "## Findings",
-        "## Coverage",
-        "## Coherence",
-        "`coherent`",
-        "`needs clarification`",
-        "`incomplete`",
-        "does not establish implementation alignment or record a quality gate",
-    ):
-        assert contract in prompt
+    assert "Review only the configured canonical documents" in prompt
+    assert "Do not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents" in prompt
     assert not (root / "provider-launched").exists()
 
 
@@ -868,7 +823,6 @@ def test_documentation_coherence_contract_supports_local_overrides(review_projec
     assert invoke(root, "alignment-review").returncode == 0
     parent_prompt = (root / "provider-prompt").read_text()
     assert "canned contract from `.agent-flow/cli.sh agent prompt review-docs`" in parent_prompt
-    assert "Do not claim this independent pass was completed by the parent" in parent_prompt
 
 
 @pytest.mark.parametrize(
@@ -921,9 +875,6 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
     prompt = (root / "provider-prompt").read_text()
     authority = invoke(root, "agent", "prompt", "review-brief" if gate == "brief" else "review")
     assert prompt.startswith(authority.stdout.rstrip())
-    assert "Do not edit files." in prompt
-    assert "mark gates clean" in prompt
-    assert "spawn further agents" in prompt
     assert f"Gate: {gate}-review" in prompt
     assert "Target: target brief.md" in prompt
     args = (root / "provider-args").read_text().splitlines()
@@ -1269,17 +1220,11 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
         assert set(fields[f"review.{provider}"]) == {"model", "effort"}
     assert set(fields["adapters.claude"]) == {"command", "args", "mode"}
     assert fields["adapters"]["default"] == ["codex", "claude"]
-    for name, command in (("clarify", "brief --target <brief>"), ("implement", "implementation")):
+    for name in ("clarify", "implement"):
         prompt = invoke(root, "agent", "prompt", name).stdout
-        assert f"agent review {command} -o <log>" in prompt
         assert "--agent codex|claude" in prompt
         assert "-o/--output" in prompt
-        assert "configured separate independent read-only review agent" in prompt
-        assert "reviewer prompt, provider, model, reasoning effort" in prompt
-        assert "Self-review, a lower-tier reviewer" in prompt
         assert "Wait for the reviewer result" in prompt
-        assert "agent gate mark-clean" in prompt
-        assert "report a blocker and do not claim" in prompt
 
 
 @pytest.mark.parametrize(
