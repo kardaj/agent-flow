@@ -526,6 +526,14 @@ def test_markdown_request_preserves_existing_active_brief(workspace, mode):
     prompt = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
     assert "Mode: ad hoc implementation" in prompt
     assert request.read_text() in prompt
+    assert "review implementation --target <path> -o <log>" in prompt
+    assert "gate status --gate implementation-review --target <path>" in prompt
+    assert "save the resolved objective verbatim" in prompt
+    review_prompt = w.run("agent", "prompt", "review").stdout
+    assert (
+        "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
+        in review_prompt
+    )
     assert w.json("agent", "current") == current
     assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
 

@@ -1230,7 +1230,7 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
             assert f"  - `{canonical_path}`" in review_prompt
     assert "read every listed document that exists" in review_prompt
     assert (
-        "The only active brief contract is the Change Brief reported by `.agent-flow/cli.sh agent current`"
+        "Without an explicit target, use the current Change Brief reported by `.agent-flow/cli.sh agent current`"
         in review_prompt
     )
     assert "- `public_api`: Public API" in review_prompt
@@ -1253,7 +1253,10 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     )
 
     assert "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)" in implement_prompt
-    assert ".agent-flow/cli.sh agent review implementation -o <log>" in implement_prompt
+    assert ".agent-flow/cli.sh agent review implementation --target <path> -o <log>" in implement_prompt
+    assert ".agent-flow/cli.sh agent gate status --gate implementation-review --target <path>" in implement_prompt
+    assert "save the resolved objective verbatim" in implement_prompt
+    assert "Do not replace or activate a managed brief" in implement_prompt
     assert (
         ".agent-flow/cli.sh agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
         in implement_prompt

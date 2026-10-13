@@ -49,10 +49,10 @@ You are reviewing the whole repository, read-only, for alignment with its config
 
 ## Final response contract
 
-Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose; agent-flow renders the human summary and rejects reports that break these rules:
+Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose; agent-flow renders the human summary. Follow these evidence and readiness rules:
 
 - Order `findings` by severity, confirmed mismatches first; use an empty array when there are none.
-- `coverage` lists each configured document exactly once with nonempty evidence; `documentation_coherence.documents` lists every configured document, with nonempty comparisons, including internal consistency checks when only one document is configured.
-- `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`.
+- `coverage` lists each configured document exactly once; reviewed documents need nonempty evidence. `documentation_coherence.documents` lists every configured document; a completed coherence pass needs nonempty comparisons, including internal consistency checks when only one document is configured. For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation; use `null` for an unavailable independent reviewer identity.
+- `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each completed area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`. Report unfinished areas as unverified with limitations.
 - Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
 - `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.

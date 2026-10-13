@@ -550,6 +550,29 @@ def test_alignment_rejects_false_complete_coverage_of_missing_document(review_pr
     assert "missing canonical document" in json.loads(result.stdout)["error"]["message"]
 
 
+def test_alignment_allows_empty_evidence_when_independent_review_is_unavailable(review_project: Path) -> None:
+    root = review_project
+    configure_alignment(root)
+    report = alignment_report()
+    report["documentation_coherence"].update(
+        reviewer=None, comparisons=[], limitations=["Documentation reviewer unavailable."]
+    )
+    for entry in report["coverage"]:
+        entry.update(status="partial", evidence="", limitations=["Review not completed."])
+    write_alignment_events(root, report)
+
+    result = invoke(root, "agent", "alignment-review")
+
+    assert result.returncode == 0, result.stderr
+    received = json.loads(result.stdout)
+    assert received["status"] == "blocked"
+    assert received["documentation_coherence"]["comparisons"] == []
+    assert received["documentation_coherence"]["reviewer"] is None
+    assert all(not entry["evidence"] for entry in received["coverage"])
+    prompt = (root / "provider-prompt").read_text()
+    assert "For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation" in prompt
+
+
 @pytest.mark.parametrize("gap", ["comparisons", "blank-comparison", "checklist-items", "document-evidence"])
 def test_alignment_rejects_empty_completion_evidence(review_project: Path, gap: str) -> None:
     root = review_project
@@ -845,6 +868,36 @@ def test_alignment_rejects_conflicting_delegation_arguments(review_project: Path
     assert "alignment_review" in result.stderr
     assert log.read_text() == "previous review"
     assert not (root / "provider-launched").exists()
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_implementation_review_uses_explicit_objective_without_replacing_current_brief(
+    review_project: Path, provider: str, legacy: bool
+) -> None:
+    root = review_project
+    project = Project.discover(root)
+    brief = project.new_change("unrelated-managed-change").path
+    marked = invoke(root, "agent", "gate", "mark-clean", "--target", str(brief), "--review-agent-id", "brief-reviewer")
+    assert marked.returncode == 0, marked.stderr
+    project.implement(brief.stem)
+    current = project.config.paths.current
+    before = {path: path.read_bytes() for path in current.rglob("*") if path.is_file()}
+    target = root / "Ad hoc objective.md"
+    target.write_text("# Objective\n\nFix the separate frobnicator.\n")
+
+    result = invoke(root, *review_command("implementation", legacy), "--target", str(target), "--agent", provider)
+
+    assert result.returncode == 0, result.stderr
+    prompt = (root / "provider-prompt").read_text()
+    assert "Target: Ad hoc objective.md" in prompt
+    assert (
+        "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
+        in prompt
+    )
+    assert "Without an explicit target, use the current Change Brief" in prompt
+    assert {path: path.read_bytes() for path in current.rglob("*") if path.is_file()} == before
+    assert target.read_text() == "# Objective\n\nFix the separate frobnicator.\n"
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])
