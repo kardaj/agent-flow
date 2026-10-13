@@ -1396,6 +1396,7 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         "agent_cli": agent_command(config.paths),
         "paths": paths_dict(config),
         "surfaces": surface_rows(config.surfaces),
+        "enabled_surface_ids": set(config.surfaces),
         "retired_configured_surfaces": [surface for surface in configured_surfaces if surface in RETIRED_SURFACE_IDS],
         "has_only_retired_surfaces": bool(configured_surfaces)
         and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),

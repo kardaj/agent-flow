@@ -1,52 +1,31 @@
 ## Implementation Workflow
 
-1. Read the relevant objective, code, tests, and canonical docs before editing.
-2. Make the smallest scoped change aligned with the objective and canonical docs.
-3. Update or add tests when behavior changes or when canonical docs imply required coverage.
-4. Run the project-required verification for the files and behavior touched.
-5. Apply the completion rule.
-6. Report what changed, what was verified, and any remaining risk or follow-up.
+1. Read the objective, relevant code, tests, and canonical docs before editing. Canonical docs are the source of truth when code and expected behavior disagree.
+2. Make the smallest scoped change that follows repository conventions. Avoid broad refactors the objective does not require, preserve unrelated working-tree changes, and state any assumption that affects behavior.
+3. Add or update tests when behavior changes or canonical docs imply coverage, and run the project-required verification for what you touched.
+4. Record managed work with `{{ agent_cli }} workbook append --kind <kind> --title <title>`. In the `implementation` entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
+5. Apply the completion rule, then report what changed, what was verified, and any remaining risk or follow-up.
 
 Keep implementing a brief with no open questions until it is complete. Size, missing infrastructure, and several coordinated changes are work to do, not blockers. Name the specific requirement and reason when a genuine blocker prevents implementation or verification; never label unfinished brief scope as a follow-up.
 
-For a bug found in implementation review or reported in a PR, first reproduce the behavior with a focused failing test. If that is impractical, explain why in the workbook before the fix. In the `implementation` workbook entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
-
-For PR comments, find the active brief from the current change, diff, or PR. Check each proposed change against that brief and canonical docs, then record its disposition as valid, already addressed, invalid, out of scope, or blocked in a `pr-comment` workbook entry. During ongoing implementation work, requests to check, handle, address, or fix comments include fixing confirmed valid, in-scope findings. A standalone request only to investigate, inspect, look at, or triage comments, or an explicit request for a status report, summary, inventory, or no edits, calls for reporting without changes; investigation alone does not authorize edits. Ask the user before changing behavior the brief does not settle or expanding the active scope. Run a new review only when files changed.
-
 {% if visual_moments_instruction and visual_moments_instruction.strip() %}
 Capture every visual moment named in the active brief using this exact project instruction: "{{ visual_moments_instruction }}". Inspect each screenshot, then register it with `{{ agent_cli }} artifacts add <path> --kind visual-moment --name <slug>`.
+
 {% endif %}
+## Findings And Bug Reports
+
+For findings from the user, a PR review, or the quality gate:
+
+- Re-read the active brief or objective, then investigate each finding against it, the code, tests, and canonical docs. If a finding cannot be verified, record the evidence instead of making speculative changes.
+- Reproduce a confirmed bug with a focused failing test before fixing it; if that is impractical, explain why in the workbook first. Then make the smallest scoped fix and rerun relevant verification.
+- For PR comments, find the active brief from the current change, diff, or PR, and record each comment's disposition (valid, already addressed, invalid, out of scope, or blocked) in a `pr-comment` workbook entry. During ongoing implementation work, requests to check, handle, address, or fix comments include fixing confirmed valid, in-scope findings. A standalone request only to investigate, inspect, look at, or triage comments, or an explicit request for a status report, summary, inventory, or no edits, calls for reporting without changes. Ask the user before changing behavior the brief does not settle or expanding the active scope.
 
 ## Completion Rule
 
-If the implementation loop changes anything other than its workbook, the work is not complete until a quality gate reports no findings.
+If the work changes anything other than its workbook, it is not complete until an independent quality gate reports `ready`. Check freshness with `{{ agent_cli }} gate status`; while the gate is stale:
 
-Use `{{ agent_cli }} gate status` to inspect freshness. If a required gate is stale, run the configured read-only implementation review and resolve findings before claiming completion.
-
-Implementation quality-gate loop:
-
-1. Run `{{ agent_cli }} review implementation -o <log>` to invoke the configured separate independent read-only review agent with the canned implementation review prompt (`{{ agent_cli }} prompt review`) as the review contract. The command resolves the reviewer prompt, provider, model, reasoning effort, and adapter invocation from `agent-flow.config`, and runs a separate non-interactive read-only process. Optional `--agent codex|claude` overrides the provider for this call; `-o/--output` streams and saves the complete emitted output. Saved output does not record a clean gate; after `ready`, the owner separately uses `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and verifies freshness.
-2. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the configured quality gate.
-3. The reviewer is read-only: it must not edit files, implement fixes, mark gates clean, or spawn further agents.
-4. For managed work, immediately append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes. Do not paste the full review transcript.
-5. Before resolving each review/fix iteration, re-read the active Change Brief or objective and use that fresh contract when investigating findings.
-6. Investigate each finding against the freshly read brief or objective, code, tests, and canonical docs. Fix valid findings with the smallest scoped change, rerun relevant verification, then append a `review-resolution` workbook entry mapping each finding to its disposition, implementation action, changed files, and verification evidence; repeat the independent review/fix loop until the reviewer reports `ready`.
-7. If a finding is invalid, already addressed, out of scope, or blocked, record the evidence in the resolution entry rather than making speculative changes.
-8. If the configured review agent, model, reasoning effort, or provider invocation is unavailable, report a blocker and do not claim implementation completion or gate freshness.
-
-## Finding Resolution Rule
-
-When handling any finding or bug report from the user, a PR review, or the quality gate:
-
-1. Investigate the finding against code, tests, and canonical docs before deciding whether code changes are needed.
-2. If the finding reveals a bug, regression, or behavior drift, reproduce it with a focused test when practical.
-3. If the finding is confirmed, make the smallest scoped fix and rerun relevant verification.
-4. If the finding cannot be verified, report the evidence instead of making speculative changes.
-
-## Operating Principles
-
-- Prefer repository conventions over new patterns.
-- Treat canonical docs as the source of truth when code and expected behavior disagree.
-- Do not make broad refactors unless they are required for the target implementation.
-- Preserve unrelated user or working-tree changes.
-- Be explicit about any assumption that affects behavior.
+1. Run `{{ agent_cli }} review implementation -o <log>`. It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
+2. For managed work, append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes, not the transcript.
+3. Resolve findings as above, then append a `review-resolution` workbook entry mapping each finding to its disposition, action, changed files, and verification evidence. Review again only when files changed, until the reviewer reports `ready`.
+4. On `ready`, record the gate with `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and confirm `{{ agent_cli }} gate status` reports it fresh. Saved review output alone does not record the gate.
+5. If the configured reviewer cannot run, report a blocker and do not claim completion or gate freshness.

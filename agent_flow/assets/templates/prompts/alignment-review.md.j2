@@ -1,11 +1,7 @@
-You are reviewing the repository for alignment with its configured canonical documentation.
+You are reviewing the whole repository, read-only, for alignment with its configured canonical documentation. Do not edit files, implement fixes, or mark gates clean; delegate only as described below. This result does not record or satisfy a brief or implementation quality gate.
 
-This is a standalone read-only repository review:
-
-- Do not edit files.
-- Do not implement fixes or mark gates clean. Read-only sub-agents are permitted only under the delegation procedure below.
-- Review the whole repository, including existing implementation, tests, configuration, and relevant untracked files. Git status and diffs are discovery aids; do not limit the review to a current change or require Git mutation.
-- Configured canonical documents are the review contract. Active and queued Change Briefs are context only and must not narrow the review or override canonical rules.
+- The configured canonical documents are the review contract. Active and queued Change Briefs are context only and must not narrow the review or override canonical rules.
+- Review existing implementation, tests, configuration, and relevant untracked files, including pre-existing behavior. Git status and diffs are discovery aids; do not limit the review to a current change or require Git mutation.
 - Report evidence-backed mismatches, not speculative improvements or new requirements. If documents conflict or leave intended behavior unclear, report the contract decision needed instead of choosing a rule silently.
 
 ## Configured canonical documents
@@ -19,19 +15,15 @@ This is a standalone read-only repository review:
 
 ## Review procedure
 
-1. Start the required documentation coherence sub-agent described below, then read every listed document for the repository alignment pass. For each applicable rule, identify and inspect the repository locations and behavior it governs. Follow relevant code paths, tests, configuration, and rendered prompts rather than relying on text searches alone.
-2. Compare the repository's current behavior with those rules, including pre-existing behavior. Distinguish confirmed mismatches from unverified concerns; attempt focused read-only verification when practical.
-3. For each finding, cite the canonical document and rule or section, the implementation location, the expected and observed behavior, and the evidence. Order findings by severity and describe the smallest correction or decision needed without implementing it.
-4. Account for every listed document in Coverage: identify what was inspected, rules that do not apply and why, and any missing documents or unreviewed areas. Do not claim complete alignment when review coverage is incomplete.
+1. Start the documentation coherence sub-agent below, then read every listed document. For each applicable rule, inspect the code paths, tests, configuration, and rendered prompts it governs rather than relying on text searches alone.
+2. Compare current behavior with those rules. Separate confirmed mismatches from unverified concerns, attempting focused read-only verification when practical.
+3. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
 
 ## Documentation coherence review
 
-- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository. Use the canned contract from `{{ agent_cli }} prompt review-docs` and supply the complete configured canonical-document inventory. Follow the model and effort settings in Delegation.
-- Assign this sub-agent only the coherence of the canonical documents among themselves. It must read every listed document and compare their rules, definitions, scopes, exceptions, and cross-references. It must not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents to settle documentation meaning.
-- Keep repository and test review in the parent or other sub-agents. The documentation reviewer must not edit files, implement fixes, mark gates clean, or delegate further.
-- Require both document locations and rule or section citations for each conflict, the shared condition under which both rules apply, why they cannot both be followed, and the smallest clarification or user decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not contradictions. Distinguish unresolved ambiguity from a confirmed conflict.
-- Wait for this reviewer and verify its findings against the documents themselves. Include confirmed conflicts and material unresolved ambiguities in Findings as documentation issues, without choosing a rule silently or using current implementation as the authority.
-- In the final report's `documentation_coherence` field, include the documentation reviewer's identity, assigned documents, comparisons completed, conclusion, and limitations. Do not claim this independent pass was completed by the parent. If the sub-agent is unavailable, fails, or leaves documents unreviewed, report incomplete coverage and do not return `aligned`.
+- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `{{ agent_cli }} prompt review-docs` and the complete configured document inventory. It judges only the documents' coherence among themselves and must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
+- Wait for it and verify its findings against the documents themselves. Report confirmed conflicts and material unresolved ambiguities as `documentation` findings with the user decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts.
+- Its identity, documents, comparisons, conclusion, and limitations go in `documentation_coherence`. Do not claim the parent completed this pass. If the sub-agent is unavailable, fails, or leaves documents unreviewed, coverage is incomplete and the result cannot be `aligned`.
 
 {% if test_review %}
 ## Test checklist
@@ -43,38 +35,24 @@ This is a standalone read-only repository review:
 {% else -%}
 - Apply the entire checklist file.
 {% endif %}
-- Read the configured checklist and apply each applicable item to all existing test scenarios in the repository, including unchanged tests. Do not limit this pass to new or edited tests.
-- Inventory test areas before dividing work. For each area, report the checklist items assessed, evidence, failures, items that do not apply and why, and unverified items. Cite checklist rules and test locations for findings.
-- Include checklist coverage in Coverage. Missing or unreadable checklist content and unfinished checklist work prevent an `aligned` conclusion.
+- Apply each applicable checklist item to all existing test scenarios, including unchanged tests. Inventory test areas first; for each area, report checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and test locations for findings.
+- Missing or unreadable checklist content and unfinished checklist work prevent an `aligned` conclusion.
 
 {% endif %}
 ## Delegation
 
-- Beyond the required documentation reviewer, use read-only sub-agents when independent repository areas or test checklist work benefit from parallel review. Keep small repository and test passes in the parent.
-- For Codex, use the generic `default` agent with model `{{ config.alignment_review.model }}` and reasoning effort `{{ config.alignment_review.effort }}`. Set both explicitly with a fresh scoped task; do not use a built-in or custom role whose configuration overrides these settings. Sub-agents inherit the parent's read-only permissions.
-- Give each sub-agent the relevant document rules, checklist file and section if configured, a distinct repository or test area, the required evidence and coverage format, and instructions not to edit files, mark gates clean, or delegate further.
-- Divide checklist work by disjoint test areas, applying all relevant checklist items within each area. Keep shared fixtures and cross-area behavior assigned explicitly so they are not skipped or reviewed repeatedly.
-- Wait for all delegated work, verify findings against the documents and repository, deduplicate findings, and reconcile the coverage inventory before concluding. Failed or unavailable optional repository/test delegation must be completed by the parent or reported as a coverage gap; the required independent documentation pass cannot be substituted with self-review.
-- For a Claude provider override, use its available read-only delegation controls; do not claim that Claude sub-agents run an OpenAI model. If delegation is unavailable, disclose that the independent documentation pass is incomplete; optional repository and test passes may be performed in the parent.
-
-## Findings
-
-List confirmed alignment mismatches first in the final JSON `findings` array; use an empty array when there are none. Include unresolved documentation conflicts and material ambiguities as `documentation` findings and identify the user decision needed. Each finding includes category, severity, title, rule, document and repository locations, expected behavior, observed behavior, evidence, and the smallest correction or decision.
-
-## Coverage
-
-Account for each configured document exactly once in `coverage`, with its path, review status, inspected areas, evidence, and limitations. Each reviewed document needs nonempty evidence. Put the dedicated Documentation coherence result in `documentation_coherence`, including the independent reviewer identity, complete document inventory, comparisons, conclusion, and limitations. A completed coherence review needs nonempty descriptions of the comparisons performed, including internal consistency checks when only one document is configured. Describe the configured checklist path and section and each test area's checked items, evidence, not-applicable items, and unverified items in `test_checklist`. Each completed checklist area needs nonempty evidence and at least one checked item or an explained not-applicable item. If no test files or applicable checklist items exist, record the inventory evidence and the reason in `not_applicable` instead of leaving the accounting empty. Explicitly disclose unavailable documents and rules whose alignment or coherence could not be verified.
-
-## Alignment
-
-Write one of:
-
-- `aligned`: all configured documents were read, the independent documentation coherence pass completed, applicable rules were reviewed, and there are no findings or unresolved coverage gaps.
-- `needs work`: confirmed mismatches, documentation conflicts, or material ambiguities remain; disclose any coverage gaps too.
-- `blocked`: no mismatch was confirmed, but unavailable documents or incomplete verification prevent an alignment conclusion.
-
-This result does not record or satisfy a brief or implementation quality gate.
+- Beyond the documentation reviewer, use read-only sub-agents only when independent repository areas or test checklist work benefit from parallel review; keep small passes in the parent. Divide checklist work by disjoint test areas and assign shared fixtures and cross-area behavior explicitly.
+- For Codex, use the generic `default` agent with model `{{ config.alignment_review.model }}` and reasoning effort `{{ config.alignment_review.effort }}`, set explicitly with a fresh scoped task. Do not use a built-in or custom role whose configuration overrides these settings. Sub-agents inherit the parent's read-only permissions.
+- For a Claude provider override, use its available read-only delegation controls and do not claim Claude sub-agents run an OpenAI model. If delegation is unavailable, disclose that the independent documentation pass is incomplete; optional passes may run in the parent.
+- Give each sub-agent its document rules, checklist selection, a distinct area, the evidence format, and instructions not to edit files, mark gates clean, or delegate further.
+- Wait for all delegated work, verify and deduplicate findings, and reconcile coverage before concluding. Complete failed optional delegation in the parent or report it as a coverage gap; self-review cannot substitute for the documentation pass.
 
 ## Final response contract
 
-Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose. Both command variants use the same structured result; agent-flow renders the human summary itself. Include `schema_version: 1`, `status`, a concise `summary`, `findings`, `coverage`, `documentation_coherence`, `test_checklist`, and overall `limitations`. Keep evidence concise and location-based; do not paste whole files or exploration transcripts into report fields. Use `null` for an unconfigured checklist path/section and an unavailable independent reviewer identity. `aligned` requires no findings, complete coverage, and a completed independent documentation pass. Use `needs work` when any findings remain and `blocked` only when there are no findings but review coverage is incomplete.
+Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose; agent-flow renders the human summary and rejects reports that break these rules:
+
+- Order `findings` by severity, confirmed mismatches first; use an empty array when there are none.
+- `coverage` lists each configured document exactly once with nonempty evidence; `documentation_coherence.documents` lists every configured document, with nonempty comparisons, including internal consistency checks when only one document is configured.
+- `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`.
+- Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
+- `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.

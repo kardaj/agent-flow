@@ -699,7 +699,7 @@ def test_sync_preserves_explicit_client_api_surface_configuration(tmp_path: Path
     assert config_data["surfaces"] == tomllib.loads(before.decode())["surfaces"]
     assert config_data["surfaces"]["enabled"] == ["api", "tests"]
     assert "- `api`: API contracts" in clarify_prompt
-    assert "`api`: keep the `### api` subsection as strict Markdown bullets" in clarify_prompt
+    assert "`api`: write `### api` as the strict bullet grammar" in clarify_prompt
     assert "- `tests`:" not in clarify_prompt
 
 
@@ -1172,9 +1172,9 @@ def test_review_prompt_does_not_require_git_mutation_for_untracked_files(tmp_pat
 
     review_prompt = rendered_prompt(tmp_path, "review")
 
-    assert "Git status and diffs as discovery aids, not as the definition of review scope or readiness" in review_prompt
-    assert "Inspect relevant untracked files directly" in review_prompt
-    assert "Do not require staging, committing, or any other Git mutation" in review_prompt
+    assert "Git status and diffs are discovery aids, not the review scope" in review_prompt
+    assert "inspect relevant untracked files directly" in review_prompt
+    assert "never require staging, committing, or other Git mutation" in review_prompt
     assert "An untracked, unstaged, or uncommitted file is not by itself a finding or blocker" in review_prompt
 
 
@@ -1228,8 +1228,11 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
         assert f"- `{group_id}`:" in review_prompt
         for canonical_path in paths:
             assert f"  - `{canonical_path}`" in review_prompt
-    assert "read every listed canonical document that exists" in review_prompt
-    assert "Use only the Change Brief reported by `.agent-flow/cli.sh agent current`" in review_prompt
+    assert "read every listed document that exists" in review_prompt
+    assert (
+        "The only active brief contract is the Change Brief reported by `.agent-flow/cli.sh agent current`"
+        in review_prompt
+    )
     assert "- `public_api`: Public API" in review_prompt
 
 
@@ -1243,7 +1246,7 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in clarify_prompt
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
     assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
-    assert "report a blocker and do not claim `Clarification Complete`" in clarify_prompt
+    assert "report a blocker instead of claiming `Clarification Complete`" in clarify_prompt
     assert (
         "run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
         in clarify_prompt
@@ -1258,7 +1261,7 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
     assert "append a summarized `review` workbook entry" in implement_prompt
     assert "append a `review-resolution` workbook entry" in implement_prompt
-    assert "repeat the independent review/fix loop until the reviewer reports `ready`" in implement_prompt
+    assert "Review again only when files changed, until the reviewer reports `ready`" in implement_prompt
 
 
 def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path) -> None:
@@ -1266,9 +1269,9 @@ def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tm
 
     clarify_prompt = rendered_prompt(tmp_path, "clarify")
 
-    assert "Material ambiguity is user-owned" in clarify_prompt
+    assert "Material ambiguity is the user's to resolve" in clarify_prompt
     assert (
-        "Do not silently turn material ambiguity or material reviewer findings into accepted assumptions before user approval"
+        "Never turn material ambiguity or reviewer findings into accepted assumptions without that approval"
         in clarify_prompt
     )
 
@@ -1279,18 +1282,66 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     clarify_prompt = rendered_prompt(tmp_path, "clarify")
     review_prompt = rendered_prompt(tmp_path, "review-brief")
 
-    assert "Start `Desired Behavior` with BLUF-style plain-English sentences" in clarify_prompt
-    assert "Put unobservable implementation choices in `High-Level Implementation Notes`" in clarify_prompt
+    assert "Start `Desired Behavior` with BLUF plain-English sentences" in clarify_prompt
+    assert "Put the few material implementation choices in `High-Level Implementation Notes`" in clarify_prompt
 
     for prompt in (clarify_prompt, review_prompt):
-        assert "`persistence`: keep the `### persistence` subsection body as raw DBML" in prompt
-        assert "`api`: keep the `### api` subsection as strict Markdown bullets" in prompt
+        assert "`persistence`: the `### persistence` body is raw DBML" in prompt
         assert "`backend_integration`" in prompt
         assert "`external_integrations` for direct third-party provider or service behavior" in prompt
         assert "`tests`:" not in prompt
 
-    assert "Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences" in review_prompt
-    assert "Flag contact-surface entries with no identifiable outside user" in review_prompt
+    assert "`api`: write `### api` as the strict bullet grammar checked by" in clarify_prompt
+    assert "`api`: `### api` must pass `.agent-flow/cli.sh agent validate brief`" in review_prompt
+    assert "`Desired Behavior` should open with BLUF plain-English sentences" in review_prompt
+    assert "Flag entries with no such person" in review_prompt
+
+
+def served_prompt(root: Path, mode: str) -> str:
+    """Return the prompt the embedded CLI serves for `agent prompt <mode>`."""
+
+    return subprocess.run(
+        [str(root / ".agent-flow" / "cli.sh"), "agent", "prompt", mode],
+        cwd=root,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+
+
+def test_brief_prompts_render_guidance_only_for_enabled_surfaces(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    for mode in ("clarify", "review-brief"):
+        prompt = served_prompt(tmp_path, mode)
+        assert "- `public_api`: for each changed CLI command or library call" in prompt
+        for disabled in (
+            "`persistence`",
+            "`api`:",
+            "`backend_integration`",
+            "`background_jobs`",
+            "`ui`",
+            "Contract notation:",
+        ):
+            assert disabled not in prompt
+
+
+def test_brief_prompts_omit_ownership_references_to_disabled_surfaces(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    config = tmp_path / "agent-flow.config"
+    config.write_text(config.read_text().replace("enabled = [", 'enabled = ["api", ', 1))
+
+    prompt = served_prompt(tmp_path, "clarify")
+    assert "- Surface ownership: use `api` for an HTTP contract" in prompt
+    assert "`external_integrations`" not in prompt
+
+
+def test_configuration_prompts_keep_failure_rule_as_its_own_bullet(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    for mode in ("configure", "init-config"):
+        lines = served_prompt(tmp_path, mode).splitlines()
+        assert any(line.startswith("- If validation or sync fails") for line in lines)
 
 
 def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Path) -> None:
@@ -1300,9 +1351,9 @@ def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Pa
     configure_prompt = rendered_prompt(tmp_path, "configure")
 
     for prompt in (init_prompt, configure_prompt):
-        assert "`backend_integration` when a client consumes its first-party application backend" in prompt
-        assert "`api` when the repository owns, introduces, or modifies an HTTP contract" in prompt
-        assert "`external_integrations` for direct third-party provider or service boundaries" in prompt
+        assert "`backend_integration`: a client consumes its first-party application backend" in prompt
+        assert "`api`: the repository owns, introduces, or modifies an HTTP contract" in prompt
+        assert "`external_integrations`: direct third-party provider or service boundaries" in prompt
 
 
 def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_path: Path) -> None:

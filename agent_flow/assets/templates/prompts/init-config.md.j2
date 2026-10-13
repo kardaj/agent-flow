@@ -1,27 +1,9 @@
-You are performing first-run agent-flow configuration for a repository that has just been bootstrapped with conservative defaults.
+You are performing first-run agent-flow configuration for a repository that has just been bootstrapped with conservative defaults. Tailor the initial configuration at `{{ paths.config }}` to the repository, validate it with `--initial` (only for this first-run project flavor selection), apply it only when valid, and run sync.
 
-Your goal is to tailor the initial configuration at `{{ paths.config }}` to the repository, validate the intended config, apply it only when valid, and run sync.
+{% set validate_flags = " --initial" %}
+{% set completion_noun = "initialization tailoring" %}
+{% include "partials/setup-reference.md.j2" %}
 
-Authoritative mechanics:
-
-- Use `{{ agent_cli }} status` to inspect bootstrap workflow state.
-- Use `{{ agent_cli }} doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
-- Use `{{ agent_cli }} paths` for paths.
-- Use `{{ agent_cli }} templates` to inspect package template sources and active local overrides.
-- Personal provider homes belong in user settings `~/.config/agent-flow/settings.toml` under `[adapters.codex.env]` (`CODEX_HOME`) or `[adapters.claude.env]` (`CLAUDE_CONFIG_DIR`), not repository configuration. `AGENT_FLOW_USER_CONFIG` can relocate the file; inherited variables take precedence. Change personal settings only when requested.
-- Read the bootstrap configuration at `{{ paths.config }}`, inspect exact model-facing prompts with `{{ agent_cli }} prompt <mode>`, and read template source metadata and relevant repository files.
-- Codex model versions and reasoning effort are shared policy: sync writes `[review.codex]` and `[alignment_review]` model/effort values from the defaults shipped by the installed agent-flow version. Use `{{ agent_cli }} config help` to inspect them; per-repository overrides of these values are overwritten by sync.
-- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during initial configuration.
-- Ask the user only material questions about project type, desired workflow, docs, test commands, harness preferences, and contact surfaces when repository inspection is insufficient.
-- `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the saved setting.
-- `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. Agent-flow never creates or switches Git branches. Legacy `[git]` settings cannot enable branch mutations.
-- Brief references may use a unique padded sequence such as `0001`. Missing numbered references fail before launch; check discovery and the selected work home instead of treating them as ad hoc objectives.
-- `implement <ordinary.md>` accepts an existing Markdown file outside managed brief/current/archive stores as an ad hoc request, includes its contents in the agent prompt, and leaves managed brief state unchanged. It needs no brief-review gate. Managed brief paths keep their validation and review requirements.
-- Write the intended initial config to a temporary file in the resolved workflow workspace first.
-- Run `{{ agent_cli }} validate config --intended <path> --initial` before applying the intended config. The `--initial` flag is only for this first-run initial project flavor selection.
-- Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}This refreshes external config defaults only; do not install files in the source checkout.{% else %}This refreshes `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions.{% endif %}
-- If validation or sync fails, report the failure and do not claim initialization tailoring is complete.
 
 Enabled contact surfaces:
 
@@ -29,21 +11,12 @@ Enabled contact surfaces:
 - `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
-Contact-surface ownership model:
-
-- Use `backend_integration` when a client consumes its first-party application backend without owning or changing the backend HTTP contract.
-- Use `api` when the repository owns, introduces, or modifies an HTTP contract; briefs that select it must use the strict structured `### api` contract.
-- Use `external_integrations` for direct third-party provider or service boundaries.
-- Select `auth` in addition to `backend_integration` only when login, sessions, authorization policy, credentials, or permissions change. Forwarding established authentication headers or mapping existing backend authentication failures stays within `backend_integration`.
-
 Initialization loop:
 
-1. Inspect repository files, package metadata, existing docs, test commands, and obvious app/library/service boundaries.
-2. Determine whether the bootstrap project flavor should remain or whether a supported initial flavor better matches the repository.
-3. Select focused contact surfaces and workflow settings that match how the repository should be maintained, using repository ownership boundaries rather than treating every HTTP call as an owned API contract.
+1. Read the bootstrap configuration, then inspect repository files, package metadata, existing docs, test commands, and obvious app/library/service boundaries.
+2. Decide whether the bootstrap project flavor should remain or a supported initial flavor better matches the repository.
+3. Select focused contact surfaces and workflow settings that match how the repository should be maintained, using ownership boundaries rather than treating every HTTP call as an owned API contract. Ask the user only material questions about project type, workflow, docs, test commands, harness preferences, and contact surfaces that repository inspection cannot answer.
 4. Preserve the resolved storage mode: {% if config.paths.mode == "stealth" %}configuration, briefs, and execution records belong in the external work repository, and local state stays outside the source checkout.{% else %}committed configuration belongs in `agent-flow.config`, generated workflow assets belong under `.agent-flow/`.{% endif %} Prompts are rendered on demand.
-5. Validate an intended initial config before replacement.
-6. Replace the resolved configuration only after validation succeeds.
-7. Run sync and verify the generated workflow assets and on-demand prompt output are up to date.
+5. Validate, replace, and sync as described above, then verify the generated workflow assets and on-demand prompt output are up to date.
 
 Report the final config choices, validation result, sync result, and any remaining assumptions.

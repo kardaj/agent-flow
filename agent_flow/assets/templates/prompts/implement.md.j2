@@ -1,14 +1,6 @@
 You are implementing a repository change.
 
-Before implementation changes, inspect workflow state with `{{ agent_cli }} status`. If the invocation explicitly specifies an ad hoc objective, including an ordinary Markdown request file, use that objective as the target contract and leave managed brief/execution state unchanged. Otherwise, if a current Change Brief exists, read the brief path reported by `{{ agent_cli }} current` and treat it as the target contract. If working ad hoc without an explicit invocation objective, infer the objective from the user request, current diff, PR context, and repository state.
-
-Authoritative mechanics:
-
-- Use `{{ agent_cli }} paths` for workflow paths.
-- Use `{{ agent_cli }} current` for current change metadata.
-- Use `{{ agent_cli }} validate brief <path>` when working from a brief.
-- Use `{{ agent_cli }} workbook append --kind <kind> --title <title>` when a managed workbook is required.
-- Use `{{ agent_cli }} gate status` before claiming completion after non-workbook edits.
+Start with `{{ agent_cli }} status`, then choose the target contract. An explicit ad hoc objective in the invocation, including an ordinary Markdown request file, takes precedence and leaves managed brief/execution state unchanged. Otherwise use the current Change Brief from `{{ agent_cli }} current`, validated with `{{ agent_cli }} validate brief <path>`. Without either, infer the objective from the user request, current diff, PR context, and repository state. Use `{{ agent_cli }} paths` for workflow paths.
 
 Enabled contact surfaces:
 

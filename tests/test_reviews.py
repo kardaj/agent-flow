@@ -367,7 +367,7 @@ def test_alignment_review_covers_repository_without_active_change(
     assert "Review: alignment-review" in prompt
     assert "Gate:" not in prompt
     assert "generic `default` agent with model `gpt-6-luna` and reasoning effort `xhigh`" in prompt
-    assert "Do not edit files." in prompt
+    assert "Do not edit files" in prompt
     assert "Always launch one dedicated read-only documentation coherence sub-agent" in prompt
     assert not (root / "changes" / "current" / "CHANGE.md").exists()
     assert not list((root / "changes" / "current" / "gates").glob("*.json"))
@@ -805,8 +805,11 @@ def test_documentation_coherence_prompt_serves_an_isolated_complete_doc_contract
     prompt = result.stdout
     for path in ("docs/policy.md", "docs/unavailable.md", "docs/workflow.md"):
         assert f"`{path}`" in prompt
-    assert "Review only the configured canonical documents" in prompt
-    assert "Do not inspect implementation, tests, Git diffs, Change Briefs, or unconfigured documents" in prompt
+    assert "Read every listed document." in prompt
+    assert (
+        "Do not use implementation, tests, Git diffs, Change Briefs, or unconfigured documents to settle documentation meaning"
+        in prompt
+    )
     assert not (root / "provider-launched").exists()
 
 

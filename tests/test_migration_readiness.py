@@ -532,7 +532,7 @@ def test_embedded_visual_moments_and_workbook_sections(tmp_path: Path) -> None:
     assert "Visual moments:" in clarify
     assert "artifacts add <path> --kind visual-moment" in implement
     assert "open every registered visual-moment screenshot" in review
-    assert "scenarios needing visual inspection name unique `Visual moments:` slugs" in review_brief
+    assert "scenarios needing visual inspection that lack unique `Visual moments:` slugs" in review_brief
     assert _cli(tmp_path, "new", "visual-feature").returncode == 0
     source = next((tmp_path / "changes/briefs").glob("*.md"))
     brief = tmp_path / "changes/current/CHANGE.md"

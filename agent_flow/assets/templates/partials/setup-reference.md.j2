@@ -1,0 +1,20 @@
+Mechanics:
+
+- Inspect state with `{{ agent_cli }} status`, setup diagnostics (including deprecated legacy prompt artifacts) with `{{ agent_cli }} doctor`, paths with `{{ agent_cli }} paths`, template sources and local overrides with `{{ agent_cli }} templates`, and exact model-facing prompts with `{{ agent_cli }} prompt <mode>`.
+- Apply changes in this order: write the intended config to a temporary file in the resolved workflow workspace, run `{{ agent_cli }} validate config --intended <path>{{ validate_flags }}`, replace `{{ paths.config }}` only when validation returns `ok: true`, then run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}Sync refreshes external config defaults only; do not install files in the source checkout.{% else %}Sync refreshes `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions.{% endif %}
+
+- If validation or sync fails, report the failure and do not claim {{ completion_noun }} is complete.
+
+Policy facts:
+
+- Codex model versions and reasoning effort are shared policy: sync overwrites `[review.codex]` and `[alignment_review]` model/effort values with the defaults shipped by the installed agent-flow version, so per-repository overrides do not persist. `{{ agent_cli }} config help` shows the shipped defaults.
+- Personal provider homes belong in user settings `~/.config/agent-flow/settings.toml` under `[adapters.codex.env]` (`CODEX_HOME`) or `[adapters.claude.env]` (`CLAUDE_CONFIG_DIR`), not repository configuration. `AGENT_FLOW_USER_CONFIG` can relocate the file; inherited variables take precedence. Change personal settings only when requested.
+- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts, not prompt authority. If a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change.
+- `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the setting. Agent-flow never creates or switches Git branches; legacy `[git]` settings cannot enable branch mutations.
+- Brief references may use a unique padded sequence such as `0001`; missing numbered references fail before launch, so check discovery and the selected work home instead of treating them as ad hoc objectives. `implement <ordinary.md>` accepts an existing Markdown file outside the managed brief/current/archive stores as an ad hoc request that needs no brief-review gate and leaves managed brief state unchanged.
+
+Contact-surface ownership:
+
+- `api`: the repository owns, introduces, or modifies an HTTP contract; briefs that select it must use the strict structured `### api` contract.
+- `backend_integration`: a client consumes its first-party application backend without owning or changing that HTTP contract. Forwarding established authentication headers or mapping existing backend authentication failures stays here; add `auth` only when login, sessions, authorization policy, credentials, or permissions change.
+- `external_integrations`: direct third-party provider or service boundaries.

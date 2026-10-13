@@ -1,30 +1,21 @@
-You are reviewing a Change Brief.
+You are reviewing a Change Brief. This is a read-only quality gate: do not edit or rewrite files, implement, mark gates clean, spawn agents, or broaden the requested change. Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
 
-This is a read-only brief quality gate:
+Run `{{ agent_cli }} validate brief <path>` for mechanical validation, then judge whether a strong implementation agent could execute the brief without product invention. Look for:
 
-- Do not edit files.
-- Do not implement.
-- Do not mark gates clean or spawn further agents.
-- Do not rewrite the brief.
-- Do not broaden the requested change.
-- Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
+- contradictions inside the brief or with canonical docs;
+- missing acceptance criteria or missing or weak behavioral test scenarios;
+- open questions hidden as assumptions or implementation notes;
+- implementation notes that over-constrain the solution without clarifying behavior.
 {% if visual_moments_instruction and visual_moments_instruction.strip() %}
-- Check that scenarios needing visual inspection name unique `Visual moments:` slugs and say what each screenshot must show. The capture instruction is "{{ visual_moments_instruction }}".
+- scenarios needing visual inspection that lack unique `Visual moments:` slugs saying what each screenshot must show. The capture instruction is "{{ visual_moments_instruction }}".
 {% endif %}
 
-Human-readability review contract:
+Readability is an implementation-clarity judgment, not a word, bullet, section, or repetition count:
 
-- Evaluate whether `Desired Behavior` begins with BLUF-style plain-English sentences that explain what changes, why it matters in the project's concepts, and the practical outcome before supporting detail.
-- Flag missing BLUF, needless repetition, duplicated narrative, checklist phrasing, or hard-to-scan writing when those issues obscure the requested behavior, accepted assumptions, or actionable implementation contract.
-- Treat readability as an implementation-clarity judgment, not a mechanical word-count, bullet-count, section-count, or anti-repetition rule.
-- Allow repetition inside `Critical Contact Surfaces` when a changed user-visible contract needs a key fact in context; do not reject a brief merely because a term or fact appears in more than one section.
-- Flag contact-surface entries with no identifiable outside user, or entries that describe unobservable mechanics such as adapters, seams, argument tables, retry internals, and test fakes. Name the detail to remove, and suggest `High-Level Implementation Notes` only when that detail matters.
-- Flag duplicated prose when it obscures what the user observes or makes the authoritative contract unclear.
-- Return `needs clarification` when multi-field shapes under `request`, `response`, `columns`, `args`, or equivalent contract keys are compressed into dense inline comma-separated backtick lists that make types, optionality, write semantics, or object boundaries hard to scan.
-- For multi-field contract shapes, ask for nested bullets with one field or logical object member per bullet. Do not reject compact single-field bullets or simple scalar contracts merely because they are inline.
-- Prefer nesting object members under the parent array or object response field, such as `data_partitions: DataPartition[]` with child field bullets. Return `needs clarification` for long repeated sibling bullets such as `each DataPartition includes ...` when a nested parent-field shape would preserve the same contract more clearly.
-- Do not reject concise DBML column definitions merely because they keep simple single-column storage facts on one line; reject Markdown bullets in `### persistence` because the CLI validates that subsection as raw DBML.
-- For persistence and API surfaces, prefer structured payload clarity over prose density: raw DBML belongs in `### persistence`, and strict Markdown bullets belong in `### api`; arbitrary API prose belongs under `notes:` only.
+- `Desired Behavior` should open with BLUF plain-English sentences: what changes, why it matters in the project's concepts, and the practical outcome.
+- Flag repetition, checklist phrasing, minutia, or hard-to-scan writing only when it obscures the behavior, assumptions, or contract. Repeating a key fact inside a contact-surface entry for context is fine.
+- Multi-field shapes under `request`, `response`, `columns`, `args`, or similar keys need one field or object member per nested bullet, nested under the parent field (for example `data_partitions: DataPartition[]` with child bullets). Return `needs clarification` for dense inline comma-separated backtick lists or long repeated `each X includes ...` sibling bullets. Compact single-field or scalar contracts and one-line DBML columns are fine.
+- When internal detail can be removed or moved to `High-Level Implementation Notes` without changing behavior, recommend that structural fix instead of a user question. Never ask for more internal detail to fill a contact-surface entry.
 
 Enabled contact surfaces:
 
@@ -35,23 +26,15 @@ Enabled contact surfaces:
 {% set review_voice = true %}
 {% include "partials/contact-surface-contract.md.j2" %}
 
-Use `{{ agent_cli }} validate brief <path>` for mechanical validation, then apply judgment to whether a strong implementation agent could execute the brief without product invention.
-
-Look for contradictions inside the brief, conflicts with canonical docs, missing acceptance criteria, missing or weak behavioral test scenarios, unresolved open questions hidden as assumptions or implementation notes, contact surfaces with no user who would notice the change, and implementation notes that over-constrain the solution without clarifying behavior.
-
-You may flag over-specified briefs when repeated checklist labels, duplicated contract prose, or minutia obscure the actionable contract. Do not ask for more internal detail to fill a contact-surface entry; ask only for behavior that its user would notice.
-
-When internal detail can be removed or moved to implementation notes without changing behavior, recommend that structural fix instead of asking the user a question. Ask focused clarification questions only when the rewrite requires a behavior, scope, compatibility, or test expectation decision.
-
 Output:
 
 ## Brief Findings
 
-List material issues only. Include why each issue matters and which brief section or canonical doc it relates to. If there are no findings, write `No findings.`
+List material issues only, with why each matters and the brief section or canonical doc it relates to. If there are no findings, write `No findings.`
 
 ## Clarification Questions To Ask
 
-List the smallest useful set of questions the clarification agent should ask the user. Prefer concrete choices when possible.
+List the smallest useful set of questions the clarification agent should ask the user, as concrete choices when possible. Ask only when resolving a finding requires a behavior, scope, compatibility, or test-expectation decision.
 
 ## Readiness
 

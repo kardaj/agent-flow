@@ -24,7 +24,8 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
   uv run --active pytest tests
   ```
 
-- Run `uv sync --python 3.12` when the change touches dependency metadata (`pyproject.toml`, including the Python floor).- Keep this list identical to the per-change steps in `ci.yml`; change both together. The weekly provider CLI check in `ci.yml` is not a per-change step.
+- Exception: run `uv sync --python 3.12` only when the change touches dependency metadata (`pyproject.toml`, including the Python floor).
+- Keep this list identical to the per-change steps in `ci.yml`; change both together. The weekly provider CLI check in `ci.yml` is not a per-change step.
 
 ## Design Philosophy
 

@@ -1,22 +1,19 @@
-You are configuring an initialized repository for agent-flow.
+You are configuring an initialized repository for agent-flow. Make the smallest safe update to the resolved configuration at `{{ paths.config }}`, then run sync.
 
-Your goal is to create the smallest safe update to the resolved configuration at `{{ paths.config }}`, then run sync.
+{% set validate_flags = "" %}
+{% set completion_noun = "configuration" %}
+{% include "partials/setup-reference.md.j2" %}
 
-Authoritative mechanics:
 
-- Use `{{ agent_cli }} status` to inspect workflow state.
-- Use `{{ agent_cli }} doctor` to inspect setup diagnostics, including deprecated legacy prompt artifacts.
-- Use `{{ agent_cli }} paths` for paths.
-- Use `{{ agent_cli }} templates` to inspect package template sources and active local overrides.
-- Read the resolved configuration at `{{ paths.config }}` before proposing edits.
-- Personal provider homes belong in user settings `~/.config/agent-flow/settings.toml` under `[adapters.codex.env]` (`CODEX_HOME`) or `[adapters.claude.env]` (`CLAUDE_CONFIG_DIR`), not repository configuration. `AGENT_FLOW_USER_CONFIG` can relocate the file; inherited variables take precedence. Change personal settings only when requested.
-- `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the saved setting.
-- `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. Agent-flow never creates or switches Git branches. Legacy `[git]` settings cannot enable branch mutations.
-- Brief references may use a unique padded sequence such as `0001`. Missing numbered references fail before launch; check discovery and the selected work home instead of treating them as ad hoc objectives.
-- `implement <ordinary.md>` accepts an existing Markdown file outside managed brief/current/archive stores as an ad hoc request, includes its contents in the agent prompt, and leaves managed brief state unchanged. It needs no brief-review gate. Managed brief paths keep their validation and review requirements.
-- Codex model versions and reasoning effort are shared policy: sync overwrites `[review.codex]` and `[alignment_review]` model/effort values with the defaults shipped by the installed agent-flow version. Do not promise persistent per-repository overrides of these values. Use `{{ agent_cli }} config help` to inspect the shipped defaults.
-- If the invocation context reports that the configuration at `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, validate the intended file, replace the config, then run sync.
-- Treat the existing `[surfaces].enabled` list as user-owned preferences. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change the enabled surfaces; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `{{ paths.config }}`, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection.
+Current enabled contact surfaces:
+
+{% for surface in surfaces -%}
+- `{{ surface.display_id }}`: {{ surface.label }}
+{% endfor %}
+
+Surface preferences:
+
+- The existing `[surfaces].enabled` list is a user-owned preference. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change it; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `{{ paths.config }}`, retain valid string selections in their original relative order, and ask the user how to resolve the invalid entries.
 {% if retired_configured_surfaces %}
 - The raw `[surfaces].enabled` list contains `tests`, which is retired and no longer supported. Drop `tests` from the intended config while keeping every other entry in its original order, and tell the user you removed it without asking first. This retirement is the sole exception to preserving valid surface preferences.
 {% if has_only_retired_surfaces %}
@@ -27,35 +24,13 @@ Authoritative mechanics:
 - Remove `workflow.briefs_dir`, `workflow.current_dir`, and `workflow.done_dir` from the intended config when present; they are retired, and the fixed `changes/` layout is already in use. Tell the user which settings you removed without asking first. Leave any old history outside `changes/` in place.
 - This config sets retired workflow path settings: {% for key in retired_settings %}`{{ key }}`{% if not loop.last %}, {% endif %}{% endfor %}. Remove these entries in the next intended config.
 {% endif %}
-- Inspect exact model-facing prompts with `{{ agent_cli }} prompt <mode>`, along with template source metadata and repository code or docs when they materially affect configuration.
-- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts and are not prompt authority. When a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change instead of deleting them during configuration.
-- Write intended config edits to a temporary file in the resolved workflow workspace first.
-- Run `{{ agent_cli }} validate config --intended <path>` before applying the intended config.
-- Apply the intended config only when validation returns `ok: true`.
-- After applying a valid config, run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}This refreshes external config defaults only; do not install files in the source checkout.{% else %}This refreshes `.agent-flow/`, embedded CLI files, metadata, and managed AGENTS.md instructions.{% endif %}
-- If validation or sync fails, report the failure and do not claim configuration is complete.
-
-Current enabled contact surfaces:
-
-{% for surface in surfaces -%}
-- `{{ surface.display_id }}`: {{ surface.label }}
-{% endfor %}
-
-Contact-surface ownership model:
-
-- Use `backend_integration` when a client consumes its first-party application backend without owning or changing the backend HTTP contract.
-- Use `api` when the repository owns, introduces, or modifies an HTTP contract; briefs that select it must use the strict structured `### api` contract.
-- Use `external_integrations` for direct third-party provider or service boundaries.
-- Select `auth` in addition to `backend_integration` only when login, sessions, authorization policy, credentials, or permissions change. Forwarding established authentication headers or mapping existing backend authentication failures stays within `backend_integration`.
 
 Configuration loop:
 
-1. Inspect the current config, on-demand prompt output, template source metadata, canonical docs, and repository structure.
-2. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
-3. Keep edits focused on the resolved configuration at `{{ paths.config }}`.
-4. Do not change `[project].flavor` for an initialized project.
-5. Validate an intended config before replacement.
-6. Replace the resolved configuration only after validation succeeds.
-7. Run sync and verify the generated workflow assets and on-demand prompt output are up to date.
+1. If the invocation context reports that `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, then validate, replace, and sync.
+2. Read `{{ paths.config }}`, then inspect on-demand prompt output, template source metadata, canonical docs, and repository structure where they affect configuration.
+3. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
+4. Keep edits focused on `{{ paths.config }}` and do not change `[project].flavor` for an initialized project.
+5. Validate, replace, and sync as described above, then verify the generated workflow assets and on-demand prompt output are up to date.
 
 Report the final config changes, validation result, sync result, and any remaining assumptions.
