@@ -19,6 +19,9 @@ dependencies = [
 [project.scripts]
 agent-flow = "agent_flow.cli:main"
 
+[tool.uv]
+upgrade = true
+
 [tool.uv.sources]
 harness-manifest = { git = "ssh://git@github.com/kardaj/harness-factory.git", subdirectory = "packages/harness-manifest", branch = "main" }
 
