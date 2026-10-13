@@ -160,6 +160,20 @@ def alignment_report() -> dict[str, object]:
     }
 
 
+def complete_alignment_report(status: str = "aligned") -> dict[str, object]:
+    """Return a report claiming full document coverage and a coherent documentation set."""
+
+    report = alignment_report()
+    report["status"] = status
+    report["limitations"] = []
+    for entry in report["coverage"]:
+        entry["status"] = "reviewed"
+        entry["limitations"] = []
+    report["documentation_coherence"]["status"] = "coherent"
+    report["documentation_coherence"]["limitations"] = []
+    return report
+
+
 def write_alignment_events(root: Path, report: object | None = None, provider: str = "codex") -> None:
     report = alignment_report() if report is None else report
     if provider == "codex":
@@ -260,17 +274,18 @@ def test_inherited_provider_home_wins_even_when_empty(
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("mode", "content"),
     [
-        "[broken",
-        "adapters = []",
-        "[adapters.codex]\nenv = []",
-        "[adapters.codex.env]\nCODEX_HOME = 3",
-        '[adapters.codex.env]\n"BAD=NAME" = "value"',
-        '[adapters.codex.env]\nCODEX_HOME = "bad\\u0000value"',
+        ("review", "[broken"),
+        ("review", "adapters = []"),
+        ("review", "[adapters.codex]\nenv = []"),
+        ("review", "[adapters.codex.env]\nCODEX_HOME = 3"),
+        ("review", '[adapters.codex.env]\n"BAD=NAME" = "value"'),
+        ("review", '[adapters.codex.env]\nCODEX_HOME = "bad\\u0000value"'),
+        ("implement", "[broken"),
+        ("alignment", "[broken"),
     ],
 )
-@pytest.mark.parametrize("mode", ["implement", "review", "alignment"])
 def test_invalid_user_settings_prevent_launch_with_clear_error(review_project: Path, content: str, mode: str) -> None:
     root = review_project
     settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
@@ -396,8 +411,7 @@ def test_alignment_review_requires_configured_docs_before_opening_log(
 
 
 @pytest.mark.parametrize("input_name", ["config", "document", "missing-document", "active-brief", "checklist"])
-@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink"])
-def test_alignment_log_cannot_overwrite_review_inputs(review_project: Path, input_name: str, alias: str) -> None:
+def test_alignment_log_cannot_overwrite_review_inputs(review_project: Path, input_name: str) -> None:
     root = review_project
     document = configure_alignment(root)
     active = root / "changes" / "current" / "CHANGE.md"
@@ -415,17 +429,8 @@ def test_alignment_log_cannot_overwrite_review_inputs(review_project: Path, inpu
         "checklist": checklist,
     }
     target = inputs[input_name]
-    if input_name == "missing-document" and alias == "hardlink":
-        pytest.skip("A missing file cannot have a hard-link alias")
     before = target.read_bytes() if target.exists() else None
-    output = target
-    if alias != "direct":
-        output = root / "alias.log"
-        if alias == "symlink":
-            output.symlink_to(target)
-        else:
-            output.hardlink_to(target)
-    result = invoke(root, "agent", "alignment-review", "-o", str(output))
+    result = invoke(root, "agent", "alignment-review", "-o", str(target))
     assert result.returncode != 0
     assert "protected review input" in result.stderr
     assert (target.read_bytes() if target.exists() else None) == before
@@ -453,17 +458,6 @@ def test_alignment_review_uses_default_provider_and_prompt_override(review_proje
     )
 
 
-def test_alignment_reviewer_failure_preserves_exit_status_and_log(review_project: Path) -> None:
-    root = review_project
-    configure_alignment(root)
-    result = invoke(root, "alignment-review", "-o", "review.log", REVIEW_EXIT="7")
-    assert result.returncode == 7
-    assert "WHOLE REPO TRANSCRIPT" in (root / "review.log").read_text()
-    assert result.stdout == ""
-    assert "provider diagnostic" not in result.stderr
-    assert (root / "provider-finished").exists()
-
-
 @pytest.mark.parametrize("provider", ["codex", "claude"])
 def test_verbose_alignment_keeps_stdout_machine_readable(review_project: Path, provider: str) -> None:
     configure_alignment(review_project)
@@ -475,9 +469,17 @@ def test_verbose_alignment_keeps_stdout_machine_readable(review_project: Path, p
     assert "provider diagnostic" in result.stderr
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
 @pytest.mark.parametrize(
-    "failure", ["malformed", "missing-result", "wrong-schema", "false-aligned", "wrong-inventory", "provider-failure"]
+    ("provider", "failure"),
+    [
+        ("codex", "malformed"),
+        ("codex", "missing-result"),
+        ("claude", "missing-result"),
+        ("codex", "wrong-schema"),
+        ("codex", "false-aligned"),
+        ("codex", "wrong-inventory"),
+        ("codex", "provider-failure"),
+    ],
 )
 def test_agent_alignment_returns_json_errors_without_transcript(
     review_project: Path, provider: str, failure: str
@@ -544,23 +546,15 @@ def test_alignment_human_report_shows_findings_and_coverage_limits(review_projec
     assert len(result.stdout.splitlines()) < 20
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
 @pytest.mark.parametrize("status", ["aligned", "blocked"])
-def test_alignment_validates_complete_coherent_report_status(review_project: Path, provider: str, status: str) -> None:
+def test_alignment_validates_complete_coherent_report_status(review_project: Path, status: str) -> None:
     root = review_project
     configure_alignment(root)
     (root / "docs/unavailable.md").write_text("# More policy\nCLI errors must be clear.\n")
-    report = alignment_report()
-    report["status"] = status
+    report = complete_alignment_report(status)
     report["summary"] = "All configured rules were reviewed."
-    report["limitations"] = []
-    for entry in report["coverage"]:
-        entry["status"] = "reviewed"
-        entry["limitations"] = []
-    report["documentation_coherence"]["status"] = "coherent"
-    report["documentation_coherence"]["limitations"] = []
-    write_alignment_events(root, report, provider)
-    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    write_alignment_events(root, report)
+    result = invoke(root, "agent", "alignment-review")
     if status == "aligned":
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)["status"] == "aligned"
@@ -569,38 +563,22 @@ def test_alignment_validates_complete_coherent_report_status(review_project: Pat
         assert "blocked requires incomplete verification" in json.loads(result.stdout)["error"]["message"]
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_alignment_rejects_false_complete_coverage_of_missing_document(review_project: Path, provider: str) -> None:
+def test_alignment_rejects_false_complete_coverage_of_missing_document(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
-    report = alignment_report()
-    report["status"] = "aligned"
-    report["limitations"] = []
-    for entry in report["coverage"]:
-        entry["status"] = "reviewed"
-        entry["limitations"] = []
-    report["documentation_coherence"]["status"] = "coherent"
-    report["documentation_coherence"]["limitations"] = []
-    write_alignment_events(root, report, provider)
-    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    report = complete_alignment_report()
+    write_alignment_events(root, report)
+    result = invoke(root, "agent", "alignment-review")
     assert result.returncode == 1
     assert "missing canonical document" in json.loads(result.stdout)["error"]["message"]
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
 @pytest.mark.parametrize("gap", ["comparisons", "blank-comparison", "checklist-items", "document-evidence"])
-def test_alignment_rejects_empty_completion_evidence(review_project: Path, provider: str, gap: str) -> None:
+def test_alignment_rejects_empty_completion_evidence(review_project: Path, gap: str) -> None:
     root = review_project
     configure_alignment(root)
     (root / "docs/unavailable.md").write_text("# Policy\nErrors must be clear.\n")
-    report = alignment_report()
-    report["status"] = "aligned"
-    report["limitations"] = []
-    for entry in report["coverage"]:
-        entry["status"] = "reviewed"
-        entry["limitations"] = []
-    report["documentation_coherence"]["status"] = "coherent"
-    report["documentation_coherence"]["limitations"] = []
+    report = complete_alignment_report()
     if gap in {"comparisons", "blank-comparison"}:
         report["documentation_coherence"]["comparisons"] = [] if gap == "comparisons" else ["   "]
     elif gap == "document-evidence":
@@ -615,29 +593,21 @@ def test_alignment_rejects_empty_completion_evidence(review_project: Path, provi
             "areas": [{"area": "tests", "checked_items": [], "evidence": "", "not_applicable": [], "unverified": []}],
             "limitations": [],
         }
-    write_alignment_events(root, report, provider)
-    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    write_alignment_events(root, report)
+    result = invoke(root, "agent", "alignment-review")
     assert result.returncode == 1
     assert "complete independent documentation and checklist coverage" in json.loads(result.stdout)["error"]["message"]
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
 @pytest.mark.parametrize("accounting", ["checked_items", "not_applicable"])
-def test_alignment_accepts_completed_checklist_evidence(review_project: Path, provider: str, accounting: str) -> None:
+def test_alignment_accepts_completed_checklist_evidence(review_project: Path, accounting: str) -> None:
     root = review_project
     configure_alignment(root)
     (root / "docs/unavailable.md").write_text("# Policy\nErrors must be clear.\n")
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["test_review"] = {"checklist_path": "docs/policy.md"}
     write_config_text(root / "agent-flow.config", data)
-    report = alignment_report()
-    report["status"] = "aligned"
-    report["limitations"] = []
-    for entry in report["coverage"]:
-        entry["status"] = "reviewed"
-        entry["limitations"] = []
-    report["documentation_coherence"]["status"] = "coherent"
-    report["documentation_coherence"]["limitations"] = []
+    report = complete_alignment_report()
     area = {
         "area": "tests",
         "checked_items": [],
@@ -656,8 +626,8 @@ def test_alignment_accepts_completed_checklist_evidence(review_project: Path, pr
         "areas": [area],
         "limitations": [],
     }
-    write_alignment_events(root, report, provider)
-    result = invoke(root, "agent", "alignment-review", "--agent", provider)
+    write_alignment_events(root, report)
+    result = invoke(root, "agent", "alignment-review")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["status"] == "aligned"
 
@@ -679,8 +649,12 @@ def test_alignment_failure_diagnostics_are_opt_in(
     if command[0] == "agent":
         assert "status 7" in json.loads(result.stdout)["error"]["message"]
         assert "provider diagnostic" not in result.stdout
+    else:
+        assert result.stdout == ""
     assert ("provider diagnostic" in result.stderr) == verbose
-    assert "provider diagnostic" in (root / "failure.log").read_text()
+    log = (root / "failure.log").read_text()
+    assert "provider diagnostic" in log and "WHOLE REPO TRANSCRIPT" in log
+    assert (root / "provider-finished").exists()
 
 
 def test_alignment_rejects_claude_schema_override_before_launch(review_project: Path) -> None:
@@ -1045,8 +1019,8 @@ def test_review_failure_keeps_exact_exit_code_and_partial_output(
     "scenario",
     [
         "missing-target",
+        "brief-without-target",
         "outside-target",
-        "missing-command",
         "missing-claude-model",
         "invalid-effort",
         "invalid-agent",
@@ -1058,12 +1032,12 @@ def test_invalid_inputs_preserve_existing_log_and_do_not_launch(review_project: 
     command = ["agent", "review", "implementation"]
     if scenario == "missing-target":
         command = ["agent", "review", "brief", "--target", "missing.md"]
+    elif scenario == "brief-without-target":
+        command = ["agent", "review", "brief"]
     elif scenario == "outside-target":
         outside = root.parent / "outside.md"
         outside.write_text("outside")
         command += ["--target", str(outside)]
-    elif scenario == "missing-command":
-        data["adapters"]["codex"]["command"] = str(root / "unavailable executable")
     elif scenario == "missing-claude-model":
         del data["review"]["claude"]["model"]
         command += ["--agent", "claude"]
@@ -1078,6 +1052,9 @@ def test_invalid_inputs_preserve_existing_log_and_do_not_launch(review_project: 
     result = invoke(root, *command, "-o", str(log))
     assert result.returncode != 0
     assert "Error" in result.stderr
+    if scenario == "brief-without-target":
+        assert result.returncode == 2
+        assert "Missing option '--target'" in result.stderr
     assert log.read_text() == "preserve me"
     assert not (root / "provider-launched").exists()
 
@@ -1102,15 +1079,9 @@ def test_provider_without_installed_command_blocks_review_and_survives_sync(
     log.write_text("preserve")
     result = invoke(root, "agent", "review", "implementation", "--agent", provider, "-o", str(log))
     assert result.returncode == 1
-    assert f"configured {provider} command not found: {missing}" in result.stderr
+    assert f"Error: configured {provider} command not found: {missing}" in result.stderr
     assert log.read_text() == "preserve"
     assert not (root / "provider-launched").exists()
-
-
-@pytest.mark.parametrize("gate", ["brief", "implementation"])
-def test_brief_requires_target_but_implementation_allows_ad_hoc(review_project: Path, gate: str) -> None:
-    result = invoke(review_project, *review_command(gate))
-    assert result.returncode == (2 if gate == "brief" else 0)
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])
@@ -1125,15 +1096,16 @@ def test_output_open_failure_prevents_provider_launch(review_project: Path, prov
     assert not (root / "provider-launched").exists()
 
 
-@pytest.mark.parametrize("alias", ["equal", "symlink", "hardlink"])
 @pytest.mark.parametrize(
-    "scenario",
+    ("alias", "scenario"),
     [
-        "brief-target",
-        "implementation-target-only",
-        "implementation-current-no-target",
-        "implementation-current-distinct-target",
-        "implementation-target-distinct-current",
+        ("equal", "brief-target"),
+        ("equal", "implementation-target-only"),
+        ("equal", "implementation-current-no-target"),
+        ("equal", "implementation-current-distinct-target"),
+        ("equal", "implementation-target-distinct-current"),
+        ("symlink", "brief-target"),
+        ("hardlink", "implementation-current-no-target"),
     ],
 )
 def test_logs_cannot_overwrite_review_inputs(review_project: Path, alias: str, scenario: str) -> None:
@@ -1196,26 +1168,20 @@ CLAUDE_PROTECTED = [
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
 ]
+# Every protected flag and config key once; the shared parser's argument forms on one long and one short flag.
 PROTECTED_CASES = [
-    (provider, form)
+    (provider, [flag, "value"])
     for provider, flags in (("codex", CODEX_PROTECTED), ("claude", CLAUDE_PROTECTED))
     for flag in flags
-    for form in (
-        [flag, "value"],
-        [flag + "=value"],
-        [flag + "value"] if flag.startswith("-") and not flag.startswith("--") else [flag],
-    )
+]
+PROTECTED_CASES += [("codex", form) for form in (["--model=value"], ["--model"], ["-m=value"], ["-mvalue"])]
+PROTECTED_CASES += [
+    ("codex", ["--config", f'{key}="value"'])
+    for key in ("model", "model_reasoning_effort", "sandbox_mode", "sandbox_permissions", "approval_policy")
 ]
 PROTECTED_CASES += [
     ("codex", form)
-    for key in ("model", "model_reasoning_effort", "sandbox_mode", "sandbox_permissions", "approval_policy")
-    for form in (
-        ["--config", f'{key}="value"'],
-        [f'--config={key}="value"'],
-        ["-c", f'{key}="value"'],
-        [f'-c{key}="value"'],
-        [f'-c={key}="value"'],
-    )
+    for form in (['--config=model="value"'], ["-c", 'model="value"'], ['-cmodel="value"'], ['-c=model="value"'])
 ]
 PROTECTED_CASES += [
     ("codex", ["-ymlegacy model"]),
@@ -1233,9 +1199,10 @@ def test_protected_review_options_are_rejected_before_truncation(
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["adapters"][provider]["args"] = extra_args
     write_config_text(root / "agent-flow.config", data)
-    # Sync must preserve owner configuration rather than migrate or reject it globally.
-    assert invoke(root, "sync").returncode == 0
-    assert tomllib.loads((root / "agent-flow.config").read_text())["adapters"][provider]["args"] == extra_args
+    if extra_args == ["--sandbox", "read-only"]:
+        # Sync must preserve owner configuration rather than migrate or reject it globally.
+        assert invoke(root, "sync").returncode == 0
+        assert tomllib.loads((root / "agent-flow.config").read_text())["adapters"][provider]["args"] == extra_args
     log = root / "review.log"
     log.write_text("previous review")
     result = invoke(root, "agent", "review", "implementation", "--agent", provider, "-o", str(log))

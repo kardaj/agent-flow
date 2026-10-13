@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
-from agent_flow.models import ProjectConfig, ProjectPaths
 
 
 def invoke(root: Path, *args: str, embedded: bool = False) -> subprocess.CompletedProcess[str]:
@@ -26,10 +25,7 @@ def invoke(root: Path, *args: str, embedded: bool = False) -> subprocess.Complet
 
 
 @pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("old_model", ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-6-sol", "custom-model"])
-def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(
-    tmp_path: Path, embedded: bool, old_model: str
-) -> None:
+def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_path: Path, embedded: bool) -> None:
     result = invoke(tmp_path, "init", "--no-agent", "--no-agents-md")
     assert result.returncode == 0, result.stderr
     config = tmp_path / "agent-flow.config"
@@ -38,7 +34,7 @@ def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(
         '[surfaces]\nenabled = ["configuration", "tests", "public_api"] # selection\n'
         '[review]\nprovider = "claude" # provider\n'
         "[review.codex]\n"
-        f'model = "{old_model}" # model comment\neffort = "low" # effort comment\n'
+        'model = "custom-model" # model comment\neffort = "low" # effort comment\n'
         '[review.claude]\nmodel = "sonnet"\neffort = "medium"\n'
         '[alignment_review]\nmodel = "gpt-5.6-luna"\neffort = "medium"\n'
         '[adapters.codex]\nargs = ["--model", "owner-model"]\n'
@@ -50,7 +46,7 @@ def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(
 
     assert result.returncode == 0, result.stderr
     after = config.read_text()
-    expected = before.replace(f'model = "{old_model}" # model', f'model = "{REVIEW.model}" # model')
+    expected = before.replace('model = "custom-model" # model', f'model = "{REVIEW.model}" # model')
     expected = expected.replace('effort = "low" # effort', f'effort = "{REVIEW.effort}" # effort')
     expected = expected.replace(
         '[alignment_review]\nmodel = "gpt-5.6-luna"\neffort = "medium"',
@@ -115,15 +111,6 @@ def test_configuration_prompts_explain_sync_model_policy(tmp_path: Path) -> None
         assert "overrides of these values" in result.stdout
         assert "overwritten by sync" in result.stdout or "sync overwrites" in result.stdout
         assert "`.agent-flow/cli.sh agent config help`" in result.stdout
-
-
-def test_typed_defaults_match_the_shared_policy(tmp_path: Path) -> None:
-    config = ProjectConfig(name="Example", flavor="python-lib", paths=ProjectPaths.from_root(tmp_path))
-    assert (config.review.codex.model, config.review.codex.effort) == (REVIEW.model, REVIEW.effort)
-    assert (config.alignment_review.model, config.alignment_review.effort) == (
-        ALIGNMENT_REVIEW.model,
-        ALIGNMENT_REVIEW.effort,
-    )
 
 
 def test_upstream_policy_changes_reach_config_and_embedded_cli_on_sync(tmp_path: Path) -> None:

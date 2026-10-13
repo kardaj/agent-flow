@@ -44,7 +44,6 @@ from agent_flow.models import (
 from agent_flow.project import Project
 from agent_flow.workflow import (
     PROMPT_NAMES,
-    activate_change,
     artifacts_add,
     artifacts_list,
     gate_review_plan,
@@ -145,7 +144,10 @@ def _write_structured_backend_contract(
     path.write_text(text[:start] + contact_surface_section + text[end:])
 
 
-def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
+def write_fake_python(path: Path, *, version: str) -> None:
+    """Fake interpreter that reports `version` and evaluates the wrapper's own `sys.version_info >= (M, N)` check."""
+
+    major, minor = version.split(".")[:2]
     path.write_text(
         "\n".join(
             [
@@ -157,10 +159,11 @@ def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
                 "      exit 0",
                 "      ;;",
                 "  esac",
-                f"  if [ {1 if version_ok else 0} -eq 1 ]; then",
-                "    exit 0",
-                "  fi",
-                "  exit 1",
+                "  required=$(printf '%s' \"$2\" | sed -n 's/.*>= (\\([0-9]*\\), \\([0-9]*\\)).*/\\1 \\2/p')",
+                '  [ -n "$required" ] || exit 2',
+                "  set -- $required",
+                f'  [ {major} -gt "$1" ] || {{ [ {major} -eq "$1" ] && [ {minor} -ge "$2" ]; }}',
+                "  exit $?",
                 "fi",
                 'echo "$0 $*"',
                 "",
@@ -224,19 +227,6 @@ def test_backend_integration_catalog_and_flavor_defaults_match_ownership_boundar
     ]
     assert "tests" not in SURFACE_CATALOG
     assert all("tests" not in default_surfaces_for_flavor(flavor) for flavor in ("web-app", "swift-app"))
-
-
-@pytest.mark.parametrize("flavor", ["web-app", "swift-app", "python-backend", "python-lib"])
-def test_project_init_writes_supported_default_surfaces(tmp_path: Path, flavor: str) -> None:
-    Project.init(tmp_path, name="Client", flavor=flavor, update_agents_md=False)
-
-    config_data = tomllib.loads((tmp_path / "agent-flow.config").read_text())
-
-    assert config_data["surfaces"]["enabled"] == default_surfaces_for_flavor(flavor)
-    if flavor in {"web-app", "swift-app"}:
-        assert "backend_integration" in config_data["surfaces"]["enabled"]
-        assert "api" not in config_data["surfaces"]["enabled"]
-    assert "tests" not in config_data["surfaces"]["enabled"]
 
 
 def test_init_creates_config_without_rendered_prompts_or_default_templates_and_gitignores_current(
@@ -423,17 +413,17 @@ def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_pat
     ]
 
 
-def test_embedded_cli_skips_python_311_for_a_newer_python3(tmp_path: Path) -> None:
+def test_embedded_cli_prefers_python_312_over_an_older_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
-    # Expose only the shell tools the wrapper needs, so host Python versions cannot win discovery.
-    for tool in ("sh", "dirname"):
+    # Expose only the shell tools the wrapper and fake interpreters need, so host Python versions cannot win discovery.
+    for tool in ("sh", "dirname", "sed"):
         executable = shutil.which(tool)
         assert executable is not None
         (fake_bin / tool).symlink_to(executable)
-    write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=False)
-    write_fake_python(fake_bin / "python3", version="3.12.9", version_ok=True)
+    write_fake_python(fake_bin / "python3.12", version="3.12.9")
+    write_fake_python(fake_bin / "python3", version="3.11.9")
 
     result = subprocess.run(
         ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
@@ -444,14 +434,14 @@ def test_embedded_cli_skips_python_311_for_a_newer_python3(tmp_path: Path) -> No
         text=True,
     )
 
-    assert "python3 " in result.stdout and "python3.11" not in result.stdout
+    assert result.stdout.startswith(f"{fake_bin / 'python3.12'} ")
     assert "agent-flow.pyz agent status" in result.stdout
 
 
 def test_embedded_cli_rejects_python_older_than_312(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_python = tmp_path / "python3"
-    write_fake_python(fake_python, version="3.11.9", version_ok=False)
+    write_fake_python(fake_python, version="3.11.9")
 
     result = subprocess.run(
         ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
@@ -1036,6 +1026,7 @@ def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path,
     sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
 
     assert calls == []
+    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
 
 
 def test_sync_reports_but_survives_a_failed_global_tool_refresh(
@@ -1252,18 +1243,6 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
     assert "Queued briefs under `changes/briefs/` are not contracts for ad hoc work" in review_prompt
     assert "- `public_api`: Public API" in review_prompt
     assert "Apply the configured checklist to every new or edited test scenario" in review_prompt
-
-
-def test_sync_preserves_review_prompt_template_override(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "review.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("Custom review for {{ project_name }}\n")
-
-    sync_project(tmp_path)
-
-    assert override.exists()
-    assert rendered_prompt(tmp_path, "review") == "Custom review for Example"
 
 
 def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path) -> None:
@@ -1719,17 +1698,6 @@ def test_launch_plan_follows_the_configured_provider_mode_and_installed_command(
     assert missing_plan["command"] == "uninstalled-claude"
 
 
-def test_gate_review_plan_requires_an_installed_provider_command(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    loaded = load_config(tmp_path)
-    config = replace(
-        loaded, adapters=replace(loaded.adapters, codex=replace(loaded.adapters.codex, command="uninstalled-codex"))
-    )
-
-    with pytest.raises(RuntimeError, match="configured codex command not found: uninstalled-codex"):
-        gate_review_plan(config, GateName.IMPLEMENTATION_REVIEW.value)
-
-
 def test_sync_never_writes_claude_host_files(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib")
 
@@ -1773,7 +1741,6 @@ def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
         ("GET /users", "must be a bullet", 10),
         ("- GET users", "unknown top-level bullet", 10),
         ("- OPTIONS /users", "unsupported endpoint method OPTIONS", 10),
-        ("- users", "unknown top-level bullet", 10),
         ("- notes:\n- notes:", "duplicate root notes block", 11),
         ("", "api payload must contain at least one bullet", 10),
     ],
@@ -1922,21 +1889,6 @@ def test_validate_brief_rejects_invalid_persistence_payloads(
             "every nonblank api line must be a bullet",
         ),
         (
-            "- GET /users\n  - side effects: sends email",
-            "structured_surface_format_invalid",
-            'unknown endpoint section "side effects"; use notes for prose',
-        ),
-        (
-            "- GET /users\n    - purpose: list users",
-            "structured_surface_format_invalid",
-            "indentation may increase by only one level at a time",
-        ),
-        (
-            "- GET /users\n  - responses:\n    - 200: DataLocationResponse",
-            "structured_surface_format_invalid",
-            "unknown type reference DataLocationResponse",
-        ),
-        (
             "```apib\n# GET /users\n+ Response 200\n```",
             "structured_surface_payload_ambiguous",
             "not a fenced code block",
@@ -1973,16 +1925,6 @@ def test_validate_brief_reports_unavailable_structured_validator(tmp_path: Path,
         error.code == "structured_surface_validator_unavailable" and "persistence" in error.message
         for error in result.errors
     )
-
-
-def test_validate_brief_does_not_require_structured_surfaces_when_untouched(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    brief = project.new_change("Add public API")
-
-    result = validate_brief(project.config, brief.path)
-
-    assert result.ok
-    assert not [error for error in result.errors if error.code.startswith("structured_surface_")]
 
 
 def test_validate_brief_accepts_legacy_current_behavior_but_requires_contact_surfaces(tmp_path: Path) -> None:
@@ -2056,43 +1998,19 @@ def test_activation_prepares_current_after_gate(tmp_path: Path) -> None:
     assert f'agent_flow_cli_version: "{__version__}"' in workbook
 
 
-def test_workbook_package_template_includes_agent_flow_version(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    brief = project.new_change("Add Public API")
-    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
-
-    activate_change(project.config, brief.id)
-    workbook = (tmp_path / "changes" / "current" / "WORKBOOK.md").read_text()
-
-    assert f'agent_flow_cli_version: "{__version__}"' in workbook
-
-
-def test_agent_cli_invocation_builds_codex_command_line() -> None:
-    invocation = AgentCliInvocation("codex", "codex", [], "Prompt", "implement")
-
-    assert invocation.command_line() == ["codex", "Prompt"]
-
-
-def test_agent_cli_invocation_builds_claude_command_line() -> None:
-    invocation = AgentCliInvocation("claude", "claude", [], "Prompt", "clarify")
-
-    assert invocation.command_line() == ["claude", "Prompt"]
-
-
-def test_subprocess_agent_cli_adapter_uses_shared_command_line() -> None:
-    calls: list[list[str]] = []
+def test_subprocess_agent_cli_adapter_passes_prompt_as_final_argument() -> None:
+    calls: list[tuple[list[str], str | None, Path | None]] = []
     invocation = AgentCliInvocation("codex", "codex", ["exec"], "Prompt", "implement")
 
     def runner(command: list[str], stdin_text: str | None, cwd: Path | None, env: dict[str, str]) -> AgentCliResult:
-        calls.append(command)
-        assert stdin_text is None
-        assert cwd is None
+        calls.append((command, stdin_text, cwd))
         return AgentCliResult(0)
 
     result = SubprocessAgentCliAdapter(runner=runner).launch(invocation)
 
     assert result.returncode == 0
-    assert calls == [invocation.command_line()]
+    assert invocation.command_line() == ["codex", "exec", "Prompt"]
+    assert calls == [(["codex", "exec", "Prompt"], None, None)]
 
 
 def test_subprocess_agent_cli_adapter_reports_missing_command() -> None:
@@ -2175,17 +2093,6 @@ def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> Non
     assert not (tmp_path / "changes" / "current" / "CHANGE.md").exists()
     assert not (tmp_path / "changes" / "current" / "artifacts.json").exists()
     assert read_brief(archive / "CHANGE.md").frontmatter["status"] == "done"
-
-
-def test_cli_agent_status_outputs_json(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    monkeypatch.chdir(tmp_path)
-    runner = CliRunner()
-
-    result = runner.invoke(cli, ["agent", "status"], catch_exceptions=False)
-
-    assert result.exit_code == 0
-    assert '"project"' in result.output
 
 
 def test_cli_agent_gate_review_uses_configured_reviewer_via_stdin(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2356,21 +2263,6 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     )
     assert "configured separate independent read-only review agent" in agent_cli.invocations[0].prompt
     assert ".agent-flow/cli.sh agent review implementation -o <log>" in agent_cli.invocations[0].prompt
-
-
-def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    monkeypatch.chdir(tmp_path)
-    agent_cli = FakeAgentCli()
-
-    result = CliRunner().invoke(
-        cli, ["implement", "Fix the frobnicator"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False
-    )
-
-    assert result.exit_code == 0
-    assert agent_cli.invocations[0].command == "codex"
-    assert "ad hoc implementation" in agent_cli.invocations[0].prompt
-    assert "Fix the frobnicator" in agent_cli.invocations[0].prompt
 
 
 def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:

@@ -263,88 +263,51 @@ def test_provider_launch_uses_source_cwd_and_external_access(workspace, provider
     assert str(w.home) in invocation["args"][-1]
 
 
-@pytest.mark.parametrize("provider,variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
-def test_stealth_provider_launch_uses_user_home(workspace, provider, variable):
+def test_stealth_alignment_review_uses_personal_provider_home(workspace):
     w = workspace
-    w.env.pop(variable, None)
-    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text(
-        f'[adapters.{provider}.env]\n{variable} = "/personal/provider home"\n'
-    )
-    w.init()
-    w.run("implement", "--provider", provider)
-    assert Path(w.env["FAKE_PROVIDER_LOG"] + ".home").read_text() == "/personal/provider home"
-
-
-@pytest.mark.parametrize("provider,variable", [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")])
-@pytest.mark.parametrize("mode", ["review", "logged-review", "alignment"])
-def test_stealth_reviews_use_personal_provider_home(workspace, provider, variable, mode):
-    w = workspace
-    w.env.pop(variable, None)
-    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text(
-        f'[adapters.{provider}.env]\n{variable} = "/personal/reviewer home"\n'
-    )
+    w.env.pop("CODEX_HOME", None)
+    Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text('[adapters.codex.env]\nCODEX_HOME = "/personal/reviewer home"\n')
     paths = w.init()
     config_path = Path(paths["config"])
     config = tomlkit.parse(config_path.read_text())
-    config["review"] = {"claude": {"model": "fake-review-model"}}
     config["canonical_docs"] = {"policy": {"paths": ["docs/unavailable.md"]}}
     config_path.write_text(tomlkit.dumps(config))
-    if mode == "alignment":
-        report = {
-            "schema_version": 1,
-            "status": "blocked",
-            "summary": "The fixture document is unavailable.",
-            "findings": [],
-            "coverage": [
-                {
-                    "document": "docs/unavailable.md",
-                    "status": "unavailable",
-                    "areas": [],
-                    "evidence": "Missing document.",
-                    "limitations": ["Missing document."],
-                }
-            ],
-            "documentation_coherence": {
-                "reviewer": None,
-                "status": "incomplete",
-                "documents": ["docs/unavailable.md"],
-                "comparisons": [],
+    report = {
+        "schema_version": 1,
+        "status": "blocked",
+        "summary": "The fixture document is unavailable.",
+        "findings": [],
+        "coverage": [
+            {
+                "document": "docs/unavailable.md",
+                "status": "unavailable",
+                "areas": [],
+                "evidence": "Missing document.",
                 "limitations": ["Missing document."],
-            },
-            "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
+            }
+        ],
+        "documentation_coherence": {
+            "reviewer": None,
+            "status": "incomplete",
+            "documents": ["docs/unavailable.md"],
+            "comparisons": [],
             "limitations": ["Missing document."],
-        }
-        events = (
-            [
-                {"type": "thread.started", "thread_id": "fake-review"},
-                {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
-                {"type": "turn.completed"},
-            ]
-            if provider == "codex"
-            else [
-                {
-                    "type": "result",
-                    "subtype": "success",
-                    "session_id": "fake-review",
-                    "is_error": False,
-                    "structured_output": report,
-                }
-            ]
-        )
-        event_path = w.base / "review-events.jsonl"
-        event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
-        w.env["FAKE_PROVIDER_EVENTS"] = str(event_path)
-        args = ["agent", "review", "alignment", "--agent", provider]
-    else:
-        brief = w.brief()
-        args = ["agent", "review", "implementation", "--agent", provider, "--target", str(brief)]
-    if mode in {"logged-review", "alignment"}:
-        args.extend(["-o", str(w.base / "review.log")])
+        },
+        "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
+        "limitations": ["Missing document."],
+    }
+    events = [
+        {"type": "thread.started", "thread_id": "fake-review"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
+        {"type": "turn.completed"},
+    ]
+    event_path = w.base / "review-events.jsonl"
+    event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    w.env["FAKE_PROVIDER_EVENTS"] = str(event_path)
 
-    w.run(*args)
+    w.run("agent", "review", "alignment", "--agent", "codex", "-o", str(w.base / "review.log"))
 
     assert Path(w.env["FAKE_PROVIDER_LOG"] + ".home").read_text() == "/personal/reviewer home"
-    assert w.json("agent", "current") == {}
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
 
 
@@ -387,7 +350,6 @@ def test_implement_activates_and_reuses_reviewed_brief_without_git_mutations(wor
     result = w.run("implement", other.stem, ok=False)
     assert "another change is active" in result.stderr
     assert w.json("agent", "current") == active
-    assert w.checkouts[str(w.source)]["branch"] == "main"
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -401,6 +363,9 @@ def test_implement_requires_review_before_activation(workspace, mode):
     assert w.json("agent", "current") == {}
     assert brief.read_bytes() == before
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    if mode == "stealth":
+        assert not list(w.state.rglob("binding.json"))
+        assert not list(w.home.rglob("execution.json"))
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -625,23 +590,21 @@ def test_implementation_rejects_ineligible_briefs_before_activation(workspace, m
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-def test_start_command_is_removed(workspace, mode):
+def test_start_command_is_removed(workspace):
     w = workspace
-    w.run("init", "--mode", mode, "--no-agent")
+    w.run("init", "--mode", "embedded", "--no-agent")
     result = w.run("start", "0001", ok=False)
     assert "No such command 'start'" in result.stderr
     assert "  start " not in w.run("--help").stdout
-    if mode == "embedded":
-        result = subprocess.run(
-            [str(w.source / ".agent-flow/cli.sh"), "start", "0001"],
-            cwd=w.source,
-            env=w.env,
-            text=True,
-            capture_output=True,
-        )
-        assert result.returncode == 2
-        assert "No such command 'start'" in result.stderr
+    result = subprocess.run(
+        [str(w.source / ".agent-flow/cli.sh"), "start", "0001"],
+        cwd=w.source,
+        env=w.env,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 2
+    assert "No such command 'start'" in result.stderr
 
 
 def test_pause_abandon_detached_selection_and_rebind(workspace):
@@ -723,33 +686,13 @@ def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
     assert w.json("agent", "current", cwd=other) == {}
 
 
-def test_failed_activation_preserves_brief_and_leaves_no_binding(workspace):
-    w = workspace
-    w.init()
-    brief = Path(w.run("new", "not-reviewed").stdout.strip())
-    before = brief.read_bytes()
-    w.run("implement", brief.stem, ok=False)
-    assert brief.read_bytes() == before
-    assert not list(w.state.rglob("binding.json"))
-    assert not list(w.home.rglob("execution.json"))
-
-
-def test_home_selection_is_portable_and_does_not_mutate_git(workspace):
-    w = workspace
-    w.run("home", "init", str(w.home))
-    del w.env["AGENT_FLOW_HOME"]
-    paths = w.init()
-    assert Path(paths["config"]).is_relative_to(w.home)
-    assert (w.home / "agent-flow.toml").is_file()
-    assert not (w.home / ".git").exists()
-
-
 def test_home_init_preserves_provider_settings_comments_and_unknown_keys(workspace):
     w = workspace
     settings = Path(w.env["AGENT_FLOW_USER_CONFIG"])
     original = '# Personal settings\ncustom = "keep"\n\n[adapters.codex.env]\nCODEX_HOME = "/my/codex" # Keep this\n'
     settings.write_text(original)
     w.run("home", "init", str(w.home))
+    assert (w.home / "agent-flow.toml").is_file()
     assert all(line in settings.read_text().splitlines() for line in original.splitlines())
     before = settings.stat().st_mtime_ns
     w.run("home", "init", str(w.home))

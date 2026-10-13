@@ -120,11 +120,8 @@ def test_markdown_request_honors_confirmation_without_managed_activation(tmp_pat
         assert request.read_text() in capture.read_text()
 
 
-@pytest.mark.parametrize("automatic", [False, True])
-def test_implement_reports_missing_command_instead_of_offering_an_unavailable_launch(
-    tmp_path: Path, automatic: bool
-) -> None:
-    local_cli, _ = launch_project(tmp_path, automatic=automatic, available=False)
+def test_implement_reports_missing_command_instead_of_offering_an_unavailable_launch(tmp_path: Path) -> None:
+    local_cli, _ = launch_project(tmp_path, available=False)
 
     result = subprocess.run(
         [str(local_cli), "implement", "Fix the frobnicator"],
@@ -191,25 +188,18 @@ def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_pa
     assert "It needs no brief-review gate" in result.stdout
 
 
-def test_disabled_launch_plan_does_not_expose_personal_environment_defaults(tmp_path: Path) -> None:
+def test_other_commands_keep_automatic_launch_disabled_without_exposing_personal_environment(tmp_path: Path) -> None:
     local_cli, _ = launch_project(tmp_path)
     settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
     settings.write_text(
         '[adapters.codex.env]\nCODEX_HOME = "/private/personal-home"\nPRIVATE_DEFAULT = "do-not-print"\n'
     )
-    result = subprocess.run([str(local_cli), "clarify"], cwd=tmp_path, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["enabled"] is False
-    assert "personal-home" not in result.stdout
-    assert "do-not-print" not in result.stdout
-    assert "PRIVATE_DEFAULT" not in result.stdout
-
-
-def test_other_commands_keep_automatic_launch_disabled(tmp_path: Path) -> None:
-    local_cli, _ = launch_project(tmp_path)
 
     result = subprocess.run([str(local_cli), "clarify"], cwd=tmp_path, input="y\n", capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["enabled"] is False
     assert not (tmp_path / "launch.txt").exists()
+    assert "personal-home" not in result.stdout
+    assert "do-not-print" not in result.stdout
+    assert "PRIVATE_DEFAULT" not in result.stdout

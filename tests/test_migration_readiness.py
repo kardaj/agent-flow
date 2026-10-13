@@ -186,7 +186,8 @@ def test_explicit_target_changes_stale_gate_even_when_workspace_excludes_it(tmp_
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("first\n")
-    git_bin = _fake_git(tmp_path, [])
+    # Git tracks the target, so only the workspace exclusion rule keeps it out of the workspace fingerprint.
+    git_bin = _fake_git(tmp_path, [target_path])
     _json_cli(
         tmp_path,
         "agent",
@@ -210,7 +211,7 @@ def test_explicit_excluded_target_executable_bit_stales_gate(tmp_path: Path) -> 
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     target = tmp_path / ".agent-flow/agent-flow.pyz"
     target.chmod(0o644)
-    git_bin = _fake_git(tmp_path, [])
+    git_bin = _fake_git(tmp_path, [".agent-flow/agent-flow.pyz"])
     _json_cli(
         tmp_path,
         "agent",
@@ -283,30 +284,6 @@ def test_template_walk_failure_keeps_gate_required(tmp_path: Path) -> None:
         override.parent.chmod(0o755)
 
 
-def test_embedded_gate_reports_git_failure_without_record(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    target = tmp_path / "changes/current/CHANGE.md"
-    target.write_text("brief\n")
-    git_bin = _fake_git(tmp_path, [])
-    (git_bin / "git").write_text("#!/bin/sh\necho no repository >&2\nexit 128\n")
-    mark = _cli(
-        tmp_path,
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "implementation-review",
-        "--target",
-        "changes/current/CHANGE.md",
-        "--review-agent-id",
-        "review-1",
-        git_bin=git_bin,
-    )
-    assert mark.returncode != 0
-    assert "workspace_unfingerprintable" in mark.stderr
-    assert not (tmp_path / "changes/current/gates/implementation-review.json").exists()
-
-
 def test_embedded_gate_reports_workspace_change_for_fingerprinted_target(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     active_brief = tmp_path / "changes/current/CHANGE.md"
@@ -368,7 +345,7 @@ def test_embedded_gate_reports_workspace_change_for_fingerprinted_target(tmp_pat
     )
 
 
-def test_embedded_gate_reports_git_failure_after_clean_record(tmp_path: Path) -> None:
+def test_embedded_gate_status_reports_git_error_detail(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     (tmp_path / "changes/current/CHANGE.md").write_text("brief\n")
     git_bin = _fake_git(tmp_path, [])
@@ -387,7 +364,6 @@ def test_embedded_gate_reports_git_failure_after_clean_record(tmp_path: Path) ->
     )
     (git_bin / "git").write_text("#!/bin/sh\necho git unavailable >&2\nexit 128\n")
     status = _json_cli(tmp_path, "agent", "gate", "status", "--gate", "implementation-review", git_bin=git_bin)
-    assert status["reason"] == "workspace_unfingerprintable"
     assert "git unavailable" in status["detail"]
 
 

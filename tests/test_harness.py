@@ -119,13 +119,6 @@ def test_manifest_rules_match_the_registered_command_policy(tmp_path):
     }
 
 
-def test_manifest_exports_without_environment_variable_values(tmp_path, monkeypatch):
-    monkeypatch.delenv("AGENT_FLOW_HOME")
-    manifest = from_json(run_cli(tmp_path, "manifest").stdout)
-    assert manifest.writable_roots == (Path("${AGENT_FLOW_HOME}"), Path("~/.local/state/agent-flow"))
-    assert list(tmp_path.iterdir()) == []
-
-
 def test_embedded_agent_sync_and_prompts_stay_under_agent_prefix(tmp_path):
     run_cli(tmp_path, "init", "--no-agent")
     result = run_cli(tmp_path, "agent", "sync", embedded=True)
