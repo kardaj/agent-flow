@@ -95,6 +95,16 @@ class ReviewEvents:
         return StructuredReviewResult(returncode, self.report, self.session_id, error, log_error)
 
 
+def structured_output_args(adapter: str, schema: dict[str, Any], directory: Path) -> list[str]:
+    """Return the provider flags that request output matching `schema`; Codex reads it from a file in `directory`."""
+
+    if adapter == "codex":
+        path = directory / "schema.json"
+        path.write_text(json.dumps(schema))
+        return ["--json", "--output-schema", str(path)]
+    return ["--json-schema", json.dumps(schema)]
+
+
 class SubprocessStructuredReviewAdapter:
     """Drain both streams without exposing exploration output by default."""
 
@@ -108,12 +118,7 @@ class SubprocessStructuredReviewAdapter:
             raise AgentCliCommandNotFoundError(invocation.command)
         environment = provider_environment(invocation.adapter)
         with tempfile.TemporaryDirectory(prefix="agent-flow-review-") as directory:
-            if invocation.adapter == "codex":
-                path = Path(directory) / "schema.json"
-                path.write_text(json.dumps(schema))
-                args = [*invocation.args, "--json", "--output-schema", str(path)]
-            else:
-                args = [*invocation.args, "--json-schema", json.dumps(schema)]
+            args = [*invocation.args, *structured_output_args(invocation.adapter, schema, Path(directory))]
             invocation = replace(invocation, args=args)
             log = self._log_opener(invocation.output_path) if invocation.output_path is not None else None
             sink = _Transcript(log, verbose)

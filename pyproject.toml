@@ -7,7 +7,7 @@ name = "agent-flow"
 dynamic = ["version"]
 description = "A Python library and CLI for managing agentic coding workflows."
 authors = [{ name = "kardaj", email = "hi@kardaj.com" }]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "click",
     "harness-manifest",

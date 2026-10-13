@@ -719,8 +719,7 @@ class FailingWriter:
         self.file.flush()
     def close(self):
         self.file.close()
-cli.SubprocessStructuredReviewAdapter = lambda: SubprocessStructuredReviewAdapter(log_opener=FailingWriter)
-cli.embedded_main()
+cli.embedded_cli(obj=cli.CliAdapters(structured_review=SubprocessStructuredReviewAdapter(log_opener=FailingWriter)))
 """)
     result = subprocess.run(
         [sys.executable, str(driver), "agent", "alignment-review", "--agent", provider, "-o", "partial.log"],
@@ -1273,8 +1272,7 @@ class FailingWriter:
         self.file.flush()
     def close(self):
         self.file.close()
-cli.SubprocessAgentCliAdapter = lambda: SubprocessAgentCliAdapter(log_opener=FailingWriter)
-cli.embedded_main()
+cli.embedded_cli(obj=cli.CliAdapters(agent_cli=SubprocessAgentCliAdapter(log_opener=FailingWriter)))
 """)
     result = subprocess.run(
         [sys.executable, str(driver), "agent", "review", "implementation", "--agent", provider, "-o", "partial.log"],

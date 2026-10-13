@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -150,7 +150,9 @@ def _run_tool_command(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
-def sync_project(root: Path, *, tool_runner: ToolRunner = _run_tool_command) -> ProjectConfig:
+def sync_project(
+    root: Path, *, tool_runner: ToolRunner = _run_tool_command, package_source: Path | None = None
+) -> ProjectConfig:
     """Refresh shared model policy, project-local managed files, and embedded CLI."""
 
     root = root.resolve()
@@ -164,17 +166,20 @@ def sync_project(root: Path, *, tool_runner: ToolRunner = _run_tool_command) -> 
     if config.paths.mode == "stealth":
         return config
     if _refresh_project_files(config, _build_embedded_artifact()):
-        notice = _refresh_global_tool(config, tool_runner)
+        source = package_source if package_source is not None else Path(agent_flow.__file__)
+        notice = _refresh_global_tool(config, tool_runner, source)
         if notice:
             print(notice, file=sys.stderr)
     return config
 
 
-def _refresh_global_tool(config: ProjectConfig, runner: ToolRunner) -> str | None:
+def _refresh_global_tool(config: ProjectConfig, runner: ToolRunner, package_source: Path) -> str | None:
     """Reinstall the global `uv tool` copy of agent-flow after a sync run from its own source checkout."""
 
     root = config.paths.root
-    if not _running_from_source_checkout(root, config.paths.agent_flow_dir) or not _global_tool_installed(root):
+    if not _running_from_source_checkout(package_source, root, config.paths.agent_flow_dir):
+        return None
+    if not _global_tool_installed(root):
         return None
     command = ["uv", "tool", "install", "--force", "--reinstall", str(root)]
     try:
@@ -188,10 +193,9 @@ def _refresh_global_tool(config: ProjectConfig, runner: ToolRunner) -> str | Non
     return f"Refreshed global agent-flow tool from {root}"
 
 
-def _running_from_source_checkout(root: Path, agent_flow_dir: Path) -> bool:
-    """Return whether the running package is imported from source files under this project root."""
+def _running_from_source_checkout(source: Path, root: Path, agent_flow_dir: Path) -> bool:
+    """Return whether the package source file is a source file under this project root."""
 
-    source = Path(agent_flow.__file__)
     if not source.is_file():
         return False
     source = source.resolve()
@@ -1016,16 +1020,23 @@ def adapter_settings(config: ProjectConfig, provider: str) -> tuple[str, list[st
     return settings.command, list(settings.args), settings.mode
 
 
+def add_dir_args(directories: Iterable[Path | None]) -> list[str]:
+    """Return provider arguments that grant an owner launch access to directories outside the checkout."""
+
+    return [arg for directory in directories for arg in ("--add-dir", str(directory))]
+
+
 def launch_plan(config: ProjectConfig, brief_path: Path | None = None, provider: str | None = None) -> dict[str, Any]:
     """Return the configured adapter invocation without running it."""
 
     name = resolve_provider(provider, os.environ, config)
     command, extra_args, adapter_mode = adapter_settings(config, name)
     if config.paths.mode == "stealth":
-        for directory in dict.fromkeys(
-            (config.paths.project_store, config.paths.local_state, config.paths.config.parent)
-        ):
-            extra_args.extend(["--add-dir", str(directory)])
+        extra_args.extend(
+            add_dir_args(
+                dict.fromkeys((config.paths.project_store, config.paths.local_state, config.paths.config.parent))
+            )
+        )
     return {
         "enabled": config.workflow.start_launches_agent and resolve_executable(command, config.paths.root) is not None,
         "adapter": name,
@@ -1137,7 +1148,7 @@ def _write_local_cli(config: ProjectConfig) -> Path:
                 '  PYTHON_BIN="$PYTHON"',
                 "else",
                 "  PYTHON_BIN=",
-                "  for candidate in python3.13 python3.12 python3.11 python3; do",
+                "  for candidate in python3.13 python3.12 python3; do",
                 '    if command -v "$candidate" >/dev/null 2>&1; then',
                 '      PYTHON_BIN="$candidate"',
                 "      break",
@@ -1146,14 +1157,14 @@ def _write_local_cli(config: ProjectConfig) -> Path:
                 "fi",
                 "",
                 'if [ -z "$PYTHON_BIN" ]; then',
-                '  echo "agent-flow requires Python 3.11 or newer, but no Python interpreter was found." >&2',
+                '  echo "agent-flow requires Python 3.12 or newer, but no Python interpreter was found." >&2',
                 "  exit 1",
                 "fi",
                 "",
-                "if ! \"$PYTHON_BIN\" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'",
+                "if ! \"$PYTHON_BIN\" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'",
                 "then",
                 '  PYTHON_VERSION=$("$PYTHON_BIN" -c \'import sys; print(".".join(map(str, sys.version_info[:3])))\')',
-                '  echo "agent-flow requires Python 3.11 or newer; $PYTHON_BIN is Python $PYTHON_VERSION." >&2',
+                '  echo "agent-flow requires Python 3.12 or newer; $PYTHON_BIN is Python $PYTHON_VERSION." >&2',
                 "  exit 1",
                 "fi",
                 "",

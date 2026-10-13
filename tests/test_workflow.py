@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 import zipfile
 from collections.abc import Callable
@@ -13,11 +14,10 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from fakes import FakeAgentCli
 from jinja2 import TemplateNotFound, TemplateSyntaxError
 from pytest import MonkeyPatch
 
-import agent_flow
-import agent_flow.structured_surfaces as structured_surfaces
 from agent_flow import __version__
 from agent_flow.adapters import resolve_provider
 from agent_flow.adapters.agent_cli import (
@@ -28,7 +28,7 @@ from agent_flow.adapters.agent_cli import (
 )
 from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
-from agent_flow.cli import cli
+from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data, default_config, load_config
 from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
@@ -143,20 +143,6 @@ def _write_structured_backend_contract(
         f"{api_payload.rstrip()}\n\n"
     )
     path.write_text(text[:start] + contact_surface_section + text[end:])
-
-
-class FakeAgentCliAdapter:
-    invocations: list[AgentCliInvocation] = []
-
-    def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
-        self.invocations.append(invocation)
-        return AgentCliResult(0)
-
-
-def use_fake_agent_cli(monkeypatch: MonkeyPatch) -> list[AgentCliInvocation]:
-    FakeAgentCliAdapter.invocations = []
-    monkeypatch.setattr("agent_flow.cli.SubprocessAgentCliAdapter", FakeAgentCliAdapter)
-    return FakeAgentCliAdapter.invocations
 
 
 def write_fake_python(path: Path, *, version: str, version_ok: bool) -> None:
@@ -437,7 +423,7 @@ def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_pat
     ]
 
 
-def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
+def test_embedded_cli_skips_python_311_for_a_newer_python3(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
@@ -446,8 +432,8 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
         executable = shutil.which(tool)
         assert executable is not None
         (fake_bin / tool).symlink_to(executable)
-    write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=True)
-    write_fake_python(fake_bin / "python3", version="3.9.18", version_ok=False)
+    write_fake_python(fake_bin / "python3.11", version="3.11.9", version_ok=False)
+    write_fake_python(fake_bin / "python3", version="3.12.9", version_ok=True)
 
     result = subprocess.run(
         ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
@@ -458,14 +444,14 @@ def test_embedded_cli_prefers_python_311_over_python3(tmp_path: Path) -> None:
         text=True,
     )
 
-    assert "python3.11" in result.stdout
+    assert "python3 " in result.stdout and "python3.11" not in result.stdout
     assert "agent-flow.pyz agent status" in result.stdout
 
 
-def test_embedded_cli_rejects_python_older_than_311(tmp_path: Path) -> None:
+def test_embedded_cli_rejects_python_older_than_312(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_python = tmp_path / "python3"
-    write_fake_python(fake_python, version="3.9.18", version_ok=False)
+    write_fake_python(fake_python, version="3.11.9", version_ok=False)
 
     result = subprocess.run(
         ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
@@ -476,8 +462,8 @@ def test_embedded_cli_rejects_python_older_than_311(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 1
-    assert "agent-flow requires Python 3.11 or newer" in result.stderr
-    assert "Python 3.9.18" in result.stderr
+    assert "agent-flow requires Python 3.12 or newer" in result.stderr
+    assert "Python 3.11.9" in result.stderr
 
 
 def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_path: Path) -> None:
@@ -973,15 +959,14 @@ def test_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
     }
 
 
-def _prepare_source_checkout_sync(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
-    """Create a synced project that looks like the agent-flow source checkout with a global tool on PATH."""
+def _prepare_source_checkout_sync(tmp_path: Path, monkeypatch: MonkeyPatch) -> tuple[Path, Path]:
+    """Create a synced agent-flow source checkout with a global tool on PATH; return it and its package source."""
 
     root = tmp_path / "checkout"
     Project.init(root, name="agent-flow", flavor="python-lib", update_agents_md=False)
     package_init = root / "agent_flow" / "__init__.py"
     package_init.parent.mkdir()
     package_init.write_text("")
-    monkeypatch.setattr(agent_flow, "__file__", str(package_init))
     global_bin = tmp_path / "global-bin"
     global_bin.mkdir()
     tool = global_bin / "agent-flow"
@@ -989,7 +974,7 @@ def _prepare_source_checkout_sync(tmp_path: Path, monkeypatch: MonkeyPatch) -> P
     tool.chmod(0o755)
     monkeypatch.setenv("PATH", f"{global_bin}{os.pathsep}{os.environ['PATH']}")
     (root / ".agent-flow" / "agent-flow.pyz").unlink()
-    return root
+    return root, package_init
 
 
 def _recording_tool_runner(
@@ -1005,42 +990,42 @@ def _recording_tool_runner(
 def test_sync_from_source_checkout_refreshes_global_tool_only_when_artifact_changes(
     tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
     calls: list[list[str]] = []
 
-    sync_project(root, tool_runner=_recording_tool_runner(calls))
+    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
 
     assert calls == [["uv", "tool", "install", "--force", "--reinstall", str(root.resolve())]]
     assert f"Refreshed global agent-flow tool from {root.resolve()}" in capsys.readouterr().err
+    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
 
-    sync_project(root, tool_runner=_recording_tool_runner(calls))
+    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
 
     assert len(calls) == 1
     assert "global agent-flow tool" not in capsys.readouterr().err
 
 
 def test_sync_skips_global_tool_refresh_outside_a_source_checkout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    root, _package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
     calls: list[list[str]] = []
     elsewhere = tmp_path / "elsewhere" / "agent_flow" / "__init__.py"
     elsewhere.parent.mkdir(parents=True)
     elsewhere.write_text("")
-    monkeypatch.setattr(agent_flow, "__file__", str(elsewhere))
 
-    sync_project(root, tool_runner=_recording_tool_runner(calls))
+    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=elsewhere)
 
     assert calls == []
 
     (root / ".agent-flow" / "agent-flow.pyz").unlink()
-    monkeypatch.setattr(agent_flow, "__file__", str(root / ".agent-flow" / "cli.sh"))
 
-    sync_project(root, tool_runner=_recording_tool_runner(calls))
+    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=root / ".agent-flow" / "cli.sh")
 
     assert calls == []
+    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
 
 
 def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
     calls: list[list[str]] = []
     project_bin = root / ".venv" / "bin"
     project_bin.mkdir(parents=True)
@@ -1048,7 +1033,7 @@ def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path,
     (project_bin / "agent-flow").chmod(0o755)
     monkeypatch.setenv("PATH", str(project_bin))
 
-    sync_project(root, tool_runner=_recording_tool_runner(calls))
+    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
 
     assert calls == []
 
@@ -1056,11 +1041,13 @@ def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path,
 def test_sync_reports_but_survives_a_failed_global_tool_refresh(
     tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _prepare_source_checkout_sync(tmp_path, monkeypatch)
+    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
     calls: list[list[str]] = []
 
     synced = sync_project(
-        root, tool_runner=_recording_tool_runner(calls, returncode=2, stderr="resolving\nerror: boom\n")
+        root,
+        tool_runner=_recording_tool_runner(calls, returncode=2, stderr="resolving\nerror: boom\n"),
+        package_source=package_source,
     )
 
     assert synced.name == "agent-flow"
@@ -1071,7 +1058,7 @@ def test_sync_reports_but_survives_a_failed_global_tool_refresh(
     def missing_uv(command: list[str]) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError("uv")
 
-    sync_project(root, tool_runner=missing_uv)
+    sync_project(root, tool_runner=missing_uv, package_source=package_source)
 
     assert "Warning: could not refresh global agent-flow tool: uv" in capsys.readouterr().err
     assert (root / ".agent-flow" / "agent-flow.pyz").exists()
@@ -1863,30 +1850,32 @@ def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli
     assert not [error for error in cli_data["errors"] if str(error["code"]).startswith("structured_surface_")]
 
 
-def test_validate_brief_accepts_unstructured_backend_integration_through_embedded_cli(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    project = Project.init(tmp_path, name="Client", flavor="python-lib", update_agents_md=False)
-    brief = project.new_change("Consume backend filters")
-    text = brief.path.read_text()
+def _declare_backend_integration_surface(path: Path, payload: str) -> None:
+    """Make the brief touch only `backend_integration` and `tests`, with `payload` as the backend contract."""
+
+    text = path.read_text()
     frontmatter_start = text.index("contact_surfaces:\n")
     frontmatter_end = text.index("---\n", frontmatter_start)
     text = text[:frontmatter_start] + "contact_surfaces:\n  - backend_integration\n  - tests\n" + text[frontmatter_end:]
     text = text.replace(
         "## Critical Contact Surfaces\n\n",
-        "## Critical Contact Surfaces\n\n"
-        "### backend_integration\n\n"
+        f"## Critical Contact Surfaces\n\n### backend_integration\n\n{payload}\n",
+    )
+    path.write_text(text)
+
+
+def test_validate_brief_accepts_unstructured_backend_integration_through_embedded_cli(tmp_path: Path) -> None:
+    backend_payload = (
         "- filter adapter\n"
         "  - authoritative API specification: `backend/openapi.yaml`\n"
         "  - route global requests to `/filters` and scoped requests to `/systems/{system_id}/filters`\n"
-        "  - map backend failures to the existing client error model\n\n",
+        "  - map backend failures to the existing client error model\n"
     )
-    brief.path.write_text(text)
+    assert validate_api_surface(Path("brief.md"), backend_payload, 1), "payload must be invalid strict api grammar"
+    project = Project.init(tmp_path, name="Client", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change("Consume backend filters")
+    _declare_backend_integration_surface(brief.path, backend_payload)
 
-    def fail_api_validation(*args: object, **kwargs: object) -> list[object]:
-        raise AssertionError("backend_integration must not invoke strict api validation")
-
-    monkeypatch.setattr(structured_surfaces, "validate_api_surface", fail_api_validation)
     direct_result = validate_brief(project.config, brief.path)
     cli_result = subprocess.run(
         [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
@@ -1975,10 +1964,7 @@ def test_validate_brief_reports_unavailable_structured_validator(tmp_path: Path,
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
 
-    def raise_unavailable() -> object:
-        raise structured_surfaces.StructuredSurfaceValidatorUnavailable("DBML validator unavailable")
-
-    monkeypatch.setattr(structured_surfaces, "_load_pydbml", raise_unavailable)
+    monkeypatch.setitem(sys.modules, "pydbml", None)  # the installed environment lacks pydbml
 
     result = validate_brief(project.config, brief.path)
 
@@ -2220,16 +2206,17 @@ def test_cli_agent_gate_review_uses_configured_reviewer_via_stdin(tmp_path: Path
     target.parent.mkdir(parents=True)
     target.write_text("# Example\n")
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
     result = CliRunner().invoke(
         cli,
         ["agent", "gate", "review", "--gate", "brief-review", "--target", str(target)],
+        obj=CliAdapters(agent_cli=agent_cli),
         catch_exceptions=False,
     )
 
     assert result.exit_code == 0
-    invocation = invocations[0]
+    invocation = agent_cli.invocations[0]
     assert invocation.command == str(tmp_path / "Codex Tools" / "codex")
     assert invocation.args == [
         "exec",
@@ -2318,31 +2305,35 @@ def test_cli_new_uses_discovered_config(tmp_path: Path, monkeypatch: MonkeyPatch
 def test_cli_clarify_without_argument_launches_raw_interactive_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["clarify"], catch_exceptions=False)
+    result = CliRunner().invoke(cli, ["clarify"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert invocations[0].command == "codex"
-    assert "raw clarification chat" in invocations[0].prompt
-    assert "No Change Brief was provided" in invocations[0].prompt
+    assert agent_cli.invocations[0].command == "codex"
+    assert "raw clarification chat" in agent_cli.invocations[0].prompt
+    assert "No Change Brief was provided" in agent_cli.invocations[0].prompt
 
 
 def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add thing")
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["clarify", str(brief.path)], catch_exceptions=False)
+    result = CliRunner().invoke(
+        cli, ["clarify", str(brief.path)], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False
+    )
 
     assert result.exit_code == 0
-    assert invocations[0].command == "codex"
-    assert "brief-targeted clarification" in invocations[0].prompt
-    assert str(brief.path) in invocations[0].prompt
-    assert "canned review-brief prompt (`.agent-flow/cli.sh agent prompt review-brief`)" in invocations[0].prompt
-    assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in invocations[0].prompt
+    assert agent_cli.invocations[0].command == "codex"
+    assert "brief-targeted clarification" in agent_cli.invocations[0].prompt
+    assert str(brief.path) in agent_cli.invocations[0].prompt
+    assert (
+        "canned review-brief prompt (`.agent-flow/cli.sh agent prompt review-brief`)" in agent_cli.invocations[0].prompt
+    )
+    assert "configured separate independent read-only review agent" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in agent_cli.invocations[0].prompt
 
 
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2351,49 +2342,54 @@ def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, 
     mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
     project.implement(brief.id)
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["implement"], catch_exceptions=False)
+    result = CliRunner().invoke(cli, ["implement"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert invocations[0].command == "codex"
-    assert "brief-targeted implementation" in invocations[0].prompt
-    assert str(tmp_path / "changes" / "current" / "CHANGE.md") in invocations[0].prompt
-    assert "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)" in invocations[0].prompt
-    assert "configured separate independent read-only review agent" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent review implementation -o <log>" in invocations[0].prompt
+    assert agent_cli.invocations[0].command == "codex"
+    assert "brief-targeted implementation" in agent_cli.invocations[0].prompt
+    assert str(tmp_path / "changes" / "current" / "CHANGE.md") in agent_cli.invocations[0].prompt
+    assert (
+        "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)"
+        in agent_cli.invocations[0].prompt
+    )
+    assert "configured separate independent read-only review agent" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent review implementation -o <log>" in agent_cli.invocations[0].prompt
 
 
 def test_cli_implement_with_raw_objective_launches_ad_hoc_chat(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["implement", "Fix the frobnicator"], catch_exceptions=False)
+    result = CliRunner().invoke(
+        cli, ["implement", "Fix the frobnicator"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False
+    )
 
     assert result.exit_code == 0
-    assert invocations[0].command == "codex"
-    assert "ad hoc implementation" in invocations[0].prompt
-    assert "Fix the frobnicator" in invocations[0].prompt
+    assert agent_cli.invocations[0].command == "codex"
+    assert "ad hoc implementation" in agent_cli.invocations[0].prompt
+    assert "Fix the frobnicator" in agent_cli.invocations[0].prompt
 
 
 def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["configure"], catch_exceptions=False)
+    result = CliRunner().invoke(cli, ["configure"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False)
 
     assert result.exit_code == 0
-    assert invocations[0].command == "codex"
-    assert invocations[0].mode == "configure"
-    assert "agent-flow.config" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent templates" in invocations[0].prompt
-    assert ".agent-flow/templates guidance" not in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
-    assert "raw configuration chat" in invocations[0].prompt
-    assert "Config status: loaded" in invocations[0].prompt
+    assert agent_cli.invocations[0].command == "codex"
+    assert agent_cli.invocations[0].mode == "configure"
+    assert "agent-flow.config" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent templates" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/templates guidance" not in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent validate config --intended <path>" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in agent_cli.invocations[0].prompt
+    assert "raw configuration chat" in agent_cli.invocations[0].prompt
+    assert "Config status: loaded" in agent_cli.invocations[0].prompt
 
 
 def test_embedded_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2547,14 +2543,14 @@ def test_cli_configure_launches_with_fallback_config_when_config_file_is_missing
     project_dir = (tmp_path / "unconfigured-project").resolve()
     project_dir.mkdir()
     monkeypatch.chdir(project_dir)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["configure"], catch_exceptions=False)
+    result = CliRunner().invoke(cli, ["configure"], obj=CliAdapters(agent_cli=agent_cli), catch_exceptions=False)
 
     assert result.exit_code == 0
     assert default_config(project_dir).name == "unconfigured-project"
-    assert "Config status: agent-flow.config could not be loaded" in invocations[0].prompt
-    assert f"missing agent-flow.config: {project_dir / 'agent-flow.config'}" in invocations[0].prompt
+    assert "Config status: agent-flow.config could not be loaded" in agent_cli.invocations[0].prompt
+    assert f"missing agent-flow.config: {project_dir / 'agent-flow.config'}" in agent_cli.invocations[0].prompt
 
 
 def test_embedded_cli_implement_and_sync_still_reject_retired_config_keys(tmp_path: Path) -> None:
@@ -2608,30 +2604,35 @@ def test_cli_init_bootstraps_and_launches_initial_configuration_assistant(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    invocations = use_fake_agent_cli(monkeypatch)
+    agent_cli = FakeAgentCli()
 
-    result = CliRunner().invoke(cli, ["init", "--name", "Example", "--flavor", "python-lib"], catch_exceptions=False)
+    result = CliRunner().invoke(
+        cli,
+        ["init", "--name", "Example", "--flavor", "python-lib"],
+        obj=CliAdapters(agent_cli=agent_cli),
+        catch_exceptions=False,
+    )
 
     assert result.exit_code == 0
     assert (tmp_path / "agent-flow.config").exists()
     assert (tmp_path / ".agent-flow" / "cli.sh").exists()
-    assert invocations[0].mode == "init-config"
-    assert "first-run agent-flow configuration" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in invocations[0].prompt
-    assert ".agent-flow/cli.sh agent sync" in invocations[0].prompt
+    assert agent_cli.invocations[0].mode == "init-config"
+    assert "first-run agent-flow configuration" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in agent_cli.invocations[0].prompt
+    assert ".agent-flow/cli.sh agent sync" in agent_cli.invocations[0].prompt
 
 
 def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    class MissingAgentCliAdapter:
-        def launch(self, invocation: AgentCliInvocation) -> AgentCliResult:
-            raise AgentCliCommandNotFoundError(invocation.command)
-
-    monkeypatch.setattr("agent_flow.cli.SubprocessAgentCliAdapter", MissingAgentCliAdapter)
     monkeypatch.chdir(tmp_path)
 
-    result = CliRunner().invoke(cli, ["init", "--name", "Example"], catch_exceptions=False)
+    result = CliRunner().invoke(
+        cli,
+        ["init", "--name", "Example"],
+        obj=CliAdapters(agent_cli=FakeAgentCli(installed=False)),
+        catch_exceptions=False,
+    )
 
     assert result.exit_code == 0
     assert (tmp_path / "agent-flow.config").exists()

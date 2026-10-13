@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import tomllib
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import click
@@ -17,7 +17,7 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
     resolve_executable,
 )
-from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
+from agent_flow.adapters.structured_review import StructuredReviewAdapter, SubprocessStructuredReviewAdapter
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
@@ -698,7 +698,7 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
         click.echo(f"Reviewing alignment: provider={plan['adapter']} model={plan['model']}", err=True)
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
-        result = SubprocessStructuredReviewAdapter().review(invocation, ALIGNMENT_SCHEMA, verbose=verbose)
+        result = _adapters().structured_review.review(invocation, ALIGNMENT_SCHEMA, verbose=verbose)
         exit_code = result.returncode or 1
         if result.error:
             raise ValueError(result.error)
@@ -763,7 +763,7 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     if output_path is not None:
         click.echo(f"Review output log: {output_path}", err=True)
     try:
-        result = SubprocessAgentCliAdapter().launch(invocation)
+        result = _adapters().agent_cli.launch(invocation)
     except (AgentCliCommandNotFoundError, OSError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     if result.returncode:
@@ -928,7 +928,6 @@ def _launch_adapter(
     *,
     brief_path: Path | None = None,
     objective: str | None = None,
-    agent_cli: AgentCliAdapter | None = None,
     required: bool = True,
     provider: str | None = None,
     config_status: str | None = None,
@@ -942,7 +941,7 @@ def _launch_adapter(
         config, brief_path = _activate_implementation(config, brief_path)
         plan = launch_plan(config, brief_path, provider=provider)
 
-    return _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, required, config_status)
+    return _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status)
 
 
 def _prepare_launch_workspace(config: ProjectConfig, mode: str) -> None:
@@ -951,11 +950,13 @@ def _prepare_launch_workspace(config: ProjectConfig, mode: str) -> None:
 
         if mode == "implement":
             require_implementation_execution(config)
+        # Stealth path resolution (storage.py) always sets both directories.
+        assert config.paths.local_state is not None and config.paths.project_store is not None
         config.paths.local_state.mkdir(parents=True, exist_ok=True)
         config.paths.project_store.mkdir(parents=True, exist_ok=True)
 
 
-def _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, required, config_status) -> bool:
+def _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status) -> bool:
     prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective, config_status=config_status)
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
@@ -967,7 +968,7 @@ def _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, requi
     )
     click.echo(f"Launching {plan['adapter']} {mode} session...")
     try:
-        result = (agent_cli or SubprocessAgentCliAdapter()).launch(invocation)
+        result = _adapters().agent_cli.launch(invocation)
     except AgentCliCommandNotFoundError as exc:
         if required:
             raise click.ClickException(str(exc)) from exc
@@ -982,6 +983,20 @@ def _run_owner_agent(config, mode, plan, brief_path, objective, agent_cli, requi
         click.echo(f"Agent launch failed: {message}")
         return False
     return True
+
+
+@dataclass(frozen=True)
+class CliAdapters:
+    """Outside-world adapters used by CLI commands; pass a replacement as the root Click context object."""
+
+    agent_cli: AgentCliAdapter = field(default_factory=SubprocessAgentCliAdapter)
+    structured_review: StructuredReviewAdapter = field(default_factory=SubprocessStructuredReviewAdapter)
+
+
+def _adapters() -> CliAdapters:
+    context = click.get_current_context(silent=True)
+    adapters = context.find_root().obj if context is not None else None
+    return adapters if isinstance(adapters, CliAdapters) else CliAdapters()
 
 
 def _activate_implementation(config: ProjectConfig, brief_path: Path) -> tuple[ProjectConfig, Path]:

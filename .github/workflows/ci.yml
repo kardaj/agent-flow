@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
 
 jobs:
   test:
@@ -32,3 +34,9 @@ jobs:
 
       - name: Run tests
         run: uv run --active pytest tests
+
+      - name: Check real provider CLI flags
+        if: github.event_name == 'schedule'
+        run: |
+          npm install -g @openai/codex @anthropic-ai/claude-code
+          AGENT_FLOW_PROVIDER_CONTRACT=codex,claude uv run --active pytest tests/test_provider_cli_contract.py

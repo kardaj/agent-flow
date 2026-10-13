@@ -1,39 +1,42 @@
 # Testing
 
-This project tests workflow behavior at the same boundary users and agents exercise it. Prefer focused tests that create disposable project directories, run the CLI or project API through those directories, and assert the files, outputs, and state transitions that make up the workflow contract.
+Tests run the real agent-flow against a controlled stand-in for everything it does not own, act through the CLI the way users and agents do, and check what they observe and what the outside world recorded. Design rules for adapters and seams live in `AGENTS.md` under "Testable Boundaries"; this document is the review checklist for test scenarios.
 
-## Tooling
+## Model
 
-- Run Python tooling through `uv run --active`; do not call `python`, `pytest`, `ruff`, or `pip` directly.
-- For edited Python files, run `uv run --active ruff check --fix` and `uv run --active ruff format`.
-- Prefer focused test commands for the touched module or scenario while iterating, then use the relevant quality gate before claiming implementation complete.
+- **World**: state agent-flow does not own. That means Git repositories, the stealth work repository, provider CLIs (`codex`, `claude`), `uv`, the process environment, and the clock.
+- **Checkout**: one source checkout and its machine-local state, such as embedded `changes/current/`, stealth bindings, and gate records. Several checkouts may share one world and disagree with it.
+- **Driver**: how a scenario acts. Prefer the installed CLI through subprocess calls from a throwaway project. In-process `CliRunner` is acceptable for argument parsing, output, error paths, and launches through an injected fake adapter, including the prompt the fake receives.
+- **Probe**: how a scenario observes. World probes read what the world accepted, such as work-repository files, provider invocations, and Git state. Checkout probes read what the checkout shows, such as status JSON, local records, and exit codes.
 
-## CLI And Workflow Tests
+## Fakes
 
-- Test CLI behavior through subprocess calls from mock throwaway project directories when the behavior involves installed assets, rendered prompts, wrappers, config discovery, gates, workbooks, or project-local state.
-- Assert user-visible workflow outcomes: created files, preserved files, rendered prompt text, status JSON, gate state, command exit behavior, and project-local metadata.
-- For sync, init, install, and migration behavior, assert the target project filesystem contract rather than only internal helper return values.
-- When idempotency matters, capture byte content or content hashes for the managed outputs and verify repeated commands do not rewrite files whose effective content is unchanged.
-- Keep fixture projects small and explicit so test failures explain the workflow rule being protected.
+- Fake at the lowest practical boundary so production code above it still runs. Provider stub executables on `PATH` and real `git` in throwaway repositories are the defaults; adapter-level fakes such as `FakeAgentCli` skip invocation building and output handling, so keep subprocess coverage for those paths.
+- Keep shared fakes in `tests/fakes.py` with per-instance state. Inject them through production seams: keyword parameters such as `sync_project(tool_runner=...)`, or `CliAdapters` passed as the root Click context object (`CliRunner().invoke(cli, args, obj=CliAdapters(agent_cli=fake))`).
+- Reserve a fake `GitAdapter` for conditions real Git cannot cheaply produce, such as a missing executable, malformed output, or timeouts. Production constructs `SubprocessGitAdapter` directly today, so add a seam before writing such a test.
+- Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
+- Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
 
-## Outside-World Boundaries
+## Review Checklist
 
-- Treat Git, network calls, clocks, package indexes, subprocesses, hosted services, and filesystems outside the workflow contract as outside-world dependencies.
-- Put each outside-world concern behind a small interface that describes the behavior the application needs.
-- Production code should use concrete adapters for those interfaces; tests should use the thinnest useful stateful fake that replaces side effects with in-memory behavior.
-- Share safe logic between real adapters and fakes, and keep the split at the side-effect boundary so tests exercise the same parsing, decisions, validation, and state transitions as production code whenever practical.
-- Extend fakes to model relevant external conditions such as missing tools, command failures, stale metadata, bad responses, unavailable services, corrupt artifacts, and timeout-like outcomes.
+Apply each item to every new or edited test scenario.
 
-## Templates, Prompts, And Generated Assets
+- The test name states the behavior, not the function under test.
+- The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
+- Setup reaches project state through real commands or the `Project` API, not by writing internal records directly, unless the scenario is about corrupt or stale records.
+- External conditions are named in setup, such as a missing provider, a failed exit, or an unavailable package, rather than implied by hard-coded values.
+- Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, install, and migration, assert the project filesystem contract.
+- When a scenario changes the world, check the world and the checkout with separate assertions.
+- Expected values are written out or derived independently; they are not computed with the production helper under test.
+- Idempotency claims compare byte content or hashes of managed outputs across repeated commands.
+- Material negative cases are covered when they guard plausible regressions, such as stale metadata, corrupt artifacts, missing config, an unchanged version with changed source, or a repeated command dirtying generated files.
+- Template changes are verified through the prompt the resolved CLI serves (`agent prompt <mode>`: `.agent-flow/cli.sh` in embedded mode, the installed `agent-flow` in stealth mode), and project-local overrides are distinguished from package defaults.
+- A check that cannot run in the current environment fails or skips with a stated reason; it never passes silently.
+- The workbook, or the objective artifact for ad hoc work, records the result of each `AGENTS.md` "Local Verification" step for the reviewed change. A missing or failing step is a blocking test gap.
 
-- Durable behavior belongs in config, package templates, project docs, or production code; prompts are rendered on demand and are verification targets, not the durable source of prompt behavior.
-- When a change touches package prompt templates, verify the model-facing prompt text the CLI serves with `.agent-flow/cli.sh agent prompt <mode>`, not a file written into the project.
-- For project-local template overrides, test the distinction between intentional overrides and package-owned defaults.
+## Evidence
 
-## Test Shape
-
-- State the behavior under test in terms of the project contract, not only implementation functions.
-- Name the fixture or fake boundary when the test substitutes outside-world behavior.
-- Include material negative cases when they protect against plausible regressions, such as stale metadata, corrupt artifacts, missing config, unchanged version with changed source, or repeated commands dirtying generated files.
-- Avoid broad monkeypatching when a compact fake or helper seam can express the condition more clearly.
-- Keep tests executable documentation: a future maintainer should be able to read the setup and assertions to understand the workflow rule.
+| Evidence | Covers | Status |
+|---|---|---|
+| Scenario suite | Every workflow scenario, every change | Exists (`tests/`) |
+| Provider CLI check | The real `codex` and `claude` still list every flag agent-flow passes (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
