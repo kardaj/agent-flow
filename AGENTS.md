@@ -12,6 +12,20 @@ This section is managed by `agent-flow sync`; do not edit it directly. Add proje
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
 - `agent-flow sync` run from this source checkout also refreshes the global `uv tool` install when all three hold: the package is imported from source files under the checkout (not from the embedded zipapp), the embedded artifact bytes changed during that sync, and an `agent-flow` executable outside the checkout is on `PATH`. It runs `uv tool install --force --reinstall <checkout>`; a missing `uv` or a failed install prints a `Warning: could not refresh global agent-flow tool` line and never changes sync's exit status.
 
+## Local Verification
+
+- After every change, run the same steps as `.github/workflows/ci.yml`, in this order, and stop on the first failure:
+
+  ```sh
+  uv sync --python 3.12
+  uv run --active ruff format --check agent_flow tests
+  uv run --active ruff check agent_flow tests
+  uv run --active mypy agent_flow
+  uv run --active pytest tests
+  ```
+
+- Keep this list identical to `ci.yml`; change both together.
+
 ## Design Philosophy
 
 - The workflow supports embedded configuration at the repository root and stealth configuration in a personal work repository, selected by Git remote. Embedded files remain derivable from the committed `agent-flow.config`. Stealth must leave no workflow files or setup changes in the source checkout; configuration and briefs belong in the external work repository, while checkout bindings and verification state remain machine-local.
