@@ -1357,6 +1357,25 @@ def test_brief_prompts_omit_cross_references_to_disabled_surfaces(
         assert absent not in prompt
 
 
+@pytest.mark.parametrize(
+    "surfaces",
+    [
+        ("api", "external_integrations", "auth"),
+        ("api", "backend_integration", "auth"),
+    ],
+)
+def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+    tmp_path: Path, surfaces: tuple[str, ...]
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+
+    for mode in ("clarify", "review-brief"):
+        lines = served_prompt(tmp_path, mode).splitlines()
+        assert any(line.startswith("- Surface ownership:") for line in lines)
+        assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+
+
 def test_configuration_prompts_keep_failure_rule_as_its_own_bullet(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 

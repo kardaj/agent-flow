@@ -27,7 +27,7 @@ If the work changes anything other than its workbook, it is not complete until a
 Choose one review target, `<path>`, and use it for implementation, review, and gate freshness:
 
 - Managed work: the active brief.
-- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Do not replace or activate a managed brief or overwrite its workbook.
+- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. Do not replace or activate a managed brief or overwrite its workbook.
 - Pass the target explicitly, even when another current brief exists.
 
 Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:

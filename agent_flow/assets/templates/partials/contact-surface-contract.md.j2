@@ -33,6 +33,7 @@ Critical Contact Surfaces contract shape:
 {% endif %}
 {% if "api" in enabled %}
 - Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}.{% if "backend_integration" in enabled %} Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.{% endif %}
+
 {% endif %}
 {% if "auth" in enabled or "permissions" in enabled %}
 - {% for surface in ["auth", "permissions"] if surface in enabled %}`{{ surface }}`{% if not loop.last %} and {% endif %}{% endfor %}: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
