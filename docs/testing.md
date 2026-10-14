@@ -12,7 +12,7 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 ## Fakes
 
 - Fake at the lowest practical boundary so production code above it still runs. Provider stub executables on `PATH` and real `git` in throwaway repositories are the defaults; adapter-level fakes such as `FakeAgentCli` skip invocation building and output handling, so keep subprocess coverage for those paths.
-- Keep shared fakes in `tests/fakes.py` with per-instance state. Inject them through production seams: keyword parameters such as `sync_project(tool_runner=...)`, or `CliAdapters` passed as the root Click context object (`CliRunner().invoke(cli, args, obj=CliAdapters(agent_cli=fake))`).
+- Keep shared fakes in `tests/fakes.py` with per-instance state. Inject them through production seams: keyword parameters such as `launch operations with an injected adapter`, or `CliAdapters` passed as the root Click context object (`CliRunner().invoke(cli, args, obj=CliAdapters(agent_cli=fake))`).
 - Reserve a fake `GitAdapter` for conditions real Git cannot cheaply produce, such as a missing executable, malformed output, or timeouts. Production constructs `SubprocessGitAdapter` directly today, so add a seam before writing such a test.
 - Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
 - Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
@@ -25,12 +25,12 @@ Apply each item to every new or edited test scenario.
 - The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
 - Setup reaches project state through real commands or the `Project` API, not by writing internal records directly, unless the scenario is about corrupt or stale records.
 - External conditions are named in setup, such as a missing provider, a failed exit, or an unavailable package, rather than implied by hard-coded values.
-- Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, install, and migration, assert the project filesystem contract.
+- Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, and migration, assert the project filesystem contract.
 - When a scenario changes the world, check the world and the checkout with separate assertions.
 - Expected values are written out or derived independently; they are not computed with the production helper under test.
 - Idempotency claims compare byte content or hashes of managed outputs across repeated commands.
 - Material negative cases are covered when they guard plausible regressions, such as stale metadata, corrupt artifacts, missing config, an unchanged version with changed source, or a repeated command dirtying generated files.
-- Template changes are verified through the prompt the resolved CLI serves (`agent prompt <mode>`: `.agent-flow/cli.sh` in embedded mode, the installed `agent-flow` in stealth mode), and project-local overrides are distinguished from package defaults.
+- Template changes are verified through the installed CLI serving `agent-flow agent prompt <mode>` from disposable projects in both modes. Prompts and brief templates always use package resources.
 - A check that cannot run in the current environment fails or skips with a stated reason; it never passes silently.
 - The workbook, or the objective artifact for ad hoc work, records the result of each `AGENTS.md` "Local Verification" step for the reviewed change. A missing or failing step is a blocking test gap.
 

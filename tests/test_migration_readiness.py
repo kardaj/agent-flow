@@ -17,7 +17,7 @@ def _cli(root: Path, *args: str, git_bin: Path | None = None) -> subprocess.Comp
     if git_bin is not None:
         env["PATH"] = f"{git_bin}{os.pathsep}{env['PATH']}"
     return subprocess.run(
-        [str(root / ".agent-flow/cli.sh"), *args],
+        ["agent-flow", *args],
         cwd=root,
         env=env,
         capture_output=True,
@@ -119,7 +119,7 @@ def test_embedded_gate_tracks_workspace_and_ignores_generated_state(tmp_path: Pa
     assert _json_cli(tmp_path, *gate, git_bin=git_bin)["workspace_changes"]["removed"] == ["source.txt"]
 
 
-def test_embedded_gate_tracks_executable_symlinks_overrides_and_old_records(tmp_path: Path) -> None:
+def test_embedded_gate_tracks_executable_symlinks_and_old_records(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     target = tmp_path / "changes/current/CHANGE.md"
     target.write_text("brief\n")
@@ -162,9 +162,10 @@ def test_embedded_gate_tracks_executable_symlinks_overrides_and_old_records(tmp_
     override = tmp_path / ".agent-flow/templates/prompts/implement.md.j2"
     override.parent.mkdir(parents=True)
     override.write_text("custom prompt\n")
-    assert _json_cli(tmp_path, *gate, git_bin=git_bin)["workspace_changes"]["added"] == [
-        ".agent-flow/templates/prompts/implement.md.j2"
-    ]
+    _git_files(tmp_path, ["run.sh", "missing-link", "directory-link", ".agent-flow/templates/prompts/implement.md.j2"])
+    assert _json_cli(tmp_path, *gate, git_bin=git_bin)["state"] == "QUALITY_GATE_FRESH"
+    override.write_text("changed custom prompt\n")
+    assert _json_cli(tmp_path, *gate, git_bin=git_bin)["state"] == "QUALITY_GATE_FRESH"
     _json_cli(tmp_path, *mark, git_bin=git_bin)
     target.write_text("brief changed\n")
     assert _json_cli(tmp_path, *gate, git_bin=git_bin)["reason"] == "target_changed"
@@ -178,7 +179,7 @@ def test_embedded_gate_tracks_executable_symlinks_overrides_and_old_records(tmp_
 
 @pytest.mark.parametrize(
     "target_path",
-    ["changes/current/WORKBOOK.md", "changes/current/notes.md", ".agent-flow/cli.sh"],
+    ["changes/current/WORKBOOK.md", "changes/current/notes.md", ".agent-flow/unmanaged"],
 )
 def test_explicit_target_changes_stale_gate_even_when_workspace_excludes_it(tmp_path: Path, target_path: str) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
@@ -209,9 +210,10 @@ def test_explicit_target_changes_stale_gate_even_when_workspace_excludes_it(tmp_
 
 def test_explicit_excluded_target_executable_bit_stales_gate(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    target = tmp_path / ".agent-flow/agent-flow.pyz"
+    target = tmp_path / "changes/current/executable"
+    target.write_text("example")
     target.chmod(0o644)
-    git_bin = _fake_git(tmp_path, [".agent-flow/agent-flow.pyz"])
+    git_bin = _fake_git(tmp_path, ["changes/current/executable"])
     _json_cli(
         tmp_path,
         "agent",
@@ -220,7 +222,7 @@ def test_explicit_excluded_target_executable_bit_stales_gate(tmp_path: Path) -> 
         "--gate",
         "implementation-review",
         "--target",
-        ".agent-flow/agent-flow.pyz",
+        "changes/current/executable",
         "--review-agent-id",
         "review-1",
         git_bin=git_bin,
@@ -248,40 +250,6 @@ def test_brief_review_preserves_relative_target_in_record(tmp_path: Path) -> Non
         "review-1",
     )["record"]
     assert json.loads(Path(record_path).read_text())["target"] == "changes/current/CHANGE.md"
-
-
-def test_template_walk_failure_keeps_gate_required(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    (tmp_path / "changes/current/CHANGE.md").write_text("brief\n")
-    override = tmp_path / ".agent-flow/templates/private/implement.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("custom\n")
-    git_bin = _fake_git(tmp_path, [])
-    mark = (
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "implementation-review",
-        "--target",
-        "changes/current/CHANGE.md",
-        "--review-agent-id",
-        "review-1",
-    )
-    _json_cli(tmp_path, *mark, git_bin=git_bin)
-    record = tmp_path / "changes/current/gates/implementation-review.json"
-    original_record = record.read_bytes()
-    override.parent.chmod(0)
-    try:
-        status = _json_cli(tmp_path, "agent", "gate", "status", "--gate", "implementation-review", git_bin=git_bin)
-        assert status["reason"] == "workspace_unfingerprintable"
-        assert "private" in status["detail"]
-        failed = _cli(tmp_path, *mark, git_bin=git_bin)
-        assert failed.returncode != 0
-        assert "workspace_unfingerprintable" in failed.stderr
-        assert record.read_bytes() == original_record
-    finally:
-        override.parent.chmod(0o755)
 
 
 def test_embedded_gate_reports_workspace_change_for_fingerprinted_target(tmp_path: Path) -> None:

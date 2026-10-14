@@ -3,22 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
 import shutil
 import stat
-import subprocess
-import sys
-import tempfile
-import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import agent_flow
 from agent_flow import __version__
 from agent_flow.adapters import PROVIDERS, codex_review_args, resolve_provider
 from agent_flow.adapters.agent_cli import reject_review_arguments, resolve_executable
@@ -62,10 +56,6 @@ from agent_flow.models import (
 )
 from agent_flow.storage import agent_command, check_write_paths, cli_command, explain, local_lock
 from agent_flow.templates import (
-    PACKAGE_TEMPLATE_SOURCE,
-    local_template_names,
-    package_template_bytes,
-    package_template_names,
     render_optional_template,
     render_template,
 )
@@ -94,35 +84,8 @@ WORKBOOK_SECTIONS: dict[str, tuple[str, ...]] = {
     "pr-comment": ("Comments And Dispositions", "Changes", "Verification"),
 }
 STRUCTURED_WORKBOOK_MARKER = "<!-- agent-flow:structured-entry -->"
-EMBEDDED_ARTIFACT_NAME = "agent-flow.pyz"
-EMBEDDED_DEPENDENCY_PACKAGES = ("click", "harness_manifest", "jinja2", "markupsafe", "pydbml", "pyparsing", "tomlkit")
-EMBEDDED_MAIN = "\n".join(
-    [
-        "from agent_flow.cli import embedded_main",
-        "",
-        "if __name__ == '__main__':",
-        "    embedded_main()",
-        "",
-    ]
-)
-LOCAL_CLI_NAME = "cli.sh"
-LOCAL_CLI_PATH = ".agent-flow/cli.sh"
-AGENTS_SNIPPET_HEADING = "## Agent Workflow"
-AGENTS_SNIPPET_IMPLEMENT_BULLET = (
-    "- Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, run "
-    f"`{LOCAL_CLI_PATH} agent prompt implement` and follow its output."
-)
-AGENTS_SNIPPET_CLARIFY_BULLET = (
-    "- Before drafting or editing a Change Brief (`changes/briefs/*.md` or `changes/current/CHANGE.md`), run "
-    f"`{LOCAL_CLI_PATH} agent prompt clarify` and follow its output."
-)
-AGENTS_SNIPPET_MANAGED_NOTE = (
-    "This section is managed by `agent-flow sync`; do not edit it directly. Add project-specific instructions outside "
-    "the `agent-flow` markers."
-)
 AGENTS_SNIPPET_START = "<!-- agent-flow:start -->"
 AGENTS_SNIPPET_END = "<!-- agent-flow:end -->"
-_EMBEDDED_ARTIFACT_CACHE: Path | None = None
 
 
 def init_project(
@@ -132,29 +95,31 @@ def init_project(
     flavor: str = "python-lib",
     update_agents_md: bool = True,
 ) -> ProjectConfig:
-    """Write the durable project config and install project-local agent-flow files."""
+    """Write config and workflow directories; legacy update_agents_md is ignored."""
 
     root = root.resolve()
     config_path = root / CONFIG_FILE_NAME
     if config_path.exists():
         raise FileExistsError(f"{CONFIG_FILE_NAME} already exists: {config_path}")
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(initial_config_text(name or root.name, flavor, update_agents_md=update_agents_md))
-    return sync_project(root)
+    config_path.write_text(initial_config_text(name or root.name, flavor))
+    config = _sync_project_config(root)
+    _refresh_workflow_directories(config)
+    return config
 
 
-ToolRunner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
+def sync_project(root: Path) -> ProjectConfig:
+    """Refresh defaults and workflow directories, removing retired installation files."""
+
+    config = _sync_project_config(root)
+    if config.paths.mode == "stealth":
+        return config
+    _remove_retired_installation(config)
+    _refresh_workflow_directories(config)
+    return config
 
 
-def _run_tool_command(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, capture_output=True, text=True, check=False)
-
-
-def sync_project(
-    root: Path, *, tool_runner: ToolRunner = _run_tool_command, package_source: Path | None = None
-) -> ProjectConfig:
-    """Refresh shared model policy, project-local managed files, and embedded CLI."""
-
+def _sync_project_config(root: Path) -> ProjectConfig:
     root = root.resolve()
     config = load_config(root)
     config_path = config.paths.config
@@ -162,90 +127,54 @@ def sync_project(
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
     _raise_for_config_validation(validate_config(root, config_path, current_flavor=config.flavor))
     sync_model_defaults(config_path)
-    config = load_config(root)
-    if config.paths.mode == "stealth":
-        return config
-    if _refresh_project_files(config, _build_embedded_artifact()):
-        source = package_source if package_source is not None else Path(agent_flow.__file__)
-        notice = _refresh_global_tool(config, tool_runner, source)
-        if notice:
-            print(notice, file=sys.stderr)
-    return config
+    return load_config(root)
 
 
-def _refresh_global_tool(config: ProjectConfig, runner: ToolRunner, package_source: Path) -> str | None:
-    """Reinstall the global `uv tool` copy of agent-flow after a sync run from its own source checkout."""
-
-    root = config.paths.root
-    if not _running_from_source_checkout(package_source, root, config.paths.agent_flow_dir):
-        return None
-    if not _global_tool_installed(root):
-        return None
-    command = ["uv", "tool", "install", "--force", "--reinstall", str(root)]
-    try:
-        completed = runner(command)
-    except OSError as exc:
-        return f"Warning: could not refresh global agent-flow tool: {exc}"
-    if completed.returncode != 0:
-        lines = (completed.stderr or "").strip().splitlines()
-        detail = lines[-1].strip() if lines else f"exit status {completed.returncode}"
-        return f"Warning: could not refresh global agent-flow tool: {detail}"
-    return f"Refreshed global agent-flow tool from {root}"
-
-
-def _running_from_source_checkout(source: Path, root: Path, agent_flow_dir: Path) -> bool:
-    """Return whether the package source file is a source file under this project root."""
-
-    if not source.is_file():
-        return False
-    source = source.resolve()
-    return source.is_relative_to(root.resolve()) and not source.is_relative_to(agent_flow_dir.resolve())
-
-
-def _global_tool_installed(root: Path) -> bool:
-    """Return whether an `agent-flow` executable outside this project root is on PATH."""
-
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(entry) / "agent-flow"
-        if not entry or not candidate.is_file() or not os.access(candidate, os.X_OK):
-            continue
-        if not candidate.resolve().is_relative_to(root.resolve()):
-            return True
-    return False
-
-
-def _refresh_project_files(config: ProjectConfig, cached_artifact: Path) -> bool:
-    """Rewrite managed project files; return whether the embedded artifact changed."""
-
-    agent_flow_dir = config.paths.agent_flow_dir
-    artifact_path = agent_flow_dir / EMBEDDED_ARTIFACT_NAME
-    previous_artifact = hash_file(artifact_path) if artifact_path.exists() else None
-    _prune_default_template_copies(agent_flow_dir / "templates")
-    if agent_flow_dir.exists():
-        _reset_agent_flow_dir(agent_flow_dir)
-    agent_flow_dir.mkdir(parents=True, exist_ok=True)
-
+def _refresh_workflow_directories(config: ProjectConfig) -> None:
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
         directory.mkdir(parents=True, exist_ok=True)
     _migrate_queued_brief_gate(config)
-    _install_embedded_artifact(cached_artifact, artifact_path)
-    _write_local_cli(config)
     if config.integration.manage_gitignore:
         ensure_current_gitignored(config)
-    if config.integration.update_pyproject:
-        update_pyproject_metadata(config)
-    if config.instructions.update_agents_md:
-        update_agents_md_instruction(config)
-    return hash_file(artifact_path) != previous_artifact
+
+
+def _remove_retired_installation(config: ProjectConfig) -> None:
+    root = config.paths.root
+    directory = config.paths.agent_flow_dir
+    if not directory.is_symlink() and directory.resolve().is_relative_to(root):
+        for name in ("cli.sh", "agent-flow.pyz", "templates"):
+            path = directory / name
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+    skill_dir = root / config.adapters.codex.skill_dir
+    skill = skill_dir / "SKILL.md"
+    if (
+        not skill_dir.is_symlink()
+        and skill_dir.resolve().is_relative_to(root)
+        and (skill.is_file() or skill.is_symlink())
+    ):
+        skill.unlink()
+        if not any(skill_dir.iterdir()):
+            skill_dir.rmdir()
+    for path, cleanup in (
+        (config.paths.agents_md, _remove_agents_md_instruction),
+        (root / "pyproject.toml", _remove_pyproject_metadata),
+    ):
+        if path.resolve().is_relative_to(root):
+            cleanup(path)
 
 
 def render_prompt(config: ProjectConfig, mode: str) -> str:
-    """Render one workflow prompt in memory from package templates and local overrides."""
+    """Render one workflow prompt in memory from package templates."""
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
     _raise_for_config_validation(validate_test_review(config))
-    prompt = render_template(config.paths.templates, f"prompts/{mode}.md.j2", _prompt_context(config, mode=mode))
+    prompt = render_template(f"prompts/{mode}.md.j2", _prompt_context(config, mode=mode))
     if config.paths.mode == "stealth":
         prompt += (
             "\n\nStealth storage contract:\n"
@@ -264,27 +193,6 @@ def render_prompt(config: ProjectConfig, mode: str) -> str:
     return prompt
 
 
-def template_sources(config: ProjectConfig) -> dict[str, Any]:
-    """Return machine-readable prompt and template source information."""
-
-    local_names = set(local_template_names(config.paths.templates))
-    package_names = set(package_template_names())
-    template_names = sorted(package_names | local_names)
-    return {
-        "default_source": PACKAGE_TEMPLATE_SOURCE,
-        "override_dir": str(config.paths.templates),
-        "override_dir_exists": config.paths.templates.exists(),
-        "templates": [
-            {
-                "name": name,
-                "source": "override" if name in local_names else "package",
-                "override": name in local_names,
-            }
-            for name in template_names
-        ],
-    }
-
-
 def status(config: ProjectConfig) -> dict[str, Any]:
     """Return mechanical project status."""
 
@@ -294,7 +202,7 @@ def status(config: ProjectConfig) -> dict[str, Any]:
         "paths": paths_dict(config),
         "briefs": sorted(config.paths.display(path) for path in config.paths.briefs.glob("*.md")),
         "current": current(config),
-        "pyproject_integration": config.integration.update_pyproject,
+        "pyproject_integration": False,
         "gitignore_management": config.integration.manage_gitignore,
         "checks": {
             "config_exists": config.paths.config.exists(),
@@ -312,7 +220,6 @@ def paths_dict(config: ProjectConfig) -> dict[str, str]:
     return {
         "root": str(paths.root),
         "config": str(paths.config),
-        "templates": str(paths.templates),
         "briefs": str(paths.briefs),
         "current": str(paths.current),
         "done": str(paths.done),
@@ -456,38 +363,6 @@ def finish_change(config: ProjectConfig) -> dict[str, Any]:
     return {"archive": str(archive_dir), "removed_source_brief": str(source_brief), "git_action": "not_mutated"}
 
 
-def install_codex(config: ProjectConfig) -> Path:
-    """Install a repo-local Codex skill for agent-flow."""
-
-    if config.paths.mode == "stealth":
-        raise ValueError(
-            "stealth mode does not install repository instructions; use user-level instructions or agent-flow implement"
-        )
-    skill_dir = config.paths.root / config.adapters.codex.skill_dir
-    skill_dir.mkdir(parents=True, exist_ok=True)
-    skill_path = skill_dir / "SKILL.md"
-    skill_path.write_text(
-        "\n".join(
-            [
-                "# agent-flow",
-                "",
-                "Use this skill when working in a repository initialized with `agent-flow`.",
-                "",
-                f"Before implementation, PR review work, or PR check fixes, run `{LOCAL_CLI_PATH} agent prompt "
-                "implement` and follow its output.",
-                f"For clarification work, run `{LOCAL_CLI_PATH} agent prompt clarify` and follow its output.",
-                f"Use `{LOCAL_CLI_PATH} agent status`, `{LOCAL_CLI_PATH} agent paths`, and `{LOCAL_CLI_PATH} agent "
-                "current` for mechanical state.",
-                f"Use `{LOCAL_CLI_PATH} agent validate brief <path>` and the configured quality gates before changing "
-                "workflow state.",
-                "",
-            ]
-        )
-    )
-    update_agents_md_instruction(config)
-    return skill_path
-
-
 def validate_all(config: ProjectConfig) -> ValidationResult:
     """Validate all durable todo briefs."""
 
@@ -610,7 +485,6 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
     git = SubprocessGitAdapter(root)
     gitlinks = git.workspace_gitlinks()
     files = set(git.workspace_files()) | gitlinks.keys()
-    files.update(_template_fingerprint_paths(config))
     if config.paths.mode == "stealth":
         files.add(str(config.paths.config))
     hashes: dict[str, str] = {}
@@ -624,7 +498,7 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
         if (
             relative.startswith(f"{CURRENT_DIR.as_posix()}/")
             or relative.startswith("changes/briefs/.gates/")
-            or (relative.startswith(".agent-flow/") and not relative.startswith(".agent-flow/templates/"))
+            or relative.startswith(".agent-flow/")
         ):
             continue
         path = root / relative
@@ -639,21 +513,6 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
     for relative, digest in hashes.items():
         aggregate.update(relative.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
     return aggregate.hexdigest(), hashes
-
-
-def _template_fingerprint_paths(config: ProjectConfig) -> set[str]:
-    files: set[str] = set()
-    if config.paths.templates.exists():
-        for directory, child_dirs, child_files in os.walk(
-            config.paths.templates, followlinks=False, onerror=_raise_walk_error
-        ):
-            for name in (*child_dirs, *child_files):
-                path = Path(directory) / name
-                if path.is_file() or path.is_symlink():
-                    files.add(
-                        str(path) if config.paths.mode == "stealth" else path.relative_to(config.paths.root).as_posix()
-                    )
-    return files
 
 
 def _hash_gitlink(root: Path, relative: str, commit: str) -> str:
@@ -908,20 +767,6 @@ def doctor(config: ProjectConfig) -> ValidationResult:
     warnings = [*_doctor_retired_surface_warnings(config), *retired_setting_warnings(config)]
     if not config.paths.config.exists():
         errors.append(ValidationMessage("config_missing", "missing agent-flow.config", str(config.paths.config)))
-    artifact = config.paths.agent_flow_dir / EMBEDDED_ARTIFACT_NAME
-    if config.paths.mode == "embedded" and (not artifact.is_file() or not zipfile.is_zipfile(artifact)):
-        errors.append(
-            ValidationMessage(
-                "embedded_cli_invalid", f"embedded CLI artifact is missing or invalid: {artifact}", str(artifact)
-            )
-        )
-    wrapper = config.paths.agent_flow_dir / LOCAL_CLI_NAME
-    if config.paths.mode == "embedded" and (not wrapper.is_file() or not os.access(wrapper, os.X_OK)):
-        errors.append(
-            ValidationMessage(
-                "embedded_wrapper_invalid", f"embedded CLI wrapper is missing or unusable: {wrapper}", str(wrapper)
-            )
-        )
     legacy_prompts = config.paths.root / "prompts"
     for legacy_prompt in sorted(legacy_prompts.glob("agent-flow-*.md")):
         if not legacy_prompt.is_file():
@@ -992,25 +837,21 @@ def _doctor_retired_surface_warnings(config: ProjectConfig) -> list[ValidationMe
     ]
 
 
-def update_pyproject_metadata(config: ProjectConfig) -> Path | None:
-    """Point Python projects at the embedded local CLI without adding entry points."""
+def _remove_pyproject_metadata(path: Path) -> None:
+    """Remove the owned table while preserving the rest of the TOML document."""
 
-    if config.flavor not in {"python-backend", "python-lib"}:
-        return None
-    pyproject = config.paths.root / "pyproject.toml"
-    if not pyproject.exists():
-        return None
-    text = pyproject.read_text()
-    updated = _upsert_agent_flow_pyproject_table(
-        text,
-        {
-            "mode": "embedded",
-            "local_cli": ".agent-flow/cli.sh",
-        },
-    )
-    if updated != text:
-        pyproject.write_text(updated)
-    return pyproject
+    if not path.exists():
+        return
+    import tomlkit
+
+    text = path.read_text()
+    document = tomlkit.parse(text)
+    tool = document.get("tool")
+    if isinstance(tool, dict) and "agent-flow" in tool:
+        del tool["agent-flow"]
+        updated = tomlkit.dumps(document)
+        if updated != text:
+            path.write_text(updated)
 
 
 def adapter_settings(config: ProjectConfig, provider: str) -> tuple[str, list[str], str]:
@@ -1100,166 +941,6 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
     }
 
 
-def _upsert_agent_flow_pyproject_table(text: str, values: dict[str, str]) -> str:
-    lines = text.splitlines()
-    header = "[tool.agent-flow]"
-    start = next((index for index, line in enumerate(lines) if line.strip() == header), None)
-    if start is None:
-        block = [header, *[f'{key} = "{value}"' for key, value in values.items()]]
-        return text.rstrip() + "\n\n" + "\n".join(block) + "\n" if text.strip() else "\n".join(block) + "\n"
-
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        stripped = lines[index].strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            end = index
-            break
-
-    block = lines[start:end]
-    seen: set[str] = set()
-    updated_block: list[str] = []
-    for line in block:
-        stripped = line.strip()
-        key = stripped.split("=", 1)[0].strip() if "=" in stripped else ""
-        if key in values:
-            updated_block.append(f'{key} = "{values[key]}"')
-            seen.add(key)
-        else:
-            updated_block.append(line)
-    for key, value in values.items():
-        if key not in seen:
-            updated_block.append(f'{key} = "{value}"')
-
-    trailing_newline = "\n" if text.endswith("\n") else ""
-    return "\n".join([*lines[:start], *updated_block, *lines[end:]]) + trailing_newline
-
-
-def _write_local_cli(config: ProjectConfig) -> Path:
-    path = config.paths.agent_flow_dir / LOCAL_CLI_NAME
-    _write_text_if_changed(
-        path,
-        "\n".join(
-            [
-                "#!/usr/bin/env sh",
-                "set -eu",
-                'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)',
-                "",
-                'if [ "${PYTHON:-}" ]; then',
-                '  PYTHON_BIN="$PYTHON"',
-                "else",
-                "  PYTHON_BIN=",
-                "  for candidate in python3.13 python3.12 python3; do",
-                '    if command -v "$candidate" >/dev/null 2>&1; then',
-                '      PYTHON_BIN="$candidate"',
-                "      break",
-                "    fi",
-                "  done",
-                "fi",
-                "",
-                'if [ -z "$PYTHON_BIN" ]; then',
-                '  echo "agent-flow requires Python 3.12 or newer, but no Python interpreter was found." >&2',
-                "  exit 1",
-                "fi",
-                "",
-                "if ! \"$PYTHON_BIN\" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'",
-                "then",
-                '  PYTHON_VERSION=$("$PYTHON_BIN" -c \'import sys; print(".".join(map(str, sys.version_info[:3])))\')',
-                '  echo "agent-flow requires Python 3.12 or newer; $PYTHON_BIN is Python $PYTHON_VERSION." >&2',
-                "  exit 1",
-                "fi",
-                "",
-                'exec "$PYTHON_BIN" "$SCRIPT_DIR/agent-flow.pyz" "$@"',
-                "",
-            ]
-        ),
-    )
-    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return path
-
-
-def _reset_agent_flow_dir(agent_flow_dir: Path) -> None:
-    for child in agent_flow_dir.iterdir():
-        if child.is_file() and child.name in {EMBEDDED_ARTIFACT_NAME, LOCAL_CLI_NAME}:
-            continue
-        if child.is_dir() and child.name == "templates":
-            continue
-        if child.is_dir():
-            shutil.rmtree(child)
-        else:
-            child.unlink()
-
-
-def _install_embedded_artifact(source: Path, destination: Path) -> None:
-    if destination.exists() and (
-        source.resolve() == destination.resolve() or hash_file(source) == hash_file(destination)
-    ):
-        return
-    shutil.copy2(source, destination)
-
-
-def _build_embedded_artifact() -> Path:
-    """Build the embedded zipapp once per process, or reuse the running one."""
-
-    global _EMBEDDED_ARTIFACT_CACHE
-    running_artifact = _running_embedded_artifact()
-    if running_artifact:
-        return running_artifact
-    if _EMBEDDED_ARTIFACT_CACHE and _EMBEDDED_ARTIFACT_CACHE.exists():
-        return _EMBEDDED_ARTIFACT_CACHE
-    with tempfile.TemporaryDirectory(prefix="agent-flow-zipapp-") as tmp:
-        staging = Path(tmp) / "app"
-        staging.mkdir()
-        for package in ("agent_flow", *EMBEDDED_DEPENDENCY_PACKAGES):
-            _copy_import_package(package, staging)
-        from agent_flow.harness import manifest_source
-
-        (staging / "agent_flow" / "assets" / "tool-manifest.toml").write_bytes(manifest_source().read_bytes())
-        (staging / "__main__.py").write_text(EMBEDDED_MAIN)
-        descriptor, name = tempfile.mkstemp(prefix=f"agent-flow-{__version__}-", suffix=f"-{EMBEDDED_ARTIFACT_NAME}")
-        os.close(descriptor)
-        target = Path(name)
-        _write_zipapp(staging, target)
-    _EMBEDDED_ARTIFACT_CACHE = target
-    return target
-
-
-def _write_zipapp(staging: Path, target: Path) -> None:
-    """Write a reproducible executable zipapp: fixed entry timestamps and sorted entry names."""
-
-    with target.open("wb") as stream:
-        stream.write(b"#!/usr/bin/env python3\n")
-        with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(path for path in staging.rglob("*") if path.is_file()):
-                info = zipfile.ZipInfo(path.relative_to(staging).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, path.read_bytes())
-    target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-
-def _running_embedded_artifact() -> Path | None:
-    file_path = str(Path(__file__))
-    marker = f"{EMBEDDED_ARTIFACT_NAME}/"
-    if marker not in file_path:
-        return None
-    archive = Path(file_path.split(marker, 1)[0] + EMBEDDED_ARTIFACT_NAME)
-    return archive if archive.exists() else None
-
-
-def _copy_import_package(package: str, destination_root: Path) -> None:
-    spec = importlib.util.find_spec(package)
-    if spec is None:
-        raise RuntimeError(f"cannot build embedded CLI: required package is unavailable: {package}")
-    if spec.submodule_search_locations:
-        source = Path(next(iter(spec.submodule_search_locations)))
-        destination = destination_root / package
-        shutil.copytree(source, destination, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        return
-    if not spec.origin:
-        raise RuntimeError(f"cannot build embedded CLI: cannot locate package: {package}")
-    shutil.copy2(spec.origin, destination_root / Path(spec.origin).name)
-
-
 def ensure_current_gitignored(config: ProjectConfig) -> None:
     """Ensure local change state is ignored by Git."""
 
@@ -1296,94 +977,28 @@ def _gitignore_lists(config: ProjectConfig, path: Path) -> bool:
     return _gitignore_entry(config, path) in gitignore.read_text().splitlines()
 
 
-def update_agents_md_instruction(config: ProjectConfig) -> None:
-    """Idempotently add or update the AGENTS.md workflow nudge."""
-
-    path = config.paths.agents_md
-    block = _agents_md_managed_block(config)
-    text = path.read_text().rstrip() if path.exists() else ""
-    if AGENTS_SNIPPET_START in text and AGENTS_SNIPPET_END in text:
-        _write_text_if_changed(path, _replace_marked_agents_block(text, block))
+def _remove_agents_md_instruction(path: Path) -> None:
+    """Remove only a marked managed block, keeping surrounding user instructions."""
+    if not path.exists():
         return
-
-    if AGENTS_SNIPPET_HEADING not in text:
-        prefix = f"{text.rstrip()}\n\n" if text.strip() else ""
-        _write_text_if_changed(path, f"{prefix}{block}\n")
+    text = path.read_text()
+    if AGENTS_SNIPPET_START not in text:
         return
-
-    _write_text_if_changed(path, _replace_legacy_agents_section(text, block))
-
-
-def _agents_md_managed_block(config: ProjectConfig) -> str:
-    return "\n".join(
-        [
-            AGENTS_SNIPPET_START,
-            AGENTS_SNIPPET_HEADING,
-            "",
-            AGENTS_SNIPPET_MANAGED_NOTE,
-            "",
-            AGENTS_SNIPPET_IMPLEMENT_BULLET,
-            AGENTS_SNIPPET_CLARIFY_BULLET,
-            AGENTS_SNIPPET_END,
-        ]
-    )
-
-
-def _replace_marked_agents_block(text: str, block: str) -> str:
     before, rest = text.split(AGENTS_SNIPPET_START, 1)
+    if AGENTS_SNIPPET_END not in rest:
+        return
     _, after = rest.split(AGENTS_SNIPPET_END, 1)
-    prefix = f"{before.rstrip()}\n\n" if before.strip() else ""
-    return f"{prefix}{block}{after.rstrip()}\n"
-
-
-def _replace_legacy_agents_section(text: str, block: str) -> str:
-    lines = text.rstrip().splitlines()
-    output: list[str] = []
-    in_section = False
-    for line in lines:
-        if line.startswith("## ") and line == AGENTS_SNIPPET_HEADING:
-            in_section = True
-            output.extend(block.splitlines())
-            continue
-        if in_section and line.startswith("## "):
-            in_section = False
-        if in_section:
-            continue
-        output.append(line)
-    return "\n".join(output).rstrip() + "\n"
+    updated = "\n\n".join(part for part in (before.rstrip(), after.strip()) if part.strip())
+    if updated:
+        path.write_text(updated + "\n")
+    else:
+        path.unlink()
 
 
 def hash_file(path: Path) -> str:
     """Hash file contents for freshness checks."""
 
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _prune_default_template_copies(template_dir: Path) -> None:
-    if not template_dir.exists():
-        return
-    for path in template_dir.rglob("*"):
-        if not path.is_file():
-            continue
-        if package_template_bytes(str(path.relative_to(template_dir))) == path.read_bytes():
-            path.unlink()
-    for path in sorted((path for path in template_dir.rglob("*") if path.is_dir()), reverse=True):
-        try:
-            path.rmdir()
-        except OSError:
-            pass
-    try:
-        template_dir.rmdir()
-    except OSError:
-        pass
-
-
-def _write_text_if_changed(path: Path, text: str) -> bool:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and path.read_text() == text:
-        return False
-    path.write_text(text)
-    return True
 
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
@@ -1420,7 +1035,6 @@ def _ensure_workbook(config: ProjectConfig) -> Path:
     if workbook.exists():
         return workbook
     text = render_optional_template(
-        config.paths.templates,
         "briefs/workbook.md.j2",
         {"config": config, "agent_flow_cli_version": __version__},
     )
@@ -1436,7 +1050,7 @@ def _ensure_workbook(config: ProjectConfig) -> Path:
 
 
 def _write_summary(config: ProjectConfig, archive_dir: Path, brief: Any) -> None:
-    text = render_optional_template(config.paths.templates, "briefs/summary.md.j2", {"config": config, "brief": brief})
+    text = render_optional_template("briefs/summary.md.j2", {"config": config, "brief": brief})
     if text is None:
         text = f"# Summary\n\nArchived change `{brief.id}`.\n"
     (archive_dir / "SUMMARY.md").write_text(text)

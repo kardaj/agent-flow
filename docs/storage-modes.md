@@ -1,6 +1,16 @@
 # Embedded and stealth workflows
 
-Agent-flow supports embedded installations and a personal stealth workflow. Embedded remains the default for `init` and preserves the existing single-current-change lifecycle. Stealth uses the installed `agent-flow` executable, identifies projects by Git remote, and stores all workflow configuration and records outside the source checkout. It does not install instructions, embedded assets, hooks, ignore entries, or Git configuration in that checkout. Requested implementation changes still modify source files normally.
+Agent-flow supports embedded installations and a personal stealth workflow. Embedded remains the default for `init` and preserves the existing single-current-change lifecycle. Both modes use the installed `agent-flow` executable. Stealth identifies projects by Git remote and stores all workflow configuration and records outside the source checkout. It does not install instructions, embedded assets, hooks, ignore entries, or Git configuration in that checkout. Requested implementation changes still modify source files normally.
+
+## Embedded setup
+
+Install agent-flow on PATH before working in either mode; repositories provide no CLI fallback. Embedded mode commits only configuration in agent-flow.config and Change Briefs under changes/. Its current-work state stays under changes/current/. Prompts and brief templates always come from the installed package.
+
+After upgrading, run agent-flow sync manually in each embedded repository to remove retired installation files, local template files, generated Codex skills, marked repository instructions, and owned pyproject metadata. Sync preserves unrelated files and instructions and continues refreshing model defaults, workflow directories, and ignore entries. Legacy instruction and metadata settings remain accepted but have no effect beyond selecting the instruction and skill cleanup paths. Stealth sync leaves source files untouched and leaves old template directories in the external store unused.
+
+Migration leaves symlinked installation and skill directories intact and skips instruction or metadata files that resolve outside the checkout. These skipped paths and their external targets are preserved.
+
+Developers reinstall manually with uv tool install --force --reinstall . after changing the source package; sync never reinstalls the tool.
 
 ## Personal setup
 
@@ -33,7 +43,6 @@ work/
   projects/<project-id>/
     project.json
     agent-flow.config
-    templates/                    # optional template overrides
     briefs/0001-example.md
     executions/<execution-id>/
       execution.json
@@ -97,7 +106,7 @@ agent-flow agent --execution EXECUTION_ID execution update rebind
 
 Paused attempts remain selected but cannot launch implementation until resumed. An explicit execution selection must belong to the current checkout; it cannot import another checkout's verification. This selection also permits inspecting an owned execution in detached HEAD. Starting a new execution or rebinding requires a named branch. Branch rename recovery uses explicit selection followed by `rebind`; it refuses to replace another execution already bound to the destination branch. Detached or changed branch contexts do not automatically inherit a prior gate.
 
-Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration and template overrides, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change, template change, or relevant file change invalidates affected evidence.
+Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change or relevant file change invalidates affected evidence.
 
 ## Codex and Claude integration
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,9 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
     """Hide the surrounding agent host and make both providers resolvable on PATH."""
 
     monkeypatch.delenv("CLAUDECODE", raising=False)
-    monkeypatch.setenv("PATH", f"{installed_provider_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(
+        "PATH", f"{installed_provider_bin}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
+    )
     monkeypatch.setenv("AGENT_FLOW_HOME", str(tmp_path / "personal-work"))
     monkeypatch.setenv("AGENT_FLOW_STATE_HOME", str(tmp_path / "personal-state"))
     monkeypatch.setenv("AGENT_FLOW_USER_CONFIG", str(tmp_path / "user-settings.toml"))

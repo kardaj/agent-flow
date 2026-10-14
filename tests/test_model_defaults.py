@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
-import sys
 import tomllib
 from pathlib import Path
 
@@ -14,19 +12,14 @@ import pytest
 from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
 
 
-def invoke(root: Path, *args: str, embedded: bool = False) -> subprocess.CompletedProcess[str]:
-    command = (
-        [str(root / ".agent-flow" / "cli.sh")]
-        if embedded
-        else [sys.executable, "-c", "from agent_flow.cli import main; main()"]
-    )
+def invoke(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    command = ["agent-flow"]
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
     return subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, text=True)
 
 
-@pytest.mark.parametrize("embedded", [False, True])
-def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_path: Path, embedded: bool) -> None:
-    result = invoke(tmp_path, "init", "--no-agent", "--no-agents-md")
+def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_path: Path) -> None:
+    result = invoke(tmp_path, "init", "--no-agent")
     assert result.returncode == 0, result.stderr
     config = tmp_path / "agent-flow.config"
     before = (
@@ -42,7 +35,7 @@ def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_
     )
     config.write_text(before)
 
-    result = invoke(tmp_path, "sync", embedded=embedded)
+    result = invoke(tmp_path, "sync")
 
     assert result.returncode == 0, result.stderr
     after = config.read_text()
@@ -55,7 +48,7 @@ def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_
     assert after == expected
     old_timestamp = 946684800
     os.utime(config, (old_timestamp, old_timestamp))
-    result = invoke(tmp_path, "sync", embedded=embedded)
+    result = invoke(tmp_path, "sync")
     assert result.returncode == 0, result.stderr
     assert config.read_text() == after
     assert config.stat().st_mtime == old_timestamp
@@ -72,11 +65,11 @@ def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_
     ],
 )
 def test_sync_materializes_defaults_in_supported_toml_forms(tmp_path: Path, review_config: str) -> None:
-    assert invoke(tmp_path, "init", "--no-agent", "--no-agents-md").returncode == 0
+    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
     config = tmp_path / "agent-flow.config"
     config.write_text(review_config + '[project]\nname = "Example"\nflavor = "python-lib"\n')
 
-    result = invoke(tmp_path, "sync", embedded=True)
+    result = invoke(tmp_path, "sync")
 
     assert result.returncode == 0, result.stderr
     data = tomllib.loads(config.read_text())
@@ -86,12 +79,12 @@ def test_sync_materializes_defaults_in_supported_toml_forms(tmp_path: Path, revi
 
 
 def test_invalid_config_is_not_rewritten_by_sync(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent", "--no-agents-md").returncode == 0
+    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
     config = tmp_path / "agent-flow.config"
     config.write_text('[project]\nname = "Example"\nunknown = true\n')
     before = config.read_bytes()
 
-    result = invoke(tmp_path, "sync", embedded=True)
+    result = invoke(tmp_path, "sync")
 
     assert result.returncode != 0
     assert "project.unknown" in result.stderr
@@ -99,73 +92,27 @@ def test_invalid_config_is_not_rewritten_by_sync(tmp_path: Path) -> None:
 
 
 def test_configuration_prompts_explain_sync_model_policy(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent", "--no-agents-md").returncode == 0
+    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
 
     for mode in ("configure", "init-config"):
-        result = invoke(tmp_path, "agent", "prompt", mode, embedded=True)
+        result = invoke(tmp_path, "agent", "prompt", mode)
 
         assert result.returncode == 0, result.stderr
         assert "Codex model versions and reasoning effort are shared policy" in result.stdout
         assert "`[review.codex]` and `[alignment_review]` model/effort values" in result.stdout
         assert "overwritten by sync" in result.stdout or "sync overwrites" in result.stdout
-        assert "`.agent-flow/cli.sh agent config help`" in result.stdout
-
-
-def test_upstream_policy_changes_reach_config_and_embedded_cli_on_sync(tmp_path: Path) -> None:
-    downstream = tmp_path / "downstream"
-    downstream.mkdir()
-    assert invoke(downstream, "init", "--no-agent", "--no-agents-md").returncode == 0
-    artifact = downstream / ".agent-flow" / "agent-flow.pyz"
-    old_artifact = artifact.read_bytes()
-    upstream = tmp_path / "upstream"
-    shutil.copytree(
-        Path(__file__).resolve().parents[1] / "agent_flow",
-        upstream / "agent_flow",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    shutil.copy2(Path(__file__).resolve().parents[1] / "tool-manifest.toml", upstream / "tool-manifest.toml")
-    policy = upstream / "agent_flow" / "defaults.py"
-    policy.write_text(
-        policy.read_text()
-        .replace(
-            'LUNA = ModelDefaults(model="gpt-6-luna", effort="xhigh")',
-            'LUNA = ModelDefaults(model="future-luna", effort="medium")',
-        )
-        .replace("REVIEW = LUNA\n", "REVIEW = SOL\n", 1)
-    )
-
-    result = subprocess.run(
-        [sys.executable, "-c", "from agent_flow.cli import main; main()", "sync"],
-        cwd=downstream,
-        env={**os.environ, "PYTHONPATH": str(upstream)},
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    config_path = downstream / "agent-flow.config"
-    data = tomllib.loads(config_path.read_text())
-    assert data["review"]["codex"] == {"model": "gpt-6.1-sol", "effort": "xhigh"}
-    assert data["alignment_review"] == {"model": "future-luna", "effort": "medium"}
-    assert artifact.read_bytes() != old_artifact
-    # The refreshed embedded CLI ships the new policy too, without needing source imports.
-    config_path.write_text('[project]\nname = "Example"\n')
-    result = invoke(downstream, "sync", embedded=True)
-    assert result.returncode == 0, result.stderr
-    data = tomllib.loads(config_path.read_text())
-    assert data["review"]["codex"] == {"model": "gpt-6.1-sol", "effort": "xhigh"}
-    assert data["alignment_review"] == {"model": "future-luna", "effort": "medium"}
+        assert "`agent-flow agent config help`" in result.stdout
 
 
 def test_sync_preserves_existing_line_endings_and_unchanged_config(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent", "--no-agents-md").returncode == 0
+    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
     config = tmp_path / "agent-flow.config"
     before = config.read_text().replace("\n", "\r\n").encode("utf-8")
     config.write_bytes(before)
     old_timestamp = 946684800
     os.utime(config, (old_timestamp, old_timestamp))
 
-    result = invoke(tmp_path, "sync", embedded=True)
+    result = invoke(tmp_path, "sync")
 
     assert result.returncode == 0, result.stderr
     assert config.read_bytes() == before

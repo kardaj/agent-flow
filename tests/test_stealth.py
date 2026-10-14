@@ -97,7 +97,7 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
 
     def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
         result = subprocess.run(
-            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            ["agent-flow", *args],
             cwd=cwd or self.source,
             env=self.env,
             text=True,
@@ -605,7 +605,7 @@ def test_start_command_is_removed(workspace):
     assert "No such command 'start'" in result.stderr
     assert "  start " not in w.run("--help").stdout
     result = subprocess.run(
-        [str(w.source / ".agent-flow/cli.sh"), "start", "0001"],
+        ["agent-flow", "start", "0001"],
         cwd=w.source,
         env=w.env,
         text=True,
@@ -739,7 +739,7 @@ def test_home_init_rejects_in_checkout_destination_before_writing(workspace, sym
     assert not Path(w.env["AGENT_FLOW_USER_CONFIG"]).exists()
 
 
-def test_template_and_branch_changes_stale_implementation_gates(workspace):
+def test_retired_templates_leave_gates_fresh_and_branch_changes_stale_them(workspace):
     w = workspace
     paths = w.init()
     brief = w.brief()
@@ -751,10 +751,12 @@ def test_template_and_branch_changes_stale_implementation_gates(workspace):
         return w.json(*prefix, "agent", "gate", "status", "--gate", "implementation-review")
 
     assert gate()["state"] == "QUALITY_GATE_FRESH"
-    template = Path(paths["templates"]) / "prompts/implement.md.j2"
+    template = Path(paths["config"]).parent / "templates/prompts/implement.md.j2"
     template.parent.mkdir(parents=True)
     template.write_text("Additional implementation requirement.\n")
-    assert gate()["state"] == "QUALITY_GATE_REQUIRED"
+    assert gate()["state"] == "QUALITY_GATE_FRESH"
+    assert "Additional implementation requirement." not in w.run("agent", "prompt", "implement").stdout
+    assert template.read_text() == "Additional implementation requirement.\n"
     w.mark("implementation-review", target)
     w.checkouts[str(w.source)]["branch"] = "renamed"
     w.save()

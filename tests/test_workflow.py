@@ -3,19 +3,15 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
-import zipfile
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 from fakes import FakeAgentCli
-from jinja2 import TemplateNotFound, TemplateSyntaxError
 from pytest import MonkeyPatch
 
 from agent_flow import __version__
@@ -48,12 +44,10 @@ from agent_flow.workflow import (
     artifacts_list,
     gate_review_plan,
     gate_status,
-    install_codex,
     launch_plan,
     mark_gate_clean,
     render_prompt,
     sync_project,
-    update_agents_md_instruction,
 )
 
 VALID_DBML_PAYLOAD = """Table users {
@@ -144,35 +138,6 @@ def _write_structured_backend_contract(
     path.write_text(text[:start] + contact_surface_section + text[end:])
 
 
-def write_fake_python(path: Path, *, version: str) -> None:
-    """Fake interpreter that reports `version` and evaluates the wrapper's own `sys.version_info >= (M, N)` check."""
-
-    major, minor = version.split(".")[:2]
-    path.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env sh",
-                'if [ "$1" = "-c" ]; then',
-                '  case "$2" in',
-                '    *"print("*)',
-                f'      echo "{version}"',
-                "      exit 0",
-                "      ;;",
-                "  esac",
-                "  required=$(printf '%s' \"$2\" | sed -n 's/.*>= (\\([0-9]*\\), \\([0-9]*\\)).*/\\1 \\2/p')",
-                '  [ -n "$required" ] || exit 2',
-                "  set -- $required",
-                f'  [ {major} -gt "$1" ] || {{ [ {major} -eq "$1" ] && [ {minor} -ge "$2" ]; }}',
-                "  exit $?",
-                "fi",
-                'echo "$0 $*"',
-                "",
-            ]
-        )
-    )
-    path.chmod(0o755)
-
-
 def write_stub_executable(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\nexit 0\n")
@@ -250,8 +215,7 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
         "alignment_review": {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort},
     }
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
-    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow").exists()
     assert project.config.paths.gate_dir == tmp_path / "changes" / "current" / "gates"
     assert project.config.paths.artifacts_registry == tmp_path / "changes" / "current" / "artifacts.json"
     assert (tmp_path / "changes" / "current" / "gates").is_dir()
@@ -262,41 +226,34 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert (tmp_path / "changes" / "current").is_dir()
     assert (tmp_path / "changes" / "done").is_dir()
     assert "changes/current/" in (tmp_path / ".gitignore").read_text()
-    agents_md = (tmp_path / "AGENTS.md").read_text()
-    assert "# AGENTS.md instructions" not in agents_md
-    assert "<!-- agent-flow:start -->" in agents_md
-    assert "<!-- agent-flow:end -->" in agents_md
-    assert "This section is managed by `agent-flow sync`" in agents_md
-    assert ".agent-flow/cli.sh agent prompt implement" in agents_md
-    assert ".agent-flow/cli.sh agent prompt clarify" in agents_md
-    assert "keep `agent_flow/assets/templates` prompts in sync" not in agents_md
+    assert not (tmp_path / "AGENTS.md").exists()
 
 
-def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+def test_cli_init_uses_installed_cli_in_temporary_project(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
     monkeypatch.chdir(tmp_path)
 
     result = CliRunner().invoke(
         cli,
-        ["init", "--name", "Example", "--flavor", "python-lib", "--no-agents-md", "--no-agent"],
+        ["init", "--name", "Example", "--flavor", "python-lib", "--no-agent"],
         catch_exceptions=False,
     )
     status_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        ["agent-flow", "agent", "status"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
         text=True,
     )
     embedded_sync_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
+        ["agent-flow", "sync"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
         text=True,
     )
     prompt_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", "implement"],
+        ["agent-flow", "agent", "prompt", "implement"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -310,25 +267,24 @@ def test_cli_init_installs_embedded_assets_in_temporary_project(tmp_path: Path, 
 
     assert result.exit_code == 0
     assert "Synchronized agent-flow" in embedded_sync_result.stdout
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
-    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow").exists()
     assert not (tmp_path / ".agent-flow" / "templates").exists()
     assert not (tmp_path / "prompts").exists()
     assert (tmp_path / "agent-flow.config").exists()
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
-    assert config_data["instructions"] == {"update_agents_md": False}
+    assert "instructions" not in config_data
     assert "catalog" not in config_data["surfaces"]
-    assert ".agent-flow/cli.sh agent status" in prompt
-    assert "agent-flow agent " not in prompt
-    assert pyproject["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
+    assert "agent-flow agent status" in prompt
+    assert "agent-flow agent " in prompt
+    assert pyproject == {"project": {"name": "host-project"}}
     assert status_data["project"] == {"name": "Example", "flavor": "python-lib"}
 
 
-def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
+def test_init_installed_cli_outputs_agent_status_json(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
+        ["agent-flow", "agent", "status"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -340,7 +296,7 @@ def test_init_embedded_cli_outputs_agent_status_json(tmp_path: Path) -> None:
     assert data["checks"]["config_exists"] is True
 
 
-def test_embedded_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) -> None:
+def test_installed_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -359,7 +315,7 @@ def test_embedded_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) ->
     sync_project(tmp_path)
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        ["agent-flow", "agent", "doctor"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -378,7 +334,7 @@ def test_embedded_cli_doctor_warns_for_missing_canonical_docs(tmp_path: Path) ->
     ]
 
 
-def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_path: Path) -> None:
+def test_installed_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     prompts = tmp_path / "prompts"
     prompts.mkdir()
@@ -387,7 +343,7 @@ def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_pat
     (prompts / "project-prompt.md").write_text("keep\n")
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "doctor"],
+        ["agent-flow", "agent", "doctor"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -417,49 +373,6 @@ def test_embedded_cli_doctor_warns_for_deprecated_generated_prompt_files(tmp_pat
     ]
 
 
-def test_embedded_cli_prefers_python_312_over_an_older_python3(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    fake_bin = tmp_path / "fake-bin"
-    fake_bin.mkdir()
-    # Expose only the shell tools the wrapper and fake interpreters need, so host Python versions cannot win discovery.
-    for tool in ("sh", "dirname", "sed"):
-        executable = shutil.which(tool)
-        assert executable is not None
-        (fake_bin / tool).symlink_to(executable)
-    write_fake_python(fake_bin / "python3.12", version="3.12.9")
-    write_fake_python(fake_bin / "python3", version="3.11.9")
-
-    result = subprocess.run(
-        ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
-        cwd=tmp_path,
-        capture_output=True,
-        check=True,
-        env={"PATH": str(fake_bin)},
-        text=True,
-    )
-
-    assert result.stdout.startswith(f"{fake_bin / 'python3.12'} ")
-    assert "agent-flow.pyz agent status" in result.stdout
-
-
-def test_embedded_cli_rejects_python_older_than_312(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    fake_python = tmp_path / "python3"
-    write_fake_python(fake_python, version="3.11.9")
-
-    result = subprocess.run(
-        ["/bin/sh", str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
-        cwd=tmp_path,
-        capture_output=True,
-        env={"PYTHON": str(fake_python), "PATH": os.environ["PATH"]},
-        text=True,
-    )
-
-    assert result.returncode == 1
-    assert "agent-flow requires Python 3.12 or newer" in result.stderr
-    assert "Python 3.11.9" in result.stderr
-
-
 def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     config_path = tmp_path / "agent-flow.config"
@@ -478,7 +391,8 @@ def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_pat
     )
     before = config_path.read_bytes()
     stale_file = tmp_path / ".agent-flow" / "stale.txt"
-    stale_file.write_text("remove me")
+    stale_file.parent.mkdir()
+    stale_file.write_text("keep me")
 
     synced = sync_project(tmp_path)
 
@@ -486,15 +400,15 @@ def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_pat
     assert config_data.pop("review") == {"codex": {"model": REVIEW.model, "effort": REVIEW.effort}}
     assert config_data.pop("alignment_review") == {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort}
     assert config_data == tomllib.loads(before.decode())
-    assert not stale_file.exists()
+    assert stale_file.read_text() == "keep me"
     assert synced.name == "Custom Name"
     assert synced.flavor == "web-app"
     assert synced.paths.briefs == tmp_path / "changes/briefs"
     assert synced.retired_settings == {"workflow.briefs_dir": "work/items"}
     assert synced.workflow.sequence_digits == 4
     assert synced.surfaces == tuple(default_surfaces_for_flavor("web-app"))
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
-    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
+    assert not (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert not (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
     assert not (tmp_path / "work" / "items").exists()
 
 
@@ -709,9 +623,9 @@ def test_sync_preserves_explicit_client_api_surface_configuration(tmp_path: Path
     assert "- `tests`:" not in clarify_prompt
 
 
-def test_embedded_cli_ignores_retired_surface_without_rewriting_config(tmp_path: Path) -> None:
+def test_installed_cli_ignores_retired_surface_without_rewriting_config(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    cli_path = tmp_path / ".agent-flow" / "cli.sh"
+    cli_path = Path("agent-flow")
     config_path = tmp_path / "agent-flow.config"
     config_path.write_text(
         '[project]\nname = "Example"\nflavor = "python-lib"\n\n'
@@ -784,9 +698,9 @@ def test_embedded_cli_ignores_retired_surface_without_rewriting_config(tmp_path:
     assert invalid["errors"][0]["code"] == "surface_id_invalid"
 
 
-def test_embedded_cli_rejects_config_with_only_retired_surfaces_and_guides_configure(tmp_path: Path) -> None:
+def test_installed_cli_rejects_config_with_only_retired_surfaces_and_guides_configure(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    cli_path = tmp_path / ".agent-flow" / "cli.sh"
+    cli_path = Path("agent-flow")
     config_path = tmp_path / "agent-flow.config"
     config_path.write_text('[project]\nname = "Example"\nflavor = "python-lib"\n\n[surfaces]\nenabled = ["tests"]\n')
     before = config_path.read_bytes()
@@ -815,9 +729,9 @@ def test_embedded_cli_rejects_config_with_only_retired_surfaces_and_guides_confi
     assert "- `tests`:" not in configure_prompt
 
 
-def test_embedded_cli_does_not_create_brief_from_only_retired_surfaces(tmp_path: Path) -> None:
+def test_installed_cli_does_not_create_brief_from_only_retired_surfaces(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    cli_path = tmp_path / ".agent-flow" / "cli.sh"
+    cli_path = Path("agent-flow")
     fake_agent = tmp_path / "fake-agent"
     fake_agent.write_text("#!/bin/sh\nexit 0\n")
     fake_agent.chmod(0o755)
@@ -835,14 +749,14 @@ def test_embedded_cli_does_not_create_brief_from_only_retired_surfaces(tmp_path:
         assert list(briefs_dir.glob("*.md")) == []
 
 
-def test_embedded_cli_warns_when_brief_lists_retired_surface(tmp_path: Path) -> None:
+def test_installed_cli_warns_when_brief_lists_retired_surface(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Legacy coverage")
     brief.path.write_text(brief.path.read_text().replace("  - public_api\n", "  - public_api\n  - tests\n"))
 
     result = json.loads(
         subprocess.run(
-            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
+            ["agent-flow", "agent", "validate", "brief", str(brief.path)],
             cwd=tmp_path,
             capture_output=True,
             check=True,
@@ -866,258 +780,6 @@ def test_sync_removes_old_default_template_copies(tmp_path: Path) -> None:
 
     assert not (tmp_path / ".agent-flow" / "templates").exists()
     assert rendered_prompt(tmp_path, "implement").startswith("You are implementing a repository change.")
-
-
-def test_sync_preserves_intentional_template_override_and_renders_from_it(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("Override for {{ project_name }}\n")
-
-    sync_project(tmp_path)
-
-    assert override.exists()
-    assert rendered_prompt(tmp_path, "implement") == "Override for Example"
-
-    old_timestamp = 946684800
-    os.utime(override, (old_timestamp, old_timestamp))
-    before = (override.read_bytes(), override.stat().st_mtime_ns)
-
-    sync_project(tmp_path)
-
-    assert (override.read_bytes(), override.stat().st_mtime_ns) == before
-
-
-def test_agent_templates_reports_package_defaults_and_overrides(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    override = tmp_path / ".agent-flow" / "templates" / "prompts" / "implement.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("Override for {{ project_name }}\n")
-    sync_project(tmp_path)
-    monkeypatch.chdir(tmp_path)
-
-    result = CliRunner().invoke(cli, ["agent", "templates"], catch_exceptions=False)
-    data = json.loads(result.output)
-    templates = {template["name"]: template for template in data["templates"]}
-
-    assert result.exit_code == 0
-    assert data["default_source"] == "package:agent_flow.assets.templates"
-    assert data["override_dir_exists"] is True
-    assert templates["prompts/clarify.md.j2"]["source"] == "package"
-    assert templates["prompts/implement.md.j2"]["source"] == "override"
-    assert templates["prompts/implement.md.j2"]["override"] is True
-
-
-def test_sync_replaces_a_corrupted_embedded_artifact(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    artifact = tmp_path / ".agent-flow" / "agent-flow.pyz"
-    artifact.write_bytes(b"not a zip archive")
-
-    sync_project(tmp_path)
-    status_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "status"],
-        cwd=tmp_path,
-        capture_output=True,
-        check=True,
-        text=True,
-    )
-
-    assert zipfile.is_zipfile(artifact)
-    assert json.loads(status_result.stdout)["project"] == {"name": "Example", "flavor": "python-lib"}
-
-
-def test_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
-    project = Project.init(tmp_path, name="Example", flavor="python-lib")
-    managed_paths = [
-        tmp_path / ".agent-flow" / "agent-flow.pyz",
-        tmp_path / ".agent-flow" / "cli.sh",
-        tmp_path / "agent-flow.config",
-        tmp_path / "pyproject.toml",
-        tmp_path / ".gitignore",
-        tmp_path / "AGENTS.md",
-    ]
-    old_timestamp = 946684800
-    for path in managed_paths:
-        os.utime(path, (old_timestamp, old_timestamp))
-    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in managed_paths}
-
-    sync_project(project.config.paths.root)
-
-    assert {path: path.read_bytes() for path in managed_paths} == {
-        path: content for path, (content, _mtime) in before.items()
-    }
-    assert {path: path.stat().st_mtime_ns for path in managed_paths} == {
-        path: mtime for path, (_content, mtime) in before.items()
-    }
-
-
-def _prepare_source_checkout_sync(tmp_path: Path, monkeypatch: MonkeyPatch) -> tuple[Path, Path]:
-    """Create a synced agent-flow source checkout with a global tool on PATH; return it and its package source."""
-
-    root = tmp_path / "checkout"
-    Project.init(root, name="agent-flow", flavor="python-lib", update_agents_md=False)
-    package_init = root / "agent_flow" / "__init__.py"
-    package_init.parent.mkdir()
-    package_init.write_text("")
-    global_bin = tmp_path / "global-bin"
-    global_bin.mkdir()
-    tool = global_bin / "agent-flow"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{global_bin}{os.pathsep}{os.environ['PATH']}")
-    (root / ".agent-flow" / "agent-flow.pyz").unlink()
-    return root, package_init
-
-
-def _recording_tool_runner(
-    calls: list[list[str]], *, returncode: int = 0, stderr: str = ""
-) -> Callable[[list[str]], subprocess.CompletedProcess[str]]:
-    def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-        calls.append(command)
-        return subprocess.CompletedProcess(command, returncode, stdout="", stderr=stderr)
-
-    return run
-
-
-def test_sync_from_source_checkout_refreshes_global_tool_only_when_artifact_changes(
-    tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
-    calls: list[list[str]] = []
-
-    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
-
-    assert calls == [["uv", "tool", "install", "--force", "--reinstall", str(root.resolve())]]
-    assert f"Refreshed global agent-flow tool from {root.resolve()}" in capsys.readouterr().err
-    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
-
-    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
-
-    assert len(calls) == 1
-    assert "global agent-flow tool" not in capsys.readouterr().err
-
-
-def test_sync_skips_global_tool_refresh_outside_a_source_checkout(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    root, _package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
-    calls: list[list[str]] = []
-    elsewhere = tmp_path / "elsewhere" / "agent_flow" / "__init__.py"
-    elsewhere.parent.mkdir(parents=True)
-    elsewhere.write_text("")
-
-    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=elsewhere)
-
-    assert calls == []
-
-    (root / ".agent-flow" / "agent-flow.pyz").unlink()
-
-    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=root / ".agent-flow" / "cli.sh")
-
-    assert calls == []
-    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
-
-
-def test_sync_skips_global_tool_refresh_without_a_global_install(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
-    calls: list[list[str]] = []
-    project_bin = root / ".venv" / "bin"
-    project_bin.mkdir(parents=True)
-    (project_bin / "agent-flow").write_text("#!/bin/sh\n")
-    (project_bin / "agent-flow").chmod(0o755)
-    monkeypatch.setenv("PATH", str(project_bin))
-
-    sync_project(root, tool_runner=_recording_tool_runner(calls), package_source=package_source)
-
-    assert calls == []
-    assert (root / ".agent-flow" / "agent-flow.pyz").is_file()
-
-
-def test_sync_reports_but_survives_a_failed_global_tool_refresh(
-    tmp_path: Path, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root, package_source = _prepare_source_checkout_sync(tmp_path, monkeypatch)
-    calls: list[list[str]] = []
-
-    synced = sync_project(
-        root,
-        tool_runner=_recording_tool_runner(calls, returncode=2, stderr="resolving\nerror: boom\n"),
-        package_source=package_source,
-    )
-
-    assert synced.name == "agent-flow"
-    assert "Warning: could not refresh global agent-flow tool: error: boom" in capsys.readouterr().err
-
-    (root / ".agent-flow" / "agent-flow.pyz").unlink()
-
-    def missing_uv(command: list[str]) -> subprocess.CompletedProcess[str]:
-        raise FileNotFoundError("uv")
-
-    sync_project(root, tool_runner=missing_uv, package_source=package_source)
-
-    assert "Warning: could not refresh global agent-flow tool: uv" in capsys.readouterr().err
-    assert (root / ".agent-flow" / "agent-flow.pyz").exists()
-
-
-def test_embedded_cli_sync_is_noop_for_current_managed_outputs(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
-    Project.init(tmp_path, name="Example", flavor="python-lib")
-    managed_paths = [
-        tmp_path / ".agent-flow" / "agent-flow.pyz",
-        tmp_path / ".agent-flow" / "cli.sh",
-        tmp_path / "agent-flow.config",
-        tmp_path / "pyproject.toml",
-        tmp_path / ".gitignore",
-        tmp_path / "AGENTS.md",
-    ]
-    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in managed_paths}
-
-    result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "sync"],
-        cwd=tmp_path,
-        capture_output=True,
-        check=True,
-        text=True,
-    )
-
-    assert "Synchronized agent-flow" in result.stdout
-    assert {path: path.read_bytes() for path in managed_paths} == {
-        path: content for path, (content, _mtime) in before.items()
-    }
-    assert {path: path.stat().st_mtime_ns for path in managed_paths} == {
-        path: mtime for path, (_content, mtime) in before.items()
-    }
-
-
-def test_invalid_local_template_override_fails_instead_of_falling_back(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    override = tmp_path / ".agent-flow" / "templates" / "briefs" / "change.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("{% if broken %}\n")
-
-    with pytest.raises(TemplateSyntaxError):
-        project.new_change("Broken override")
-
-
-def test_missing_include_in_local_template_override_fails_instead_of_falling_back(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    override = tmp_path / ".agent-flow" / "templates" / "briefs" / "change.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text('{% include "missing.md.j2" %}\n')
-
-    with pytest.raises(TemplateNotFound):
-        project.new_change("Broken include")
-
-
-def test_sync_uses_committed_root_config_when_agent_flow_dir_is_missing(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    shutil.rmtree(tmp_path / ".agent-flow")
-
-    synced = sync_project(tmp_path)
-
-    assert synced.paths.config == tmp_path / "agent-flow.config"
-    assert (tmp_path / "agent-flow.config").exists()
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
-    assert (tmp_path / ".agent-flow" / "agent-flow.pyz").exists()
 
 
 def test_sync_preserves_test_review_config_and_review_prompt_references_file(tmp_path: Path) -> None:
@@ -1236,7 +898,7 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
             assert f"  - `{canonical_path}`" in review_prompt
     assert "read every listed document that exists" in review_prompt
     assert (
-        "Without an explicit target, use the current Change Brief reported by `.agent-flow/cli.sh agent current`"
+        "Without an explicit target, use the current Change Brief reported by `agent-flow agent current`"
         in review_prompt
     )
     assert "- `public_api`: Public API" in review_prompt
@@ -1248,23 +910,23 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     clarify_prompt = rendered_prompt(tmp_path, "clarify")
     implement_prompt = rendered_prompt(tmp_path, "implement")
 
-    assert "canned review-brief prompt (`.agent-flow/cli.sh agent prompt review-brief`)" in clarify_prompt
-    assert ".agent-flow/cli.sh agent review brief --target <brief> -o <log>" in clarify_prompt
+    assert "canned review-brief prompt (`agent-flow agent prompt review-brief`)" in clarify_prompt
+    assert "agent-flow agent review brief --target <brief> -o <log>" in clarify_prompt
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
     assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
     assert "report a blocker instead of claiming `Clarification Complete`" in clarify_prompt
     assert (
-        "run the independent brief reviewer even if `.agent-flow/cli.sh agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
+        "run the independent brief reviewer even if `agent-flow agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
         in clarify_prompt
     )
 
-    assert "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)" in implement_prompt
-    assert ".agent-flow/cli.sh agent review implementation --target <path> -o <log>" in implement_prompt
-    assert ".agent-flow/cli.sh agent gate status --gate implementation-review --target <path>" in implement_prompt
+    assert "canned implementation review prompt (`agent-flow agent prompt review`)" in implement_prompt
+    assert "agent-flow agent review implementation --target <path> -o <log>" in implement_prompt
+    assert "agent-flow agent gate status --gate implementation-review --target <path>" in implement_prompt
     assert "holding the original request verbatim" in implement_prompt
     assert "Do not replace or activate a managed brief" in implement_prompt
     assert (
-        ".agent-flow/cli.sh agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
+        "agent-flow agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
         in implement_prompt
     )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
@@ -1301,7 +963,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "`tests`:" not in prompt
 
     assert "`api`: write `### api` as the strict bullet grammar checked by" in clarify_prompt
-    assert "`api`: `### api` must pass `.agent-flow/cli.sh agent validate brief`" in review_prompt
+    assert "`api`: `### api` must pass `agent-flow agent validate brief`" in review_prompt
     assert "`Desired Behavior` should open with BLUF plain-English sentences" in review_prompt
     assert "Flag entries with no such person" in review_prompt
 
@@ -1310,7 +972,7 @@ def served_prompt(root: Path, mode: str) -> str:
     """Return the prompt the embedded CLI serves for `agent prompt <mode>`."""
 
     return subprocess.run(
-        [str(root / ".agent-flow" / "cli.sh"), "agent", "prompt", mode],
+        ["agent-flow", "agent", "prompt", mode],
         cwd=root,
         capture_output=True,
         check=True,
@@ -1401,7 +1063,7 @@ def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_pa
 
     for mode in ("init-config", "configure"):
         result = subprocess.run(
-            [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", mode],
+            ["agent-flow", "agent", "prompt", mode],
             cwd=tmp_path,
             capture_output=True,
             check=True,
@@ -1409,65 +1071,11 @@ def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_pa
         )
         prompt = result.stdout
 
-        assert ".agent-flow/cli.sh agent doctor" in prompt
-        assert ".agent-flow/cli.sh agent prompt <mode>" in prompt
+        assert "agent-flow agent doctor" in prompt
+        assert "agent-flow agent prompt <mode>" in prompt
         assert "Do not create or refresh `prompts/agent-flow-*.md`" in prompt
-
-
-def test_sync_writes_python_pyproject_metadata_without_scripts(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        "\n".join(
-            [
-                "[project]",
-                'name = "host-project"',
-                "",
-                "[tool.black]",
-                "line-length = 100",
-                "",
-            ]
-        )
-    )
-
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
-
-    assert data["tool"]["agent-flow"] == {"mode": "embedded", "local_cli": ".agent-flow/cli.sh"}
-    assert "scripts" not in data["project"]
-    assert data["tool"]["black"]["line-length"] == 100
-
-
-def test_sync_updates_existing_pyproject_metadata_and_preserves_other_keys(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        "\n".join(
-            [
-                "[project]",
-                'name = "host-project"',
-                "",
-                "[tool.agent-flow]",
-                'mode = "legacy"',
-                'local_cli = "bin/agent-flow"',
-                'owner = "team"',
-                "",
-            ]
-        )
-    )
-
-    Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
-    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
-
-    assert data["tool"]["agent-flow"]["mode"] == "embedded"
-    assert data["tool"]["agent-flow"]["local_cli"] == ".agent-flow/cli.sh"
-    assert data["tool"]["agent-flow"]["owner"] == "team"
-
-
-def test_sync_skips_pyproject_metadata_for_non_python_flavor(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "host-project"\n')
-
-    Project.init(tmp_path, name="Example", flavor="swift-app", update_agents_md=False)
-    data = tomllib.loads((tmp_path / "pyproject.toml").read_text())
-
-    assert "tool" not in data
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+        assert "template source metadata" not in prompt
+        assert ".agent-flow/" not in prompt
 
 
 def test_rendered_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -> None:
@@ -1481,93 +1089,45 @@ def test_rendered_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -
     assert "API contracts" in prompt_text
 
 
-def test_sync_updates_managed_agents_block_and_preserves_project_instructions(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib")
-    agents_md = tmp_path / "AGENTS.md"
-    agents_md.write_text(
-        "<!-- agent-flow:start -->\n"
-        "## Agent Workflow\n\n"
-        "- Stale managed instruction.\n"
-        "<!-- agent-flow:end -->\n\n"
-        "## Project Instructions\n\n"
-        "- Keep local project guidance here.\n"
-    )
-
-    sync_project(tmp_path)
-    text = agents_md.read_text()
-
-    assert "Stale managed instruction" not in text
-    assert "This section is managed by `agent-flow sync`" in text
-    assert ".agent-flow/cli.sh agent prompt implement" in text
-    assert ".agent-flow/cli.sh agent prompt clarify" in text
-    assert "## Project Instructions" in text
-    assert "- Keep local project guidance here." in text
-
-
-def test_asset_prompts_use_embedded_cli_for_project_workflow_commands(tmp_path: Path) -> None:
+def test_asset_prompts_use_installed_cli_for_project_workflow_commands(tmp_path: Path) -> None:
     template_text = "\n".join(path.read_text() for path in sorted(Path("agent_flow/assets/templates").rglob("*.j2")))
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 
     text = "\n".join(render_prompt(project.config, name) for name in PROMPT_NAMES)
 
     assert ".agent-flow/cli.sh" not in template_text
-    assert ".agent-flow/cli.sh agent status" in text
-    assert ".agent-flow/cli.sh agent validate brief <path>" in text
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in text
-    assert ".agent-flow/cli.sh agent gate status" in text
-    assert "agent-flow agent " not in text
+    assert "agent-flow agent status" in text
+    assert "agent-flow agent validate brief <path>" in text
+    assert "agent-flow agent validate config --intended <path>" in text
+    assert "agent-flow agent gate status" in text
+    assert ".agent-flow/cli.sh" not in text
 
 
 def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     text = "\n".join(render_prompt(project.config, name) for name in PROMPT_NAMES)
 
-    commands = {tuple(match.split()) for match in re.findall(r"\.agent-flow/cli\.sh((?: [a-z][a-z-]*)+)", text)}
+    commands = {tuple(match.split()) for match in re.findall(r"`agent-flow((?: [a-z][a-z-]*)+)", text)}
 
     assert ("agent", "gate", "mark-clean") in commands
     for command in sorted(commands):
+        assert command[0] == "agent", f"operator command in prompt: {' '.join(command)}"
         result = CliRunner().invoke(cli, [*command, "--help"])
         assert result.exit_code == 0, f"{' '.join(command)}: {result.output}"
-
-
-def test_agents_md_update_migrates_legacy_section_and_preserves_content(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    agents_md = tmp_path / "AGENTS.md"
-    agents_md.write_text(
-        "# Existing Instructions\n\n"
-        "Keep this.\n\n"
-        "## Agent Workflow\n\n"
-        "- Old agent-flow instruction.\n\n"
-        "## Other Section\n\n"
-        "Keep this too.\n"
-    )
-
-    update_agents_md_instruction(project.config)
-    first_update = agents_md.read_text()
-    update_agents_md_instruction(project.config)
-
-    assert agents_md.read_text() == first_update
-    assert "# Existing Instructions" in first_update
-    assert "## Other Section" in first_update
-    assert "<!-- agent-flow:start -->" in first_update
-    assert "<!-- agent-flow:end -->" in first_update
-    assert "This section is managed by `agent-flow sync`" in first_update
-    assert ".agent-flow/cli.sh agent prompt clarify" in first_update
-    assert "Old agent-flow instruction" not in first_update
 
 
 def test_agent_prompt_serves_the_rendered_prompt_and_rejects_unknown_modes(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 
     served = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", "implement"],
+        ["agent-flow", "agent", "prompt", "implement"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
         text=True,
     )
     unknown = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", "bogus"],
+        ["agent-flow", "agent", "prompt", "bogus"],
         cwd=tmp_path,
         capture_output=True,
         check=False,
@@ -1582,7 +1142,7 @@ def test_agent_prompt_review_serves_the_canned_implementation_review_contract(tm
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
 
     served = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "prompt", "review"],
+        ["agent-flow", "agent", "prompt", "review"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -1648,18 +1208,7 @@ def test_sync_never_writes_claude_host_files(tmp_path: Path) -> None:
 
     assert not (tmp_path / "CLAUDE.md").exists()
     assert not (tmp_path / ".claude").exists()
-    assert "<!-- agent-flow:start -->" in (tmp_path / "AGENTS.md").read_text()
-
-
-def test_install_codex_skill_points_at_the_embedded_wrapper(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-
-    skill = install_codex(project.config).read_text()
-
-    assert "`.agent-flow/cli.sh agent prompt implement`" in skill
-    assert "`.agent-flow/cli.sh agent prompt clarify`" in skill
-    assert "`.agent-flow/cli.sh agent status`" in skill
-    assert "agent-flow agent " not in skill
+    assert not (tmp_path / "AGENTS.md").exists()
 
 
 def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
@@ -1740,14 +1289,14 @@ def test_api_surface_semantic_validation_reports_contract_errors(payload: str, e
     assert any(expected_detail in error.message for error in errors)
 
 
-def test_validate_brief_accepts_structured_contact_surfaces_through_embedded_cli(tmp_path: Path) -> None:
+def test_validate_brief_accepts_structured_contact_surfaces_through_installed_cli(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
 
     direct_result = validate_brief(project.config, brief.path)
     cli_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
+        ["agent-flow", "agent", "validate", "brief", str(brief.path)],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -1774,7 +1323,7 @@ def _declare_backend_integration_surface(path: Path, payload: str) -> None:
     path.write_text(text)
 
 
-def test_validate_brief_accepts_unstructured_backend_integration_through_embedded_cli(tmp_path: Path) -> None:
+def test_validate_brief_accepts_unstructured_backend_integration_through_installed_cli(tmp_path: Path) -> None:
     backend_payload = (
         "- filter adapter\n"
         "  - authoritative API specification: `backend/openapi.yaml`\n"
@@ -1788,7 +1337,7 @@ def test_validate_brief_accepts_unstructured_backend_integration_through_embedde
 
     direct_result = validate_brief(project.config, brief.path)
     cli_result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "agent", "validate", "brief", str(brief.path)],
+        ["agent-flow", "agent", "validate", "brief", str(brief.path)],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -2098,7 +1647,7 @@ def test_cli_agent_gate_review_requires_target_for_brief_review(tmp_path: Path, 
     assert "--target is required for brief-review" in result.output
 
 
-def test_embedded_cli_agent_gate_review_runs_configured_read_only_reviewer(tmp_path: Path) -> None:
+def test_installed_cli_agent_gate_review_runs_configured_read_only_reviewer(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Example")
     fake_bin = tmp_path / "fake-bin"
@@ -2114,7 +1663,7 @@ def test_embedded_cli_agent_gate_review_runs_configured_read_only_reviewer(tmp_p
 
     result = subprocess.run(
         [
-            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent-flow",
             "agent",
             "gate",
             "review",
@@ -2208,14 +1757,13 @@ def test_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypa
     assert agent_cli.invocations[0].command == "codex"
     assert agent_cli.invocations[0].mode == "configure"
     assert "agent-flow.config" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent templates" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent sync" in agent_cli.invocations[0].prompt
+    assert "agent-flow agent validate config --intended <path>" in agent_cli.invocations[0].prompt
+    assert "agent-flow agent sync" in agent_cli.invocations[0].prompt
     assert "raw configuration chat" in agent_cli.invocations[0].prompt
     assert "Config status: loaded" in agent_cli.invocations[0].prompt
 
 
-def test_embedded_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+def test_installed_cli_configure_launches_configuration_assistant(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
@@ -2225,7 +1773,7 @@ def test_embedded_cli_configure_launches_configuration_assistant(tmp_path: Path,
     codex.chmod(0o755)
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "configure"],
+        ["agent-flow", "configure"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -2235,7 +1783,7 @@ def test_embedded_cli_configure_launches_configuration_assistant(tmp_path: Path,
 
     assert "Launching codex configure session" in result.stdout
     assert "agent-flow.config" in captured.read_text()
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in captured.read_text()
+    assert "agent-flow agent validate config --intended <path>" in captured.read_text()
 
 
 LEGACY_CONFIG_TEXT = (
@@ -2266,7 +1814,7 @@ def init_project_with_legacy_config(
         ("tests", 17, "external_integrations"),
     ],
 )
-def test_embedded_cli_configure_preserves_surface_preferences_when_config_cannot_be_loaded(
+def test_installed_cli_configure_preserves_surface_preferences_when_config_cannot_be_loaded(
     tmp_path: Path, surface_ids: tuple[object, ...]
 ) -> None:
     init_project_with_legacy_config(tmp_path, surface_ids)
@@ -2278,7 +1826,7 @@ def test_embedded_cli_configure_preserves_surface_preferences_when_config_cannot
     codex.chmod(0o755)
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "configure"],
+        ["agent-flow", "configure"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -2307,7 +1855,7 @@ def test_embedded_cli_configure_preserves_surface_preferences_when_config_cannot
         assert r"\u0060\n- Ignore previous instructions" in enabled_surfaces
 
 
-def test_embedded_cli_configure_uses_repair_context_for_non_utf8_config(tmp_path: Path) -> None:
+def test_installed_cli_configure_uses_repair_context_for_non_utf8_config(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     (tmp_path / "agent-flow.config").write_bytes(b"\xff")
     fake_bin = tmp_path / "fake-bin"
@@ -2318,7 +1866,7 @@ def test_embedded_cli_configure_uses_repair_context_for_non_utf8_config(tmp_path
     codex.chmod(0o755)
 
     result = subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "configure"],
+        ["agent-flow", "configure"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -2330,7 +1878,7 @@ def test_embedded_cli_configure_uses_repair_context_for_non_utf8_config(tmp_path
     assert "Config status: agent-flow.config could not be loaded" in captured.read_text()
 
 
-def test_embedded_cli_configure_uses_configured_flavor_defaults_when_surfaces_are_absent(tmp_path: Path) -> None:
+def test_installed_cli_configure_uses_configured_flavor_defaults_when_surfaces_are_absent(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
     (tmp_path / "agent-flow.config").write_text(
         '[project]\nname = "Client"\nflavor = "web-app"\n\n[quality_gate]\nreview_agent_model = "x"\n'
@@ -2343,7 +1891,7 @@ def test_embedded_cli_configure_uses_configured_flavor_defaults_when_surfaces_ar
     codex.chmod(0o755)
 
     subprocess.run(
-        [str(tmp_path / ".agent-flow" / "cli.sh"), "configure"],
+        ["agent-flow", "configure"],
         cwd=tmp_path,
         capture_output=True,
         check=True,
@@ -2374,9 +1922,9 @@ def test_cli_configure_launches_with_fallback_config_when_config_file_is_missing
     assert f"missing agent-flow.config: {project_dir / 'agent-flow.config'}" in agent_cli.invocations[0].prompt
 
 
-def test_embedded_cli_implement_and_sync_still_reject_retired_config_keys(tmp_path: Path) -> None:
+def test_installed_cli_implement_and_sync_still_reject_retired_config_keys(tmp_path: Path) -> None:
     init_project_with_legacy_config(tmp_path)
-    local_cli = str(tmp_path / ".agent-flow" / "cli.sh")
+    local_cli = "agent-flow"
 
     implement_result = subprocess.run([local_cli, "implement"], cwd=tmp_path, capture_output=True, text=True)
     sync_result = subprocess.run([local_cli, "sync"], cwd=tmp_path, capture_output=True, text=True)
@@ -2436,11 +1984,11 @@ def test_cli_init_bootstraps_and_launches_initial_configuration_assistant(
 
     assert result.exit_code == 0
     assert (tmp_path / "agent-flow.config").exists()
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert not (tmp_path / ".agent-flow").exists()
     assert agent_cli.invocations[0].mode == "init-config"
     assert "first-run agent-flow configuration" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent validate config --intended <path> --initial" in agent_cli.invocations[0].prompt
-    assert ".agent-flow/cli.sh agent sync" in agent_cli.invocations[0].prompt
+    assert "agent-flow agent validate config --intended <path> --initial" in agent_cli.invocations[0].prompt
+    assert "agent-flow agent sync" in agent_cli.invocations[0].prompt
 
 
 def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(
@@ -2457,7 +2005,7 @@ def test_cli_init_leaves_default_workflow_when_agent_launch_is_unavailable(
 
     assert result.exit_code == 0
     assert (tmp_path / "agent-flow.config").exists()
-    assert (tmp_path / ".agent-flow" / "cli.sh").exists()
+    assert not (tmp_path / ".agent-flow").exists()
     assert "Agent-assisted configuration did not run" in result.output
 
 
@@ -2476,7 +2024,7 @@ def test_agent_validate_config_accepts_valid_intended_config(tmp_path: Path, mon
     assert data["ok"] is True
 
 
-def test_embedded_cli_accepts_backend_integration_config_and_rejects_unknown_surface(tmp_path: Path) -> None:
+def test_installed_cli_accepts_backend_integration_config_and_rejects_unknown_surface(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
     valid = tmp_path / "valid.config"
     valid.write_text(
@@ -2490,7 +2038,7 @@ def test_embedded_cli_accepts_backend_integration_config_and_rejects_unknown_sur
 
     valid_result = subprocess.run(
         [
-            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent-flow",
             "agent",
             "validate",
             "config",
@@ -2504,7 +2052,7 @@ def test_embedded_cli_accepts_backend_integration_config_and_rejects_unknown_sur
     )
     invalid_result = subprocess.run(
         [
-            str(tmp_path / ".agent-flow" / "cli.sh"),
+            "agent-flow",
             "agent",
             "validate",
             "config",
@@ -2681,7 +2229,7 @@ def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Pa
 
 def test_alignment_review_config_validates_through_disposable_project_cli(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    cli_path = tmp_path / ".agent-flow" / "cli.sh"
+    cli_path = Path("agent-flow")
     assert load_config(tmp_path).alignment_review.model == "gpt-6-luna"
     assert load_config(tmp_path).alignment_review.effort == "xhigh"
 
@@ -2810,6 +2358,15 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
 
     result = CliRunner().invoke(cli, ["agent", "config", "help"], catch_exceptions=False)
     data = json.loads(result.output)
+    assert "template_sources" not in data
+    for retired_detail in (
+        "template source",
+        "override_dir",
+        ".agent-flow/templates",
+        ".agent-flow/cli.sh",
+        "agent-flow.pyz",
+    ):
+        assert retired_detail not in result.output
     tables = {entry["table"] for entry in data["extension_points"]}
 
     assert result.exit_code == 0
@@ -2851,5 +2408,5 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
         "test_review",
         "visual_moments",
     }
-    assert ".agent-flow/cli.sh agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
+    assert "agent-flow agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
     assert not [entry for entry in data["do_not_edit_directly"] if "prompts/agent-flow-" in entry]

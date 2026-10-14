@@ -4,9 +4,9 @@ sequence: 25
 slug: installed-cli-only-embedded-mode
 status: todo
 created_at: 2026-10-14T09:38:41+02:00
-started_at:
+started_at: 2026-10-14T09:55:21+02:00
 finished_at:
-branch: change/0025-installed-cli-only-embedded-mode
+branch: main
 project_flavor: python-lib
 contact_surfaces:
   - public_api

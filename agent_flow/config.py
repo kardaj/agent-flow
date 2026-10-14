@@ -680,7 +680,7 @@ def sync_model_defaults(config_path: Path) -> None:
 
 
 def initial_config_text(project_name: str, flavor: str, *, update_agents_md: bool = True) -> str:
-    """Return the durable config document written by ``init``."""
+    """Return the init config; the legacy update_agents_md argument is ignored."""
 
     surfaces = ", ".join(f'"{surface}"' for surface in default_surfaces_for_flavor(flavor))
     lines = [
@@ -692,8 +692,6 @@ def initial_config_text(project_name: str, flavor: str, *, update_agents_md: boo
         f"enabled = [{surfaces}]",
         "",
     ]
-    if not update_agents_md:
-        lines.extend(["[instructions]", "update_agents_md = false", ""])
     return "\n".join(lines)
 
 
@@ -701,23 +699,15 @@ def config_help() -> dict[str, Any]:
     """Return machine-readable guidance for safe config edits."""
 
     return {
-        "purpose": "Use durable agent-flow.config changes for workflow policy, reviews, prompt inputs, and project knowledge. Prompts are rendered on demand by .agent-flow/cli.sh agent prompt <mode>, and .agent-flow assets are refreshed by sync.",
+        "purpose": "Use durable agent-flow.config changes for workflow policy, reviews, prompt inputs, and project knowledge. Prompts are rendered on demand by agent-flow agent prompt <mode>.",
         "safe_update_flow": [
             "Read agent-flow.config and this help.",
             "Write the intended config to a temporary file.",
-            "Run .agent-flow/cli.sh agent validate config --intended <path>.",
+            "Run agent-flow agent validate config --intended <path>.",
             "Replace agent-flow.config only when validation returns ok: true.",
-            "Run .agent-flow/cli.sh agent sync.",
+            "Run agent-flow agent sync.",
         ],
-        "do_not_edit_directly": [
-            ".agent-flow/agent-flow.pyz",
-            ".agent-flow/templates unless intentionally creating local template overrides",
-        ],
-        "template_sources": {
-            "default_source": "package:agent_flow.assets.templates",
-            "inspect_command": ".agent-flow/cli.sh agent templates",
-            "local_override_dir": ".agent-flow/templates",
-        },
+        "do_not_edit_directly": [],
         "extension_points": [
             {
                 "table": "project",
@@ -763,7 +753,7 @@ def config_help() -> dict[str, Any]:
                     "command": "executable name or path",
                     "args": "list of string arguments",
                     "mode": sorted(_ADAPTER_MODES),
-                    "skill_dir": "project-relative path",
+                    "skill_dir": "legacy cleanup path; project-relative path",
                 },
             },
             {
@@ -806,17 +796,17 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "instructions",
-                "use": "Configure the managed repository instruction block.",
+                "use": "Legacy instruction settings; sync uses the path only to remove the managed block.",
                 "fields": {
-                    "update_agents_md": "boolean; write the managed instruction block to the AGENTS.md file",
-                    "agents_md_path": "project-relative AGENTS.md path",
+                    "update_agents_md": "legacy boolean; accepted and ignored",
+                    "agents_md_path": "legacy project-relative path; sync uses it only to remove the managed block",
                 },
             },
             {
                 "table": "integration",
                 "use": "Control tracked repository integrations; Git inspection is read-only.",
                 "fields": {
-                    "update_pyproject": "boolean; write agent-flow metadata into pyproject.toml",
+                    "update_pyproject": "legacy boolean; accepted and ignored",
                     "manage_gitignore": "boolean; keep changes/current/ and changes/briefs/.gates/ listed in .gitignore",
                 },
             },

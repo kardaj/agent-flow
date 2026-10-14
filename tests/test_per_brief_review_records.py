@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 from agent_flow.project import Project
@@ -16,7 +15,7 @@ def _cli(root: Path, *args: str, git_bin: Path | None = None) -> subprocess.Comp
     if git_bin is not None:
         env["PATH"] = f"{git_bin}{os.pathsep}{env['PATH']}"
     return subprocess.run(
-        [str(root / ".agent-flow/cli.sh"), *args],
+        ["agent-flow", *args],
         cwd=root,
         env=env,
         capture_output=True,
@@ -66,15 +65,12 @@ def test_cli_init_lists_queued_review_gate_in_gitignore(tmp_path: Path) -> None:
     env["PYTHONPATH"] = f"{source_root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(source_root)
     result = subprocess.run(
         [
-            sys.executable,
-            "-c",
-            "from agent_flow.cli import main; main()",
+            "agent-flow",
             "init",
             "--name",
             "Example",
             "--flavor",
             "python-lib",
-            "--no-agents-md",
             "--no-agent",
         ],
         cwd=tmp_path,
@@ -176,9 +172,8 @@ def test_late_activation_failure_rolls_back_current_files_and_queued_brief(tmp_p
     gate_before = queued.read_bytes()
     existing = tmp_path / "changes/current/notes.md"
     existing.write_text("keep me\n")
-    broken_template = tmp_path / ".agent-flow/templates/briefs/workbook.md.j2"
-    broken_template.parent.mkdir(parents=True)
-    broken_template.write_text("{% if %}\n")
+    # A dangling workbook symlink fails when activation tries to write the workbook.
+    (tmp_path / "changes/current/WORKBOOK.md").symlink_to(tmp_path / "missing/WORKBOOK.md")
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     fake_git = fake_bin / "git"

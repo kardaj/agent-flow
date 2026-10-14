@@ -28,9 +28,9 @@ Surface preferences:
 Configuration loop:
 
 1. If the invocation context reports that `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, then validate, replace, and sync.
-2. Read `{{ paths.config }}`, then inspect on-demand prompt output, template source metadata, canonical docs, and repository structure where they affect configuration.
+2. Read `{{ paths.config }}`, then inspect on-demand prompt output, canonical docs, and repository structure where they affect configuration.
 3. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
 4. Keep edits focused on `{{ paths.config }}` and do not change `[project].flavor` for an initialized project.
-5. Validate, replace, and sync as described above, then verify the generated workflow assets and on-demand prompt output are up to date.
+5. Validate, replace, and sync as described above, then verify the resolved workflow directories and on-demand prompt output are up to date.
 
 Report the final config changes, validation result, sync result, and any remaining assumptions.

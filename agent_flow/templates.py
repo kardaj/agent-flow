@@ -8,21 +8,15 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
-from jinja2 import BaseLoader, ChoiceLoader, Environment, FileSystemLoader, FunctionLoader, TemplateNotFound
+from jinja2 import Environment, FunctionLoader, TemplateNotFound
 
 PACKAGE_TEMPLATE_ROOT = "agent_flow.assets.templates"
-PACKAGE_TEMPLATE_SOURCE = "package:agent_flow.assets.templates"
 
 
-def template_environment(override_dir: Path) -> Environment:
-    """Return a Jinja environment backed by local overrides and package defaults."""
-
-    loaders: list[BaseLoader] = []
-    if override_dir.exists():
-        loaders.append(FileSystemLoader(str(override_dir)))
-    loaders.append(FunctionLoader(_load_package_template))
+def template_environment() -> Environment:
+    """Return a Jinja environment backed by package templates."""
     environment = Environment(
-        loader=ChoiceLoader(loaders),
+        loader=FunctionLoader(_load_package_template),
         autoescape=False,
         trim_blocks=True,
         lstrip_blocks=True,
@@ -32,17 +26,17 @@ def template_environment(override_dir: Path) -> Environment:
     return environment
 
 
-def render_template(override_dir: Path, template_name: str, context: dict[str, Any]) -> str:
-    """Render one template from a local override or package default."""
+def render_template(template_name: str, context: dict[str, Any]) -> str:
+    """Render one package template."""
 
-    return template_environment(override_dir).get_template(template_name).render(**context)
+    return template_environment().get_template(template_name).render(**context)
 
 
-def render_optional_template(override_dir: Path, template_name: str, context: dict[str, Any]) -> str | None:
+def render_optional_template(template_name: str, context: dict[str, Any]) -> str | None:
     """Render one template, returning None only when the top-level template is absent."""
 
     try:
-        template = template_environment(override_dir).get_template(template_name)
+        template = template_environment().get_template(template_name)
     except TemplateNotFound:
         return None
     return template.render(**context)
@@ -80,14 +74,6 @@ def package_template_bytes(template_name: str) -> bytes | None:
     if not resource.is_file():
         return None
     return resource.read_bytes()
-
-
-def local_template_names(override_dir: Path) -> list[str]:
-    """Return project-local template names."""
-
-    if not override_dir.exists():
-        return []
-    return sorted(str(path.relative_to(override_dir)) for path in override_dir.rglob("*") if path.is_file())
 
 
 def _load_package_template(template_name: str) -> str | None:

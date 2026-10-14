@@ -44,7 +44,7 @@ class Project:
         update_agents_md: bool = True,
         mode: str = "embedded",
     ) -> "Project":
-        """Initialize and return an agent-flow project."""
+        """Initialize a project; the legacy update_agents_md argument is ignored."""
 
         project_root = (root or Path.cwd()).resolve()
         if mode == "stealth":
@@ -93,7 +93,7 @@ class Project:
         return status(self.config)
 
     def sync(self) -> "Project":
-        """Refresh the project-local embedded installation."""
+        """Refresh configuration defaults and workflow setup."""
 
         if self.config.paths.mode == "stealth":
             self._reload_stealth(sync=True)

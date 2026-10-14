@@ -44,7 +44,6 @@ class ProjectPaths:
     root: Path
     agent_flow_dir: Path
     config: Path
-    templates: Path
     briefs: Path
     current: Path
     done: Path
@@ -78,7 +77,6 @@ class ProjectPaths:
             root=root,
             agent_flow_dir=agent_flow_dir,
             config=root / "agent-flow.config",
-            templates=agent_flow_dir / "templates",
             briefs=root / BRIEFS_DIR,
             current=root / CURRENT_DIR,
             done=root / DONE_DIR,
@@ -135,7 +133,7 @@ class ReviewSettings:
 
 @dataclass(frozen=True)
 class InstructionSettings:
-    """Managed repository instruction block settings."""
+    """Legacy instruction settings, with a path retained for migration cleanup."""
 
     update_agents_md: bool = True
     agents_md_path: str = "AGENTS.md"

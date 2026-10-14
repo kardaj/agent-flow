@@ -79,7 +79,7 @@ class SubmoduleProject:
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(self.root / ".agent-flow/cli.sh"), *args],
+            ["agent-flow", *args],
             cwd=self.root,
             env={**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"},
             text=True,

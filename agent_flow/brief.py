@@ -234,7 +234,7 @@ def section_text_by_heading(markdown: str) -> dict[str, str]:
 
 def _render_brief_body(config: ProjectConfig) -> str:
     template_name = "briefs/change.md.j2"
-    rendered = render_optional_template(config.paths.templates, template_name, {"config": config})
+    rendered = render_optional_template(template_name, {"config": config})
     return rendered if rendered is not None else _fallback_brief_body()
 
 

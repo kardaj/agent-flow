@@ -102,7 +102,7 @@ def invoke(root: Path, *args: str, cwd: Path | None = None, **env: str) -> subpr
         key: value for key, value in os.environ.items() if key not in {"REVIEW_EXIT", "REVIEW_LARGE_OUTPUT"}
     }
     return subprocess.run(
-        [str(root / ".agent-flow" / "cli.sh"), *args],
+        ["agent-flow", *args],
         cwd=cwd or root,
         env={**controlled_environment, **env},
         capture_output=True,
@@ -414,25 +414,17 @@ def test_alignment_log_cannot_overwrite_review_inputs(review_project: Path, inpu
     assert not (root / "provider-launched").exists()
 
 
-def test_alignment_review_uses_default_provider_and_prompt_override(review_project: Path) -> None:
+def test_alignment_review_uses_default_provider_and_package_prompt(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["review"]["provider"] = "claude"
     write_alignment_events(root, provider="claude")
     write_config_text(root / "agent-flow.config", data)
-    override = root / ".agent-flow" / "templates" / "prompts" / "alignment-review.md.j2"
-    override.parent.mkdir(parents=True)
-    override.write_text("Custom alignment review: {{ canonical_docs.policy.paths | join(', ') }}\n")
-    assert invoke(root, "sync").returncode == 0
     result = invoke(root, "alignment-review")
     assert result.returncode == 0, result.stderr
     assert "provider=claude" in result.stderr
-    assert (
-        (root / "provider-prompt")
-        .read_text()
-        .startswith("Custom alignment review: docs/policy.md, docs/unavailable.md")
-    )
+    assert (root / "provider-prompt").read_text().startswith("You are reviewing the whole repository")
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])
@@ -680,7 +672,6 @@ def test_alignment_transcript_failure_drains_provider_and_keeps_machine_error(
     driver = root / "alignment_log_driver.py"
     driver.write_text("""import sys
 from pathlib import Path
-sys.path.insert(0, str(Path.cwd() / ".agent-flow/agent-flow.pyz"))
 import agent_flow.cli as cli
 from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
 class FailingWriter:
@@ -693,7 +684,7 @@ class FailingWriter:
         self.file.flush()
     def close(self):
         self.file.close()
-cli.embedded_cli(obj=cli.CliAdapters(structured_review=SubprocessStructuredReviewAdapter(log_opener=FailingWriter)))
+cli.cli(obj=cli.CliAdapters(structured_review=SubprocessStructuredReviewAdapter(log_opener=FailingWriter)))
 """)
     result = subprocess.run(
         [sys.executable, str(driver), "agent", "alignment-review", "--agent", provider, "-o", "partial.log"],
@@ -731,7 +722,7 @@ def test_global_alignment_review_entrypoint(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
     result = subprocess.run(
-        [sys.executable, "-c", "from agent_flow.cli import main; main()", "alignment-review", "--agent", "codex"],
+        ["agent-flow", "alignment-review", "--agent", "codex"],
         cwd=root,
         capture_output=True,
         text=True,
@@ -836,19 +827,19 @@ def test_documentation_coherence_prompt_serves_an_isolated_complete_doc_contract
     assert not (root / "provider-launched").exists()
 
 
-def test_documentation_coherence_contract_supports_local_overrides(review_project: Path) -> None:
+def test_documentation_coherence_contract_ignores_retired_templates(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
     override = root / ".agent-flow/templates/prompts/review-docs.md.j2"
     override.parent.mkdir(parents=True)
     override.write_text("Documentation only: {{ canonical_docs.policy.paths | join(', ') }}\n")
-    assert invoke(root, "sync").returncode == 0
     served = invoke(root, "agent", "prompt", "review-docs")
     assert served.returncode == 0, served.stderr
-    assert served.stdout == "Documentation only: docs/policy.md, docs/unavailable.md"
+    assert "Documentation only:" not in served.stdout
+    assert "docs/policy.md" in served.stdout
     assert invoke(root, "alignment-review").returncode == 0
     parent_prompt = (root / "provider-prompt").read_text()
-    assert "canned contract from `.agent-flow/cli.sh agent prompt review-docs`" in parent_prompt
+    assert "canned contract from `agent-flow agent prompt review-docs`" in parent_prompt
 
 
 @pytest.mark.parametrize(
@@ -1230,7 +1221,6 @@ def test_log_write_failure_drains_streams_and_waits_preserving_child_failure(
     driver = root / "failing_writer_driver.py"
     driver.write_text("""import sys
 from pathlib import Path
-sys.path.insert(0, str(Path.cwd() / ".agent-flow" / "agent-flow.pyz"))
 import agent_flow.cli as cli
 from agent_flow.adapters.agent_cli import SubprocessAgentCliAdapter
 class FailingWriter:
@@ -1246,7 +1236,7 @@ class FailingWriter:
         self.file.flush()
     def close(self):
         self.file.close()
-cli.embedded_cli(obj=cli.CliAdapters(agent_cli=SubprocessAgentCliAdapter(log_opener=FailingWriter)))
+cli.cli(obj=cli.CliAdapters(agent_cli=SubprocessAgentCliAdapter(log_opener=FailingWriter)))
 """)
     result = subprocess.run(
         [sys.executable, str(driver), "agent", "review", "implementation", "--agent", provider, "-o", "partial.log"],

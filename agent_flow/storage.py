@@ -208,7 +208,7 @@ def resolve_paths(root: Path) -> ProjectPaths:
     outside_checkout(root, home, state, directory, config_path)
     outside_checkout(
         root,
-        *(directory / name for name in ("briefs", "executions", "templates", "done", "project.json")),
+        *(directory / name for name in ("briefs", "executions", "done", "project.json")),
         *(state / name for name in ("checkouts", "executions", "brief-gates", "execution.lock", "briefs.lock")),
     )
     checkout_id = digest(str(root) + "\0" + str(checkout.git_dir))
@@ -234,7 +234,6 @@ def resolve_paths(root: Path) -> ProjectPaths:
         root=root,
         agent_flow_dir=directory,
         config=config_path,
-        templates=directory / "templates",
         briefs=directory / "briefs",
         current=current,
         done=directory / "done",
@@ -294,9 +293,7 @@ def register_project(root: Path, *, name: str | None, flavor: str) -> ProjectPat
             directory = home / "projects" / digest(remote)
             directory.mkdir(parents=True, exist_ok=False)
             try:
-                (directory / "agent-flow.config").write_text(
-                    initial_config_text(name or checkout.root.name, flavor, update_agents_md=False)
-                )
+                (directory / "agent-flow.config").write_text(initial_config_text(name or checkout.root.name, flavor))
                 sync_model_defaults(directory / "agent-flow.config")
                 write_json(directory / "project.json", {"schema_version": 1, "id": directory.name, "remotes": [remote]})
             except Exception:
@@ -329,7 +326,7 @@ def add_remote_alias(paths: ProjectPaths, remote: str) -> str:
 
 def cli_command(paths: ProjectPaths) -> str:
     if paths.mode == "embedded":
-        return ".agent-flow/cli.sh"
+        return "agent-flow"
     args = ["agent-flow", "--mode", "stealth", "--home", str(paths.work_home), "--config", str(paths.config)]
     if OPTIONS.get().execution:
         args += ["--execution", paths.execution_id]

@@ -16,7 +16,7 @@ Initialization loop:
 1. Read the bootstrap configuration, then inspect repository files, package metadata, existing docs, test commands, and obvious app/library/service boundaries.
 2. Decide whether the bootstrap project flavor should remain or a supported initial flavor better matches the repository.
 3. Select focused contact surfaces and workflow settings that match how the repository should be maintained, using ownership boundaries rather than treating every HTTP call as an owned API contract. Ask the user only material questions about project type, workflow, docs, test commands, harness preferences, and contact surfaces that repository inspection cannot answer.
-4. Preserve the resolved storage mode: {% if config.paths.mode == "stealth" %}configuration, briefs, and execution records belong in the external work repository, and local state stays outside the source checkout.{% else %}committed configuration belongs in `agent-flow.config`, generated workflow assets belong under `.agent-flow/`.{% endif %} Prompts are rendered on demand.
-5. Validate, replace, and sync as described above, then verify the generated workflow assets and on-demand prompt output are up to date.
+4. Preserve the resolved storage mode: {% if config.paths.mode == "stealth" %}configuration, briefs, and execution records belong in the external work repository, and local state stays outside the source checkout.{% else %}committed configuration belongs in `agent-flow.config`, Change Briefs and current-work state belong under `changes/`.{% endif %} Prompts are rendered on demand from the installed package.
+5. Validate, replace, and sync as described above, then verify the resolved workflow directories and on-demand prompt output are up to date.
 
 Report the final config choices, validation result, sync result, and any remaining assumptions.

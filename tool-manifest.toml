@@ -8,26 +8,22 @@ network_domains = []
 name = "agent-flow"
 sandbox_excluded_commands = [
     "agent-flow agent *",
-    ".agent-flow/cli.sh agent *",
-    "./.agent-flow/cli.sh agent *",
-    "agent-flow/cli.sh agent *",
-    "./agent-flow/cli.sh agent *",
 ]
 sandbox_exclusion_reason = "configured reviewers need their provider home and native sandbox; stealth state is external"
 
 [[rules.rules]]
 effect = "allow"
-command = [["agent-flow", ".agent-flow/cli.sh", "./.agent-flow/cli.sh", "agent-flow/cli.sh", "./agent-flow/cli.sh"], "agent"]
+command = ["agent-flow", "agent"]
 justification = "agent-flow agent workflow operations"
 
 [[rules.rules]]
 effect = "deny"
-command = [["agent-flow", ".agent-flow/cli.sh", "./.agent-flow/cli.sh", "agent-flow/cli.sh", "./agent-flow/cli.sh"], ["alignment-review", "clarify", "configure", "finish", "implement", "instructions", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
+command = ["agent-flow", ["alignment-review", "clarify", "configure", "finish", "implement", "instructions", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [[rules.rules]]
 effect = "deny"
-command = ["agent-flow", ["close", "home", "init", "install", "remote-alias", "--home", "--config", "--mode", "--execution"]]
+command = ["agent-flow", ["close", "home", "init", "remote-alias", "--home", "--config", "--mode", "--execution"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [instructions]
@@ -36,7 +32,7 @@ name = "agent-flow"
 [[instructions.blocks]]
 title = "Agent workflow (agent-flow)"
 body = '''
-- Before repository work, run `agent-flow agent discover` (or `.agent-flow/cli.sh agent discover` for an embedded installation). If configured, follow its returned instruction; otherwise continue normally without initializing agent-flow.
+- Before repository work, run `agent-flow agent discover`. If configured, follow its returned instruction; otherwise continue normally without initializing agent-flow.
 - Use only the `agent` command group, with storage options after `agent`. Use `agent current` and `agent paths` to find the current brief, execution, and workflow files; repeat discovery after changing checkout or branch. Keep stealth workflow files outside the source checkout.
 - Root commands are operator-only. Do not work around a denied command or a discovery error.
 '''

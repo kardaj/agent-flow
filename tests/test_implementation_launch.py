@@ -27,7 +27,7 @@ def launch_project(root: Path, *, automatic: bool = False, available: bool = Tru
         f"[workflow]\nstart_launches_agent = {str(automatic).lower()}\n\n"
         f"[adapters.codex]\ncommand = {json.dumps(str(provider))}\n"
     )
-    return root / ".agent-flow/cli.sh", config.read_bytes()
+    return Path("agent-flow"), config.read_bytes()
 
 
 @pytest.mark.parametrize("answer,launched", [("y\n", True), ("n\n", False), ("\n", False)])

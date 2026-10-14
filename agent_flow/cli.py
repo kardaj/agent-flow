@@ -37,7 +37,6 @@ from agent_flow.workflow import (
     finish_change,
     gate_review_plan,
     gate_status,
-    install_codex,
     invalidate_gate,
     launch_plan,
     mark_gate_clean,
@@ -46,7 +45,6 @@ from agent_flow.workflow import (
     render_prompt,
     status,
     sync_project,
-    template_sources,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -61,12 +59,6 @@ def main() -> None:
     except (OSError, ValueError, RuntimeError) as exc:
         click.ClickException(str(exc)).show()
         raise SystemExit(1) from exc
-
-
-def embedded_main() -> None:
-    """Run the embedded project-local workflow CLI."""
-
-    embedded_cli()
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -85,11 +77,6 @@ def cli(
 
     token = OPTIONS.set(StorageOptions(home, config_path, mode, execution))
     ctx.call_on_close(lambda: OPTIONS.reset(token))
-
-
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
-def embedded_cli() -> None:
-    """Run project-local agent-flow workflows."""
 
 
 @cli.group("home")
@@ -159,7 +146,6 @@ def remote_alias(remote: str) -> None:
     type=click.Choice(["swift-app", "web-app", "python-backend", "python-lib"]),
     show_default=True,
 )
-@click.option("--agents-md/--no-agents-md", default=True, help="Update AGENTS.md with a workflow nudge.")
 @click.option(
     "--agent/--no-agent", "launch_agent", default=True, help="Launch the configuration assistant after bootstrap."
 )
@@ -168,7 +154,6 @@ def remote_alias(remote: str) -> None:
 def init(
     name: str | None,
     flavor: str,
-    agents_md: bool,
     launch_agent: bool,
     provider: str | None,
     mode: str | None,
@@ -188,7 +173,7 @@ def init(
             paths = register_project(discover_root(), name=name, flavor=flavor)
             project = Project(paths.root, load_config(paths.root))
         else:
-            project = Project.init(name=name, flavor=flavor, update_agents_md=agents_md)
+            project = Project.init(name=name, flavor=flavor)
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Initialized agent-flow for {project.config.name} ({project.config.flavor}).")
@@ -216,7 +201,7 @@ def configure(provider: str | None) -> None:
 
 @cli.command()
 def sync() -> None:
-    """Refresh shared model defaults and the project-local embedded installation."""
+    """Refresh shared model defaults and workflow setup."""
 
     try:
         config = sync_project(discover_root())
@@ -226,8 +211,6 @@ def sync() -> None:
     if config.paths.mode == "stealth":
         click.echo(f"External config: {config.paths.config}")
         return
-    click.echo(f"Local CLI: {config.paths.agent_flow_dir / 'cli.sh'}")
-    click.echo(f"Embedded artifact: {config.paths.agent_flow_dir / 'agent-flow.pyz'}")
 
 
 @cli.command("new")
@@ -345,17 +328,6 @@ def finish() -> None:
     click.echo(json.dumps(result, indent=2))
 
 
-@cli.command()
-@click.argument("adapter", type=click.Choice(["codex"]))
-def install(adapter: str) -> None:
-    """Install adapter files."""
-
-    config = _config()
-    if adapter == "codex":
-        path = install_codex(config)
-        click.echo(str(path))
-
-
 @cli.group()
 @click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
 @click.option("--config", "config_path", type=click.Path(path_type=Path), help="Explicit external configuration.")
@@ -389,7 +361,7 @@ def lockdown_command() -> None:
     """Export the harness-neutral command policy without inspecting a project."""
     from agent_flow.harness import command_policy
 
-    _json(command_policy(cli, embedded_cli))
+    _json(command_policy(cli))
 
 
 @cli.command("manifest")
@@ -496,8 +468,6 @@ def agent_config_help() -> None:
         data["do_not_edit_directly"] = [
             "Execution snapshots; edit and review the canonical brief, then adopt its revision."
         ]
-        data["template_sources"]["inspect_command"] = f"{command} templates"
-        data["template_sources"]["local_override_dir"] = str(config.paths.templates)
     _json(data)
 
 
@@ -541,13 +511,6 @@ def agent_validate_brief_review(brief: str) -> None:
 
     config = _config()
     _json(gate_status(config, GateName.BRIEF_REVIEW.value, resolve_brief_path(config, brief)))
-
-
-@agent.command("templates")
-def agent_templates() -> None:
-    """Print JSON template source information."""
-
-    _json(template_sources(_config()))
 
 
 @agent.group("workbook")
@@ -1048,17 +1011,3 @@ def _launch_prompt(
     if config_status is not None:
         context_lines.extend(["", config_status])
     return prompt.rstrip() + "\n" + "\n".join(context_lines) + "\n"
-
-
-embedded_cli.add_command(new_command, "new")
-embedded_cli.add_command(sync)
-embedded_cli.add_command(configure)
-embedded_cli.add_command(clarify)
-embedded_cli.add_command(implement)
-embedded_cli.add_command(alignment_review)
-embedded_cli.add_command(status_command, "status")
-embedded_cli.add_command(finish)
-embedded_cli.add_command(agent)
-embedded_cli.add_command(lockdown_command)
-embedded_cli.add_command(manifest_command)
-embedded_cli.add_command(instructions_command)

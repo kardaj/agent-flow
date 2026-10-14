@@ -5,17 +5,16 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-import pytest
+import click
 from harness_manifest import expand_shell_command, from_json, load_manifest, to_json
 
+from agent_flow.cli import cli
 
-def run_cli(root: Path, *args: str, embedded: bool = False) -> subprocess.CompletedProcess:
-    command = (
-        ["./.agent-flow/cli.sh"] if embedded else [sys.executable, "-c", "from agent_flow.cli import main; main()"]
-    )
+
+def run_cli(root: Path, *args: str) -> subprocess.CompletedProcess:
+    command = ["agent-flow"]
     return subprocess.run(
         [*command, *args],
         cwd=root,
@@ -34,20 +33,20 @@ def decision(policy: dict, command: list[str]) -> str | None:
     return None
 
 
-@pytest.mark.parametrize("embedded", [False, True])
-def test_exports_are_project_independent_and_leave_no_files(tmp_path, embedded):
-    if embedded:
-        run_cli(tmp_path, "init", "--no-agent")
+def test_exports_are_project_independent_and_leave_no_files(tmp_path):
     (tmp_path / "agent-flow.config").write_text("invalid TOML [[[")
     before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    policy = json.loads(run_cli(tmp_path, "lockdown", embedded=embedded).stdout)
+    policy = json.loads(run_cli(tmp_path, "lockdown").stdout)
     assert set(policy) == {"schema", "allow", "deny", "unsandboxed"}
     assert policy["schema"] == 1
-    instructions = run_cli(tmp_path, "instructions", embedded=embedded).stdout
+    instructions = run_cli(tmp_path, "instructions").stdout
     assert all(line.startswith("- ") for line in instructions.splitlines())
     assert "agent-flow agent discover" in instructions
     assert "operator-only" in instructions
-    manifest_output = run_cli(tmp_path, "manifest", embedded=embedded).stdout
+    manifest_output = run_cli(tmp_path, "manifest").stdout
+    assert "cli.sh" not in json.dumps(policy)
+    assert "cli.sh" not in instructions
+    assert "cli.sh" not in manifest_output
     manifest = load_manifest(Path(__file__).resolve().parents[1] / "tool-manifest.toml")
     assert from_json(to_json(manifest)) == manifest
     assert from_json(manifest_output) == manifest
@@ -64,13 +63,13 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path, embedded):
 
 def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tmp_path):
     policy = json.loads(run_cli(tmp_path, "lockdown").stdout)
-    for executable in (
-        "agent-flow",
-        ".agent-flow/cli.sh",
-        "./.agent-flow/cli.sh",
-        "agent-flow/cli.sh",
-        "./agent-flow/cli.sh",
-    ):
+    with click.Context(cli, **cli.context_settings) as context:
+        root_options = {option for parameter in cli.get_params(context) for option in parameter.opts}
+    operator_entries = (set(cli.commands) - {"agent"}) | root_options
+    assert {tuple(entry["command"]) for entry in policy["deny"]} == {("agent-flow", name) for name in operator_entries}
+    for name in operator_entries:
+        assert decision(policy, ["agent-flow", name]) == "deny"
+    for executable in ("agent-flow",):
         for args in (
             ["discover"],
             ["--home", "/work", "--mode", "stealth", "current"],
@@ -95,7 +94,7 @@ def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tm
             assert decision(policy, [executable, name]) == "deny"
         assert decision(policy, [executable, "start"]) is None
         assert decision(policy, [executable]) is None
-    for name in ("home", "init", "close", "remote-alias", "install", "--home", "--config", "--mode", "--execution"):
+    for name in ("home", "init", "close", "remote-alias", "--home", "--config", "--mode", "--execution"):
         assert decision(policy, ["agent-flow", name]) == "deny"
     assert {tuple(entry["command"]) for entry in policy["unsandboxed"]} == {
         tuple(entry["command"]) for entry in policy["allow"]
@@ -119,11 +118,11 @@ def test_manifest_rules_match_the_registered_command_policy(tmp_path):
     }
 
 
-def test_embedded_agent_sync_and_prompts_stay_under_agent_prefix(tmp_path):
+def test_agent_sync_and_prompts_stay_under_installed_agent_prefix(tmp_path):
     run_cli(tmp_path, "init", "--no-agent")
-    result = run_cli(tmp_path, "agent", "sync", embedded=True)
+    result = run_cli(tmp_path, "agent", "sync")
     assert "Synchronized agent-flow" in result.stdout
     for mode in ("init-config", "configure", "implement", "clarify"):
-        prompt = run_cli(tmp_path, "agent", "prompt", mode, embedded=True).stdout
-        assert ".agent-flow/cli.sh agent" in prompt
-        assert ".agent-flow/cli.sh sync" not in prompt
+        prompt = run_cli(tmp_path, "agent", "prompt", mode).stdout
+        assert "agent-flow agent" in prompt
+        assert "cli.sh" not in prompt
