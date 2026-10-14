@@ -186,14 +186,20 @@ def rendered_prompt(root: Path, mode: str) -> str:
     return render_prompt(load_config(root), mode)
 
 
-def write_minimal_config(path: Path, *, name: str = "Example", extra: list[str] | None = None) -> None:
+def write_minimal_config(
+    path: Path,
+    *,
+    name: str = "Example",
+    surfaces: tuple[str, ...] = ("public_api", "packaging", "configuration", "observability"),
+    extra: list[str] | None = None,
+) -> None:
     lines = [
         "[project]",
         f'name = "{name}"',
         'flavor = "python-lib"',
         "",
         "[surfaces]",
-        'enabled = ["public_api", "packaging", "configuration", "observability"]',
+        f"enabled = {json.dumps(list(surfaces))}",
         "",
     ]
     if extra:
@@ -1255,7 +1261,7 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "canned implementation review prompt (`.agent-flow/cli.sh agent prompt review`)" in implement_prompt
     assert ".agent-flow/cli.sh agent review implementation --target <path> -o <log>" in implement_prompt
     assert ".agent-flow/cli.sh agent gate status --gate implementation-review --target <path>" in implement_prompt
-    assert "save the resolved objective verbatim" in implement_prompt
+    assert "holding the original request verbatim" in implement_prompt
     assert "Do not replace or activate a managed brief" in implement_prompt
     assert (
         ".agent-flow/cli.sh agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
@@ -1290,7 +1296,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
 
     for prompt in (clarify_prompt, review_prompt):
         assert "`persistence`: the `### persistence` body is raw DBML" in prompt
-        assert "`backend_integration`" in prompt
+        assert "- Surface ownership: use `api` for an HTTP contract" in prompt
         assert "`external_integrations` for direct third-party provider or service behavior" in prompt
         assert "`tests`:" not in prompt
 
@@ -1329,14 +1335,26 @@ def test_brief_prompts_render_guidance_only_for_enabled_surfaces(tmp_path: Path)
             assert disabled not in prompt
 
 
-def test_brief_prompts_omit_ownership_references_to_disabled_surfaces(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("surfaces", "present", "absent"),
+    [
+        (("api", "public_api"), "- Surface ownership: use `api` for an HTTP contract", "`external_integrations`"),
+        (("api", "public_api"), "- Surface ownership: use `api` for an HTTP contract", "`backend_integration`"),
+        (("public_api",), "- `public_api`: for each changed CLI command", "`api`"),
+        (("auth",), "- `auth`: say who gains or loses access", "`permissions`"),
+        (("backend_integration",), "- `backend_integration`: describe", "`auth`"),
+    ],
+)
+def test_brief_prompts_omit_cross_references_to_disabled_surfaces(
+    tmp_path: Path, surfaces: tuple[str, ...], present: str, absent: str
+) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    config = tmp_path / "agent-flow.config"
-    config.write_text(config.read_text().replace("enabled = [", 'enabled = ["api", ', 1))
+    write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
 
-    prompt = served_prompt(tmp_path, "clarify")
-    assert "- Surface ownership: use `api` for an HTTP contract" in prompt
-    assert "`external_integrations`" not in prompt
+    for mode in ("clarify", "review-brief"):
+        prompt = served_prompt(tmp_path, mode)
+        assert present in prompt
+        assert absent not in prompt
 
 
 def test_configuration_prompts_keep_failure_rule_as_its_own_bullet(tmp_path: Path) -> None:

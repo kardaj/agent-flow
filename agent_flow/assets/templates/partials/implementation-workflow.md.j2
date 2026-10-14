@@ -22,7 +22,15 @@ For findings from the user, a PR review, or the quality gate:
 
 ## Completion Rule
 
-If the work changes anything other than its workbook, it is not complete until an independent quality gate reports `ready`. Use the same contract for implementation, review, and gate freshness: for managed work, `<path>` is the active brief; for ad hoc work, save the resolved objective verbatim, including request-file contents and any user-approved clarifications, as a separate Markdown artifact in the resolved workflow workspace and use that file as `<path>`. Do not replace or activate a managed brief or overwrite its workbook. Pass this target explicitly even when another current brief exists. Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
+If the work changes anything other than its workbook, it is not complete until an independent quality gate reports `ready`.
+
+Choose one review target, `<path>`, and use it for implementation, review, and gate freshness:
+
+- Managed work: the active brief.
+- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Do not replace or activate a managed brief or overwrite its workbook.
+- Pass the target explicitly, even when another current brief exists.
+
+Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
 
 1. Run `{{ agent_cli }} review implementation --target <path> -o <log>`. It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
 2. For managed work, append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes, not the transcript.

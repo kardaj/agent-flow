@@ -528,7 +528,7 @@ def test_markdown_request_preserves_existing_active_brief(workspace, mode):
     assert request.read_text() in prompt
     assert "review implementation --target <path> -o <log>" in prompt
     assert "gate status --gate implementation-review --target <path>" in prompt
-    assert "save the resolved objective verbatim" in prompt
+    assert "holding the original request verbatim" in prompt
     review_prompt = w.run("agent", "prompt", "review").stdout
     assert (
         "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"

@@ -26,16 +26,16 @@ Critical Contact Surfaces contract shape:
 {% endif %}
 {% endif %}
 {% if "public_api" in enabled %}
-- `public_api`: for each changed CLI command or library call, say what its caller supplies, sees, and gets on failure, including compatibility or side effects that matter to that caller; use the `api` subsection instead when the public API is HTTP.
+- `public_api`: for each changed CLI command or library call, say what its caller supplies, sees, and gets on failure, including compatibility or side effects that matter to that caller{% if "api" in enabled %}; use the `api` subsection instead when the public API is HTTP{% endif %}.
 {% endif %}
 {% if "backend_integration" in enabled %}
-- `backend_integration`: describe what an app user sees when the client consumes its first-party backend without owning or changing the HTTP contract. Link the authoritative API specification when material and explain changed routing, displayed data, and failures from the user's point of view; leave unchanged schemas and server-side validation in that specification. Forwarding established authentication headers or mapping existing auth failures stays here; add `auth` only when login, sessions, authorization policy, credentials, or permissions change.
+- `backend_integration`: describe what an app user sees when the client consumes its first-party backend without owning or changing the HTTP contract. Link the authoritative API specification when material and explain changed routing, displayed data, and failures from the user's point of view; leave unchanged schemas and server-side validation in that specification. Forwarding established authentication headers or mapping existing auth failures stays here{% if "auth" in enabled %}; add `auth` only when login, sessions, authorization policy, credentials, or permissions change{% endif %}.
 {% endif %}
-{% if "api" in enabled or "backend_integration" in enabled %}
-- Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}. Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.
+{% if "api" in enabled %}
+- Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}.{% if "backend_integration" in enabled %} Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.{% endif %}
 {% endif %}
 {% if "auth" in enabled or "permissions" in enabled %}
-- `auth` and `permissions`: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
+- {% for surface in ["auth", "permissions"] if surface in enabled %}`{{ surface }}`{% if not loop.last %} and {% endif %}{% endfor %}: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
 {% endif %}
 {% if "background_jobs" in enabled %}
 - `background_jobs`: say who starts or depends on the work, when its result becomes visible, what happens on failure or cancellation, and which side effects the user can observe. Queue, transaction, concurrency, and retry mechanics belong in `High-Level Implementation Notes` only when material.
