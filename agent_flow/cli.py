@@ -234,24 +234,29 @@ def clarify(brief_or_request: str | None, ad_hoc: bool, provider: str | None) ->
     """Open a clarification loop."""
 
     config = _config()
+    brief_path, objective = _clarify_target(config, brief_or_request, ad_hoc)
+    if brief_path is not None:
+        result = validate_brief(config, brief_path)
+        click.echo(f"Brief: {brief_path}")
+        click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
+        click.echo("Clarification is not complete until a fresh ready brief quality gate is recorded.")
+    _launch_adapter(config, "clarify", brief_path=brief_path, objective=objective, provider=provider)
+
+
+def _clarify_target(config, brief_or_request: str | None, ad_hoc: bool) -> tuple[Path | None, str | None]:
+    """Resolve a clarification target, creating a durable brief for a new request."""
+
     if ad_hoc:
-        _launch_adapter(config, "clarify", objective=brief_or_request, provider=provider)
-        return
+        return None, brief_or_request
     if not brief_or_request:
-        _launch_adapter(config, "clarify", provider=provider)
-        return
+        return None, None
     try:
-        brief_path = resolve_brief_path(config, brief_or_request)
+        return resolve_brief_path(config, brief_or_request), None
     except FileNotFoundError:
         try:
-            brief_path = new_change(config, brief_or_request)
+            return new_change(config, brief_or_request), None
         except ConfigError as exc:
             raise click.ClickException(str(exc)) from exc
-    result = validate_brief(config, brief_path)
-    click.echo(f"Brief: {brief_path}")
-    click.echo(f"Brief validation: {'ok' if result.ok else 'needs work'}")
-    click.echo("Clarification is not complete until a fresh ready brief quality gate is recorded.")
-    _launch_adapter(config, "clarify", brief_path=brief_path, provider=provider)
 
 
 @cli.command()
@@ -261,6 +266,14 @@ def implement(brief_or_objective: str | None, provider: str | None) -> None:
     """Implement a reviewed brief, ordinary Markdown request, or ad hoc objective, leaving Git unchanged."""
 
     config = _config()
+    brief_path, objective = _implement_target(config, brief_or_objective)
+    click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
+    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective, provider=provider)
+
+
+def _implement_target(config, brief_or_objective: str | None) -> tuple[Path | None, str | None]:
+    """Resolve an implementation target to a managed brief or an ad hoc objective."""
+
     brief_path: Path | None = None
     objective: str | None = None
     if brief_or_objective:
@@ -284,8 +297,7 @@ def implement(brief_or_objective: str | None, provider: str | None) -> None:
             brief_path = None
         else:
             brief_path = brief_path.resolve()
-    click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
-    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective, provider=provider)
+    return brief_path, objective
 
 
 def _is_markdown_request(config: ProjectConfig, path: Path) -> bool:
@@ -374,17 +386,9 @@ def manifest_command() -> None:
     click.echo(to_json(tool_manifest()), nl=False)
 
 
-@cli.command("instructions")
-def instructions_command() -> None:
-    """Export minimal user-level agent instructions as Markdown bullets."""
-    from agent_flow.harness import INSTRUCTIONS
-
-    click.echo(INSTRUCTIONS, nl=False)
-
-
 @agent.command("discover")
 def agent_discover() -> None:
-    """Read-only discovery for user-level agent instructions."""
+    """Read-only discovery for user-invoked agent-flow skills."""
     from agent_flow.storage import agent_command, explain
 
     config = _config()
@@ -419,6 +423,40 @@ def agent_prompt(mode: str) -> None:
         click.echo(render_prompt(_config(), mode), nl=False)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+@agent.command("clarify")
+@click.argument("brief_or_request", required=False)
+@click.option("--ad-hoc", is_flag=True, help="Do not create a durable brief for raw requests.")
+def agent_clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
+    """Resolve or create the brief and print the clarification workflow for this session."""
+
+    config = _existing_valid_config()
+    brief_path, objective = _clarify_target(config, brief_or_request, ad_hoc)
+    _echo_session_prompt(config, "clarify", brief_path, objective)
+
+
+@agent.command("implement")
+@click.argument("brief_or_objective", required=False)
+def agent_implement(brief_or_objective: str | None) -> None:
+    """Activate the reviewed brief when needed and print the implementation workflow for this session."""
+
+    config = _existing_valid_config()
+    brief_path, objective = _implement_target(config, brief_or_objective)
+    _echo_session_prompt(config, "implement", brief_path, objective)
+
+
+def _echo_session_prompt(config, mode: str, brief_path: Path | None, objective: str | None) -> None:
+    """Prepare the workflow like an owner launch, then print its prompt instead of starting a session."""
+
+    try:
+        _prepare_launch_workspace(config, mode)
+        if mode == "implement" and brief_path is not None:
+            config, brief_path = _activate_implementation(config, brief_path)
+        prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(prompt, nl=False)
 
 
 @agent.command("paths")

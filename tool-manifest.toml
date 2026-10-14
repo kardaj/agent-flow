@@ -1,4 +1,4 @@
-schema_version = 2
+schema_version = 4
 name = "agent-flow"
 vars = ["AGENT_FLOW_HOME"]
 writable_roots = ["${AGENT_FLOW_HOME}", "~/.local/state/agent-flow"]
@@ -18,7 +18,7 @@ justification = "agent-flow agent workflow operations"
 
 [[rules.rules]]
 effect = "deny"
-command = ["agent-flow", ["alignment-review", "clarify", "configure", "finish", "implement", "instructions", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
+command = ["agent-flow", ["alignment-review", "clarify", "configure", "finish", "implement", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [[rules.rules]]
@@ -26,13 +26,30 @@ effect = "deny"
 command = ["agent-flow", ["close", "home", "init", "remote-alias", "--home", "--config", "--mode", "--execution"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
-[instructions]
-name = "agent-flow"
-
-[[instructions.blocks]]
-title = "Agent workflow (agent-flow)"
+[[skills]]
+name = "clarify-brief"
+invocation = "user"
+description = "Clarify an agent-flow Change Brief in this conversation: create one from a request, or refine an existing brief until its independent review reports ready."
 body = '''
-- Before repository work, run `agent-flow agent discover`. If configured, follow its returned instruction; otherwise continue normally without initializing agent-flow.
-- Use only the `agent` command group, with storage options after `agent`. Use `agent current` and `agent paths` to find the current brief, execution, and workflow files; repeat discovery after changing checkout or branch. Keep stealth workflow files outside the source checkout.
-- Root commands are operator-only. Do not work around a denied command or a discovery error.
+Run the agent-flow clarification workflow in this conversation.
+
+1. Run `agent-flow agent discover`. If it reports `"configured": false`, tell the user that agent-flow is not configured for this repository and stop; do not initialize it.
+2. Run `agent-flow agent clarify "<brief or request>"` with the brief path, padded number such as `0025`, or request the user gave, or `agent-flow agent clarify` when they gave none. Add `--ad-hoc` only when the user does not want a durable brief. The command resolves or creates the brief and prints the clarification workflow.
+3. Follow the printed workflow here until it reaches its completion state. Do not start a separate clarify session.
+
+Use only `agent-flow agent` commands, with storage options after `agent`. Root commands are operator-only; report a denied command or discovery error instead of working around it.
+'''
+
+[[skills]]
+name = "implement-brief"
+invocation = "user"
+description = "Implement an agent-flow Change Brief or ad hoc objective in this conversation, through its independent implementation review."
+body = '''
+Run the agent-flow implementation workflow in this conversation.
+
+1. Run `agent-flow agent discover`. If it reports `"configured": false`, tell the user that agent-flow is not configured for this repository and stop; do not initialize it.
+2. Run `agent-flow agent implement "<brief or objective>"` with the brief path, padded number such as `0025`, Markdown request file, or objective the user gave, or `agent-flow agent implement` to use the current Change Brief. The command activates a reviewed brief when needed and prints the implementation workflow.
+3. Follow the printed workflow here until its completion rule is satisfied. Do not start a separate implementation session.
+
+Use only `agent-flow agent` commands, with storage options after `agent`. Root commands are operator-only; report a denied command or discovery error instead of working around it.
 '''

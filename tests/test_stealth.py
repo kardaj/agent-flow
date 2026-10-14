@@ -970,3 +970,76 @@ def test_agent_storage_options_and_emitted_commands_keep_allowlisted_prefix(work
     assert len(w.json("agent", "execution", "list")) == 1
     assert "No such command" in w.run("execution", "list", ok=False).stderr
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_agent_implement_activates_reviewed_brief_and_prints_workflow_without_launch(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    unreviewed = Path(w.run("new", "unreviewed").stdout.strip())
+    result = w.run("agent", "implement", unreviewed.stem, ok=False)
+    assert "fresh ready brief quality gate" in result.stderr
+    assert w.json("agent", "current") == {}
+    brief = w.brief()
+    prompt = w.run("agent", "implement", brief.stem).stdout
+    active = w.json("agent", "current")
+    assert active["id"] == brief.stem
+    assert prompt.startswith(w.run("agent", "prompt", "implement").stdout.rstrip())
+    assert "Mode: brief-targeted implementation" in prompt
+    assert f"Change Brief: {active['brief_path']}" in prompt
+    managed = {path: path.read_bytes() for path in w.base.rglob("*") if path.is_file()}
+    assert w.run("agent", "implement").stdout == prompt
+    assert w.run("agent", "implement", brief.stem).stdout == prompt
+    assert {path: path.read_bytes() for path in w.base.rglob("*") if path.is_file()} == managed
+    assert w.json("agent", "current") == active
+    assert "another change is active" in w.run("agent", "implement", unreviewed.stem, ok=False).stderr
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    if mode == "stealth":
+        assert list(w.source.iterdir()) == [w.source / "source.txt"]
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_agent_implement_keeps_ad_hoc_objective_out_of_managed_state(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    briefs = Path(w.json("agent", "paths")["briefs"])
+    before = sorted(briefs.glob("*"))
+    prompt = w.run("agent", "implement", "Fix the typo").stdout
+    assert "Mode: ad hoc implementation\nObjective: Fix the typo\n" in prompt
+    assert w.json("agent", "current") == {}
+    assert sorted(briefs.glob("*")) == before
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_agent_clarify_resolves_or_creates_brief_and_prints_workflow_without_launch(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    workflow = w.run("agent", "prompt", "clarify").stdout
+    briefs = Path(w.json("agent", "paths")["briefs"])
+    prompt = w.run("agent", "clarify", "add export").stdout
+    (created,) = briefs.glob("*-add-export.md")
+    assert prompt.startswith(workflow.rstrip())
+    assert f"Mode: brief-targeted clarification\nChange Brief: {created}\n" in prompt
+    assert w.run("agent", "clarify", created.stem[:4]).stdout == prompt
+    before = sorted(briefs.iterdir())
+    assert (
+        "Mode: ad hoc clarification\nObjective: tweak docs\n"
+        in w.run("agent", "clarify", "--ad-hoc", "tweak docs").stdout
+    )
+    assert "Mode: raw clarification chat" in w.run("agent", "clarify").stdout
+    assert sorted(briefs.iterdir()) == before
+    assert w.json("agent", "current") == {}
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+
+
+@pytest.mark.parametrize("command", [["clarify", "add export"], ["implement", "Fix the typo"]])
+def test_agent_workflow_entry_points_never_initialize_an_unconfigured_repository(workspace, command):
+    w = workspace
+    assert w.json("agent", "discover")["configured"] is False
+    result = w.run("agent", *command, ok=False)
+    assert "missing agent-flow.config" in result.stderr
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+    assert not w.home.exists()
+    assert not w.state.exists()
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()

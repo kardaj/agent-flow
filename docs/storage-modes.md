@@ -110,11 +110,7 @@ Edit the canonical brief, not its adopted execution snapshot. When either the ca
 
 ## Codex and Claude integration
 
-The installed CLI is the entry point for both providers. `agent-flow instructions` exports the minimal user-level instructions, and `agent-flow lockdown` exports a harness-neutral command policy for Codex and Claude. See [User-level harness integration](harness-integration.md) for the dotfiles import contract and its prefix-policy boundaries. The discovery instruction is:
-
-```markdown
-Before working in a repository, run `agent-flow agent discover`. If it reports a configured project, follow its returned workflow instruction.
-```
+The installed CLI is the entry point for both providers. Its schema-4 manifest exports `clarify-brief` and `implement-brief` as explicit user-invoked skills, and `agent-flow lockdown` retains its harness-neutral command policy for Codex and Claude. Each skill runs `agent-flow agent discover`, then, when configured, enters its workflow in the current conversation with `agent-flow agent clarify` or `agent-flow agent implement`. Unconfigured repositories are left unchanged. The manifest exports no always-loaded instructions. See [User-level harness integration](harness-integration.md) for the import contract, provider invocation controls, and prefix-policy boundaries.
 
 No repository instruction files are required. Alternatively, launch through `agent-flow implement`, `clarify`, or `configure` with `--provider codex|claude`. Owner launches use the source checkout as their working directory and request provider access to the selected external project store, local state directory, and the selected configuration's parent directory. This includes explicit configurations outside the registered project store. Workflow directories are created before launching a provider when necessary. Provider permissions still apply; an already-running session may require access to those directories before it can edit workflow records. Read-only reviews retain their existing native permission controls and can target resolved external briefs or execution snapshots.
 

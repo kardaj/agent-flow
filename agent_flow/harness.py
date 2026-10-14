@@ -10,13 +10,6 @@ from pathlib import Path
 import click
 from harness_manifest import ToolManifest, from_dict
 
-# No heading: consumers place the bullets in AGENTS.md or CLAUDE.md.
-INSTRUCTIONS = """\
-- Before repository work, run `agent-flow agent discover`. If configured, follow its returned instruction; otherwise continue normally without initializing agent-flow.
-- Use only the `agent` command group, with storage options after `agent`. Use `agent current` and `agent paths` to find the current brief, execution, and workflow files; repeat discovery after changing checkout or branch. Keep stealth workflow files outside the source checkout.
-- Root commands are operator-only. Do not work around a denied command or a discovery error.
-"""
-
 INSTALLED_COMMANDS = ("agent-flow",)
 
 

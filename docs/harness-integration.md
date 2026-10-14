@@ -3,26 +3,31 @@
 Agent-flow publishes its harness integration from the CLI:
 
 ```sh
-agent-flow manifest      # Versioned JSON tool manifest
-agent-flow lockdown      # JSON command-prefix policy
-agent-flow instructions  # Markdown bullets without a heading
+agent-flow manifest  # Versioned JSON tool manifest
+agent-flow lockdown  # JSON command-prefix policy
 ```
 
 These commands are read-only, work outside a configured repository, and do not read project configuration or create workflow state. They are operator entry points intended for the harness renderer. No files in the user's harness are changed by these commands.
 
 ## Tool manifest
 
-The canonical `tool-manifest.toml` at the repository root declares the tool name, required variable names, inline command rules, writable roots, network domains, and agent instructions. It ships in the wheel and source distribution. `agent-flow manifest` loads that data and emits the versioned JSON from `harness_manifest.to_json`; a consumer validates it with `harness_manifest.from_json`. Agent-flow tracks the `main` branch of the stdlib-only `harness-manifest` dependency from the `packages/harness-manifest` subdirectory of harness-factory. The `tool.uv.upgrade = true` setting refreshes dependencies, including the `main` branch, during normal uv resolution. The generated `uv.lock` is local and ignored by Git.
+The canonical `tool-manifest.toml` at the repository root declares the tool name, required variable names, inline command rules, writable roots, network domains, and user-invoked skills. It ships in the wheel and source distribution. `agent-flow manifest` loads that data and emits the versioned JSON from `harness_manifest.to_json`; a consumer validates it with `harness_manifest.from_json`. Agent-flow tracks the `main` branch of the stdlib-only `harness-manifest` dependency from the `packages/harness-manifest` subdirectory of harness-factory. The `tool.uv.upgrade = true` setting refreshes dependencies, including the `main` branch, during normal uv resolution. The generated `uv.lock` is local and ignored by Git.
 
-The manifest uses schema 2 so writable roots remain portable: `${AGENT_FLOW_HOME}` takes the work home from the environment, and `~/.local/state/agent-flow` names the default state folder. `vars` declares `AGENT_FLOW_HOME`; each environment supplies its value. The CLI leaves these expressions unchanged and never exports resolved host paths or variable values. Before applying the manifest, the harness calls `harness_manifest.resolve_manifest(manifest, home=home_path, variables=values)` with its own home path and supplied variable values. Environments using a custom state location must also provide that location in their sandbox configuration.
+The manifest uses schema 4 for inline skills and portable writable roots: `${AGENT_FLOW_HOME}` takes the work home from the environment, and `~/.local/state/agent-flow` names the default state folder. `vars` declares `AGENT_FLOW_HOME`; each environment supplies its value. The CLI leaves these expressions unchanged and never exports resolved host paths or variable values. Before applying the manifest, the harness calls `harness_manifest.resolve_manifest(manifest, home=home_path, variables=values)` with its own home path and supplied variable values. Environments using a custom state location must also provide that location in their sandbox configuration.
 
 Only agent-flow's own command prefixes are allowed or excluded from the sandbox. The inline rules match the existing lockdown policy; tests compare them with the CLI registry so new operator commands require a manifest update. The manifest declares no network domains and no installs. Package names, install sources, and the Python version used for installation remain in the dotfiles bootstrap configuration.
 
-The harness can replace its per-tool copies with this single export once it supports importing manifests. Keep `lockdown` and `instructions` consumers working during that transition; both commands retain their existing output contracts.
+## User-invoked workflows
 
-## Legacy exports into the dotfiles harness
+The manifest exports exactly two self-contained skills, both with `invocation = "user"`: `clarify-brief` and `implement-brief`. Each runs `agent-flow agent discover`, stops without initializing an unconfigured repository, then enters its workflow with `agent-flow agent clarify` or `agent-flow agent implement`, passing the brief reference, request, or objective from the user's invocation. The user's current conversation follows the printed workflow; no separate provider session is started. Storage selectors stay after `agent`; root commands remain operator-only. The skill bodies only route to the CLI: the workflow prompts stay in the CLI and are not duplicated in the skills, which bundle no scripts or installation paths.
 
-At render time, invoke the installed CLI using the same subprocess pattern as `harness/xdev.py`: check the exit status, capture stdout, and set a timeout. Parse the JSON with `harness_factory.command_policy.parse_command_policy(payload, name="agent-flow")`, replace the existing `agent-flow` rule set, and add the `instructions` output to a shared instruction block. Validate both exports before writing any rendered files. Both Codex and Claude should receive this rule set and instruction block; the factory renders them into the provider's native policy and `AGENTS.md` or `CLAUDE.md` respectively.
+Agent-flow owns the names, descriptions, and bodies. Dotfiles selects the tool, imports the manifest through `harness_factory.exports.ManifestExport`, and renders each skill at the provider's supported discovery location. For Codex, `agents/openai.yaml` inside each skill sets `policy.allow_implicit_invocation: false`; for Claude, `SKILL.md` sets `disable-model-invocation: true`. The manifest has no always-loaded `instructions`, and the former `agent-flow instructions` export is removed. Neither workflow is selected implicitly during unrelated repository work.
+
+Before onboarding, review the exported wording, render a preview, and verify discovery with the installed Codex and Claude CLIs in isolated candidate homes. Obtain approval for any resulting generated `AGENTS.md` or `CLAUDE.md` diff before applying it. Regenerate and deploy only after that approval. Older harnesses that cannot consume schema 4 must be upgraded, and harnesses that imported `agent-flow instructions` must drop that export.
+
+## Command policy
+
+`lockdown` retains its existing schema-1 prefix-policy contract for legacy consumers. Prefer the inline rules from the versioned manifest for new integrations.
 
 The shape consumed by the factory is:
 
@@ -41,12 +46,14 @@ Every registered non-agent root command and root option is denied explicitly. Th
 
 Schema 1 cannot express “deny everything except this prefix,” exact bare-command matches, or arbitrary shell normalization. Bare invocations, unknown commands, absolute executable paths, interpreter wrappers, and attached root options such as `--home=/work` are not granted permission by this export; the consumer's fallback policy governs unmatched forms. A harness requiring exhaustive denial must additionally normalize invocations and reject non-agent calls in its command guard. Do not treat this prefix export as a security boundary against arbitrary shell execution, or combine it with broad executable allowances. Root options placed before `agent` are not the supported agent interface.
 
-Global agent instructions are deliberately small; use the exact output of `agent-flow instructions` instead of copying discovery logic into the harness. The CLI resolves configuration, execution bindings, and workflow prompts at runtime. After an installation upgrade, regenerate the harness to refresh both exports. Existing embedded installations require a user-run `agent-flow sync` to remove retired repository installation files.
+The CLI resolves configuration, execution bindings, and workflow prompts at skill invocation time. After an installation upgrade, preview the regenerated skill files and instruction removals before deployment. Existing embedded installations require a user-run `agent-flow sync` to remove retired repository installation files.
 
 ## Agent command interface
 
 ```sh
 agent-flow agent discover
+agent-flow agent clarify [BRIEF_OR_REQUEST] [--ad-hoc]
+agent-flow agent implement [BRIEF_OR_OBJECTIVE]
 agent-flow agent --home ~/work --mode stealth current
 agent-flow agent --execution EXECUTION_ID execution update rebind
 agent-flow agent execution list
@@ -58,4 +65,4 @@ agent-flow agent sync
 agent-flow agent status
 ```
 
-Storage selectors are accepted after `agent`, before its subcommand. Existing root selector syntax remains available to users, but generated agent prompts use the allowlisted prefix. Agent selectors override inherited root selectors when both are present. Execution operations have moved from the root to `agent execution`; the former root spelling is no longer available. User lifecycle entry points such as `new`, `implement`, `finish`, and `close` stay at the root. `implement <brief>` activates the reviewed brief and launches the provider; the former `start` command is removed. Agent-flow never creates or switches Git branches. `agent sync` performs the same mechanical synchronization as the user `sync` command without launching a configuration assistant.
+Storage selectors are accepted after `agent`, before its subcommand. Existing root selector syntax remains available to users, but generated agent prompts use the allowlisted prefix. Agent selectors override inherited root selectors when both are present. Execution operations have moved from the root to `agent execution`; the former root spelling is no longer available. User lifecycle entry points such as `new`, `implement`, `finish`, and `close` stay at the root. `implement <brief>` activates the reviewed brief and launches the provider; the former `start` command is removed. `agent clarify` and `agent implement` resolve their argument exactly like the root `clarify` and `implement` commands, including creating a brief for a new clarification request and activating a reviewed brief, but print the workflow prompt with its invocation context instead of launching a provider. They require an existing valid configuration and never initialize a repository. Agent-flow never creates or switches Git branches. `agent sync` performs the same mechanical synchronization as the user `sync` command without launching a configuration assistant.

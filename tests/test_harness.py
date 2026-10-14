@@ -39,13 +39,8 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path):
     policy = json.loads(run_cli(tmp_path, "lockdown").stdout)
     assert set(policy) == {"schema", "allow", "deny", "unsandboxed"}
     assert policy["schema"] == 1
-    instructions = run_cli(tmp_path, "instructions").stdout
-    assert all(line.startswith("- ") for line in instructions.splitlines())
-    assert "agent-flow agent discover" in instructions
-    assert "operator-only" in instructions
     manifest_output = run_cli(tmp_path, "manifest").stdout
     assert "cli.sh" not in json.dumps(policy)
-    assert "cli.sh" not in instructions
     assert "cli.sh" not in manifest_output
     manifest = load_manifest(Path(__file__).resolve().parents[1] / "tool-manifest.toml")
     assert from_json(to_json(manifest)) == manifest
@@ -54,7 +49,12 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path):
     assert manifest.vars == ("AGENT_FLOW_HOME",)
     assert manifest.writable_roots == (Path("${AGENT_FLOW_HOME}"), Path("~/.local/state/agent-flow"))
     assert manifest.installs == ()
-    assert manifest.instructions.blocks[0].body == instructions
+    assert manifest.instructions is None
+    assert [(skill.name, skill.invocation) for skill in manifest.skills] == [
+        ("clarify-brief", "user"),
+        ("implement-brief", "user"),
+    ]
+    assert json.loads(manifest_output)["schema_version"] == 4
     assert manifest.network_domains == ()
     assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
     assert not Path(os.environ["AGENT_FLOW_HOME"]).exists()
@@ -86,13 +86,13 @@ def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tm
             "finish",
             "status",
             "lockdown",
-            "instructions",
             "manifest",
             "--help",
             "-h",
         ):
             assert decision(policy, [executable, name]) == "deny"
         assert decision(policy, [executable, "start"]) is None
+        assert decision(policy, [executable, "instructions"]) is None
         assert decision(policy, [executable]) is None
     for name in ("home", "init", "close", "remote-alias", "--home", "--config", "--mode", "--execution"):
         assert decision(policy, ["agent-flow", name]) == "deny"
@@ -126,3 +126,24 @@ def test_agent_sync_and_prompts_stay_under_installed_agent_prefix(tmp_path):
         prompt = run_cli(tmp_path, "agent", "prompt", mode).stdout
         assert "agent-flow agent" in prompt
         assert "cli.sh" not in prompt
+
+
+def test_exported_skills_enter_their_workflow_through_the_agent_group(tmp_path):
+    manifest = from_json(run_cli(tmp_path, "manifest").stdout)
+    policy = json.loads(run_cli(tmp_path, "lockdown").stdout)
+    run_cli(tmp_path, "init", "--no-agent")
+    initialized = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for skill, mode in zip(manifest.skills, ("clarify", "implement"), strict=True):
+        assert skill.invocation == "user"
+        assert skill.body.index("`agent-flow agent discover`") < skill.body.index(f"`agent-flow agent {mode} ")
+        assert '`"configured": false`' in skill.body
+        assert "do not initialize it" in skill.body
+        assert "Do not start a separate" in skill.body
+        assert "Root commands are operator-only" in skill.body
+        assert decision(policy, ["agent-flow", "agent", mode]) == "allow"
+        workflow = run_cli(tmp_path, "agent", "prompt", mode).stdout
+        assert all(line not in skill.body for line in workflow.splitlines() if len(line) > 40)
+        assert run_cli(tmp_path, "agent", mode, "--ad-hoc" if mode == "clarify" else "Fix it").stdout.startswith(
+            workflow.rstrip()
+        )
+    assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == initialized
