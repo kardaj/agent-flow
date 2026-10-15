@@ -124,7 +124,9 @@ def test_missing_or_failed_start_keeps_queued_record(tmp_path: Path) -> None:
     record = _mark(tmp_path, a.path, "review-a")
     before = record.read_bytes()
     b_before = b.path.read_bytes()
-    assert _cli(tmp_path, "implement", b.id).returncode != 0
+    blocked = _cli(tmp_path, "implement", b.id)
+    assert blocked.returncode != 0
+    assert f"agent-flow clarify {b.id}` first" in blocked.stderr
     assert _status(tmp_path, b.path)["reason"] == "no_record"
     assert b.path.read_bytes() == b_before
     assert record.read_bytes() == before

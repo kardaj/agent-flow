@@ -53,7 +53,7 @@ The CLI resolves configuration, execution bindings, and workflow prompts at skil
 ```sh
 agent-flow agent discover
 agent-flow agent clarify [BRIEF_OR_REQUEST] [--ad-hoc]
-agent-flow agent implement [BRIEF_OR_OBJECTIVE]
+agent-flow agent implement [BRIEF_OR_OBJECTIVE] [--archive-current]
 agent-flow agent --home ~/work --mode stealth current
 agent-flow agent --execution EXECUTION_ID execution update rebind
 agent-flow agent execution list
@@ -66,3 +66,5 @@ agent-flow agent status
 ```
 
 Storage selectors are accepted after `agent`, before its subcommand. Existing root selector syntax remains available to users, but generated agent prompts use the allowlisted prefix. Agent selectors override inherited root selectors when both are present. Execution operations have moved from the root to `agent execution`; the former root spelling is no longer available. User lifecycle entry points such as `new`, `implement`, `finish`, and `close` stay at the root. `implement <brief>` activates the reviewed brief and launches the provider; the former `start` command is removed. `agent clarify` and `agent implement` resolve their argument exactly like the root `clarify` and `implement` commands, including creating a brief for a new clarification request and activating a reviewed brief, but print the workflow prompt with its invocation context instead of launching a provider. They require an existing valid configuration and never initialize a repository. Agent-flow never creates or switches Git branches. `agent sync` performs the same mechanical synchronization as the user `sync` command without launching a configuration assistant.
+
+When a brief needs a fresh ready review, `implement` reports the concrete `clarify <brief>` command to run first, then retry. The suggested command preserves storage selection and uses the agent entry point when implementation was requested through `agent implement`. Root `implement` offers a confirmation to archive conflicting current work unfinished; `--archive-current` explicitly accepts that choice. The agent entry point accepts the archive flag with user authorization, and otherwise reports the required choice without prompting. Archival preserves the original todo brief and attempt artifacts; it neither records a clean review nor waives implementation review. See [storage modes](storage-modes.md) for archive locations.

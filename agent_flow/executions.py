@@ -14,6 +14,10 @@ from agent_flow.models import ProjectConfig
 from agent_flow.storage import check_write_paths, local_lock, read_json, write_json
 
 
+class BriefReviewRequiredError(ValueError):
+    """Activation needs a fresh independent brief review."""
+
+
 def hash_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -61,7 +65,7 @@ def checked_source(config: ProjectConfig, target: str) -> Path:
     if not validation.ok:
         raise ValueError(f"brief validation failed: {validation.to_dict()}")
     if gate_status(config, "brief-review", source)["state"] != "QUALITY_GATE_FRESH":
-        raise ValueError("fresh ready brief quality gate is required before implementation")
+        raise BriefReviewRequiredError("fresh ready brief quality gate is required before implementation")
     return source
 
 

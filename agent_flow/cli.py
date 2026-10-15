@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -21,12 +22,14 @@ from agent_flow.adapters.structured_review import StructuredReviewAdapter, Subpr
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
+from agent_flow.executions import BriefReviewRequiredError
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
 from agent_flow.workflow import (
     PROMPT_NAMES,
+    ActiveChangeExistsError,
     activate_change,
     alignment_review_plan,
     artifacts_add,
@@ -262,13 +265,20 @@ def _clarify_target(config, brief_or_request: str | None, ad_hoc: bool) -> tuple
 @cli.command()
 @click.argument("brief_or_objective", required=False)
 @click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
-def implement(brief_or_objective: str | None, provider: str | None) -> None:
-    """Implement a reviewed brief, ordinary Markdown request, or ad hoc objective, leaving Git unchanged."""
+@click.option("--archive-current", is_flag=True, help="Preserve conflicting current work as an unfinished attempt.")
+def implement(brief_or_objective: str | None, provider: str | None, archive_current: bool) -> None:
+    """Implement a brief, ordinary Markdown request, or ad hoc objective, leaving Git unchanged."""
 
     config = _config()
     brief_path, objective = _implement_target(config, brief_or_objective)
-    click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
-    _launch_adapter(config, "implement", brief_path=brief_path, objective=objective, provider=provider)
+    _launch_adapter(
+        config,
+        "implement",
+        brief_path=brief_path,
+        objective=objective,
+        provider=provider,
+        archive_current=archive_current,
+    )
 
 
 def _implement_target(config, brief_or_objective: str | None) -> tuple[Path | None, str | None]:
@@ -438,21 +448,41 @@ def agent_clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
 
 @agent.command("implement")
 @click.argument("brief_or_objective", required=False)
-def agent_implement(brief_or_objective: str | None) -> None:
+@click.option("--archive-current", is_flag=True, help="Preserve conflicting current work unfinished when authorized.")
+def agent_implement(brief_or_objective: str | None, archive_current: bool) -> None:
     """Activate the reviewed brief when needed and print the implementation workflow for this session."""
 
     config = _existing_valid_config()
     brief_path, objective = _implement_target(config, brief_or_objective)
-    _echo_session_prompt(config, "implement", brief_path, objective)
+    _echo_session_prompt(
+        config,
+        "implement",
+        brief_path,
+        objective,
+        archive_current=archive_current,
+    )
 
 
-def _echo_session_prompt(config, mode: str, brief_path: Path | None, objective: str | None) -> None:
+def _echo_session_prompt(
+    config,
+    mode: str,
+    brief_path: Path | None,
+    objective: str | None,
+    *,
+    archive_current: bool = False,
+) -> None:
     """Prepare the workflow like an owner launch, then print its prompt instead of starting a session."""
 
     try:
-        _prepare_launch_workspace(config, mode)
+        _prepare_launch_workspace(config, mode, brief_path)
         if mode == "implement" and brief_path is not None:
-            config, brief_path = _activate_implementation(config, brief_path)
+            activated = _activate_implementation(
+                config,
+                brief_path,
+                archive_current=archive_current,
+            )
+            assert activated is not None  # Non-interactive activation either succeeds or raises.
+            config, brief_path = activated
         prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -932,24 +962,36 @@ def _launch_adapter(
     required: bool = True,
     provider: str | None = None,
     config_status: str | None = None,
+    archive_current: bool = False,
 ) -> bool:
-    _prepare_launch_workspace(config, mode)
+    _prepare_launch_workspace(config, mode, brief_path)
     plan = launch_plan(config, brief_path, provider=provider)
     if not _confirm_agent_launch(plan, mode, config.paths.root):
         return False
 
     if mode == "implement" and brief_path is not None:
-        config, brief_path = _activate_implementation(config, brief_path)
+        activated = _activate_implementation(
+            config,
+            brief_path,
+            interactive=True,
+            archive_current=archive_current,
+        )
+        if activated is None:
+            click.echo("Implementation session was not started.")
+            return False
+        config, brief_path = activated
         plan = launch_plan(config, brief_path, provider=provider)
 
+    if mode == "implement":
+        click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
     return _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status)
 
 
-def _prepare_launch_workspace(config: ProjectConfig, mode: str) -> None:
+def _prepare_launch_workspace(config: ProjectConfig, mode: str, brief_path: Path | None = None) -> None:
     if config.paths.mode == "stealth":
         from agent_flow.executions import require_implementation_execution
 
-        if mode == "implement":
+        if mode == "implement" and brief_path is None:
             require_implementation_execution(config)
         # Stealth path resolution (storage.py) always sets both directories.
         assert config.paths.local_state is not None and config.paths.project_store is not None
@@ -1000,13 +1042,38 @@ def _adapters() -> CliAdapters:
     return adapters if isinstance(adapters, CliAdapters) else CliAdapters()
 
 
-def _activate_implementation(config: ProjectConfig, brief_path: Path) -> tuple[ProjectConfig, Path]:
-    try:
-        activate_change(config, str(brief_path))
-        config = load_config(config.paths.root)
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise click.ClickException(str(exc)) from exc
-    return config, config.paths.current / "CHANGE.md"
+def _activate_implementation(
+    config: ProjectConfig,
+    brief_path: Path,
+    *,
+    interactive: bool = False,
+    archive_current: bool = False,
+) -> tuple[ProjectConfig, Path] | None:
+    while True:
+        try:
+            activate_change(
+                config,
+                str(brief_path),
+                archive_current=archive_current,
+            )
+            config = load_config(config.paths.root)
+            return config, config.paths.current / "CHANGE.md"
+        except BriefReviewRequiredError as exc:
+            from agent_flow.storage import agent_command, cli_command
+
+            command = cli_command(config.paths) if interactive else agent_command(config.paths)
+            raise click.ClickException(
+                f"{exc}. Run `{command} clarify {shlex.quote(brief_path.stem)}` first, then retry implementation."
+            ) from exc
+        except ActiveChangeExistsError as exc:
+            if not interactive:
+                raise click.ClickException(str(exc)) from exc
+            click.echo(str(exc))
+            if not click.confirm("Archive the current unfinished work and implement this brief?", default=False):
+                return None
+            archive_current = True
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise click.ClickException(str(exc)) from exc
 
 
 def _confirm_agent_launch(plan: dict, mode: str, root: Path) -> bool:

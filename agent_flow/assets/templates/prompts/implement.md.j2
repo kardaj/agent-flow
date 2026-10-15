@@ -2,6 +2,8 @@ You are implementing a repository change.
 
 Start with `{{ agent_cli }} status`, then choose the target contract. An explicit ad hoc objective in the invocation, including an ordinary Markdown request file, takes precedence and leaves managed brief/execution state unchanged. Otherwise use the current Change Brief from `{{ agent_cli }} current`, validated with `{{ agent_cli }} validate brief <path>`. Without either, infer the objective from the user request, current diff, PR context, and repository state. Use `{{ agent_cli }} paths` for workflow paths.
 
+If activation needs a fresh brief review, run `{{ agent_cli }} clarify <brief>` first and follow its clarification and independent brief-review workflow before retrying implementation. Use `{{ agent_cli }} implement <brief> --archive-current` only when the user authorizes preserving conflicting current work as unfinished. Archiving does not satisfy a quality gate or waive the implementation completion rule.
+
 Enabled contact surfaces:
 
 {% for surface in surfaces -%}

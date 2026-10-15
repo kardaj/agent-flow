@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from agent_flow import __version__
 from agent_flow.adapters import PROVIDERS, codex_review_args, resolve_provider
@@ -263,25 +264,56 @@ def new_change(config: ProjectConfig, slug: str) -> Path:
     return create_brief(config, slug).path
 
 
-def activate_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:
+class ActiveChangeExistsError(RuntimeError):
+    """Replacing active work requires an explicit archive choice."""
+
+
+def activate_change(config: ProjectConfig, brief_or_id: str, *, archive_current: bool = False) -> dict[str, Any]:
     """Activate a reviewed brief, or reuse the selected change without resetting it."""
 
     source = resolve_brief_path(config, brief_or_id)
     active = current(config)
     if active:
-        if config.paths.mode == "stealth":
-            require_implementation_execution(config)
         canonical = (
             config.paths.briefs / active["execution"]["brief_file"]
             if config.paths.mode == "stealth"
             else config.paths.briefs / f"{active['id']}.md"
         )
         if source not in {config.paths.current / "CHANGE.md", canonical}:
-            raise RuntimeError("another change is active; finish or abandon it before implementing this brief")
-        return {"current": active, "source_brief": str(source), "git_action": "not_mutated"}
+            # Resolve prerequisite failures before offering to archive any current work.
+            checked_source(config, brief_or_id)
+            if not archive_current:
+                raise ActiveChangeExistsError(
+                    "another change is active; use --archive-current to preserve it unfinished before implementing this brief"
+                )
+            archive_unfinished_change(config)
+            config = load_config(config.paths.root)
+        else:
+            if config.paths.mode == "stealth":
+                require_implementation_execution(config)
+            return {"current": active, "source_brief": str(source), "git_action": "not_mutated"}
     if config.paths.mode == "stealth":
         return start_execution(config, brief_or_id)
     return _activate_embedded_change(config, brief_or_id)
+
+
+def archive_unfinished_change(config: ProjectConfig) -> None:
+    """Preserve the entire attempt and leave its canonical brief available to retry."""
+
+    if config.paths.mode == "stealth":
+        from agent_flow.storage import OPTIONS
+
+        if OPTIONS.get().execution:
+            raise ValueError(
+                "archive the selected execution with execution update abandon, then retry without --execution"
+            )
+        update_execution(config, "abandon")
+        return
+    brief = read_brief(config.paths.current / "CHANGE.md")
+    archive = config.paths.done.parent / "archived" / brief.id / uuid4().hex
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    config.paths.current.rename(archive)
+    config.paths.current.mkdir(parents=True, exist_ok=True)
 
 
 def _activate_embedded_change(config: ProjectConfig, brief_or_id: str) -> dict[str, Any]:

@@ -347,25 +347,47 @@ def test_implement_activates_and_reuses_reviewed_brief_without_git_mutations(wor
     assert {path: path.read_bytes() for path in preserved} == preserved
     assert w.json("agent", "gate", "status", "--gate", "implementation-review")["state"] == "QUALITY_GATE_FRESH"
     other = w.brief("other")
-    result = w.run("implement", other.stem, ok=False)
-    assert "another change is active" in result.stderr
+    result = w.run("implement", other.stem, input_text="n\n")
+    assert "another change is active" in result.stdout
     assert w.json("agent", "current") == active
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
-def test_implement_requires_review_before_activation(workspace, mode):
+@pytest.mark.parametrize("agent_session", [False, True])
+@pytest.mark.parametrize("review", ["missing", "stale"])
+def test_unreviewed_implementation_gives_a_working_clarify_command(workspace, mode, agent_session, review):
     w = workspace
+    w.home = w.base / "work home"
+    w.env["AGENT_FLOW_HOME"] = str(w.home)
     w.run("init", "--mode", mode, "--no-agent")
     brief = Path(w.run("new", "unreviewed").stdout.strip())
+    if review == "stale":
+        w.mark("brief-review", brief)
+        brief.write_text(brief.read_text() + "\nChanged requirement.\n")
     before = brief.read_bytes()
-    result = w.run("implement", brief.stem, ok=False)
+    command = ("agent", "implement") if agent_session else ("implement",)
+    result = w.run(*command, "0001", input_text="y\n", ok=False)
     assert "fresh ready brief quality gate" in result.stderr
+    assert "first, then retry implementation" in result.stderr
+    recovery = shlex.split(re.findall(r"`([^`]+)`", result.stderr)[0])
+    assert recovery[0] == "agent-flow"
+    assert recovery[-2:] == ["clarify", brief.stem]
+    assert (recovery[1] == "agent") is agent_session
+    assert "Implement anyway" not in result.stdout
+    assert "Implementation is not complete" not in result.stdout
     assert w.json("agent", "current") == {}
     assert brief.read_bytes() == before
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
     if mode == "stealth":
         assert not list(w.state.rglob("binding.json"))
         assert not list(w.home.rglob("execution.json"))
+    recovered = w.run(*recovery[1:])
+    if agent_session:
+        assert f"Change Brief: {brief}" in recovered.stdout
+        assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    else:
+        assert Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    assert w.json("agent", "current") == {}
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -552,7 +574,7 @@ def test_managed_markdown_path_cannot_bypass_brief_review(workspace, mode, alias
     else:
         argument = str(brief.relative_to(w.source)) if mode == "embedded" else str(brief)
     result = w.run("implement", argument, ok=False)
-    assert "fresh ready brief quality gate" in result.stderr
+    assert f"clarify {brief.stem}` first" in result.stderr
     assert w.json("agent", "current") == {}
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
     w.mark("brief-review", brief)
@@ -613,6 +635,103 @@ def test_start_command_is_removed(workspace):
     )
     assert result.returncode == 2
     assert "No such command 'start'" in result.stderr
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("agent_session", [False, True])
+def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brief(workspace, mode, agent_session):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    paths = w.json("agent", "paths")
+    previous = w.brief("previous")
+    w.run("implement", previous.stem)
+    active = w.json("agent", "current")
+    snapshot = Path(active["brief_path"])
+    evidence = snapshot.parent / "evidence.txt"
+    evidence.write_text("Unfinished work to preserve.\n")
+    w.run("agent", "artifacts", "add", str(evidence), "--kind", "note", "--name", "evidence")
+    preserved = {p.relative_to(snapshot.parent): p.read_bytes() for p in snapshot.parent.rglob("*") if p.is_file()}
+    canonical_before = previous.read_bytes()
+    next_brief = w.brief("next")
+    command = ("agent", "implement") if agent_session else ("implement",)
+
+    result = w.run(*command, next_brief.stem, "--archive-current", input_text="")
+
+    assert "[y/N]" not in result.stdout
+    prompt = result.stdout if agent_session else json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
+    assert "clarify <brief>" in prompt
+    assert "--archive-current` only when the user authorizes" in prompt
+    assert "does not satisfy a quality gate or waive the implementation completion rule" in prompt
+    assert w.json("agent", "current")["id"] == next_brief.stem
+    assert previous.read_bytes() == canonical_before
+    assert "status: todo" in previous.read_text()
+    if mode == "stealth":
+        archive = snapshot.parent
+        assert json.loads((archive / "execution.json").read_text())["status"] == "abandoned"
+        preserved.pop(Path("execution.json"))
+        assert list(w.source.iterdir()) == [w.source / "source.txt"]
+    else:
+        archive = next((Path(paths["done"]).parent / "archived" / previous.stem).iterdir())
+    assert {p: (archive / p).read_bytes() for p in preserved} == preserved
+    assert w.json("agent", "gate", "status", "--gate", "brief-review")["state"] == "QUALITY_GATE_FRESH"
+    # Archiving an unfinished attempt must not make its numbered brief ambiguous.
+    assert w.run("agent", "validate", "brief", "0001").returncode == 0
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("answer", ["y\n", "n\n"])
+def test_replacing_current_work_requires_archive_confirmation(workspace, mode, answer):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    previous = w.brief("previous")
+    w.run("implement", previous.stem)
+    active = w.json("agent", "current")
+    snapshot = Path(active["brief_path"])
+    before = snapshot.read_bytes()
+    next_brief = w.brief("next")
+
+    result = w.run("implement", next_brief.stem, input_text=answer)
+
+    assert "Archive the current unfinished work and implement this brief? [y/N]" in result.stdout
+    assert w.json("agent", "current")["id"] == (next_brief.stem if answer == "y\n" else previous.stem)
+    if answer == "n\n":
+        assert snapshot.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_invalid_replacement_preserves_current_work_even_with_overrides(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    previous = w.brief("previous")
+    w.run("implement", previous.stem)
+    active = w.json("agent", "current")
+    brief = Path(w.run("new", "invalid").stdout.strip())
+    brief.write_text(brief.read_text().replace("## Desired Behavior", "## Missing required heading"))
+
+    w.run("implement", brief.stem, "--archive-current", ok=False)
+
+    assert w.json("agent", "current") == active
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("explicit_archive", [False, True])
+def test_unreviewed_replacement_requires_clarify_before_archiving_current_work(workspace, mode, explicit_archive):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    previous = w.brief("previous")
+    w.run("implement", previous.stem)
+    active = w.json("agent", "current")
+    snapshot = Path(active["brief_path"])
+    before = {p: p.read_bytes() for p in snapshot.parent.rglob("*") if p.is_file()}
+    brief = Path(w.run("new", "unreviewed").stdout.strip())
+
+    options = ("--archive-current",) if explicit_archive else ()
+    result = w.run("implement", brief.stem, *options, ok=False)
+
+    assert "Archive the current unfinished work" not in result.stdout
+    assert f"clarify {brief.stem}` first" in result.stderr
+    assert w.json("agent", "current") == active
+    assert {p: p.read_bytes() for p in before} == before
 
 
 def test_pause_abandon_detached_selection_and_rebind(workspace):
@@ -992,6 +1111,7 @@ def test_agent_implement_activates_reviewed_brief_and_prints_workflow_without_la
     assert w.run("agent", "implement", brief.stem).stdout == prompt
     assert {path: path.read_bytes() for path in w.base.rglob("*") if path.is_file()} == managed
     assert w.json("agent", "current") == active
+    w.mark("brief-review", unreviewed)
     assert "another change is active" in w.run("agent", "implement", unreviewed.stem, ok=False).stderr
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
     if mode == "stealth":
