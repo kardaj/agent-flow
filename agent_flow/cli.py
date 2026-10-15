@@ -27,6 +27,12 @@ from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
+from agent_flow.testing_review import (
+    TESTING_REVIEW_SCHEMA,
+    human_testing_review_report,
+    testing_review_config,
+    validate_testing_review_report,
+)
 from agent_flow.workflow import (
     PROMPT_NAMES,
     ActiveChangeExistsError,
@@ -48,6 +54,7 @@ from agent_flow.workflow import (
     render_prompt,
     status,
     sync_project,
+    testing_review_plan,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -426,11 +433,15 @@ def agent_status() -> None:
 
 @agent.command("prompt")
 @click.argument("mode", type=click.Choice(list(PROMPT_NAMES)))
-def agent_prompt(mode: str) -> None:
+@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None, help="Testing-review standard.")
+def agent_prompt(mode: str, flavor: str | None) -> None:
     """Print one rendered workflow prompt."""
 
     try:
-        click.echo(render_prompt(_config(), mode), nl=False)
+        if flavor is not None and mode != "testing-review":
+            raise ValueError("--flavor is available only for the testing-review prompt")
+        config = testing_review_config(discover_root(), flavor) if mode == "testing-review" else _config()
+        click.echo(render_prompt(config, mode), nl=False)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -707,6 +718,96 @@ def agent_alignment_review(review_agent: str | None, output: Path | None, verbos
 
 
 agent_review.add_command(agent_alignment_review, "alignment")
+
+
+@cli.command("testing-review")
+@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None)
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Save the provider transcript outside the repository.",
+)
+@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr.")
+def testing_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Assess testing practices against a bundled standard and propose documentation."""
+    _run_testing_review(flavor, review_agent, output, verbose, json_output=False)
+
+
+@agent.command("testing-review")
+@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None)
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Save the provider transcript outside the repository.",
+)
+@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr; stdout stays JSON.")
+def agent_testing_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Assess testing practices and return one validated JSON result without initializing."""
+    _run_testing_review(flavor, review_agent, output, verbose, json_output=True)
+
+
+agent_review.add_command(agent_testing_review, "testing")
+
+
+def _run_testing_review(
+    flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool
+) -> None:
+    exit_code = 1
+    try:
+        config = testing_review_config(discover_root(), flavor)
+        plan = testing_review_plan(config, review_agent)
+        protected = _review_inputs(config, "alignment-review", None)
+        protected.append(config.paths.agents_md)
+        output_path = _review_output_path(output, protected, config=config)
+        if output_path is not None and output_path.is_relative_to(config.paths.root):
+            raise ValueError("testing-review transcripts must be outside the source repository")
+        if output_path is not None and output_path.exists() and output_path.stat().st_nlink > 1:
+            raise ValueError("testing-review transcript must not overwrite a hard-linked file")
+        invocation = AgentCliInvocation(
+            adapter=str(plan["adapter"]),
+            command=str(plan["command"]),
+            args=list(plan["args"]),
+            prompt=str(plan["prompt"]),
+            mode="testing-review",
+            prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
+            cwd=config.paths.root,
+            output_path=output_path,
+        )
+        click.echo(
+            f"Reviewing testing: provider={plan['adapter']} model={plan['model']} effort={plan['reasoning_effort']}",
+            err=True,
+        )
+        if output_path is not None:
+            click.echo(f"Review transcript: {output_path}", err=True)
+        result = _adapters().structured_review.review(invocation, TESTING_REVIEW_SCHEMA, verbose=verbose)
+        exit_code = result.returncode or 1
+        if result.error:
+            raise ValueError(result.error)
+        if result.log_error:
+            raise OSError(f"review transcript failed: {result.log_error}")
+        report = validate_testing_review_report(result.report, config)
+        report["reviewer"] = {
+            "provider": plan["adapter"],
+            "model": plan["model"],
+            "effort": plan["reasoning_effort"],
+            "session_id": result.session_id,
+        }
+        if json_output:
+            _json(report)
+        else:
+            click.echo(human_testing_review_report(report))
+    except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        message = str(exc)
+        if json_output:
+            _json({"schema_version": 1, "error": {"code": "testing_review_failed", "message": message}})
+        click.echo(f"Error: {message}", err=True)
+        raise click.exceptions.Exit(exit_code) from exc
 
 
 def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:

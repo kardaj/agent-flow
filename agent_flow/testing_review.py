@@ -1,0 +1,193 @@
+"""Repository testing assessment against a bundled, versioned library standard."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from agent_flow.config import default_config, load_config
+from agent_flow.models import ProjectConfig
+from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_schema
+from agent_flow.storage import OPTIONS, resolve_paths
+from agent_flow.templates import render_template
+
+TESTING_FLAVORS = ("python-lib",)
+STANDARD: dict[str, Any] = {"id": "python-lib-testing", "version": 1}
+CHECKLIST_ITEMS = tuple(str(number) for number in range(1, 12))
+
+TESTING_REVIEW_SCHEMA = object_schema(
+    schema_version={"type": "integer", "enum": [1]},
+    flavor=enum_schema(*TESTING_FLAVORS),
+    standard=object_schema(id=enum_schema(STANDARD["id"]), version={"type": "integer", "enum": [STANDARD["version"]]}),
+    status=enum_schema("satisfied", "needs work", "incomplete"),
+    summary=TEXT,
+    areas=array_schema(
+        object_schema(
+            area=TEXT,
+            public_entry_points=TEXTS,
+            dependencies=TEXTS,
+            checklist=array_schema(
+                object_schema(
+                    item=enum_schema(*CHECKLIST_ITEMS),
+                    status=enum_schema("satisfied", "needs work", "not applicable", "unverified"),
+                    evidence=TEXT,
+                )
+            ),
+            preserve=TEXTS,
+            limitations=TEXTS,
+        )
+    ),
+    findings=array_schema(
+        object_schema(
+            id=TEXT,
+            kind=enum_schema("gap", "guidance conflict", "suggestion"),
+            severity=enum_schema("high", "medium", "low"),
+            area=TEXT,
+            checklist_items=array_schema(enum_schema(*CHECKLIST_ITEMS)),
+            title=TEXT,
+            locations=TEXTS,
+            evidence=TEXT,
+            correction=TEXT,
+            preserve=TEXTS,
+            verification=TEXT,
+        )
+    ),
+    documentation=array_schema(object_schema(path=TEXT, purpose=TEXT, changes=TEXTS)),
+    limitations=TEXTS,
+)
+
+
+def testing_review_config(root: Path, flavor: str | None = None) -> ProjectConfig:
+    """Resolve review settings without initializing or repairing the repository."""
+    paths = resolve_paths(root)
+    if paths.config.exists():
+        config = load_config(root)
+    elif paths.mode == "stealth" or OPTIONS.get().config is not None:
+        raise ValueError(f"missing configuration: {paths.config}")
+    else:
+        if flavor is None:
+            raise ValueError("testing-review requires --flavor for a repository without agent-flow configuration")
+        config = default_config(root, flavor=flavor)
+    selected = flavor if flavor is not None else config.flavor
+    if selected not in TESTING_FLAVORS:
+        raise ValueError(
+            f"testing-review does not yet support flavor {selected!r}; supported: {', '.join(TESTING_FLAVORS)}"
+        )
+    return replace(config, flavor=selected)
+
+
+def render_testing_review_prompt(config: ProjectConfig) -> str:
+    if config.flavor not in TESTING_FLAVORS:
+        raise ValueError(f"testing-review does not yet support flavor {config.flavor!r}")
+    guidance = list(
+        dict.fromkeys(
+            [
+                config.paths.display(config.paths.agents_md),
+                *(path for paths in config.canonical_docs.values() for path in paths),
+                *([config.test_review.checklist_path] if config.test_review else []),
+            ]
+        )
+    )
+    return render_template(
+        "prompts/testing-review.md.j2",
+        {
+            "root": config.paths.root,
+            "flavor": config.flavor,
+            "standard": STANDARD,
+            "guidance": guidance,
+            "checklist": render_template("standards/python-lib-testing.md.j2", {}),
+        },
+    )
+
+
+def validate_testing_review_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
+    validate_schema(report, TESTING_REVIEW_SCHEMA, "report", label="testing report")
+    if report["flavor"] != config.flavor or report["standard"] != STANDARD:
+        raise ValueError("testing report flavor and standard must match the selected review")
+    failures, incomplete = _validate_areas(report["areas"])
+    actionable = _validate_findings(report["findings"], {area["area"] for area in report["areas"]})
+    for area, item in failures:
+        if not any(finding["area"] == area and item in finding["checklist_items"] for finding in actionable):
+            raise ValueError("each failing checklist item requires an actionable finding")
+    _validate_documentation(report["documentation"])
+    incomplete |= bool(report["limitations"])
+    expected = "needs work" if actionable else "incomplete" if incomplete else "satisfied"
+    if report["status"] != expected:
+        raise ValueError(f"testing report must conclude {expected!r} for its findings and coverage")
+    return report
+
+
+def _validate_areas(areas: list[dict[str, Any]]) -> tuple[list[tuple[str, str]], bool]:
+    names = [entry["area"] for entry in areas]
+    if len(set(names)) != len(names) or any(not name.strip() for name in names):
+        raise ValueError("testing report areas must have unique nonempty names")
+    incomplete = not areas
+    failures = []
+    for area in areas:
+        items = [entry["item"] for entry in area["checklist"]]
+        if set(items) != set(CHECKLIST_ITEMS) or len(items) != len(CHECKLIST_ITEMS):
+            raise ValueError("every testing area must account for all eleven checklist items exactly once")
+        for entry in area["checklist"]:
+            if not entry["evidence"].strip():
+                raise ValueError("testing checklist outcomes require evidence or a reason")
+            incomplete |= entry["status"] == "unverified"
+            if entry["status"] == "needs work":
+                failures.append((area["area"], entry["item"]))
+        incomplete |= bool(area["limitations"])
+    return failures, incomplete
+
+
+def _validate_findings(findings: list[dict[str, Any]], areas: set[str]) -> list[dict[str, Any]]:
+    identifiers = [finding["id"] for finding in findings]
+    if len(set(identifiers)) != len(identifiers) or any(not identifier.strip() for identifier in identifiers):
+        raise ValueError("testing findings require unique nonempty IDs")
+    for finding in findings:
+        if finding["area"] not in areas or not finding["checklist_items"]:
+            raise ValueError("testing findings must reference an inventoried area and checklist items")
+        if not finding["locations"] or any(
+            not finding[field].strip() for field in ("title", "evidence", "correction", "verification")
+        ):
+            raise ValueError("testing findings require locations, evidence, a correction and verification")
+    return [finding for finding in findings if finding["kind"] != "suggestion"]
+
+
+def _validate_documentation(proposals: list[dict[str, Any]]) -> None:
+    for proposal in proposals:
+        path = Path(proposal["path"])
+        if not proposal["path"].strip() or path.is_absolute() or ".." in path.parts or path.suffix != ".md":
+            raise ValueError("documentation proposals require repository-relative Markdown paths")
+        if not proposal["purpose"].strip() or not proposal["changes"]:
+            raise ValueError("documentation proposals require a purpose and concrete changes")
+
+
+def human_testing_review_report(report: dict[str, Any]) -> str:
+    standard = report["standard"]
+    lines = [
+        f"Testing: {report['status']}",
+        report["summary"],
+        f"Standard: {standard['id']} v{standard['version']} ({report['flavor']})",
+    ]
+    if report["findings"]:
+        lines.extend(["", "Findings:"])
+    for finding in report["findings"]:
+        lines.append(f"- [{finding['severity']}] {finding['id']}: {finding['title']} ({finding['kind']})")
+        lines.append(f"  Evidence: {finding['evidence']} ({', '.join(finding['locations'])})")
+        lines.append(f"  Correction: {finding['correction']}")
+        lines.append(f"  Verify: {finding['verification']}")
+    if report["documentation"]:
+        lines.extend(["", "Proposed documentation:"])
+    for proposal in report["documentation"]:
+        lines.append(f"- {proposal['path']}: {proposal['purpose']}")
+        lines.extend(f"  {change}" for change in proposal["changes"])
+    lines.extend(["", f"Coverage: {len(report['areas'])} test areas."])
+    limitations = [*report["limitations"], *(value for area in report["areas"] for value in area["limitations"])]
+    limitations.extend(
+        f"{area['area']}, item {entry['item']}: {entry['evidence']}"
+        for area in report["areas"]
+        for entry in area["checklist"]
+        if entry["status"] == "unverified"
+    )
+    if limitations:
+        lines.extend(["", "Limitations:", *(f"- {value}" for value in dict.fromkeys(limitations))])
+    return "\n".join(lines)

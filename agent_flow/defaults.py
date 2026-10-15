@@ -1,7 +1,7 @@
-"""Shared model and reasoning policy shipped to repositories by ``sync``.
+"""Shared model and reasoning policy for review workflows.
 
-Choose each workflow's preset here. Repository model/effort settings are
-materialized copies of this policy and are overwritten on every sync.
+Quality-gate and alignment settings are materialized by sync. Testing review
+uses its dedicated policy directly, including in uninitialized repositories.
 """
 
 from dataclasses import dataclass
@@ -20,3 +20,4 @@ SOL = ModelDefaults(model="gpt-6.1-sol", effort="xhigh")
 
 REVIEW = LUNA
 ALIGNMENT_REVIEW = LUNA
+TESTING_REVIEW = ModelDefaults(model=SOL.model, effort="high")

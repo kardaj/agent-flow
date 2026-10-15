@@ -36,6 +36,7 @@ from agent_flow.config import (
     validate_config,
     validate_test_review,
 )
+from agent_flow.defaults import TESTING_REVIEW
 from agent_flow.executions import (
     brief_changed,
     checked_source,
@@ -67,6 +68,7 @@ PROMPT_NAMES = (
     "implement",
     "review",
     "alignment-review",
+    "testing-review",
     "review-docs",
     "configure",
     "init-config",
@@ -174,6 +176,10 @@ def render_prompt(config: ProjectConfig, mode: str) -> str:
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
+    if mode == "testing-review":
+        from agent_flow.testing_review import render_testing_review_prompt
+
+        return render_testing_review_prompt(config)
     _raise_for_config_validation(validate_test_review(config))
     prompt = render_template(f"prompts/{mode}.md.j2", _prompt_context(config, mode=mode))
     if config.paths.mode == "stealth":
@@ -941,6 +947,11 @@ def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> di
     return _review_plan(config, "alignment-review", agent)
 
 
+def testing_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
+    """Assess testing practices with the bundled standard and dedicated Codex policy."""
+    return _review_plan(config, "testing-review", agent or "codex")
+
+
 def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> dict[str, Any]:
     """Resolve the shared read-only provider invocation and canned review prompt."""
 
@@ -949,12 +960,14 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
         raise ValueError(f"unknown review agent: {provider!r}; expected codex or claude")
     is_codex_alignment = prompt_mode == "alignment-review" and provider == "codex"
     settings: ReviewerSettings = config.alignment_review if is_codex_alignment else getattr(config.review, provider)
+    if prompt_mode == "testing-review" and provider == "codex":
+        settings = ReviewerSettings(model=TESTING_REVIEW.model, effort=TESTING_REVIEW.effort)
     model = (settings.model or "").strip()
     if not model:
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
-    if prompt_mode == "alignment-review" and provider == "claude":
+    if prompt_mode in {"alignment-review", "testing-review"} and provider == "claude":
         reject_review_arguments(extra_args, provider, {"--json-schema"})
     if resolve_executable(command, config.paths.root) is None:
         raise RuntimeError(f"configured {provider} command not found: {command}")

@@ -1,0 +1,386 @@
+"""Testing assessments through the installed CLI in disposable repositories."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fakes import StructuredReviewProvider
+from test_stealth import Workspace
+
+COMMANDS = [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")]
+
+
+def assessment() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "flavor": "python-lib",
+        "standard": {"id": "python-lib-testing", "version": 1},
+        "status": "satisfied",
+        "summary": "Test scenarios use focused public workflows and controlled dependencies.",
+        "areas": [
+            {
+                "area": "public API",
+                "public_entry_points": ["package.load"],
+                "dependencies": [
+                    "Recording storage fake; real parser and validation; adapter contract in test_storage.py."
+                ],
+                "checklist": [
+                    {
+                        "item": str(number),
+                        "status": "satisfied",
+                        "evidence": f"tests/test_api.py: item {number} inspected.",
+                    }
+                    for number in range(1, 12)
+                ],
+                "preserve": ["Invalid input is rejected before storage writes."],
+                "limitations": [],
+            }
+        ],
+        "findings": [],
+        "documentation": [
+            {
+                "path": "docs/testing.md",
+                "purpose": "Describe the adopted library checklist.",
+                "changes": ["Cross-link the existing storage harness and verification commands."],
+            }
+        ],
+        "limitations": [],
+    }
+
+
+def gap() -> dict[str, Any]:
+    return {
+        "id": "T1",
+        "kind": "gap",
+        "severity": "medium",
+        "area": "public API",
+        "checklist_items": ["7"],
+        "title": "Tests use the live clock",
+        "locations": ["tests/test_api.py:10"],
+        "evidence": "Expiry setup uses datetime.now().",
+        "correction": "Inject the clock at the time boundary.",
+        "preserve": ["Existing expiry rejection coverage."],
+        "verification": "Prove before/at/after expiry without sleeps.",
+    }
+
+
+def invoke(root: Path, *args: str, **environment: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["agent-flow", *args],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1]), **environment},
+        capture_output=True,
+        text=True,
+    )
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.fixture
+def provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
+    fake = StructuredReviewProvider(tmp_path / "provider tools")
+    fake.complete(assessment())
+    monkeypatch.setenv("PATH", f"{fake.directory}{os.pathsep}{os.environ['PATH']}")
+    return fake
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "test-library"\n')
+    (root / "AGENTS.md").write_text("Preserve the public API.\n")
+    (root / "tests").mkdir()
+    (root / "tests/test_api.py").write_text("def test_invalid_input_is_rejected(): pass\n")
+    return root
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
+) -> None:
+    before = snapshot(repository)
+
+    result = invoke(repository, *command, "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    args = provider.args.read_text().splitlines()
+    assert args[args.index("--model") + 1] == "gpt-6.1-sol"
+    assert 'model_reasoning_effort="high"' in args
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    assert "--output-schema" in args and "--ephemeral" in args
+    assert provider.cwd.read_text().strip() == str(repository)
+    assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
+    assert "provider diagnostic" not in result.stdout + result.stderr
+    if command[0] == "agent":
+        report = json.loads(result.stdout)
+        assert report["standard"] == {"id": "python-lib-testing", "version": 1}
+        assert report["reviewer"] == {
+            "provider": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "high",
+            "session_id": "test-review-session",
+        }
+    else:
+        assert "Testing: satisfied" in result.stdout
+        assert "docs/testing.md" in result.stdout
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+def test_missing_flavor_and_unsupported_configured_flavor_fail_before_launch(
+    repository: Path, provider: StructuredReviewProvider, initialized: bool
+) -> None:
+    if initialized:
+        (repository / "agent-flow.config").write_text('[project]\nflavor = "python-backend"\n')
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "testing-review")
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert ("does not yet support" if initialized else "requires --flavor") in result.stderr
+    assert not provider.args.exists()
+    assert snapshot(repository) == before
+
+
+@pytest.mark.parametrize("flavor,override", [("python-lib", []), ("python-backend", ["--flavor", "python-lib"])])
+def test_configured_flavor_can_be_overridden_without_changing_config_or_review_policy(
+    repository: Path, provider: StructuredReviewProvider, flavor: str, override: list[str]
+) -> None:
+    (repository / "agent-flow.config").write_text(
+        f'[project]\nflavor = "{flavor}"\n[review]\nprovider = "claude"\n[review.codex]\nmodel = "other"\neffort = "low"\n[test_review]\nchecklist_path = "docs/missing.md"\n'
+    )
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "testing-review", *override)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.1-sol"
+    assert snapshot(repository) == before
+    assert "docs/missing.md" in provider.prompt.read_text()
+
+
+@pytest.mark.parametrize("mode", ["uninitialized", "embedded", "stealth"])
+def test_prompt_contains_bundled_standard_and_assessment_contract_without_creating_files(
+    tmp_path: Path, repository: Path, mode: str
+) -> None:
+    if mode == "stealth":
+        directory = tmp_path / "stealth"
+        directory.mkdir()
+        world = Workspace(directory)
+        world.init()
+        root = world.source
+        before = snapshot(world.base)
+        result = world.run("agent", "prompt", "testing-review", "--flavor", "python-lib")
+        assert snapshot(world.base) == before
+    else:
+        root = repository
+        if mode == "embedded":
+            (root / "agent-flow.config").write_text('[project]\nflavor = "python-lib"\n')
+        before = snapshot(root)
+        result = invoke(root, "agent", "prompt", "testing-review", "--flavor", "python-lib")
+        assert snapshot(root) == before
+    assert result.returncode == 0, result.stderr
+    assert f"Repository: `{root}`" in result.stdout
+    assert "python-lib-testing v1" in result.stdout
+    assert "11. **Cover variations" in result.stdout
+    assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
+    assert "finite refactoring backlog" in result.stdout
+    assert "Do not edit files, initialize agent-flow" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "version",
+        "missing-item",
+        "duplicate-item",
+        "empty-evidence",
+        "unknown-area",
+        "failure-without-finding",
+        "false-satisfied",
+        "unverified",
+        "unsafe-document",
+        "malformed",
+    ],
+)
+def test_invalid_or_false_completion_reports_fail_with_json_error(
+    repository: Path, provider: StructuredReviewProvider, failure: str
+) -> None:
+    report = assessment()
+    checklist = report["areas"][0]["checklist"]
+    if failure == "version":
+        report["standard"]["version"] = 2
+    elif failure == "missing-item":
+        checklist.pop()
+    elif failure == "duplicate-item":
+        checklist[-1] = checklist[0]
+    elif failure == "empty-evidence":
+        checklist[0]["evidence"] = ""
+    elif failure == "unknown-area":
+        report["findings"] = [{**gap(), "area": "unknown"}]
+    elif failure == "failure-without-finding":
+        checklist[6]["status"] = "needs work"
+    elif failure == "false-satisfied":
+        report["findings"] = [gap()]
+    elif failure == "unverified":
+        checklist[6]["status"] = "unverified"
+    elif failure == "unsafe-document":
+        report["documentation"][0]["path"] = "../testing.md"
+    else:
+        report = {"unexpected": True}
+    provider.complete(report)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("status", ["needs work", "incomplete", "satisfied"])
+def test_valid_reports_distinguish_gaps_incomplete_coverage_and_optional_suggestions(
+    repository: Path, provider: StructuredReviewProvider, status: str
+) -> None:
+    report = assessment()
+    report["status"] = status
+    if status == "needs work":
+        report["findings"] = [gap()]
+        report["areas"][0]["checklist"][6]["status"] = "needs work"
+    elif status == "incomplete":
+        report["areas"][0]["checklist"][6]["status"] = "unverified"
+    else:
+        report["findings"] = [{**gap(), "kind": "suggestion"}]
+    provider.complete(report)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == status
+
+
+def test_transcript_and_verbose_mode_keep_machine_stdout_clean(
+    repository: Path, provider: StructuredReviewProvider, tmp_path: Path
+) -> None:
+    log = tmp_path / "transcripts/testing.log"
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib", "--verbose", "-o", str(log))
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "satisfied"
+    assert "PRIVATE EXPLORATION" in log.read_text() and "provider diagnostic" in log.read_text()
+    assert "PRIVATE EXPLORATION" in result.stderr and "provider diagnostic" in result.stderr
+
+
+@pytest.mark.parametrize("target", ["source", "symlink", "hardlink"])
+def test_transcripts_cannot_overwrite_source_through_paths_or_aliases(
+    repository: Path, provider: StructuredReviewProvider, tmp_path: Path, target: str
+) -> None:
+    source = repository / "tests/test_api.py"
+    log = source if target == "source" else tmp_path / "outside.log"
+    if target == "symlink":
+        log.symlink_to(source)
+    elif target == "hardlink":
+        os.link(source, log)
+    before = source.read_bytes()
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib", "-o", str(log))
+
+    assert result.returncode != 0
+    assert source.read_bytes() == before
+    assert not provider.args.exists()
+
+
+def test_provider_failure_propagates_exit_code_without_exposing_transcript(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    provider.complete(assessment(), returncode=7)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode == 7
+    assert "exited with status 7" in json.loads(result.stdout)["error"]["message"]
+    assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
+
+
+def test_explicit_claude_uses_its_configured_model_and_native_permissions(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    (repository / "agent-flow.config").write_text(
+        '[project]\nflavor = "python-lib"\n[review.claude]\nmodel = "test-claude"\neffort = "medium"\n'
+    )
+    provider.complete(assessment(), provider="claude")
+
+    result = invoke(repository, "agent", "testing-review", "--agent", "claude")
+
+    assert result.returncode == 0, result.stderr
+    args = provider.args.read_text().splitlines()
+    assert args[args.index("--permission-mode") + 1] == "plan"
+    assert "--json-schema" in args
+    assert json.loads(result.stdout)["reviewer"]["model"] == "test-claude"
+
+
+def test_conflicting_model_arguments_fail_before_provider_launch(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    (repository / "agent-flow.config").write_text(
+        '[project]\nflavor = "python-lib"\n[adapters.codex]\nargs = ["--model", "other"]\n'
+    )
+
+    result = invoke(repository, "agent", "testing-review")
+
+    assert result.returncode != 0
+    assert "conflicts with the review invocation" in json.loads(result.stdout)["error"]["message"]
+    assert not provider.args.exists()
+
+
+def test_testing_prompt_identifies_selected_standard_without_project_name(repository: Path) -> None:
+    (repository / "agent-flow.config").write_text('[project]\nname = "Sensitive Name"\nflavor = "python-backend"\n')
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "prompt", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    assert "python-lib-testing v1" in result.stdout
+    assert "Sensitive Name" not in result.stdout and "python-backend" not in result.stdout
+    assert snapshot(repository) == before
+
+
+def test_registered_stealth_assessment_leaves_source_and_workflow_state_unchanged(
+    tmp_path: Path, provider: StructuredReviewProvider
+) -> None:
+    directory = tmp_path / "stealth"
+    directory.mkdir()
+    world = Workspace(directory)
+    world.init()
+    world.env["PATH"] = f"{provider.directory}{os.pathsep}{world.env['PATH']}"
+    before = snapshot(world.base)
+
+    result = world.run("agent", "testing-review")
+
+    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.1-sol"
+    assert snapshot(world.base) == before
+    assert provider.cwd.read_text().strip() == str(world.source)
+
+
+@pytest.mark.parametrize("configuration", ['[project]\nflavor = "python-lib"\nunknown = true\n', "invalid toml ["])
+def test_explicit_flavor_does_not_bypass_broken_configuration(
+    repository: Path, provider: StructuredReviewProvider, configuration: str
+) -> None:
+    (repository / "agent-flow.config").write_text(configuration)
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert snapshot(repository) == before
+    assert not provider.args.exists()

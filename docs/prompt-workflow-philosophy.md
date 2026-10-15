@@ -4,6 +4,8 @@ This document is the durable policy for future agent-flow prompt and configurati
 
 ## Principles
 
+- Testing-practices review applies the bundled versioned standard to the selected flavor, including before initialization. Its read-only report distinguishes evidence-backed gaps, guidance conflicts, suggestions and incomplete coverage, and proposes repository documentation and bounded refactoring with coverage-preservation requirements. A separate owner task adopts documentation and fixes. It never initializes a repository, changes tests or satisfies a gate. The first standard targets Python libraries; Codex uses the dedicated Sol 6.1/high policy.
+
 - Keep rendered prompts simple and directly actionable. Model-facing owner prompts must contain the short operational rules needed for completion, while long rationale belongs in docs.
 - Compose prompt templates from shared partials plus flavor-specific additions. Universal behavior such as implementation workflow, finding resolution, quality-gate loops, and review output shape should not be duplicated across every flavor.
 - Add flavor-specific text only where behavior truly differs, such as public API compatibility for Python libraries, route and accessibility concerns for web apps, backend operational concerns, or Swift UI visual moments. Brief prompts (`clarify`, `review-brief`) render contact-surface guidance only for the project's enabled surfaces; configuration prompts describe selectable surfaces because their job is choosing them.

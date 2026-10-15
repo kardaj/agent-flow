@@ -5,23 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from agent_flow.models import ProjectConfig
+from agent_flow.review_schema import TEXT, TEXTS
+from agent_flow.review_schema import array_schema as _array
+from agent_flow.review_schema import enum_schema as _enum
+from agent_flow.review_schema import object_schema as _object
+from agent_flow.review_schema import validate_schema as _validate
 
-
-def _object(**fields: Any) -> dict[str, Any]:
-    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
-
-
-def _array(item: dict[str, Any]) -> dict[str, Any]:
-    return {"type": "array", "items": item}
-
-
-def _enum(*values: str) -> dict[str, Any]:
-    return {"type": "string", "enum": list(values)}
-
-
-TEXT = {"type": "string"}
 NULLABLE_TEXT = {"type": ["string", "null"]}
-TEXTS = _array(TEXT)
 ALIGNMENT_SCHEMA = _object(
     schema_version={"type": "integer", "enum": [1]},
     status=_enum("aligned", "needs work", "blocked"),
@@ -69,7 +59,7 @@ ALIGNMENT_SCHEMA = _object(
 def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
     """Validate our schema subset and reject contradictory completion claims."""
 
-    _validate(report, ALIGNMENT_SCHEMA, "report")
+    _validate(report, ALIGNMENT_SCHEMA, "report", label="alignment report")
     documents = {path for paths in config.canonical_docs.values() for path in paths}
     coverage = [entry["document"] for entry in report["coverage"]]
     if set(coverage) != documents or len(coverage) != len(documents):
@@ -121,28 +111,6 @@ def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, A
     if report["status"] == "aligned" and (report["findings"] or incomplete):
         raise ValueError("aligned requires no findings and complete independent documentation and checklist coverage")
     return report
-
-
-def _validate(value: Any, schema: dict[str, Any], location: str) -> None:
-    kind = schema["type"]
-    valid = {
-        "object": isinstance(value, dict),
-        "array": isinstance(value, list),
-        "string": isinstance(value, str),
-        "integer": isinstance(value, int) and not isinstance(value, bool),
-        "null": value is None,
-    }
-    kinds = kind if isinstance(kind, list) else [kind]
-    if not any(valid[item] for item in kinds) or ("enum" in schema and value not in schema["enum"]):
-        raise ValueError(f"invalid alignment report field: {location}")
-    if kind == "object":
-        if set(value) != set(schema["properties"]):
-            raise ValueError(f"missing or unexpected alignment report fields: {location}")
-        for name, field in schema["properties"].items():
-            _validate(value[name], field, f"{location}.{name}")
-    elif kind == "array":
-        for index, item in enumerate(value):
-            _validate(item, schema["items"], f"{location}[{index}]")
 
 
 def human_alignment_report(report: dict[str, Any]) -> str:

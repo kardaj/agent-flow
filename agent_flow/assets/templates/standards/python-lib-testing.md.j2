@@ -1,0 +1,27 @@
+# Testing Guidelines
+
+A test reads as a short example of using the library, with clear setup, an action, and an observable result.
+
+## Test Scenario Quality Checklist
+
+1. **Tests are living documentation.** Name scenarios after the behavior they demonstrate. A reader should understand the library's contract without reading its implementation.
+
+2. **Keep scenarios short.** Aim for 7–15 lines of meaningful setup, action, and assertions. Split different behaviors into separate scenarios. Extract plumbing when it obscures the story; clarity takes precedence over length.
+
+3. **Reuse shared harness components.** Centralize common dependency wiring, configuration, isolation, and cleanup so individual scenarios only describe their world. Initialize only the dependencies a scenario needs.
+
+4. **Build worlds expressively.** Harness helpers should describe meaningful setup: inputs, resources, relationships, and existing state. Helpers should compose, return useful objects, and make consequential values explicit.
+
+5. **Keep each scenario's world minimal and independent.** Create only what the behavior needs. Shared defaults may supply infrastructure and routine identities; scenario-specific inputs and state should remain visible.
+
+6. **Exercise real library workflows.** Invoke the interfaces callers use. Prefer workflow-based setup for normal states; explicitly construct legacy, invalid, or partial external states when those are the behavior under test.
+
+7. **Keep simulation mechanics in the harness.** Provide shared controls for time, dependency failures, and other external conditions. Scenarios should express the condition being simulated without wiring patches or manipulating service internals. Keep production parsing, validation, decisions, and state transitions real; replace external side effects at their boundaries.
+
+8. **Assert the behavioral contract.** Check meaningful returned values, errors, and observable side effects. For failures, show what remains available, what can be retried, and what gets cleaned up.
+
+9. **Helpers should reveal intent.** Prefer small helpers that name a domain operation and return its result. Avoid broad seeding methods, context bags, hidden mutations, and helpers extracted merely to shorten a method.
+
+10. **Separate usage scenarios from infrastructure contracts.** Keep transport details, cache internals, serialization, and harness mechanics in focused suites. Verify external adapter behavior separately from the fakes used by usage scenarios.
+
+11. **Cover variations without obscuring behavior.** Parameterize equivalent inputs; give distinct workflows and compatibility behavior their own named scenarios.
