@@ -18,6 +18,7 @@ _HEADING_RE = re.compile(r"^##\s+(?P<title>.+?)\s*$", re.MULTILINE)
 _SEQ_RE = re.compile(r"^(?P<sequence>\d+)-(?P<slug>.+)$")
 _VISUAL_MOMENT_SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _VISUAL_MOMENT_BULLET_RE = re.compile(r"^\s*-\s+`(?P<slug>[^`]*)`:\s+.+$")
+MAX_BRIEF_SLUG_LENGTH = 64
 
 
 def _sequence_parts(name: str) -> tuple[int, str, str] | None:
@@ -35,6 +36,12 @@ def slugify(value: str) -> str:
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", value.strip().lower()).strip("-")
     return re.sub(r"-+", "-", slug) or "change"
+
+
+def _slug_length_error(slug: str) -> str | None:
+    if len(slug) > MAX_BRIEF_SLUG_LENGTH:
+        return f"Brief name is {len(slug)} characters; maximum is {MAX_BRIEF_SLUG_LENGTH}. Choose a shorter slug."
+    return None
 
 
 def allocate_sequence(config: ProjectConfig) -> int:
@@ -57,6 +64,8 @@ def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
     if has_only_retired_surfaces(config):
         raise ConfigError("surfaces.enabled", f"surfaces_retired_only: {RETIRED_ONLY_SURFACES_MESSAGE}")
     normalized_slug = slugify(slug)
+    if error := _slug_length_error(normalized_slug):
+        raise ValueError(error)
     sequence = allocate_sequence(config)
     sequence_text = f"{sequence:0{config.workflow.sequence_digits}d}"
     change_id = f"{sequence_text}-{normalized_slug}"
@@ -279,6 +288,8 @@ def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, er
         )
     if not slug:
         errors.append(ValidationMessage("slug_missing", "frontmatter slug is required", str(path)))
+    if error := _slug_length_error(brief.slug):
+        errors.append(ValidationMessage("slug_too_long", error, str(path)))
     if path.name != "CHANGE.md" and (filename is None or filename[0] != sequence or filename[1] != slug):
         errors.append(
             ValidationMessage(

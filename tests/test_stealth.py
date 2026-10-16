@@ -145,6 +145,64 @@ def workspace(tmp_path):
     return Workspace(tmp_path)
 
 
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize(
+    ("name", "slug"),
+    [("a" * 63, "a" * 63), ("a" * 64, "a" * 64), ("  A " + "B" * 62 + "!  ", "a-" + "b" * 62)],
+)
+def test_brief_names_accept_up_to_64_normalized_characters(workspace, mode, name, slug):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = Path(w.run("new", name).stdout.strip())
+    assert brief.name == f"0001-{slug}.md"
+    assert f"slug: {slug}\n" in brief.read_text()
+    assert w.json("agent", "validate", "brief", str(brief))["ok"] is True
+    prompt = w.run("agent", "prompt", "clarify").stdout
+    assert "at most 64 characters after normalization, counting hyphens" in prompt
+    assert "excluding the sequence prefix and `.md`" in prompt
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("command", [("new",), ("clarify",), ("agent", "clarify")])
+@pytest.mark.parametrize(("name", "length"), [("a " * 33, 65), ("a" * 300, 300)])
+def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode, command, name, length):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    paths = w.json("agent", "paths")
+    result = w.run(*command, name, ok=False)
+    assert f"Brief name is {length} characters; maximum is 64. Choose a shorter slug." in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not list(Path(paths["briefs"]).glob("*.md"))
+    assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+    assert Path(w.run("new", "short-name").stdout.strip()).name == "0001-short-name.md"
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("current", [False, True])
+def test_brief_validation_rejects_oversized_names_in_stored_briefs_and_current_snapshots(workspace, mode, current):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief("seed")
+    if current:
+        w.run("implement", brief.stem)
+        brief = Path(w.json("agent", "current")["brief_path"])
+    text = brief.read_text().replace("seed", "a" * 65)
+    if not current:
+        brief.unlink()
+        brief = brief.with_name("0001-" + "a" * 65 + ".md")
+    brief.write_text(text)
+    result = w.json("agent", "validate", "brief", str(brief))
+    assert result["ok"] is False
+    assert result["errors"] == [
+        {
+            "code": "slug_too_long",
+            "message": "Brief name is 65 characters; maximum is 64. Choose a shorter slug.",
+            "path": str(brief),
+        }
+    ]
+    assert brief.read_text() == text
+
+
 def test_discovery_and_registration_leave_no_source_trace(workspace):
     w = workspace
     assert w.json("agent", "discover")["configured"] is False

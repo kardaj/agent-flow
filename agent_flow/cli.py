@@ -226,12 +226,12 @@ def sync() -> None:
 @cli.command("new")
 @click.argument("slug")
 def new_command(slug: str) -> None:
-    """Create a todo Change Brief."""
+    """Create a todo Change Brief with a normalized slug of at most 64 characters."""
 
     config = _config()
     try:
         path = new_change(config, slug)
-    except ConfigError as exc:
+    except (ConfigError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(str(path))
 
@@ -265,7 +265,7 @@ def _clarify_target(config, brief_or_request: str | None, ad_hoc: bool) -> tuple
     except FileNotFoundError:
         try:
             return new_change(config, brief_or_request), None
-        except ConfigError as exc:
+        except (ConfigError, ValueError) as exc:
             raise click.ClickException(str(exc)) from exc
 
 

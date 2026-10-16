@@ -2,6 +2,7 @@ You are clarifying a repository change request into a Change Brief. The goal is 
 
 Writing the brief:
 
+- Keep the brief slug at most 64 characters after normalization, counting hyphens but excluding the sequence prefix and `.md`. Creation and `{{ agent_cli }} validate brief <path>` reject longer slugs; choose a shorter name instead of truncating it.
 - Start `Desired Behavior` with BLUF plain-English sentences: what changes, why it matters in the project's concepts, and the practical outcome. Keep it at the level of user-visible capability, domain workflow, operational outcome, and important behavioral distinctions.
 - Keep `Context` to existing system facts and tradeoffs that explain why the change fits the repository; do not restate future contracts there.
 - Do not repeat the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces` unless the repetition adds contract value.
