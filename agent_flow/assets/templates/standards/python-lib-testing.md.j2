@@ -5,6 +5,7 @@ A test reads as a short example of using the library, with clear setup, an actio
 ## Test Scenario Quality Checklist
 
 1. **Tests are living documentation.** Name scenarios after the behavior they demonstrate. A reader should understand the library's contract without reading its implementation.
+   - **Name tests:** Use `test_<component>[_should_<behavior>][_when_<condition>]` in snake_case. The `test_` prefix is required; `_should_` and `_when_` are optional but preferred when they make the behavior clearer.
 
 2. **Keep scenarios short.** Aim for 7–15 lines of meaningful setup, action, and assertions. Split different behaviors into separate scenarios. Extract plumbing when it obscures the story; clarity takes precedence over length.
 

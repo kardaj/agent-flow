@@ -19,7 +19,7 @@ def assessment() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "flavor": "python-lib",
-        "standard": {"id": "python-lib-testing", "version": 1},
+        "standard": {"id": "python-lib-testing", "version": 2},
         "status": "satisfied",
         "summary": "Test scenarios use focused public workflows and controlled dependencies.",
         "areas": [
@@ -122,7 +122,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
     assert "provider diagnostic" not in result.stdout + result.stderr
     if command[0] == "agent":
         report = json.loads(result.stdout)
-        assert report["standard"] == {"id": "python-lib-testing", "version": 1}
+        assert report["standard"] == {"id": "python-lib-testing", "version": 2}
         assert report["reviewer"] == {
             "provider": "codex",
             "model": "gpt-6.1-sol",
@@ -190,8 +190,10 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
         assert snapshot(root) == before
     assert result.returncode == 0, result.stderr
     assert f"Repository: `{root}`" in result.stdout
-    assert "python-lib-testing v1" in result.stdout
+    assert "python-lib-testing v2" in result.stdout
     assert "11. **Cover variations" in result.stdout
+    assert "test_<component>[_should_<behavior>][_when_<condition>]" in result.stdout
+    assert "The `test_` prefix is required; `_should_` and `_when_` are optional" in result.stdout
     assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
     assert "finite refactoring backlog" in result.stdout
     assert "Do not edit files, initialize agent-flow" in result.stdout
@@ -218,7 +220,7 @@ def test_invalid_or_false_completion_reports_fail_with_json_error(
     report = assessment()
     checklist = report["areas"][0]["checklist"]
     if failure == "version":
-        report["standard"]["version"] = 2
+        report["standard"]["version"] = 1
     elif failure == "missing-item":
         checklist.pop()
     elif failure == "duplicate-item":
@@ -349,7 +351,7 @@ def test_testing_prompt_identifies_selected_standard_without_project_name(reposi
     result = invoke(repository, "agent", "prompt", "testing-review", "--flavor", "python-lib")
 
     assert result.returncode == 0, result.stderr
-    assert "python-lib-testing v1" in result.stdout
+    assert "python-lib-testing v2" in result.stdout
     assert "Sensitive Name" not in result.stdout and "python-backend" not in result.stdout
     assert snapshot(repository) == before
 

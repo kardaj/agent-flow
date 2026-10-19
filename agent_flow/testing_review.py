@@ -13,7 +13,7 @@ from agent_flow.storage import OPTIONS, resolve_paths
 from agent_flow.templates import render_template
 
 TESTING_FLAVORS = ("python-lib",)
-STANDARD: dict[str, Any] = {"id": "python-lib-testing", "version": 1}
+STANDARD: dict[str, Any] = {"id": "python-lib-testing", "version": 2}
 CHECKLIST_ITEMS = tuple(str(number) for number in range(1, 12))
 
 TESTING_REVIEW_SCHEMA = object_schema(
