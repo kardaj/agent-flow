@@ -2,10 +2,10 @@
 id: 0026-centralize-task-model-policy
 sequence: 26
 slug: centralize-task-model-policy
-status: todo
+status: done
 created_at: 2026-10-19T14:54:01+02:00
 started_at: 2026-10-19T15:41:17+02:00
-finished_at:
+finished_at: 2026-10-20T11:21:18+02:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:

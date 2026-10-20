@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-10-19T15:34:32+02:00",
+  "review_agent_id": "01a1545d-a5e8-7ea0-9670-12a4476c5490",
+  "target": "changes/briefs/0026-centralize-task-model-policy.md",
+  "target_hash": "6bdfe2e453dcd380bb2a63086dd6873267e75efd0af85c43df326b3b74976033"
+}
