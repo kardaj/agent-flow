@@ -15,15 +15,22 @@ You are reviewing the whole repository, read-only, for alignment with its config
 
 ## Review procedure
 
-1. Start the documentation coherence sub-agent below, then read every listed document. For each applicable rule, inspect the code paths, tests, configuration, and rendered prompts it governs rather than relying on text searches alone.
-2. Compare current behavior with those rules. Separate confirmed mismatches from unverified concerns, attempting focused read-only verification when practical.
-3. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
+1. Act as the coordinator: start separate documentation and repository-alignment children before waiting for either. When a test checklist is configured, also start the checklist workers below. These are native child tasks within this provider invocation; do not launch separate alignment-review commands or nested reviewers.
+2. Give each child its complete contract and document inventory in a fresh context. Read every listed document yourself, check assignment coverage, and verify returned evidence against the applicable documents and repository paths. Text searches alone do not establish alignment.
+3. Wait for every mandatory child, verify and deduplicate findings, reconcile all document and checklist coverage, and return the final report. Self-review cannot substitute for a missing mandatory child. Failed delegation or unfinished work must be disclosed as a limitation and prevents `aligned`.
+4. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
 
-## Documentation coherence review
+## Documentation coherence and durability review
 
-- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `{{ agent_cli }} prompt review-docs` and the complete configured document inventory. It judges only the documents' coherence among themselves and must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
-- Wait for it and verify its findings against the documents themselves. Report confirmed conflicts and material unresolved ambiguities as `documentation` findings with the user decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts.
+- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `{{ agent_cli }} prompt review-docs` and the complete configured document inventory. The current contract is embedded below: pass it to the child verbatim instead of fetching it through another installed executable or reusing a stale copy. It checks coherence and durability using only canonical documents; it must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
+- Verify its findings against the documents themselves. Report confirmed conflicts, material unresolved ambiguities, and temporary work information or unnecessary minutiae as `documentation` findings, with a concrete correction or decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts. Preserve precise lasting contracts, useful operational detail, enduring limitations and necessary rationale.
 - Its identity, documents, comparisons, conclusion, and limitations go in `documentation_coherence`. Do not claim the parent completed this pass. If the sub-agent is unavailable, fails, or leaves documents unreviewed, coverage is incomplete and the result cannot be `aligned`.
+
+## Repository-alignment review
+
+- Always launch a separate read-only repository-alignment child with the complete canonical-document inventory. It reads every listed document and compares each applicable rule with implementation, configuration and rendered prompts, including pre-existing behavior and relevant untracked files. It may inspect tests as evidence of behavior; checklist compliance belongs to the checklist workers.
+- It reports confirmed mismatches with rule citations, expected and observed behavior, concrete repository evidence and the smallest correction. Unverified concerns and missing coverage are limitations. It must not use current implementation to settle documentation conflicts or invent new requirements.
+- Include the child's identity and verified contributions in the relevant document `coverage` evidence. If it is unavailable, fails or leaves areas unreviewed, disclose that limitation; coordinator self-review cannot substitute for this mandatory pass.
 
 {% if test_review %}
 ## Test checklist
@@ -35,24 +42,39 @@ You are reviewing the whole repository, read-only, for alignment with its config
 {% else -%}
 - Apply the entire checklist file.
 {% endif %}
-- Apply each applicable checklist item to all existing test scenarios, including unchanged tests. Inventory test areas first; for each area, report checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and test locations for findings.
+- Launch one or more read-only checklist workers for disjoint code/test areas, applying each applicable checklist item to all existing test scenarios, including unchanged tests. Assign shared fixtures and cross-area behavior to an explicit worker. Each worker inventories its areas and reports checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and code/test locations.
+- Include worker identities and verified contributions in each checklist area's evidence. Even when no tests or applicable checklist items exist, a worker must report its inventory and explain not-applicability. Coordinator self-review cannot substitute for these configured checklist workers.
 - Missing or unreadable checklist content and unfinished checklist work prevent an `aligned` conclusion.
 
 {% endif %}
 ## Delegation
 
-- Beyond the documentation reviewer, use read-only sub-agents only when independent repository areas or test checklist work benefit from parallel review; keep small passes in the parent. Divide checklist work by disjoint test areas and assign shared fixtures and cross-area behavior explicitly.
-- For Codex, use the generic `default` agent with model `{{ config.alignment_review.model }}` and reasoning effort `{{ config.alignment_review.effort }}`, set explicitly with a fresh scoped task. Do not use a built-in or custom role whose configuration overrides these settings. Sub-agents inherit the parent's read-only permissions.
+- For Codex, the coordinator uses fixed package policy `{{ alignment_selection.model }}` with effort `{{ alignment_selection.effort }}`. Use the generic `default` agent for each child and set its complete selection explicitly:
+  - Documentation reviewer: model `{{ alignment_roles.documentation.model }}`, reasoning effort `{{ alignment_roles.documentation.effort }}`.
+  - Repository-alignment reviewer: model `{{ alignment_roles.repository.model }}`, reasoning effort `{{ alignment_roles.repository.effort }}`.
+{% if test_review %}
+  - Code/test checklist workers: model `{{ alignment_roles.checklist.model }}`, reasoning effort `{{ alignment_roles.checklist.effort }}`.
+{% endif %}
+- Start Codex children with `fork_turns="none"` and provide their full scoped instructions and inputs; do not inherit the coordinator's conversation. Do not use a built-in or custom role whose configuration overrides the assigned model/effort. Sub-agents inherit the parent's read-only permissions. There is no alignment model/effort environment override.
 - For a Claude provider override, use its available read-only delegation controls and do not claim Claude sub-agents run an OpenAI model. If delegation is unavailable, disclose that the independent documentation pass is incomplete; optional passes may run in the parent.
 - Give each sub-agent its document rules, checklist selection, a distinct area, the evidence format, and instructions not to edit files, mark gates clean, or delegate further.
-- Wait for all delegated work, verify and deduplicate findings, and reconcile coverage before concluding. Complete failed optional delegation in the parent or report it as a coverage gap; self-review cannot substitute for the documentation pass.
+- Wait for all delegated work, verify and deduplicate findings, and reconcile coverage before concluding. Mandatory documentation, repository-alignment and configured checklist work cannot be silently replaced by coordinator self-review. Children must not delegate further.
 
 ## Final response contract
 
 Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose; agent-flow renders the human summary. Follow these evidence and readiness rules:
 
 - Order `findings` by severity, confirmed mismatches first; use an empty array when there are none.
+- Copy the configured checklist fields exactly: `test_checklist.path` is `{% if test_review %}{{ test_review.checklist_path | tojson }}{% else %}null{% endif %}` and `test_checklist.section` is `{% if test_review and test_review.checklist_section %}{{ test_review.checklist_section | tojson }}{% else %}null{% endif %}`. A whole-file checklist requires JSON null for its section, never a descriptive label.
 - `coverage` lists each configured document exactly once; reviewed documents need nonempty evidence. `documentation_coherence.documents` lists every configured document; a completed coherence pass needs nonempty comparisons, including internal consistency checks when only one document is configured. For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation; use `null` for an unavailable independent reviewer identity.
 - `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each completed area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`. Report unfinished areas as unverified with limitations.
 - Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
 - `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.
+
+## Documentation child contract
+
+The following contract is for the documentation child, not the coordinator. Supply it with a fresh scoped assignment and the explicit documentation model/effort above.
+
+<documentation_review_contract>
+{{ documentation_review_contract }}
+</documentation_review_contract>

@@ -36,7 +36,7 @@ CODEX_REVIEW_OWNED_FLAGS = frozenset(
     }
 )
 CODEX_REVIEW_OWNED_CONFIG_KEYS = frozenset(
-    {"model", "model_reasoning_effort", "sandbox_mode", "sandbox_permissions", "approval_policy"}
+    {"model", "model_reasoning_effort", "service_tier", "sandbox_mode", "sandbox_permissions", "approval_policy"}
 )
 CLAUDE_REVIEW_OWNED_FLAGS = frozenset(
     {
@@ -54,7 +54,9 @@ CLAUDE_REVIEW_OWNED_FLAGS = frozenset(
 )
 
 
-def codex_review_args(args: list[str], model: str, effort: str | None, *, delegation: bool = False) -> list[str]:
+def codex_review_args(
+    args: list[str], model: str, effort: str | None, *, delegation: bool = False, tier: str | None = None
+) -> list[str]:
     """Build the native isolated, read-only Codex reviewer options."""
 
     delegation_keys = {
@@ -68,7 +70,6 @@ def codex_review_args(args: list[str], model: str, effort: str | None, *, delega
         "codex",
         CODEX_REVIEW_OWNED_FLAGS,
         CODEX_REVIEW_OWNED_CONFIG_KEYS | delegation_keys if delegation else CODEX_REVIEW_OWNED_CONFIG_KEYS,
-        settings_table="alignment_review" if delegation else None,
     )
     return [
         "exec",
@@ -80,6 +81,7 @@ def codex_review_args(args: list[str], model: str, effort: str | None, *, delega
         model,
         "-c",
         f"model_reasoning_effort={json.dumps(effort)}",
+        *(["-c", f"service_tier={json.dumps(tier)}"] if tier is not None else []),
         *(
             [
                 "-c",

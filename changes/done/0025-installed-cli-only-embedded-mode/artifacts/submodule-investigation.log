@@ -1,0 +1,21 @@
+ACTUAL CHECKOUT, UPSTREAM SOURCE: .devcontainer/base: unsupported fingerprinted file type
+ABSENT GITLINK: indexed commit change remains falsely fresh; dependency omitted
+INITIALIZED DIRECTORY: mark-clean exit=1; status=workspace_unfingerprintable; previous record preserved
+EMPTY UNINITIALIZED DIRECTORY: mark-clean also fails; previous record preserved
+BROKEN GITLINK SYMLINK: upstream allows a new clean record (does not fail closed)
+GIT FAILURE: mark-clean fails; status requires review; previous record preserved
+LOCAL PATCHED BUNDLE: running the eight supplied CLI scenarios; PipelineCTL base replaced with unittest.TestCase
+test_gate_should_detect_changed_nested_submodule_with_spaces (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_nested_submodule_with_spaces) ... ok
+test_gate_should_detect_changed_parent_gitlink_when_uninitialized (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_parent_gitlink_when_uninitialized) ... ok
+test_gate_should_detect_changed_submodule_head_with_identical_files (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_submodule_head_with_identical_files) ... ok
+test_gate_should_detect_changed_tracked_submodule_file (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_tracked_submodule_file) ... ok
+test_gate_should_fail_closed_on_submodule_git_failure (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_fail_closed_on_submodule_git_failure) ... ok
+test_gate_should_fail_closed_when_absent_gitlink_becomes_broken_symlink (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_fail_closed_when_absent_gitlink_becomes_broken_symlink) ... ok
+test_gate_should_fail_closed_when_uninitialized_gitlink_contains_files (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_fail_closed_when_uninitialized_gitlink_contains_files) ... ok
+test_gate_should_track_untracked_files_but_preserve_ignored_outputs (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_track_untracked_files_but_preserve_ignored_outputs) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 7.536s
+
+OK
+INVESTIGATION CHECKS COMPLETE

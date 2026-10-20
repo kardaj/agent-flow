@@ -1,0 +1,63 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____ test_init_rejects_explicit_config_before_writing_embedded_files[False] ____
+
+workspace = <test_stealth.Workspace object at 0x106723770>, existing = False
+
+    @pytest.mark.parametrize("existing", [False, True])
+    def test_init_rejects_explicit_config_before_writing_embedded_files(workspace, existing):
+        w = workspace
+        selected = w.base / "selected.config"
+        if existing:
+            selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        before = selected.read_bytes() if existing else None
+        result = w.run("--config", str(selected), "init", "--no-agent", ok=False)
+>       assert "--config" in result.stderr
+E       AssertionError: assert '--config' in 'Error: missing configuration: /private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con0/selected.config\n'
+E        +  where 'Error: missing configuration: /private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con0/selected.config\n' = CompletedProcess(args=['/Users/hassene/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impor...rs/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con0/selected.config\n').stderr
+
+tests/test_stealth.py:435: AssertionError
+____ test_init_rejects_explicit_config_before_writing_embedded_files[True] _____
+
+workspace = <test_stealth.Workspace object at 0x1066bfd90>, existing = True
+
+    @pytest.mark.parametrize("existing", [False, True])
+    def test_init_rejects_explicit_config_before_writing_embedded_files(workspace, existing):
+        w = workspace
+        selected = w.base / "selected.config"
+        if existing:
+            selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        before = selected.read_bytes() if existing else None
+>       result = w.run("--config", str(selected), "init", "--no-agent", ok=False)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_stealth.py:434: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_stealth.Workspace object at 0x1066bfd90>, cwd = None, ok = False
+args = ('--config', '/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con1/selected.config', 'init', '--no-agent')
+result = CompletedProcess(args=['/Users/hassene/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impor...hcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con1/selected.config\n', stderr='')
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+>           assert result.returncode != 0, result.stdout
+E           AssertionError: Initialized agent-flow for selected (python-lib).
+E             Config: /private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con1/selected.config
+E             
+E           assert 0 != 0
+E            +  where 0 = CompletedProcess(args=['/Users/hassene/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impor...hcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-523/test_init_rejects_explicit_con1/selected.config\n', stderr='').returncode
+
+tests/test_stealth.py:103: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_stealth.py::test_init_rejects_explicit_config_before_writing_embedded_files[False]
+FAILED tests/test_stealth.py::test_init_rejects_explicit_config_before_writing_embedded_files[True]
+2 failed, 19 deselected in 1.04s

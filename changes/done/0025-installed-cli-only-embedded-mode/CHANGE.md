@@ -2,10 +2,10 @@
 id: 0025-installed-cli-only-embedded-mode
 sequence: 25
 slug: installed-cli-only-embedded-mode
-status: todo
+status: done
 created_at: 2026-10-14T09:38:41+02:00
 started_at: 2026-10-14T09:55:21+02:00
-finished_at:
+finished_at: 2026-10-19T15:38:03+02:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:

@@ -1,0 +1,7 @@
+# Recover from a missing brief review
+
+The user changed their preference: "i think i changed my mind. in this case, your initial recommended response was better. or at least: it should give me a way out: say you need to run an agent-flow clarify on the review first".
+
+Remove the brief-review bypass and its interactive choice. Keep the reviewed-brief prerequisite and report a concrete clarification command before retrying implementation. Preserve storage selection and provide an agent-prefixed command for the agent entry point. Retain unfinished archival as previously requested, but never archive current work before the replacement passes review and validation.
+
+The regression first failed because answering yes to the existing bypass still activated an unreviewed brief. All 16 focused recovery and archive scenarios passed. Required verification passed in order: `uv run --active ruff format --check agent_flow tests`, `uv run --active ruff check agent_flow tests`, `uv run --active mypy agent_flow`, and `uv run --active pytest tests` (588 passed, 2 skipped provider-contract checks). Output and exit status 0 are saved in `implementation-recovery-checks.log` and `implementation-recovery-checks.exit`. Dependency metadata is unchanged, so `uv sync --python 3.12` was not required. The installed CLI was refreshed with `uv tool install --force --reinstall .`; its agent implementation help retains `--archive-current` and no longer exposes a brief-review bypass.

@@ -1,0 +1,9 @@
+Using CPython 3.12.13
+Resolved 2 packages in 19ms
+Using CPython 3.12.13
+Resolved 2 packages in 3ms
+Using CPython 3.12.13
+Resolved 2 packages in 3ms
+Updated refresh-probe v1.0.0 -> v2.0.0
+PASS: upgrade=false preserves 1.0.0; upgrade=true refreshes existing lock to 2.0.0 without an upgrade CLI flag.
+Temporary project, local wheels, and lockfile removed at context exit. No network or Git mutation used.

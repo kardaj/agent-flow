@@ -36,7 +36,7 @@ from agent_flow.config import (
     validate_config,
     validate_test_review,
 )
-from agent_flow.defaults import TESTING_REVIEW
+from agent_flow.defaults import ALIGNMENT_REVIEW, ALIGNMENT_REVIEW_ROLES, codex_task_selection
 from agent_flow.executions import (
     brief_changed,
     checked_source,
@@ -52,7 +52,6 @@ from agent_flow.models import (
     GateName,
     GateState,
     ProjectConfig,
-    ReviewerSettings,
     ValidationMessage,
     ValidationResult,
 )
@@ -171,7 +170,7 @@ def _remove_retired_installation(config: ProjectConfig) -> None:
             cleanup(path)
 
 
-def render_prompt(config: ProjectConfig, mode: str) -> str:
+def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None) -> str:
     """Render one workflow prompt in memory from package templates."""
 
     if mode not in PROMPT_NAMES:
@@ -181,7 +180,12 @@ def render_prompt(config: ProjectConfig, mode: str) -> str:
 
         return render_testing_review_prompt(config)
     _raise_for_config_validation(validate_test_review(config))
-    prompt = render_template(f"prompts/{mode}.md.j2", _prompt_context(config, mode=mode))
+    context = _prompt_context(config, mode=mode)
+    if mode == "alignment-review":
+        context["alignment_selection"] = ALIGNMENT_REVIEW
+        context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
+        context["documentation_review_contract"] = render_prompt(config, "review-docs")
+    prompt = render_template(f"prompts/{mode}.md.j2", context)
     if config.paths.mode == "stealth":
         prompt += (
             "\n\nStealth storage contract:\n"
@@ -959,9 +963,8 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
     if provider not in PROVIDERS:
         raise ValueError(f"unknown review agent: {provider!r}; expected codex or claude")
     is_codex_alignment = prompt_mode == "alignment-review" and provider == "codex"
-    settings: ReviewerSettings = config.alignment_review if is_codex_alignment else getattr(config.review, provider)
-    if prompt_mode == "testing-review" and provider == "codex":
-        settings = ReviewerSettings(model=TESTING_REVIEW.model, effort=TESTING_REVIEW.effort)
+    selection = codex_task_selection(prompt_mode, os.environ) if provider == "codex" else None
+    settings = selection if selection is not None else getattr(config.review, provider)
     model = (settings.model or "").strip()
     if not model:
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
@@ -976,12 +979,12 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
         "adapter": provider,
         "command": command,
         "args": (
-            codex_review_args(extra_args, model, effort, delegation=True)
-            if is_codex_alignment
+            codex_review_args(extra_args, model, effort, delegation=is_codex_alignment, tier=selection.tier)
+            if selection is not None
             else PROVIDERS[provider].review_args(extra_args, model, effort)
         ),
         "model": model,
-        "prompt": render_prompt(config, prompt_mode),
+        "prompt": render_prompt(config, prompt_mode, review_provider=provider),
         "reasoning_effort": effort,
     }
 

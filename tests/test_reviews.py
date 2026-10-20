@@ -344,15 +344,15 @@ def test_alignment_review_covers_repository_without_active_change(
             "--sandbox",
             "read-only",
             "--model",
-            "gpt-6-luna",
+            "gpt-6.1-sol",
             "-c",
-            'model_reasoning_effort="xhigh"',
+            'model_reasoning_effort="high"',
             "-c",
             "agents.enabled=true",
             "-c",
-            'agents.default_subagent_model="gpt-6-luna"',
+            'agents.default_subagent_model="gpt-6.1-sol"',
             "-c",
-            'agents.default_subagent_reasoning_effort="xhigh"',
+            'agents.default_subagent_reasoning_effort="high"',
         ]
         assert args[-3:-1] == ["--json", "--output-schema"]
         assert not Path(args[-1]).exists()
@@ -366,7 +366,8 @@ def test_alignment_review_covers_repository_without_active_change(
     assert "docs/policy.md" in prompt and "docs/unavailable.md" in prompt
     assert "Review: alignment-review" in prompt
     assert "Gate:" not in prompt
-    assert "generic `default` agent with model `gpt-6-luna` and reasoning effort `xhigh`" in prompt
+    assert "Documentation reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
+    assert "Repository-alignment reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
     assert "Do not edit files" in prompt
     assert "Always launch one dedicated read-only documentation coherence sub-agent" in prompt
     assert not (root / "changes" / "current" / "CHANGE.md").exists()
@@ -788,22 +789,22 @@ def test_alignment_rejects_missing_checklist_before_opening_log(review_project: 
     assert not (root / "provider-launched").exists()
 
 
-def test_alignment_settings_are_independent_of_quality_gate_review(review_project: Path) -> None:
+def test_alignment_ignores_former_override_and_keeps_quality_gate_policy_separate(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
     data = tomllib.loads((root / "agent-flow.config").read_text())
     data["alignment_review"] = {"model": "alignment model", "effort": "medium"}
     write_config_text(root / "agent-flow.config", data)
-    assert invoke(root, "alignment-review").returncode == 0
+    assert invoke(root, "alignment-review", AGENT_FLOW_CODEX_ALIGNMENT_REVIEW="gpt-6-astra:high").returncode == 0
     alignment_args = (root / "provider-args").read_text().splitlines()
-    assert "alignment model" in alignment_args
-    assert 'model_reasoning_effort="medium"' in alignment_args
-    assert 'agents.default_subagent_model="alignment model"' in alignment_args
-    assert 'agents.default_subagent_reasoning_effort="medium"' in alignment_args
+    assert "gpt-6.1-sol" in alignment_args
+    assert 'model_reasoning_effort="high"' in alignment_args
+    assert 'agents.default_subagent_model="gpt-6.1-sol"' in alignment_args
+    assert 'agents.default_subagent_reasoning_effort="high"' in alignment_args
     assert invoke(root, "agent", "review", "implementation").returncode == 0
     gate_args = (root / "provider-args").read_text().splitlines()
-    assert "legacy model" in gate_args
-    assert 'model_reasoning_effort="medium"' in gate_args
+    assert "gpt-6-luna" in gate_args
+    assert 'model_reasoning_effort="xhigh"' in gate_args
     assert not any("agents." in arg for arg in gate_args)
 
 
@@ -856,7 +857,7 @@ def test_alignment_rejects_conflicting_delegation_arguments(review_project: Path
     result = invoke(root, "alignment-review", "-o", str(log))
     assert result.returncode == 1
     assert "conflicts with the review invocation" in result.stderr
-    assert "alignment_review" in result.stderr
+    assert "AGENT_FLOW_CODEX_*" in result.stderr
     assert log.read_text() == "previous review"
     assert not (root / "provider-launched").exists()
 
@@ -932,9 +933,9 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
             "--sandbox",
             "read-only",
             "--model",
-            "legacy model",
+            "gpt-6-luna",
             "-c",
-            'model_reasoning_effort="medium"',
+            'model_reasoning_effort="xhigh"',
         ]
     else:
         assert args == [
@@ -970,7 +971,7 @@ def test_sync_refreshes_codex_policy_and_preserves_provider_and_adapter_choices(
         result = invoke(root, "sync")
         assert result.returncode == 0, result.stderr
         saved = tomllib.loads((root / "agent-flow.config").read_text())
-        assert saved["review"] == {**data["review"], "codex": {"model": REVIEW.model, "effort": REVIEW.effort}}
+        assert saved["review"] == {key: value for key, value in data["review"].items() if key != "codex"}
         for provider in ("codex", "claude"):
             assert saved["adapters"][provider] == data["adapters"][provider]
     before = (root / "agent-flow.config").read_bytes()
@@ -1175,7 +1176,14 @@ PROTECTED_CASES = [
 PROTECTED_CASES += [("codex", form) for form in (["--model=value"], ["--model"], ["-m=value"], ["-mvalue"])]
 PROTECTED_CASES += [
     ("codex", ["--config", f'{key}="value"'])
-    for key in ("model", "model_reasoning_effort", "sandbox_mode", "sandbox_permissions", "approval_policy")
+    for key in (
+        "model",
+        "model_reasoning_effort",
+        "service_tier",
+        "sandbox_mode",
+        "sandbox_permissions",
+        "approval_policy",
+    )
 ]
 PROTECTED_CASES += [
     ("codex", form)
@@ -1206,7 +1214,7 @@ def test_protected_review_options_are_rejected_before_truncation(
     result = invoke(root, "agent", "review", "implementation", "--agent", provider, "-o", str(log))
     assert result.returncode == 1
     assert "conflicts with the review invocation" in result.stderr
-    assert f"dedicated review.{provider}" in result.stderr
+    assert ("AGENT_FLOW_CODEX_*" if provider == "codex" else f"dedicated review.{provider}") in result.stderr
     assert log.read_text() == "previous review"
     assert not (root / "provider-launched").exists()
 
@@ -1277,8 +1285,6 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
     ("table", "field", "value"),
     [
         ("review", "provider", "other"),
-        ("review.codex", "model", 42),
-        ("review.codex", "effort", ""),
         ("review.claude", "model", ""),
         ("review.claude", "effort", "unsupported"),
         ("adapters", "default", "gemini"),

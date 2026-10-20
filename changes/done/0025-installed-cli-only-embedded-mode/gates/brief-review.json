@@ -1,0 +1,8 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-10-14T09:54:43+02:00",
+  "review_agent_id": "01a13965-a723-7690-86ce-9549698e9d24",
+  "target": "changes/briefs/0025-installed-cli-only-embedded-mode.md",
+  "target_hash": "160b12a3a851d122159e17a1fba312c5218981ad4285b55e256a548b31721903"
+}

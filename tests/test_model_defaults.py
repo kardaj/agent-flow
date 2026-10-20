@@ -1,119 +1,153 @@
-"""Shared model policy at the source and installed CLI boundaries."""
+"""Central Codex policy migration and guidance through disposable CLI projects."""
 
 from __future__ import annotations
 
 import os
-import subprocess
 import tomllib
 from pathlib import Path
 
 import pytest
+from test_stealth import Workspace
 
-from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
-
-
-def invoke(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    command = ["agent-flow"]
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-    return subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, text=True)
-
-
-def test_sync_overwrites_model_and_effort_policy_and_preserves_other_config(tmp_path: Path) -> None:
-    result = invoke(tmp_path, "init", "--no-agent")
-    assert result.returncode == 0, result.stderr
-    config = tmp_path / "agent-flow.config"
-    before = (
-        '# project comment\n[project]\nname = "Policy test"\nflavor = "python-lib"\n'
-        '[surfaces]\nenabled = ["configuration", "tests", "public_api"] # selection\n'
-        '[review]\nprovider = "claude" # provider\n'
-        "[review.codex]\n"
-        'model = "custom-model" # model comment\neffort = "low" # effort comment\n'
-        '[review.claude]\nmodel = "sonnet"\neffort = "medium"\n'
-        '[alignment_review]\nmodel = "gpt-5.6-luna"\neffort = "medium"\n'
-        '[adapters.codex]\nargs = ["--model", "owner-model"]\n'
-        "[instructions]\nupdate_agents_md = false\n"
-    )
-    config.write_text(before)
-
-    result = invoke(tmp_path, "sync")
-
-    assert result.returncode == 0, result.stderr
-    after = config.read_text()
-    expected = before.replace('model = "custom-model" # model', f'model = "{REVIEW.model}" # model')
-    expected = expected.replace('effort = "low" # effort', f'effort = "{REVIEW.effort}" # effort')
-    expected = expected.replace(
-        '[alignment_review]\nmodel = "gpt-5.6-luna"\neffort = "medium"',
-        f'[alignment_review]\nmodel = "{ALIGNMENT_REVIEW.model}"\neffort = "{ALIGNMENT_REVIEW.effort}"',
-    )
-    assert after == expected
-    old_timestamp = 946684800
-    os.utime(config, (old_timestamp, old_timestamp))
-    result = invoke(tmp_path, "sync")
-    assert result.returncode == 0, result.stderr
-    assert config.read_text() == after
-    assert config.stat().st_mtime == old_timestamp
-
-
-@pytest.mark.parametrize(
-    "review_config",
-    [
-        "",
-        '[review.codex]\neffort = "low"\n',
-        'review = { codex = { model = "gpt-6-sol", effort = "medium" } }\n',
-        'review.codex.model = "gpt-5.6-sol"\nreview.codex.effort = "low"\n',
-        "[\"review\".\"codex\"] # quoted table\nmodel = 'gpt-5.6-luna'\neffort = 'low'\n",
-    ],
+TASK_VARIABLES = (
+    "AGENT_FLOW_CODEX_BRIEF_REVIEW",
+    "AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW",
+    "AGENT_FLOW_CODEX_TESTING_REVIEW",
 )
-def test_sync_materializes_defaults_in_supported_toml_forms(tmp_path: Path, review_config: str) -> None:
-    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
-    config = tmp_path / "agent-flow.config"
-    config.write_text(review_config + '[project]\nname = "Example"\nflavor = "python-lib"\n')
 
-    result = invoke(tmp_path, "sync")
 
-    assert result.returncode == 0, result.stderr
+def source_snapshot(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_initialization_never_persists_codex_task_policy(tmp_path: Path, mode: str) -> None:
+    world = Workspace(tmp_path)
+    world.env.update(dict.fromkeys(TASK_VARIABLES, "gpt-6-astra:high:fast"))
+    source_before = source_snapshot(world.source)
+    world.run("init", "--mode", mode, "--no-agent")
+    config = Path(world.json("agent", "paths")["config"])
     data = tomllib.loads(config.read_text())
-    assert data["review"]["codex"] == {"model": REVIEW.model, "effort": REVIEW.effort}
-    assert data["alignment_review"] == {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort}
-    assert data["project"]["name"] == "Example"
+    assert "review" not in data and "alignment_review" not in data
+    assert "gpt-6" not in config.read_text()
+    if mode == "stealth":
+        assert source_snapshot(world.source) == source_before
 
 
-def test_invalid_config_is_not_rewritten_by_sync(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
-    config = tmp_path / "agent-flow.config"
-    config.write_text('[project]\nname = "Example"\nunknown = true\n')
-    before = config.read_bytes()
-
-    result = invoke(tmp_path, "sync")
-
-    assert result.returncode != 0
-    assert "project.unknown" in result.stderr
-    assert config.read_bytes() == before
+LEGACY_FORMS = [
+    '[review.codex]\n# retain this operator note\nmodel = "custom-model" # removed setting comment\neffort = "arbitrary-old-effort"\n[alignment_review]\nmodel = "old"\neffort = "old"\n',
+    'review = { codex = { model = "old", effort = "old" }, provider = "claude", claude = {model = "test-claude", effort = "medium"} } # sibling comment\nalignment_review = {model = "old", effort = "old"}\n',
+    'review.codex.model = "old"\nreview.codex.effort = "old"\nreview.provider = "claude" # sibling comment\nreview.claude.model = "test-claude"\nreview.claude.effort = "medium"\nalignment_review.model = "old"\nalignment_review.effort = "old"\n',
+    '["review"."codex"] # retain header note\n"model" = "old"\n"effort" = "old"\n["alignment_review"]\n"model" = "old"\n"effort" = "old"\n',
+    'review = {codex = {model = "old", effort = "old"}} # retain container note\nalignment_review = {model = "old"}\n',
+    '[review]\nprovider = "claude" # sibling comment\ncodex.model = "old"\ncodex.effort = "old"\n[review.claude]\nmodel = "test-claude"\neffort = "medium"\n[alignment_review]\nmodel = "old"\neffort = "old"\n',
+]
 
 
-def test_configuration_prompts_explain_sync_model_policy(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
-
-    for mode in ("configure", "init-config"):
-        result = invoke(tmp_path, "agent", "prompt", mode)
-
-        assert result.returncode == 0, result.stderr
-        assert "Codex model versions and reasoning effort are shared policy" in result.stdout
-        assert "`[review.codex]` and `[alignment_review]` model/effort values" in result.stdout
-        assert "overwritten by sync" in result.stdout or "sync overwrites" in result.stdout
-        assert "`agent-flow agent config help`" in result.stdout
-
-
-def test_sync_preserves_existing_line_endings_and_unchanged_config(tmp_path: Path) -> None:
-    assert invoke(tmp_path, "init", "--no-agent").returncode == 0
-    config = tmp_path / "agent-flow.config"
-    before = config.read_text().replace("\n", "\r\n").encode("utf-8")
-    config.write_bytes(before)
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("legacy", LEGACY_FORMS)
+def test_sync_removes_legacy_policy_preserving_siblings_comments_and_clean_timestamps(
+    tmp_path: Path, mode: str, legacy: str
+) -> None:
+    world = Workspace(tmp_path)
+    world.run("init", "--mode", mode, "--no-agent")
+    config = Path(world.json("agent", "paths")["config"])
+    config.write_text(
+        legacy
+        + '# project comment\n[project]\nname = "Policy test"\nflavor = "python-lib"\n'
+        + '[adapters.codex]\nargs = ["--model", "owner-model"] # owner comment\n'
+    )
+    expected = tomllib.loads(config.read_text())
+    expected.pop("alignment_review", None)
+    expected.get("review", {}).pop("codex", None)
+    if "review" in expected and not expected["review"]:
+        del expected["review"]
+    source_before = source_snapshot(world.source)
+    world.run("agent", "sync")
+    after = config.read_bytes()
+    assert tomllib.loads(after.decode()) == expected
+    assert b"# project comment" in after and b"# owner comment" in after
+    for comment in (
+        "# sibling comment",
+        "# retain this operator note",
+        "# retain header note",
+        "# retain container note",
+    ):
+        if comment in legacy:
+            assert comment.encode() in after
+    if mode == "stealth":
+        assert source_snapshot(world.source) == source_before
     old_timestamp = 946684800
     os.utime(config, (old_timestamp, old_timestamp))
-
-    result = invoke(tmp_path, "sync")
-
-    assert result.returncode == 0, result.stderr
-    assert config.read_bytes() == before
+    world.run("agent", "sync")
+    assert config.read_bytes() == after
     assert config.stat().st_mtime == old_timestamp
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize(
+    "invalid", ["[project\n", "[project]\nunknown = true\n", '[review.claude]\neffort = "unsupported"\n']
+)
+def test_invalid_unrelated_config_prevents_policy_cleanup(tmp_path: Path, mode: str, invalid: str) -> None:
+    world = Workspace(tmp_path)
+    world.run("init", "--mode", mode, "--no-agent")
+    config = Path(world.json("agent", "paths")["config"])
+    config.write_text('[review.codex]\nmodel = "legacy"\neffort = "old"\n' + invalid)
+    before = config.read_bytes()
+    result = world.run("agent", "sync", ok=False)
+    assert result.returncode != 0
+    assert config.read_bytes() == before
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_path: Path, mode: str) -> None:
+    world = Workspace(tmp_path)
+    world.run("init", "--mode", mode, "--no-agent")
+    help_data = world.json("agent", "config", "help")["codex_review_policy"]
+    assert {item["variable"] for item in help_data["tasks"].values()} == set(TASK_VARIABLES)
+    assert help_data["tasks"]["testing-review"]["default"] == "gpt-6.1-sol:high"
+    assert help_data["alignment"]["coordinator"] == "gpt-6.1-sol:high"
+    assert help_data["alignment"]["roles"] == {
+        "documentation": "gpt-6.1-sol:high",
+        "repository": "gpt-6.1-sol:high",
+        "checklist": "gpt-6-luna:high",
+    }
+    assert all(
+        item["default"] == "gpt-6-luna:xhigh" for task, item in help_data["tasks"].items() if task != "testing-review"
+    )
+    for prompt_mode in ("configure", "init-config"):
+        prompt = world.run("agent", "prompt", prompt_mode).stdout
+        for variable in TASK_VARIABLES:
+            assert variable in prompt
+        assert "gpt-6-luna:xhigh" in prompt and "gpt-6.1-sol:high" in prompt
+        assert "gpt-6-luna:high" in prompt
+        assert "There is no alignment model/effort environment override" in prompt
+        assert "variable is ignored" in help_data["alignment"]["policy"]
+        assert "model:effort:tier" in prompt and "model:effort" in prompt
+        assert "ignored immediately and removed on sync" in prompt
+        assert "omitted tier retains Codex's preference" in prompt
+        assert "never persisted" in prompt
+
+
+def test_clean_config_keeps_existing_crlf_bytes_and_timestamp(tmp_path: Path) -> None:
+    world = Workspace(tmp_path)
+    world.run("init", "--no-agent")
+    config = world.source / "agent-flow.config"
+    before = config.read_text().replace("\n", "\r\n").encode()
+    config.write_bytes(before)
+    os.utime(config, (946684800, 946684800))
+    world.run("agent", "sync")
+    assert config.read_bytes() == before
+    assert config.stat().st_mtime == 946684800
+
+
+def test_sync_keeps_already_empty_policy_tables_and_their_comments(tmp_path: Path) -> None:
+    world = Workspace(tmp_path)
+    world.run("init", "--no-agent")
+    config = world.source / "agent-flow.config"
+    config.write_text('[project]\nflavor="python-lib"\n[review.codex]\n# keep note\n[alignment_review]\n')
+    before = config.read_bytes()
+    os.utime(config, (946684800, 946684800))
+    world.run("agent", "sync")
+    assert config.read_bytes() == before
+    assert config.stat().st_mtime == 946684800

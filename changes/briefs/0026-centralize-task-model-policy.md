@@ -4,9 +4,9 @@ sequence: 26
 slug: centralize-task-model-policy
 status: todo
 created_at: 2026-10-19T14:54:01+02:00
-started_at:
+started_at: 2026-10-19T15:41:17+02:00
 finished_at:
-branch:
+branch: main
 project_flavor: python-lib
 contact_surfaces:
   - public_api

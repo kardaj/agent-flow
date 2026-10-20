@@ -1,0 +1,56 @@
+Found 1 error (1 fixed, 0 remaining).
+2 files reformatted, 6 files left unchanged
+bringing up nodes...
+bringing up nodes...
+
+........F............................................................... [ 15%]
+..........................................s............................. [ 30%]
+........................................................................ [ 45%]
+........................................................................ [ 61%]
+........................................................................ [ 76%]
+........................................................................ [ 91%]
+.......................................                                  [100%]
+=================================== FAILURES ===================================
+__ test_policy_allows_agent_prefixes_and_denies_registered_operator_commands ___
+[gw3] darwin -- Python 3.14.3 /Users/hassene/Projects/kardaj/agent-flow/.venv/bin/python3
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-531/popen-gw3/test_policy_allows_agent_prefi0')
+
+    def test_policy_allows_agent_prefixes_and_denies_registered_operator_commands(tmp_path):
+        policy = json.loads(run_cli(tmp_path, "lockdown").stdout)
+        for executable in (
+            "agent-flow",
+            ".agent-flow/cli.sh",
+            "./.agent-flow/cli.sh",
+            "agent-flow/cli.sh",
+            "./agent-flow/cli.sh",
+        ):
+            for args in (
+                ["discover"],
+                ["--home", "/work", "--mode", "stealth", "current"],
+                ["execution", "update", "adopt"],
+                ["sync"],
+            ):
+                assert decision(policy, [executable, "agent", *args]) == "allow"
+            for name in (
+                "new",
+                "sync",
+                "configure",
+                "clarify",
+                "start",
+                "implement",
+                "finish",
+                "status",
+                "lockdown",
+                "instructions",
+                "--help",
+                "-h",
+            ):
+>               assert decision(policy, [executable, name]) == "deny"
+E               AssertionError: assert None == 'deny'
+E                +  where None = decision({'allow': [{'command': ['agent-flow', 'agent'], 'reason': 'agent-flow agent workflow operations'}, {'command': ['.agen...', 'agent'], 'reason': 'configured reviewers need their provider home and native sandbox; stealth state is external'}]}, ['.agent-flow/cli.sh', '-h'])
+
+tests/test_harness.py:84: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_harness.py::test_policy_allows_agent_prefixes_and_denies_registered_operator_commands
+1 failed, 469 passed, 1 skipped, 54 warnings in 164.59s (0:02:44)

@@ -38,10 +38,12 @@ class StructuredReviewProvider:
         self.args = directory / "args"
         self.prompt = directory / "prompt"
         self.cwd = directory / "cwd"
+        self.calls = directory / "calls"
         for provider in ("codex", "claude"):
             executable = directory / provider
             executable.write_text(
                 "#!/bin/sh\n"
+                f"printf '%s\\n' launch >> {shlex.quote(str(self.calls))}\n"
                 f"pwd > {shlex.quote(str(self.cwd))}\n"
                 f"printf '%s\\n' \"$@\" > {shlex.quote(str(self.args))}\n"
                 'while [ "$#" -gt 1 ]; do shift; done\n'

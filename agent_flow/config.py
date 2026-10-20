@@ -9,7 +9,7 @@ from typing import Any, NoReturn
 
 import tomlkit
 
-from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
+from agent_flow.defaults import ALIGNMENT_REVIEW, ALIGNMENT_REVIEW_ROLES, CODEX_EFFORTS, CODEX_TASK_DEFAULTS, REVIEW
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS, SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
@@ -159,7 +159,8 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     workflow_data = _table(data, "workflow")
     adapters_data = _table(data, "adapters")
     review_data = _table(data, "review")
-    alignment_review_data = _table(data, "alignment_review")
+    _table(data, "alignment_review")
+    _table(review_data, "codex", "review.codex")
     instructions_data = _table(data, "instructions")
     integration_data = _table(data, "integration")
     git_data = _table(data, "git")
@@ -186,12 +187,12 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     )
     review = ReviewSettings(
         provider=_string(review_data, "provider", "review.provider", adapters.default),
-        codex=_reviewer_settings(review_data, "codex", model=REVIEW.model, effort=REVIEW.effort),
+        codex=ReviewerSettings(model=REVIEW.model, effort=REVIEW.effort),
         claude=_reviewer_settings(review_data, "claude", model=None, effort=None),
     )
     alignment_review = ReviewerSettings(
-        model=_string(alignment_review_data, "model", "alignment_review.model", ALIGNMENT_REVIEW.model),
-        effort=_string(alignment_review_data, "effort", "alignment_review.effort", ALIGNMENT_REVIEW.effort),
+        model=ALIGNMENT_REVIEW.model,
+        effort=ALIGNMENT_REVIEW.effort,
     )
     configured_surfaces = _string_tuple(
         surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))
@@ -661,22 +662,52 @@ def _markdown_headings(text: str) -> set[str]:
 
 
 def sync_model_defaults(config_path: Path) -> None:
-    """Update only Codex model/effort settings, preserving other TOML and comments.
+    """Remove legacy Codex policy, preserving other TOML and comments.
 
     The caller validates the existing config before allowing this write.
     """
 
     before = config_path.read_bytes().decode("utf-8")
     document = tomlkit.parse(before)
-    review = document.setdefault("review", tomlkit.table())
-    codex = review.setdefault("codex", tomlkit.table())
-    alignment = document.setdefault("alignment_review", tomlkit.table())
-    for table, defaults in ((codex, REVIEW), (alignment, ALIGNMENT_REVIEW)):
-        table["model"] = defaults.model
-        table["effort"] = defaults.effort
+
+    for path in (("review", "codex"), ("alignment_review",)):
+        removed = False
+        for key in ("model", "effort"):
+            # Dotted assignments can produce a transient OutOfOrderTableProxy;
+            # obtain a fresh view after each deletion changes its backing tables.
+            table = _toml_table_at(document, path)
+            if table is not None and key in table:
+                del table[key]
+                removed = True
+        if removed:
+            _prune_empty_policy_tables(document, path)
     after = tomlkit.dumps(document)
     if after != before:
         config_path.write_bytes(after.encode("utf-8"))
+
+
+def _toml_table_at(document: Any, path: tuple[str, ...]) -> Any:
+    table = document
+    for key in path:
+        if key not in table:
+            return None
+        table = table[key]
+    return table
+
+
+def _prune_empty_policy_tables(document: Any, path: tuple[str, ...]) -> None:
+    for depth in range(len(path), 0, -1):
+        table = _toml_table_at(document, path[:depth])
+        if table is not None and not table:
+            comment = getattr(getattr(table, "trivia", None), "comment", "")
+            if comment:
+                document.append(None, tomlkit.items.Comment(tomlkit.items.Trivia(comment=comment)))
+            # Standalone comments still belong to the operator, even when
+            # their surrounding legacy table has become empty.
+            for _, item in getattr(getattr(table, "value", None), "body", ()):
+                if isinstance(item, tomlkit.items.Comment):
+                    document.append(None, item)
+            del _toml_table_at(document, path[: depth - 1])[path[depth - 1]]
 
 
 def initial_config_text(project_name: str, flavor: str, *, update_agents_md: bool = True) -> str:
@@ -700,6 +731,24 @@ def config_help() -> dict[str, Any]:
 
     return {
         "purpose": "Use durable agent-flow.config changes for workflow policy, reviews, prompt inputs, and project knowledge. Prompts are rendered on demand by agent-flow agent prompt <mode>.",
+        "codex_review_policy": {
+            "ownership": "Package-owned defaults apply immediately; legacy project model/effort values are ignored and removed on sync in embedded and stealth storage. Init writes none.",
+            "alignment": {
+                "coordinator": f"{ALIGNMENT_REVIEW.model}:{ALIGNMENT_REVIEW.effort}",
+                "roles": {
+                    role: f"{selection.model}:{selection.effort}" for role, selection in ALIGNMENT_REVIEW_ROLES.items()
+                },
+                "policy": "Fixed package-owned roles with no model/effort environment override. The former AGENT_FLOW_CODEX_ALIGNMENT_REVIEW variable is ignored, including empty or malformed values. Documentation and repository-alignment children run independently; configured checklists use Luna/high workers. The coordinator verifies findings and reconciles coverage.",
+            },
+            "tasks": {
+                task: {"variable": variable, "default": f"{selection.model}:{selection.effort}"}
+                for task, (variable, selection) in CODEX_TASK_DEFAULTS.items()
+            },
+            "override": "model:effort[:tier]; exactly two or three non-empty colon-separated fields, with surrounding whitespace ignored. Each task replaces its complete selection; unset restores its default. Empty or malformed values fail before launch. No shared presets or partial field overrides; selections are never persisted.",
+            "efforts": list(CODEX_EFFORTS),
+            "tier": "Omitting tier retains Codex's preference; explicit fast or another tier is passed to Codex. Provider support is authoritative; no fallback.",
+            "scope": "Codex reviews only; owner launches and Claude selection are unchanged. Routine human-facing output omits model/effort announcements; existing machine metadata and native transcripts retain their contracts.",
+        },
         "safe_update_flow": [
             "Read agent-flow.config and this help.",
             "Write the intended config to a temporary file.",
@@ -772,10 +821,10 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "review.codex",
-                "use": "Configure Codex reviews. Review-only settings never affect owner launches.",
+                "use": "Legacy Codex review policy; ignored immediately and removed on sync. See codex_review_policy for task environment controls.",
                 "fields": {
-                    "model": f"model identifier string; sync overwrites with {REVIEW.model}",
-                    "effort": f"reasoning effort string passed as model_reasoning_effort; sync overwrites with {REVIEW.effort}",
+                    "model": "legacy; ignored and removed on sync",
+                    "effort": "legacy; ignored and removed on sync",
                 },
             },
             {
@@ -788,10 +837,10 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "alignment_review",
-                "use": "Configure the standalone alignment review. It uses review.provider; Codex uses these independent settings, while Claude uses review.claude.",
+                "use": "Legacy Codex alignment policy; ignored and removed on sync. Alignment uses review.provider; Claude uses review.claude.",
                 "fields": {
-                    "model": f"model identifier string; default: {ALIGNMENT_REVIEW.model}; sync overwrites this setting",
-                    "effort": f"reasoning effort string; default: {ALIGNMENT_REVIEW.effort}; sync overwrites this setting",
+                    "model": "legacy; ignored and removed on sync",
+                    "effort": "legacy; ignored and removed on sync",
                 },
             },
             {

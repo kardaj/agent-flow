@@ -1,0 +1,37 @@
+All checks passed!
+1 file left unchanged
+....                                                                     [100%]
+================================ tests coverage ================================
+___________________________________ coverage ___________________________________
+
+Name                                               Stmts   Miss  Cover   Missing
+--------------------------------------------------------------------------------
+agent_flow/adapters/__init__.py                       36     36     0%   3-162
+agent_flow/adapters/agent_cli.py                     135    135     0%   3-216
+agent_flow/adapters/git.py                           144    144     0%   3-214
+agent_flow/adapters/structured_review.py             138    138     0%   3-188
+agent_flow/alignment.py                               81     81     0%   3-182
+agent_flow/api_surface.py                            263    263     0%   3-346
+agent_flow/assets/__init__.py                          0      0   100%
+agent_flow/assets/templates/__init__.py                0      0   100%
+agent_flow/assets/templates/briefs/__init__.py         0      0   100%
+agent_flow/assets/templates/partials/__init__.py       0      0   100%
+agent_flow/assets/templates/prompts/__init__.py        0      0   100%
+agent_flow/brief.py                                  245    245     0%   3-412
+agent_flow/cli.py                                    572    572     0%   3-994
+agent_flow/config.py                                 283    283     0%   3-703
+agent_flow/defaults.py                                 7      7     0%   7-22
+agent_flow/executions.py                             147    147     0%   3-218
+agent_flow/flavors.py                                 22     22     0%   3-202
+agent_flow/harness.py                                 18     18     0%   3-46
+agent_flow/models.py                                 141    141     0%   3-238
+agent_flow/paths.py                                   10     10     0%   3-18
+agent_flow/project.py                                 63     63     0%   3-117
+agent_flow/storage.py                                242    242     0%   3-351
+agent_flow/structured_surfaces.py                    131    131     0%   3-229
+agent_flow/templates.py                               63     63     0%   3-113
+agent_flow/workflow.py                               816    816     0%   3-1489
+--------------------------------------------------------------------------------
+TOTAL                                               3557   3557     0%
+4 passed in 3.00s
+Actual harness-factory parser and Codex/Claude renderers accepted both exports.

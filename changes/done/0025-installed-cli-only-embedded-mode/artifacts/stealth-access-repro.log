@@ -1,0 +1,100 @@
+FFFF                                                                     [100%]
+=================================== FAILURES ===================================
+_ test_explicit_config_owner_launch_receives_access_to_its_directory[False-codex] _
+
+workspace = <test_stealth.Workspace object at 0x10abcf8c0>, provider = 'codex'
+registered = False
+
+    @pytest.mark.parametrize("provider", ["codex", "claude"])
+    @pytest.mark.parametrize("registered", [False, True])
+    def test_explicit_config_owner_launch_receives_access_to_its_directory(workspace, provider, registered):
+        w = workspace
+        if registered:
+            w.init()
+        selected = w.base / "separate-configs/project.config"
+        selected.parent.mkdir()
+        selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        w.run("--config", str(selected), "configure", "--provider", provider)
+        invocation = json.loads((w.base / "provider.json").read_text())
+        args = invocation["args"]
+        granted = [Path(args[i + 1]) for i, value in enumerate(args[:-1]) if value == "--add-dir"]
+>       assert selected.parent in granted
+E       AssertionError: assert PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau0/separate-configs') in [PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config...pytest-of-hassene/pytest-527/test_explicit_config_owner_lau0/state/1ea4c9c4077a0b5c2538cab5/3d3378b2519ca56758b33575')]
+E        +  where PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau0/separate-configs') = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau0/separate-configs/project.config').parent
+
+tests/test_stealth.py:543: AssertionError
+_ test_explicit_config_owner_launch_receives_access_to_its_directory[False-claude] _
+
+workspace = <test_stealth.Workspace object at 0x10ac30b90>, provider = 'claude'
+registered = False
+
+    @pytest.mark.parametrize("provider", ["codex", "claude"])
+    @pytest.mark.parametrize("registered", [False, True])
+    def test_explicit_config_owner_launch_receives_access_to_its_directory(workspace, provider, registered):
+        w = workspace
+        if registered:
+            w.init()
+        selected = w.base / "separate-configs/project.config"
+        selected.parent.mkdir()
+        selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        w.run("--config", str(selected), "configure", "--provider", provider)
+        invocation = json.loads((w.base / "provider.json").read_text())
+        args = invocation["args"]
+        granted = [Path(args[i + 1]) for i, value in enumerate(args[:-1]) if value == "--add-dir"]
+>       assert selected.parent in granted
+E       AssertionError: assert PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau1/separate-configs') in [PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config...pytest-of-hassene/pytest-527/test_explicit_config_owner_lau1/state/fdb598cdec69062754e602e6/3d3378b2519ca56758b33575')]
+E        +  where PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau1/separate-configs') = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau1/separate-configs/project.config').parent
+
+tests/test_stealth.py:543: AssertionError
+_ test_explicit_config_owner_launch_receives_access_to_its_directory[True-codex] _
+
+workspace = <test_stealth.Workspace object at 0x10ab6bd90>, provider = 'codex'
+registered = True
+
+    @pytest.mark.parametrize("provider", ["codex", "claude"])
+    @pytest.mark.parametrize("registered", [False, True])
+    def test_explicit_config_owner_launch_receives_access_to_its_directory(workspace, provider, registered):
+        w = workspace
+        if registered:
+            w.init()
+        selected = w.base / "separate-configs/project.config"
+        selected.parent.mkdir()
+        selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        w.run("--config", str(selected), "configure", "--provider", provider)
+        invocation = json.loads((w.base / "provider.json").read_text())
+        args = invocation["args"]
+        granted = [Path(args[i + 1]) for i, value in enumerate(args[:-1]) if value == "--add-dir"]
+>       assert selected.parent in granted
+E       AssertionError: assert PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau2/separate-configs') in [PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config...pytest-of-hassene/pytest-527/test_explicit_config_owner_lau2/state/64d2ab90050296edf48b7155/3d3378b2519ca56758b33575')]
+E        +  where PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau2/separate-configs') = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau2/separate-configs/project.config').parent
+
+tests/test_stealth.py:543: AssertionError
+_ test_explicit_config_owner_launch_receives_access_to_its_directory[True-claude] _
+
+workspace = <test_stealth.Workspace object at 0x10ac7c3e0>, provider = 'claude'
+registered = True
+
+    @pytest.mark.parametrize("provider", ["codex", "claude"])
+    @pytest.mark.parametrize("registered", [False, True])
+    def test_explicit_config_owner_launch_receives_access_to_its_directory(workspace, provider, registered):
+        w = workspace
+        if registered:
+            w.init()
+        selected = w.base / "separate-configs/project.config"
+        selected.parent.mkdir()
+        selected.write_text('[project]\nname = "selected"\nflavor = "python-lib"\n')
+        w.run("--config", str(selected), "configure", "--provider", provider)
+        invocation = json.loads((w.base / "provider.json").read_text())
+        args = invocation["args"]
+        granted = [Path(args[i + 1]) for i, value in enumerate(args[:-1]) if value == "--add-dir"]
+>       assert selected.parent in granted
+E       AssertionError: assert PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau3/separate-configs') in [PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config...pytest-of-hassene/pytest-527/test_explicit_config_owner_lau3/state/125af7848f4a003f554fa0fb/3d3378b2519ca56758b33575')]
+E        +  where PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau3/separate-configs') = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-527/test_explicit_config_owner_lau3/separate-configs/project.config').parent
+
+tests/test_stealth.py:543: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_stealth.py::test_explicit_config_owner_launch_receives_access_to_its_directory[False-codex]
+FAILED tests/test_stealth.py::test_explicit_config_owner_launch_receives_access_to_its_directory[False-claude]
+FAILED tests/test_stealth.py::test_explicit_config_owner_launch_receives_access_to_its_directory[True-codex]
+FAILED tests/test_stealth.py::test_explicit_config_owner_launch_receives_access_to_its_directory[True-claude]
+4 failed, 28 deselected in 4.43s

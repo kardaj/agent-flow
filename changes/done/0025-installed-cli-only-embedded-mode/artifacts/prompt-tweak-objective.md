@@ -1,0 +1,11 @@
+# Prompt tweak fixes
+
+Original user request verbatim: "ok, please fix that"
+
+Referenced review findings: the surface-ownership bullet in the contact-surface template loses its terminating newline because Jinja trims the closing conditional, merging the following authentication guidance into the same bullet. Fix that rendering regression in both clarify and review-brief prompts, including when backend integration is enabled or disabled. Also clarify that ad hoc objective artifacts must preserve any findings or prior context referenced by the original request, so an independent reviewer can understand conversational requests such as "fix that" without the conversation. Preserve the original request verbatim and existing protections for managed work.
+
+Scope: minimal template and matching documentation changes, rendered CLI regression coverage, required local verification, embedded asset synchronization, and independent implementation review. No unrelated prompt redesign or model changes.
+
+Regression evidence: before the fix, both parameterized cases of test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership failed because the authentication bullet did not start its own line (prompt-tweak-regression-before.log). After the fix, all nine focused cases passed, covering the bullet boundary in clarify/review-brief, disabled cross-references, and ad hoc implementation prompts in embedded and stealth modes (prompt-tweak-regression-after.log).
+
+Local verification completed successfully in the required order (prompt-tweak-checks.exit: 0): `uv sync --python 3.12` resolved 25 packages and checked 24; `uv run --active ruff format --check agent_flow tests` reported 39 files already formatted; `uv run --active ruff check agent_flow tests` passed; `uv run --active mypy agent_flow` found no issues in 27 source files; `uv run --active pytest tests` reported 563 passed, 2 skipped, and 33 warnings in 410.11 seconds. The corresponding logs are prompt-tweak-sync.log, prompt-tweak-format.log, prompt-tweak-lint.log, prompt-tweak-types.log, and prompt-tweak-tests.log in this artifacts directory. The embedded CLI was regenerated with `uv run --active agent-flow agent sync`; it also successfully refreshed the global source installation (prompt-tweak-assets.log). `git diff --check` passed.

@@ -1,0 +1,6 @@
+{
+  "checkout": "/Users/hassene/Projects/qucit/pipeline-ctl",
+  "submodule_included": ".devcontainer/base",
+  "repeat_stable": true,
+  "fingerprinted_paths": 322
+}

@@ -1,0 +1,58 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+_ test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces0] _
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-546/test_brief_prompts_keep_auth_g0')
+surfaces = ('api', 'external_integrations', 'auth')
+
+    @pytest.mark.parametrize(
+        "surfaces",
+        [
+            ("api", "external_integrations", "auth"),
+            ("api", "backend_integration", "auth"),
+        ],
+    )
+    def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+        tmp_path: Path, surfaces: tuple[str, ...]
+    ) -> None:
+        Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+        write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+    
+        for mode in ("clarify", "review-brief"):
+            lines = served_prompt(tmp_path, mode).splitlines()
+            assert any(line.startswith("- Surface ownership:") for line in lines)
+>           assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+E           assert False
+E            +  where False = any(<generator object test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership.<locals>.<genexpr> at 0x10b203440>)
+
+tests/test_workflow.py:1376: AssertionError
+_ test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces1] _
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-546/test_brief_prompts_keep_auth_g1')
+surfaces = ('api', 'backend_integration', 'auth')
+
+    @pytest.mark.parametrize(
+        "surfaces",
+        [
+            ("api", "external_integrations", "auth"),
+            ("api", "backend_integration", "auth"),
+        ],
+    )
+    def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+        tmp_path: Path, surfaces: tuple[str, ...]
+    ) -> None:
+        Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+        write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+    
+        for mode in ("clarify", "review-brief"):
+            lines = served_prompt(tmp_path, mode).splitlines()
+            assert any(line.startswith("- Surface ownership:") for line in lines)
+>           assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+E           assert False
+E            +  where False = any(<generator object test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership.<locals>.<genexpr> at 0x10bdddbe0>)
+
+tests/test_workflow.py:1376: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_workflow.py::test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces0]
+FAILED tests/test_workflow.py::test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces1]
+2 failed, 163 deselected in 1.57s

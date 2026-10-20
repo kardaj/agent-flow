@@ -26,7 +26,6 @@ from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data, default_config, load_config
-from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
@@ -211,8 +210,6 @@ def test_init_creates_config_without_rendered_prompts_or_default_templates_and_g
     assert config_data == {
         "project": {"name": "Example", "flavor": "python-backend"},
         "surfaces": {"enabled": default_surfaces_for_flavor("python-backend")},
-        "review": {"codex": {"model": REVIEW.model, "effort": REVIEW.effort}},
-        "alignment_review": {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort},
     }
     assert not (tmp_path / ".agent-flow" / "config.toml").exists()
     assert not (tmp_path / ".agent-flow").exists()
@@ -397,8 +394,6 @@ def test_sync_preserves_other_durable_config_and_refreshes_managed_files(tmp_pat
     synced = sync_project(tmp_path)
 
     config_data = tomllib.loads(config_path.read_text())
-    assert config_data.pop("review") == {"codex": {"model": REVIEW.model, "effort": REVIEW.effort}}
-    assert config_data.pop("alignment_review") == {"model": ALIGNMENT_REVIEW.model, "effort": ALIGNMENT_REVIEW.effort}
     assert config_data == tomllib.loads(before.decode())
     assert stale_file.read_text() == "keep me"
     assert synced.name == "Custom Name"
@@ -448,8 +443,8 @@ def test_minimal_config_loads_every_default(tmp_path: Path) -> None:
     assert config.workflow == WorkflowSettings()
     assert config.adapters == AdapterSettings()
     assert config.review == ReviewSettings()
-    assert config.alignment_review.model == "gpt-6-luna"
-    assert config.alignment_review.effort == "xhigh"
+    assert config.alignment_review.model == "gpt-6.1-sol"
+    assert config.alignment_review.effort == "high"
     assert config.instructions == InstructionSettings()
     assert config.integration == IntegrationSettings()
     assert config.git == GitSettings()
@@ -1625,7 +1620,7 @@ def test_cli_agent_gate_review_uses_configured_reviewer_via_stdin(tmp_path: Path
         "--sandbox",
         "read-only",
         "--model",
-        "reviewer-model",
+        "gpt-6-luna",
         "-c",
         'model_reasoning_effort="xhigh"',
     ]
@@ -2230,8 +2225,8 @@ def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Pa
 def test_alignment_review_config_validates_through_disposable_project_cli(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     cli_path = Path("agent-flow")
-    assert load_config(tmp_path).alignment_review.model == "gpt-6-luna"
-    assert load_config(tmp_path).alignment_review.effort == "xhigh"
+    assert load_config(tmp_path).alignment_review.model == "gpt-6.1-sol"
+    assert load_config(tmp_path).alignment_review.effort == "high"
 
     intended = tmp_path / "alignment.config"
     write_minimal_config(
@@ -2259,8 +2254,7 @@ def test_alignment_review_config_validates_through_disposable_project_cli(tmp_pa
             check=True,
             text=True,
         )
-        errors = json.loads(invalid.stdout)["errors"]
-        assert any(error["path"] == f"alignment_review.{key}" for error in errors)
+        assert json.loads(invalid.stdout)["ok"] is True  # Legacy values no longer select policy.
 
 
 def test_agent_validate_config_rejects_invalid_test_review_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -2381,8 +2375,8 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     assert "alignment review applies to all existing tests across the repository" in test_review_help["use"]
     alignment_help = next(entry for entry in data["extension_points"] if entry["table"] == "alignment_review")
     assert alignment_help["fields"] == {
-        "model": "model identifier string; default: gpt-6-luna; sync overwrites this setting",
-        "effort": "reasoning effort string; default: xhigh; sync overwrites this setting",
+        "model": "legacy; ignored and removed on sync",
+        "effort": "legacy; ignored and removed on sync",
     }
     assert "review.provider" in alignment_help["use"]
     surfaces_help = next(entry for entry in data["extension_points"] if entry["table"] == "surfaces")

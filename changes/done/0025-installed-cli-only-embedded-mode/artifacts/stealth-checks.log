@@ -1,0 +1,125 @@
+All checks passed!
+4 files reformatted, 22 files left unchanged
+..........................F............................................. [ 16%]
+........F............................................................... [ 32%]
+................................................................s....... [ 48%]
+........................................................................ [ 65%]
+........................................................................ [ 81%]
+........................................................................ [ 97%]
+..........                                                               [100%]
+=================================== FAILURES ===================================
+____________ test_review_provider_falls_back_to_the_default_adapter ____________
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-516/test_review_provider_falls_bac0')
+
+    def test_review_provider_falls_back_to_the_default_adapter(tmp_path: Path) -> None:
+        write_minimal_config(tmp_path / "agent-flow.config", extra=["[adapters]", 'default = "claude"', ""])
+        claude_default = load_config(tmp_path)
+    
+        write_minimal_config(
+            tmp_path / "explicit.config",
+            extra=["[adapters]", 'default = "claude"', "", "[review]", 'provider = "codex"', ""],
+        )
+        explicit = config_from_data(tmp_path, tomllib.loads((tmp_path / "explicit.config").read_text()))
+    
+        assert claude_default.adapters.default == "claude"
+        assert claude_default.review.provider == "claude"
+        assert explicit.review.provider == "codex"
+>       assert load_config(tmp_path / "missing").review.provider == "codex"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_workflow.py:616: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+agent_flow/config.py:129: in load_config
+    paths = resolve_paths(root)
+            ^^^^^^^^^^^^^^^^^^^
+agent_flow/storage.py:184: in resolve_paths
+    checkout = git.checkout_info()
+               ^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <agent_flow.adapters.git.SubprocessGitAdapter object at 0x107cea490>
+
+    def checkout_info(self) -> CheckoutInfo | None:
+        """Inspect checkout identity and fetch remotes without network or mutations."""
+        top = self._run(["rev-parse", "--show-toplevel"])
+        if top.returncode:
+            if top.returncode == 128 and "not a git repository" in top.stderr.lower():
+                return None
+            if top.returncode == 1 and not top.stderr:
+                return None
+>           raise GitWorkspaceError(top.stderr.strip() or "cannot discover Git checkout")
+E           agent_flow.adapters.git.GitWorkspaceError: git command not found
+
+agent_flow/adapters/git.py:88: GitWorkspaceError
+_ test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract _
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-516/test_review_prompt_renders_eff0')
+
+    def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract(tmp_path: Path) -> None:
+        docs = tmp_path / "docs"
+        rules = docs / "rules"
+        rules.mkdir(parents=True)
+        for path in (
+            docs / "architecture.md",
+            docs / "behaviors.md",
+            docs / "testing.md",
+            rules / "quality.md",
+            rules / "release.md",
+            docs / "test-scenario-checklist.md",
+        ):
+            path.write_text(f"# {path.stem}\n")
+        write_minimal_config(
+            tmp_path / "agent-flow.config",
+            extra=[
+                "[canonical_docs.architecture]",
+                'paths = ["docs/architecture.md"]',
+                "",
+                "[canonical_docs.behaviors]",
+                'paths = ["docs/behaviors.md"]',
+                "",
+                "[canonical_docs.testing]",
+                'paths = ["docs/testing.md"]',
+                "",
+                "[canonical_docs.quality_policy]",
+                'paths = ["docs/rules/quality.md", "docs/rules/release.md"]',
+                "",
+                "[canonical_docs.unavailable]",
+                'paths = ["docs/missing.md"]',
+                "",
+                "[test_review]",
+                'checklist_path = "docs/test-scenario-checklist.md"',
+                "",
+            ],
+        )
+    
+        sync_project(tmp_path)
+        review_prompt = rendered_prompt(tmp_path, "review")
+    
+        for group_id, paths in {
+            "architecture": ["docs/architecture.md"],
+            "behaviors": ["docs/behaviors.md"],
+            "testing": ["docs/testing.md"],
+            "quality_policy": ["docs/rules/quality.md", "docs/rules/release.md"],
+            "unavailable": ["docs/missing.md"],
+        }.items():
+            assert f"- `{group_id}`:" in review_prompt
+            for canonical_path in paths:
+                assert f"  - `{canonical_path}`" in review_prompt
+        assert "read every listed canonical document that exists" in review_prompt
+        assert "disclose it in `Scope Notes` and do not claim it was reviewed" in review_prompt
+        assert "compare the applicable rules in these documents with both the final workspace change" in review_prompt
+        assert "active brief or objective" in review_prompt
+        assert "Return `needs work` for a material canonical mismatch or an unresolved conflict" in review_prompt
+        assert "do not silently choose one contract over the other" in review_prompt
+        assert "identify the canonical document and rule or section" in review_prompt
+        assert "identify the conflicting implementation location" in review_prompt
+        assert "Use only the Change Brief reported by `.agent-flow/cli.sh agent current`" in review_prompt
+>       assert "Queued briefs under `changes/briefs/` are not contracts for ad hoc work" in review_prompt
+E       AssertionError: assert 'Queued briefs under `changes/briefs/` are not contracts for ad hoc work' in 'You are reviewing implementation work.\n\nThis is a read-only implementation quality gate:\n\n- Do not edit files.\n-...s only when they explain review boundaries.\n\n## Readiness\n\nWrite one of:\n\n- `ready`\n- `needs work`\n- `blocked`'
+
+tests/test_workflow.py:1292: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_workflow.py::test_review_provider_falls_back_to_the_default_adapter
+FAILED tests/test_workflow.py::test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract
+2 failed, 439 passed, 1 skipped, 54 warnings in 197.73s (0:03:17)

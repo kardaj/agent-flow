@@ -211,7 +211,7 @@ def configure(provider: str | None) -> None:
 
 @cli.command()
 def sync() -> None:
-    """Refresh shared model defaults and workflow setup."""
+    """Remove legacy Codex policy and refresh workflow setup."""
 
     try:
         config = sync_project(discover_root())
@@ -780,7 +780,8 @@ def _run_testing_review(
             output_path=output_path,
         )
         click.echo(
-            f"Reviewing testing: provider={plan['adapter']} model={plan['model']} effort={plan['reasoning_effort']}",
+            f"Reviewing testing: provider={plan['adapter']}"
+            + (f" model={plan['model']} effort={plan['reasoning_effort']}" if plan["adapter"] != "codex" else ""),
             err=True,
         )
         if output_path is not None:
@@ -827,7 +828,11 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
             cwd=config.paths.root,
             output_path=output_path,
         )
-        click.echo(f"Reviewing alignment: provider={plan['adapter']} model={plan['model']}", err=True)
+        click.echo(
+            f"Reviewing alignment: provider={plan['adapter']}"
+            + (f" model={plan['model']}" if plan["adapter"] != "codex" else ""),
+            err=True,
+        )
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
         result = _adapters().structured_review.review(invocation, ALIGNMENT_SCHEMA, verbose=verbose)
@@ -891,7 +896,11 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         cwd=config.paths.root,
         output_path=output_path,
     )
-    click.echo(f"Launching configured {gate_name} reviewer: provider={plan['adapter']} model={plan['model']}", err=True)
+    click.echo(
+        f"Launching configured {gate_name} reviewer: provider={plan['adapter']}"
+        + (f" model={plan['model']}" if plan["adapter"] != "codex" else ""),
+        err=True,
+    )
     if output_path is not None:
         click.echo(f"Review output log: {output_path}", err=True)
     try:

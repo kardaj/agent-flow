@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import re
 from datetime import datetime
 from pathlib import Path
@@ -207,8 +208,14 @@ def resolve_brief_path(config: ProjectConfig, brief_or_id: str | None) -> Path:
         raise FileNotFoundError("no brief provided and no current change exists")
 
     candidate = Path(brief_or_id)
-    if candidate.exists():
-        return candidate
+    try:
+        if candidate.exists():
+            return candidate
+    except OSError as exc:
+        # A new request can exceed the filesystem's component limit before
+        # create_brief gets to report its stricter, portable slug limit.
+        if exc.errno != errno.ENAMETOOLONG:
+            raise
 
     value = brief_or_id.removesuffix(".md")
     if value.isascii() and value.isdecimal():

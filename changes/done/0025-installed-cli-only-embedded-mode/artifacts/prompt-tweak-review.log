@@ -1,0 +1,2040 @@
+OpenAI Codex v0.162.1
+--------
+workdir: /Users/hassene/Projects/kardaj/agent-flow
+model: gpt-6-luna
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 01a13934-7ccc-7a30-bd70-c269d4ce3e9f
+--------
+user
+You are reviewing implementation work as a read-only quality gate. Do not edit files, implement fixes, mark gates clean, spawn agents, or expand scope. Report only actionable issues that matter for current readiness.
+
+- Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff. Git status and diffs are discovery aids, not the review scope: inspect relevant untracked files directly, and never require staging, committing, or other Git mutation. An untracked, unstaged, or uncommitted file is not by itself a finding or blocker.
+- An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists. Read that file as the brief or ad hoc objective; an unrelated current brief and its workbook or artifacts do not add requirements. Without an explicit target, use the current Change Brief reported by `.agent-flow/cli.sh agent current`; if none exists, infer the objective from the current diff and repository state. Queued briefs under `changes/briefs/` are not implicit contracts for ad hoc work. Never activate or replace a managed brief during review.
+
+## Canonical alignment
+
+Configured canonical documents:
+
+- `testing`:
+  - `docs/testing.md`
+- `prompt_workflow`:
+  - `docs/prompt-workflow-philosophy.md`
+- `contact_surfaces`:
+  - `docs/contact-surfaces.md`
+- `storage`:
+  - `docs/storage-modes.md`
+
+- Before returning `ready`, read every listed document that exists; disclose any unavailable path in `Scope Notes` and do not claim it was reviewed.
+- Compare the applicable rules with both the final workspace change and the active brief or objective. Return `needs work` for a material mismatch or an unresolved conflict between the brief or objective and a canonical rule; do not silently choose one contract over the other.
+- Cite the document and rule or section, the mismatch, and the implementation location for each finding, plus the conflicting brief or objective requirement for a contract conflict.
+
+Enabled contact surfaces:
+
+- `public_api`: Public API
+- `packaging`: Packaging
+- `configuration`: Configuration
+- `observability`: Observability
+- `external_integrations`: External integrations
+
+Use these mechanical commands where applicable:
+
+- `.agent-flow/cli.sh agent status`
+- `.agent-flow/cli.sh agent current`
+- `.agent-flow/cli.sh agent validate brief <path>`
+- `.agent-flow/cli.sh agent workbook validate`
+- `.agent-flow/cli.sh agent artifacts validate`
+
+Configured test review checklist:
+
+- Apply the configured checklist to every new or edited test scenario in the reviewed change.
+- Checklist file: `docs/testing.md`
+
+Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
+
+## Findings
+
+List actionable readiness issues first, ordered by severity. If there are no findings, write `No findings.`
+
+## Test Gaps
+
+List missing coverage for any Behavioral Test Scenario or acceptance criterion as blocking. A missing pre-fix reproducer for a review or PR bug is blocking unless the workbook explains why one was impractical. If there are no gaps, write `No test gaps.`
+
+## Scope Notes
+
+Label each note `introduced-by-current-diff`, `pre-existing-blocking`, `pre-existing-non-blocking`, or `needs-user-scope-decision`. Put blocking notes in Findings too. Mention pre-existing or unrelated concerns only when they explain review boundaries.
+
+## Readiness
+
+Write one of:
+
+- `ready`
+- `needs work`
+- `blocked`
+
+## agent-flow review invocation context
+
+Gate: implementation-review
+Target: changes/current/artifacts/prompt-tweak-objective.md
+
+codex
+I’ll inspect the explicit target, discover the workflow state, and review relevant workspace changes and canonical docs read-only. I’ll treat the target as the contract, regardless of any active Change Brief.
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent discover' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 147ms:
+{
+  "configured": true,
+  "instruction": "Before implementation or PR work run `.agent-flow/cli.sh agent prompt implement`; before creating or editing briefs run `.agent-flow/cli.sh agent prompt clarify` and follow its output.",
+  "storage": {
+    "branch": "",
+    "checkout_id": "",
+    "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+    "execution_id": "",
+    "local_state": "",
+    "mode": "embedded",
+    "project_id": "",
+    "remote": "",
+    "root": "/Users/hassene/Projects/kardaj/agent-flow",
+    "work_home": ""
+  }
+}
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-objective.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Prompt tweak fixes
+
+Original user request verbatim: "ok, please fix that"
+
+Referenced review findings: the surface-ownership bullet in the contact-surface template loses its terminating newline because Jinja trims the closing conditional, merging the following authentication guidance into the same bullet. Fix that rendering regression in both clarify and review-brief prompts, including when backend integration is enabled or disabled. Also clarify that ad hoc objective artifacts must preserve any findings or prior context referenced by the original request, so an independent reviewer can understand conversational requests such as "fix that" without the conversation. Preserve the original request verbatim and existing protections for managed work.
+
+Scope: minimal template and matching documentation changes, rendered CLI regression coverage, required local verification, embedded asset synchronization, and independent implementation review. No unrelated prompt redesign or model changes.
+
+Regression evidence: before the fix, both parameterized cases of test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership failed because the authentication bullet did not start its own line (prompt-tweak-regression-before.log). After the fix, all nine focused cases passed, covering the bullet boundary in clarify/review-brief, disabled cross-references, and ad hoc implementation prompts in embedded and stealth modes (prompt-tweak-regression-after.log).
+
+Local verification completed successfully in the required order (prompt-tweak-checks.exit: 0): `uv sync --python 3.12` resolved 25 packages and checked 24; `uv run --active ruff format --check agent_flow tests` reported 39 files already formatted; `uv run --active ruff check agent_flow tests` passed; `uv run --active mypy agent_flow` found no issues in 27 source files; `uv run --active pytest tests` reported 563 passed, 2 skipped, and 33 warnings in 410.11 seconds. The corresponding logs are prompt-tweak-sync.log, prompt-tweak-format.log, prompt-tweak-lint.log, prompt-tweak-types.log, and prompt-tweak-tests.log in this artifacts directory. The embedded CLI was regenerated with `uv run --active agent-flow agent sync`; it also successfully refreshed the global source installation (prompt-tweak-assets.log). `git diff --check` passed.
+
+exec
+/bin/zsh -lc 'git ls-files --others --exclude-standard' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'git status --short' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ M .agent-flow/agent-flow.pyz
+ M agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+ M agent_flow/assets/templates/partials/implementation-workflow.md.j2
+ M docs/contact-surfaces.md
+ M tests/test_stealth.py
+ M tests/test_workflow.py
+
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'git diff --stat && git diff --' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ .agent-flow/agent-flow.pyz                         | Bin 578313 -> 578361 bytes
+ .../partials/contact-surface-contract.md.j2        |   1 +
+ .../partials/implementation-workflow.md.j2         |   2 +-
+ docs/contact-surfaces.md                           |   2 +-
+ tests/test_stealth.py                              |   1 +
+ tests/test_workflow.py                             |  19 +++++++++++++++++++
+ 6 files changed, 23 insertions(+), 2 deletions(-)
+diff --git a/.agent-flow/agent-flow.pyz b/.agent-flow/agent-flow.pyz
+index 51be373..03998be 100755
+Binary files a/.agent-flow/agent-flow.pyz and b/.agent-flow/agent-flow.pyz differ
+diff --git a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2 b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+index bb7add3..c65bd41 100644
+--- a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
++++ b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+@@ -33,6 +33,7 @@ Critical Contact Surfaces contract shape:
+ {% endif %}
+ {% if "api" in enabled %}
+ - Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}.{% if "backend_integration" in enabled %} Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.{% endif %}
++
+ {% endif %}
+ {% if "auth" in enabled or "permissions" in enabled %}
+ - {% for surface in ["auth", "permissions"] if surface in enabled %}`{{ surface }}`{% if not loop.last %} and {% endif %}{% endfor %}: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
+diff --git a/agent_flow/assets/templates/partials/implementation-workflow.md.j2 b/agent_flow/assets/templates/partials/implementation-workflow.md.j2
+index cbc0942..34330ce 100644
+--- a/agent_flow/assets/templates/partials/implementation-workflow.md.j2
++++ b/agent_flow/assets/templates/partials/implementation-workflow.md.j2
+@@ -27,7 +27,7 @@ If the work changes anything other than its workbook, it is not complete until a
+ Choose one review target, `<path>`, and use it for implementation, review, and gate freshness:
+ 
+ - Managed work: the active brief.
+-- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Do not replace or activate a managed brief or overwrite its workbook.
++- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. Do not replace or activate a managed brief or overwrite its workbook.
+ - Pass the target explicitly, even when another current brief exists.
+ 
+ Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
+diff --git a/docs/contact-surfaces.md b/docs/contact-surfaces.md
+index 00c1fb3..3b9abbe 100644
+--- a/docs/contact-surfaces.md
++++ b/docs/contact-surfaces.md
+@@ -32,7 +32,7 @@ All provider processes, including owner sessions and reviews, receive optional u
+ 
+ Use `agent review brief --target <brief>` or `agent review implementation`, optionally with `--agent codex|claude` and `-o/--output <log>`; `agent gate review --gate <gate>` supports the same options. Relative log paths belong to the caller's directory. Logs overwrite existing content and protect the explicit target and implementation review's existing current brief (including symlink/hard-link aliases). Open failure prevents launch; write failure preserves partial output and drains the reviewer to completion, with a nonzero child status taking precedence over logging errors.
+ 
+-For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
++For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
+ 
+ Use `agent-flow alignment-review` to review the whole repository against every configured `canonical_docs.<id>.paths` document and print a concise human report: verdict, summary, documentation coherence, actionable findings with references and corrections, coverage counts, and limitations. `.agent-flow/cli.sh alignment-review` has the same human presentation. `agent-flow agent alignment-review`, `.agent-flow/cli.sh agent alignment-review`, and `agent review alignment` return one validated JSON object on stdout, with `schema_version: 1`, `status`, `summary`, `findings`, document `coverage`, `documentation_coherence`, `test_checklist`, `limitations`, and wrapper-owned `reviewer` metadata (provider, model, effort, and session ID). The status values are `aligned`, `needs work`, and `blocked`. Findings include category, severity, title, canonical rule, document and repository locations, expected and observed behavior, evidence, and correction. JSON preserves the detailed evidence and per-area checklist coverage; the human presentation keeps individual descriptions concise.
+ 
+diff --git a/tests/test_stealth.py b/tests/test_stealth.py
+index 9293b0a..9fef249 100644
+--- a/tests/test_stealth.py
++++ b/tests/test_stealth.py
+@@ -529,6 +529,7 @@ def test_markdown_request_preserves_existing_active_brief(workspace, mode):
+     assert "review implementation --target <path> -o <log>" in prompt
+     assert "gate status --gate implementation-review --target <path>" in prompt
+     assert "holding the original request verbatim" in prompt
++    assert "Include any findings or prior context the request refers to" in prompt
+     review_prompt = w.run("agent", "prompt", "review").stdout
+     assert (
+         "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
+diff --git a/tests/test_workflow.py b/tests/test_workflow.py
+index 4f7ccad..11bc9dc 100644
+--- a/tests/test_workflow.py
++++ b/tests/test_workflow.py
+@@ -1357,6 +1357,25 @@ def test_brief_prompts_omit_cross_references_to_disabled_surfaces(
+         assert absent not in prompt
+ 
+ 
++@pytest.mark.parametrize(
++    "surfaces",
++    [
++        ("api", "external_integrations", "auth"),
++        ("api", "backend_integration", "auth"),
++    ],
++)
++def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
++    tmp_path: Path, surfaces: tuple[str, ...]
++) -> None:
++    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
++    write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
++
++    for mode in ("clarify", "review-brief"):
++        lines = served_prompt(tmp_path, mode).splitlines()
++        assert any(line.startswith("- Surface ownership:") for line in lines)
++        assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
++
++
+ def test_configuration_prompts_keep_failure_rule_as_its_own_bullet(tmp_path: Path) -> None:
+     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+ 
+
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent paths' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent status' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent current' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 181ms:
+{
+  "agents_md": "/Users/hassene/Projects/kardaj/agent-flow/AGENTS.md",
+  "artifacts_registry": "/Users/hassene/Projects/kardaj/agent-flow/changes/current/artifacts.json",
+  "briefs": "/Users/hassene/Projects/kardaj/agent-flow/changes/briefs",
+  "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+  "current": "/Users/hassene/Projects/kardaj/agent-flow/changes/current",
+  "done": "/Users/hassene/Projects/kardaj/agent-flow/changes/done",
+  "gates": "/Users/hassene/Projects/kardaj/agent-flow/changes/current/gates",
+  "root": "/Users/hassene/Projects/kardaj/agent-flow",
+  "templates": "/Users/hassene/Projects/kardaj/agent-flow/.agent-flow/templates"
+}
+
+ succeeded in 181ms:
+{}
+
+ succeeded in 239ms:
+{
+  "briefs": [
+    "changes/briefs/0012-clarify-loop-integration-test-harness.md",
+    "changes/briefs/0016-address-valid-in-scope-pr-findings.md",
+    "changes/briefs/0023-per-brief-review-records.md",
+    "changes/briefs/0024-agent-help-single-page-reference.md"
+  ],
+  "checks": {
+    "brief_review_gate": {
+      "gate": "brief-review",
+      "reason": "no_record",
+      "record": null,
+      "state": "QUALITY_GATE_REQUIRED",
+      "workspace_changes": null
+    },
+    "config_exists": true,
+    "current_gitignored": true,
+    "implementation_review_gate": {
+      "gate": "implementation-review",
+      "reason": "workspace_changed",
+      "record": {
+        "active_brief_hash": null,
+        "gate": "implementation-review",
+        "readiness": "ready",
+        "recorded_at": "2026-10-13T21:26:01+02:00",
+        "review_agent_id": "01a136b7-5dc1-7e63-9944-d145b74c5a44",
+        "target": "changes/current/artifacts/prompt-simplification-objective.md",
+        "target_hash": "01669a87034f0c3721abf89fa6812f96423759b07867e51b311d99cc6a76a83b",
+        "workspace_files": {
+          ".github/workflows/ci.yml": "6770eeaefc0fd90d853e9af0805943c0ba0fdb3f723e7e3d2e4203775b24b6f9",
+          ".gitignore": "d5a8d9c3cb5b5d28f57a2af1738c9a2b0f80fef4c13fc684a59af4636d2df857",
+          "AGENTS.md": "55b81910c7ac453c0689ce1a109180fb60a6d81e4f2a4254f8af53c0f12ab10f",
+          "agent-flow.config": "004ef2d0aad9104545c244cd65cf4e0e44e5c28e01ab44cf6ec003e7311a93dd",
+          "agent_flow/__init__.py": "2811de1e1411cad086205b047970c7a0931248a88a6333d7335debfb761f198b",
+          "agent_flow/adapters/__init__.py": "de583aedf73c983ef77ebced6644ef3154885e7de5a9aa72df9993a08a4fee10",
+          "agent_flow/adapters/agent_cli.py": "d5296c16705837d400b710caadc17ce3416f2f4aac97458a953eca60bc76a459",
+          "agent_flow/adapters/git.py": "73ce386f55c997fcdef2e672357fa8e556e294bce0d2100a34af965f0951a8d8",
+          "agent_flow/adapters/structured_review.py": "8f83f08ed6525ec8b267043e9552f1c41cec1b3ab242cbf5aff9720e60ed112a",
+          "agent_flow/alignment.py": "b56763405c78b75b79feed5adbc837309adf6d81549a4690a781917240e640f0",
+          "agent_flow/api_surface.py": "603d4a0d1aa55051c1bb827d3f2ffda18aed2f25d7cc072a49fddef4041d4ed3",
+          "agent_flow/assets/__init__.py": "35c79d047fc0c0c731d1efc1e18990087dd5c625e7dc77007bab9aee564e6db7",
+          "agent_flow/assets/templates/__init__.py": "5a98dd064eae9b9b5efe5a7f17d441aeefcb46edb73d2f4913364419c81ea97d",
+          "agent_flow/assets/templates/briefs/__init__.py": "1dc66ab01b5c260b32f809ee0dfa8eb8d780dc15b9b4513bcc71f5b96bfe9d13",
+          "agent_flow/assets/templates/briefs/change.md.j2": "be882da1e712d847343d9c5a1ee36d2492cdfbead4a2f02f85f28bec4b873db8",
+          "agent_flow/assets/templates/briefs/summary.md.j2": "c2db581b191f217014625dbe072c5d147f1eed955203baae8cbfecf9f96a1d97",
+          "agent_flow/assets/templates/briefs/workbook.md.j2": "e332f1a3068af4ea6528898c3338921fa8496ec939d02e59ffb559239a639993",
+          "agent_flow/assets/templates/partials/__init__.py": "5835771760145bec445b6c706e752a8857e002089bde6ad577035c610d4e8f34",
+          "agent_flow/assets/templates/partials/contact-surface-contract.md.j2": "cf0816b9bb12a63550843737d7ec21e50a33228938e268caa31e20e3f241fcc9",
+          "agent_flow/assets/templates/partials/implementation-workflow.md.j2": "b102d4d85ed739df717ea2212f2526ed9a9f39ee3774ebc7455a180843c8f506",
+          "agent_flow/assets/templates/partials/review-output.md.j2": "0bd11b4510009627123426aaf09146a717db6fe2f1bac97e71a78e2cdb079c46",
+          "agent_flow/assets/templates/partials/setup-reference.md.j2": "5042f7d6c7502a353775328e0f974f8ce4e1a25cf38431b9c7ac894e292c10a4",
+          "agent_flow/assets/templates/partials/workbook.md.j2": "ee4c23065004cd192916b16fc1baa2f7aa0900ac6a7faf8e522be255f960ab48",
+          "agent_flow/assets/templates/prompts/__init__.py": "564001676d382acf9bcb0d88c584e8697a3da789d00e1606a471e7c6f5ee74cd",
+          "agent_flow/assets/templates/prompts/alignment-review.md.j2": "e65eed240a53ec22b2676d5efb0c2af960707951dd4c482f573d0375e6398883",
+          "agent_flow/assets/templates/prompts/clarify.md.j2": "fb2df6f6ffa86d2e1b2fcd4c678d6ccdaa207541d3b971bfc916082074e8d155",
+          "agent_flow/assets/templates/prompts/configure.md.j2": "d5268bfddba156c05c90cb39c6e6a76ad0acea2ac526f7a1c37868fb157f5d88",
+          "agent_flow/assets/templates/prompts/implement.md.j2": "420ec7105749bb3e616e9e6872a87fc77623925dcae109d05590950d067eb5ed",
+          "agent_flow/assets/templates/prompts/init-config.md.j2": "6375a8cba6d23598a673c8509edb42c9da75c9303f4ccef25b2485bf87da2441",
+          "agent_flow/assets/templates/prompts/review-brief.md.j2": "d6b7674bc3d049ab074755f6b469ec48fedfc1146f00c597d2892e4379ae6339",
+          "agent_flow/assets/templates/prompts/review-docs.md.j2": "2e303d396d452a0dd1fed9ada1e8b608151158129a9840cbfd1bb536498b66e3",
+          "agent_flow/assets/templates/prompts/review.md.j2": "1a0a46d7e6b3b1e2de83030c4105c17d50c4b23b9152becd0b7862daebef08a4",
+          "agent_flow/brief.py": "ce1a8623377eea18f6ca2d72ac634328e93906870f13f34bf774f0131b7917e0",
+          "agent_flow/cli.py": "bab7c95291b69bf09faa7fd7fe3afcac56c306745e1f8617703859b07fd15878",
+          "agent_flow/config.py": "3e9e34f25370f6338115dc4960e5207b3044a26b361751982cd06e2803fa9340",
+          "agent_flow/defaults.py": "888e7fd0dab8473b1890802dfd55037f9fc6b6384aa24dd04318cb44282dd884",
+          "agent_flow/executions.py": "e3e4afdc8e0f0fe43da8559890aa343d334a62f37c6dba6cf70658550b4f9c98",
+          "agent_flow/flavors.py": "b09431efa798188d43ce154e92be5c2f4ad6e1a3e6427d4337f35f5930d40a2a",
+          "agent_flow/harness.py": "d4f250e9f29ae90e9bc25debf3ad9b779b1fc6fffe3e6f8d88e922f6dc4168b5",
+          "agent_flow/models.py": "78d633a62d015a4c5d48ef277ab760b13284f9db90802a83c67be5dbac4ae794",
+          "agent_flow/paths.py": "60251c9de892e13fe0c050ba3ace29dab8e89f3183269c04b5fa94f0e0634067",
+          "agent_flow/project.py": "925370c8d1d2e33966a478e1f962eeb9e8012a3f45b5dbb61caeb2082729dc7f",
+          "agent_flow/storage.py": "0e1a0b7372aac4a50bec35d16920cb6fa55f664c4db87a8373640821f0997ec9",
+          "agent_flow/structured_surfaces.py": "f27e7f91fa8733038bb077137cf8c1c7701c41f4fb24af9a6f48b5a3e2a4aea5",
+          "agent_flow/templates.py": "6f66be6a2aa23dcf6fc3fd424f92bd452f73aa1f63edc4bf9dc02bef02efb919",
+          "agent_flow/user_settings.py": "42c7c97d962670ced0dd79850ea0c39b34cd5760d2b08db168d3bfcc21c50141",
+          "agent_flow/workflow.py": "fb32735357fe7d6eddd8a87d1a4c04f2fc2b2638d2cedc21b67457cf9c57c6e5",
+          "brainstorm/CLARIFIED.md": "ae149a66906fe9a8958a8f8f470a9866fe928a6c396a52e9965dc3c9d4aa0153",
+          "brainstorm/FEEDBACK.md": "d690f1c6f100f6f94cfe88c8fa07d758b3e6921c287a639ecbbba194d64f1645",
+          "brainstorm/IDEA.md": "07ef1491b035c411aaaf258e7ded4272c5fc2507ef2e676c2b8caafdb77c97e6",
+          "changes/briefs/0012-clarify-loop-integration-test-harness.md": "8ca8ab8e59bea75dee9714f4a87551c5459c16c27a0cb912ade72fc7d7a54315",
+          "changes/briefs/0016-address-valid-in-scope-pr-findings.md": "2535307840b62d8b140fb5f918a4e54a841512f90b08114ddf13f0e9751b652c",
+          "changes/briefs/0023-per-brief-review-records.md": "75d23f29043cc317250c29bb53054904b395f20f9153ccb86d3ce37dbacdb512",
+          "changes/briefs/0024-agent-help-single-page-reference.md": "19c35ee8a992e0cea96bf1917824c7ac3ff4c0417ce6f6b256d0951a1b80aecd",
+          "changes/done/0001-embedded-local-cli-install-modes/CHANGE.md": "8b2d8e4d69ec01064f91fa150d29e445a4754ca9c93e4a1e708b92b0a3a95a42",
+          "changes/done/0001-embedded-local-cli-install-modes/SUMMARY.md": "d7dc1e42c1e54c78032bb0450e50b8a744da42875d8ebe173a2bed457620e61a",
+          "changes/done/0001-embedded-local-cli-install-modes/WORKBOOK.md": "691c0e6833c87965db19f91855b179df2d9d43e3925600574ca5efff9c15b899",
+          "changes/done/0002-add-config-assistant/CHANGE.md": "de680135caba51176c72c179b82a03f2d86376b5e4ff1a9d59ffe293b813b521",
+          "changes/done/0002-add-config-assistant/SUMMARY.md": "81edf894df31ff827036ab8d0072ac77059f243e562c9072d59880fff33f59c4",
+          "changes/done/0002-add-config-assistant/WORKBOOK.md": "13d2af88e3b2aa6162e1a84632acf96c1296624b8c62afe1714ec7b32dd8072c",
+          "changes/done/0002-add-config-assistant/gates/brief-review.json": "d51786e7a2f9dbd0546a17cb6b315d2245a2e8d5507027f7fc4ad4c651ec13c3",
+          "changes/done/0002-add-config-assistant/gates/implementation-review.json": "81b173f5d33554a3c458beb6859b8f73545d1add474d244bb67b76912ede2e4a",
+          "changes/done/0003-configurable-test-review-checklist/CHANGE.md": "5cd099ccc7a6292a2de987d44fff1e51e3abbfd074f8d62ea7b0e4b3162219b4",
+          "changes/done/0003-configurable-test-review-checklist/SUMMARY.md": "e12e10a2528fc8f06f722726f4ff39f0cc3aa331ae292d1d5bbf673711c24fb0",
+          "changes/done/0003-configurable-test-review-checklist/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0003-configurable-test-review-checklist/gates/brief-review.json": "bf065123a99832c5c97df377cfa8bb86ef84a661012c305a78c46cfa7ca86c09",
+          "changes/done/0003-configurable-test-review-checklist/gates/implementation-review.json": "97678925e67765c8e259eade8d7d1af554c223f75db87462075ff992fbfd97ee",
+          "changes/done/0004-independent-canned-quality-gate-prompts/CHANGE.md": "f9b37d1551046e09ca581ffabb48929f3012c8b0fd8fe02dbcd766bc026f68ce",
+          "changes/done/0004-independent-canned-quality-gate-prompts/SUMMARY.md": "59d2a0200c5032d8143e5b194d3f76ac5fd6e4d379dfbe94c533da176775507e",
+          "changes/done/0004-independent-canned-quality-gate-prompts/WORKBOOK.md": "7104b308932d50fb08413d549eb26c6345568e99ec53cc10adb77b47e54d9ceb",
+          "changes/done/0004-independent-canned-quality-gate-prompts/gates/brief-review.json": "66418f374c5b64870ae7a4c368dc316da038e04c80ac12737439ad9f7254f440",
+          "changes/done/0004-independent-canned-quality-gate-prompts/gates/implementation-review.json": "4c0404b87fa15daebd5ab7baa1243b4abd53f7a62c6b06309fdaf6716c5a4353",
+          "changes/done/0005-stop-materializing-default-templates.md": "e001799ceb25e47d594e0ee6794b654ab6be38c73a4f3888ab8b1d700db2cf74",
+          "changes/done/0006-remove-canonical-doc-control-fields/CHANGE.md": "edeaac0a80f408c198d7956644475fbd55e63fb5f8f8d7c5fd95f0613ddd2c56",
+          "changes/done/0006-remove-canonical-doc-control-fields/SUMMARY.md": "e2f7ff6a637e749ad584c5af7d3a2784820af8bf32818934cbcf883a6b8093f0",
+          "changes/done/0006-remove-canonical-doc-control-fields/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0006-remove-canonical-doc-control-fields/gates/brief-review.json": "18c45bb24d6bf286843429c3f8d69ed5e708f84e966daa1b270b5173a91383bc",
+          "changes/done/0006-remove-canonical-doc-control-fields/gates/implementation-review.json": "e4acc0c7dd28b70b3ef1435537825a554c4cd5f09690afa447ff91deb543861d",
+          "changes/done/0007-contact-surface-contracts/CHANGE.md": "90f5bc9ed987629b015db7bbd1dff07e26a9564e33c4455bfa3c5b90751c822b",
+          "changes/done/0007-contact-surface-contracts/SUMMARY.md": "fa592d5a0e432c55c9be1b03fee3edf7df5cc08f559f3ef3be0a9a1c033c2bc8",
+          "changes/done/0007-contact-surface-contracts/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0007-contact-surface-contracts/gates/brief-review.json": "36b34b1208e6e16ef9b90378b2e612c6c18be3cdf16e7c1e6cc1607bf59bbbd3",
+          "changes/done/0007-contact-surface-contracts/gates/implementation-review.json": "e98e47a6d287e8750428896df00eb088ae699ffe6478de5ab396f99234c76550",
+          "changes/done/0008-concise-contact-surface-briefs/CHANGE.md": "65cee4850f7211fa99828d09f544d390041181e8eb25aae02ee32168313c5ffc",
+          "changes/done/0008-concise-contact-surface-briefs/SUMMARY.md": "22e9226f11630ccf6dda642fa1abdc02120ecb5ea3a4c9e6a5b44a5f50e5589f",
+          "changes/done/0008-concise-contact-surface-briefs/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0008-concise-contact-surface-briefs/gates/brief-review.json": "ea2fdf76280ae9c6f11927b0966211d7e08d6656a3e5d9e2200ede628ebb1630",
+          "changes/done/0008-concise-contact-surface-briefs/gates/implementation-review.json": "258b5876c196a66ba0453950e4583d09dabc4949a918d887f82446afefae235d",
+          "changes/done/0009-bluf-readable-briefs/CHANGE.md": "17ded6f5f739223ce91762c3c4fec1906c1317f37655e334bb9a84b87fcafc67",
+          "changes/done/0009-bluf-readable-briefs/SUMMARY.md": "410b701f8ac435a875678376061d1fe50324be7a375216f70bc30f096c6905cd",
+          "changes/done/0009-bluf-readable-briefs/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0009-bluf-readable-briefs/gates/brief-review.json": "c988f103e090a1d26574482604adb06c93efb08fbb078bd83ba45b9d210cd33d",
+          "changes/done/0009-bluf-readable-briefs/gates/implementation-review.json": "df9f3ae341c303937cb1f0e5ff4d234135bced358f1f2557726e2b3c4f758ed7",
+          "changes/done/0010-idempotent-sync-github-remote/CHANGE.md": "901fc203f56fa7ffe515d3a97e62c289b247224342080c949051fd26d39ae914",
+          "changes/done/0010-idempotent-sync-github-remote/SUMMARY.md": "04a9638ab363ea8df2043f30809d3afcb2ccee3a95850a00244e6db30864fae3",
+          "changes/done/0010-idempotent-sync-github-remote/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0010-idempotent-sync-github-remote/gates/brief-review.json": "68f77cf50174f68949273348b3d8122552e574328c3e794354386729708641ae",
+          "changes/done/0010-idempotent-sync-github-remote/gates/implementation-review.json": "423259559934c64ac11723a31a3ab080bd5478bb4939d1cf82010f7554f083ad",
+          "changes/done/0011-strengthen-brief-review-readability/CHANGE.md": "d632ccd0e305a303673ae9a117dcd408eee3d024010ed00c29620f2b48040db7",
+          "changes/done/0011-strengthen-brief-review-readability/SUMMARY.md": "92f6c31c671ddce54397789cc4958e5641d43dc2d0049acc9e0f482710334a9f",
+          "changes/done/0011-strengthen-brief-review-readability/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0011-strengthen-brief-review-readability/gates/brief-review.json": "cda88fe92ec0b14a5f3a884d1c2440cae30ccaeaa6a98d5ca6bc93b89ae338de",
+          "changes/done/0011-strengthen-brief-review-readability/gates/implementation-review.json": "9ef373f838d3d219deb30fe04b333f8648b098dc11005e6454383a126100dd95",
+          "changes/done/0013-structured-contact-surface-validation/CHANGE.md": "74b8a4101fa7ed5f8b07828024c7daf8b72aa917e577cb68e5f92066d4e5cdff",
+          "changes/done/0013-structured-contact-surface-validation/SUMMARY.md": "4658f092cec88d6d3589a9a7fc0de6a92eb69aaa98efd36d349874d7813d4e6d",
+          "changes/done/0013-structured-contact-surface-validation/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0013-structured-contact-surface-validation/gates/brief-review.json": "626a11cdb6df217caf9f93d80b0a1162857ea5dd7b50705fb0e37d7ecb4cabe4",
+          "changes/done/0013-structured-contact-surface-validation/gates/implementation-review.json": "5577026864fab43587a41d29e216bc28afab7573bfc7c068a226cd30ca313efb",
+          "changes/done/0014-api-contact-surface-bullet-grammar/CHANGE.md": "53ab4a0212807d090b7129d1468ce328529fe77a87fbba23a8583e5cf283cf31",
+          "changes/done/0014-api-contact-surface-bullet-grammar/SUMMARY.md": "e4140718c4d6cbfb279116f6842b4b9b725148346bb7e270b82b05c579d1c787",
+          "changes/done/0014-api-contact-surface-bullet-grammar/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0014-api-contact-surface-bullet-grammar/gates/brief-review.json": "ed83fcd409c02d94b616880f2c6969479c09f91ea806ed78f3bcf2ac0065f826",
+          "changes/done/0014-api-contact-surface-bullet-grammar/gates/implementation-review.json": "c71a92042da3f1a4f939fd46afb2793924c6d19fc8c2e79a7ceefee8e42d8ba2",
+          "changes/done/0015-post-review-clarify-user-approval/CHANGE.md": "bfa315be52c09f2e1dabc2d42e93afa85cbe4de5795d4d2d263b25d544c0499a",
+          "changes/done/0015-post-review-clarify-user-approval/SUMMARY.md": "add4b251283a78e4cd62f38a7d305b50034573d29bb585637391502a35b2a064",
+          "changes/done/0015-post-review-clarify-user-approval/WORKBOOK.md": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a",
+          "changes/done/0015-post-review-clarify-user-approval/gates/brief-review.json": "53e8a39909850e83a23649577931cc6cd3801360936ece0184be82441a6dc53b",
+          "changes/done/0015-post-review-clarify-user-approval/gates/implementation-review.json": "ef808e656c650df771bdca8785d773b14b1a0d8d7d55c7f8e061783ea8636c36",
+          "changes/done/0017-add-backend-integration-contact-surface/CHANGE.md": "03197568cb1c6c664eed86dde41076f59bc4d39680b5a136bc4bb9ac16d6ed4e",
+          "changes/done/0017-add-backend-integration-contact-surface/SUMMARY.md": "3faa3acedcc4df27fc1302547743b5e4eda7c318e038f35d9a27cea8e39a2f4d",
+          "changes/done/0017-add-backend-integration-contact-surface/WORKBOOK.md": "38e0fa44afe40aa2e580591aa4ba1904cd174724931633e6d961ba31624b9886",
+          "changes/done/0017-add-backend-integration-contact-surface/gates/brief-review.json": "8d93523f90dd335152409c6dac60401babdf529cabf1f771c45047c258405a97",
+          "changes/done/0017-add-backend-integration-contact-surface/gates/implementation-review.json": "13fb8dbb40ca5a86ce901b7a02783660adc97474d446337f15a906a01c772405",
+          "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/CHANGE.md": "a0d1c2f5ef7da6c165c240d0ddabbe28e0bffaa7ff5b7167deea75f246796a79",
+          "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/SUMMARY.md": "1928b7840734a2c3371407d03de13c7628ede3ae6865f76d859a3c407bc56807",
+          "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/WORKBOOK.md": "9595d1977bad42515369d55feca38d7b7b317cb88046fbfb1e3fd2586f807bf3",
+          "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/gates/brief-review.json": "6c544a47dade5e2053f5e88d7f911d63dd7d7937f988f4cec0821eadede53e9c",
+          "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/gates/implementation-review.json": "2828f4653b7f3a8973b852286b30bd11004d845ba5e7d8fb12ca042d6f5dc56e",
+          "changes/done/0018-external-host-work-store/CHANGE.md": "6c800fd43fee59e1d0bb93803e0046ff6daa3d32c1256f43e5c72c3bdb34a597",
+          "changes/done/0018-external-host-work-store/SUMMARY.md": "45051dee1e0c65a116201dfd364687832b197175d33f3144f1d034cbfdb70035",
+          "changes/done/0018-external-host-work-store/WORKBOOK.md": "c938899d25617a3ba0a04f8cb2556d94cea83fae252d14dccd82ccbd41aac471",
+          "changes/done/0018-external-host-work-store/gates/brief-review.json": "d9f997c2a21940f7eefa54b66ff1bca21882747f1883e759572a084037855b82",
+          "changes/done/0018-external-host-work-store/gates/implementation-review.json": "7d2592c4643b639a694a710d44590cb8fd9b84722371e2f50df206c968f6f511",
+          "changes/done/0019-agent-flow-local-only-stealth-installation/CHANGE.md": "98efd569e22bc31bde11e252cf9c1bb88e94b42689e9f792be08f615ec135fc0",
+          "changes/done/0019-agent-flow-local-only-stealth-installation/SUMMARY.md": "a588597089c1dd7e87c6055eadbb39b9e7db1482d5d93ce1b3d3a2bdcf8b939e",
+          "changes/done/0019-agent-flow-local-only-stealth-installation/WORKBOOK.md": "574da756476944e031e0926faae4c2de9c5eedbbab5197edbe19bfa5379a30e7",
+          "changes/done/0019-agent-flow-local-only-stealth-installation/gates/brief-review.json": "a559802b9351869119dbbb4a13a78d7460b587bd11c2596f07d7a844ea5cb26c",
+          "changes/done/0019-agent-flow-local-only-stealth-installation/gates/implementation-review.json": "d8a0aebb4883448cda1259a26664884adcc18df49d481a45f6111b48a8d83fec",
+          "changes/done/0020-provider-aware-review-output/CHANGE.md": "e1672545e4013efc4304c14ba7432f86f11acac378258bea451e511534f512f8",
+          "changes/done/0020-provider-aware-review-output/SUMMARY.md": "6e5b5f1edcb518a326d1bb82d60da12fdc1f083c9344f8c5c297ceb2bafb6256",
+          "changes/done/0020-provider-aware-review-output/WORKBOOK.md": "07990d7416a49cd93dbfdc1b291dbd27ac2ccd23e79791bbded3cdc0c0e28c36",
+          "changes/done/0020-provider-aware-review-output/gates/brief-review.json": "c2633059b4d411a42a7a69ccce57ada125931800b02fb3fe88f087d836d39595",
+          "changes/done/0020-provider-aware-review-output/gates/implementation-review.json": "c1dad63baefc55028b5410fbc467c646c014f319492022285c8d82a71cf7cb72",
+          "changes/done/0021-user-centered-contact-surfaces/CHANGE.md": "a5cc28e39ac9d250d018c089185fd2eb8fbb01529b33d1498b7c2827cfe3c856",
+          "changes/done/0021-user-centered-contact-surfaces/SUMMARY.md": "41cd8f2164763ef830dbd0430451941b55bd6cbe96cee2f89c23f6d97fa702b1",
+          "changes/done/0021-user-centered-contact-surfaces/WORKBOOK.md": "56093c4243d19c5f53a9321dd91339bea83394b7442c226ff2accf3c1f4504f4",
+          "changes/done/0021-user-centered-contact-surfaces/artifacts/0020-contact-surface-check.md": "406eae962f6ac51c611c21238345fe9f2c61ab157b10e970217394c3c46ea3e0",
+          "changes/done/0021-user-centered-contact-surfaces/gates/brief-review.json": "fe2bc22d2d7f5d42323361e55e42ed722fe5b6a7c9b47c813649b2866c198b10",
+          "changes/done/0021-user-centered-contact-surfaces/gates/implementation-review.json": "f014c57c45ae3a04623b0173eca214f7f4051c758288f8c9fd1f2663feea9381",
+          "changes/done/0022-pennybird-migration-readiness/CHANGE.md": "d0cfd1c594ffc1fd91d32abf179790d8a4273d83c178ba4759a589a657824de3",
+          "changes/done/0022-pennybird-migration-readiness/SUMMARY.md": "fb7f8bbcfbad1dc982321d07fd64e0d8177b1f2b30918cd99dfc54e84bc214f3",
+          "changes/done/0022-pennybird-migration-readiness/WORKBOOK.md": "edb386541335749949d60c294ccb861d438bf5281b7a885cc834f04f8ddcfbe7",
+          "changes/done/0022-pennybird-migration-readiness/gates/brief-review.json": "a59ce6708d2e1f584ceb218a419cf0fcccdddc77e59a1e3f9c9080bc6eae992f",
+          "changes/done/0022-pennybird-migration-readiness/gates/implementation-review.json": "ff61b01ff0fc3df8d8d75330ca22563276cfec4b2a9afb8634ccebf4d2b02957",
+          "docs/contact-surfaces.md": "5afffc98c7a60240b1558585ede32fce9635d644be73169d4bf76ba23b7f3b7e",
+          "docs/harness-integration.md": "3139d84a3a6b45a0a85330afc3312e9c743c8d7ff70339a8a95ec7378a1bd4af",
+          "docs/prompt-workflow-philosophy.md": "1f2b7966c584eb6243c72dc3056d8ae7e714cff1379dbc1d9d9a4d7513d13803",
+          "docs/storage-modes.md": "dac5f2cc13d2e42df0bf6adc1020277d8ffb765157559a1c4189225439d0392d",
+          "docs/testing.md": "c675178322a014f3b335d0c278e0495b2dc9d44d3713aad0c1e47c770967e1e6",
+          "pyproject.toml": "dc27ea34c659a1a33798a016710a015260254f7ae761a48253a867a43505b3b2",
+          "tests/conftest.py": "3358804acd25b8f3ad569bec1f1dd336c6353f5ac3401d0740a8544186e06ac9",
+          "tests/fakes.py": "103c5806aacd812bb7ea31072c3ab7993568306d636cde811800e4656fe8319c",
+          "tests/test_gate_submodules.py": "1c055a17fdf49a4a40b98f9a0dbf8babcdc03d9e97ccfc5c2e8f626eb357f1d2",
+          "tests/test_harness.py": "9cf617b5434540d0448e4d545fb697b8a6f830ff91051ca1bec1792eaf98ade3",
+          "tests/test_implementation_launch.py": "d8674eed0d4ecdd5c4170bedddc8d8549108c316ce705ad5d6023d24cd88b13e",
+          "tests/test_migration_readiness.py": "85c2b06d38902c67dabf066bfef582a82aeae79df4d2b5693a06f20210cea588",
+          "tests/test_model_defaults.py": "f5af290165743a1ecb114ea68da0ae266d635556206982570afee2109c02751c",
+          "tests/test_per_brief_review_records.py": "83def3776faf78b960fefb588590d1079aade083812a24c82b1814702c5dad58",
+          "tests/test_provider_cli_contract.py": "37f1de72f39ac1dbf2845de74e4cd1a6f3812769d46ec8d5dc5980c8712ec8a3",
+          "tests/test_reviews.py": "cfe67babe7d4746d047dfe369b08dac7ea296879e3288d756aed0024a2a62193",
+          "tests/test_stealth.py": "af16385bf9f1ba6de44954ddc6e303026bfca3f38ec79527e2aa2fe5d286a9bd",
+          "tests/test_workflow.py": "16638e9b06ac06eff18e575687bae135db2648cc00248bb5bf12a7bfacb3cd9d",
+          "tool-manifest.toml": "830caca92abb2090e4806c6d6b6e5bb84ce0acef8adab3acb128d509e2cd4b0e"
+        },
+        "workspace_fingerprint": "c79135243b96737e0dcd0334498c1efdb74a3425734e09f98b9b37614b0ad38f"
+      },
+      "state": "QUALITY_GATE_REQUIRED",
+      "workspace_changes": {
+        "added": [],
+        "changed": [
+          "agent_flow/assets/templates/partials/contact-surface-contract.md.j2",
+          "agent_flow/assets/templates/partials/implementation-workflow.md.j2",
+          "docs/contact-surfaces.md",
+          "tests/test_stealth.py",
+          "tests/test_workflow.py"
+        ],
+        "removed": []
+      }
+    }
+  },
+  "current": null,
+  "gitignore_management": true,
+  "paths": {
+    "agents_md": "/Users/hassene/Projects/kardaj/agent-flow/AGENTS.md",
+    "artifacts_registry": "/Users/hassene/Projects/kardaj/agent-flow/changes/current/artifacts.json",
+    "briefs": "/Users/hassene/Projects/kardaj/agent-flow/changes/briefs",
+    "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+    "current": "/Users/hassene/Projects/kardaj/agent-flow/changes/current",
+    "done": "/Users/hassene/Projects/kardaj/agent-flow/changes/done",
+    "gates": "/Users/hassene/Projects/kardaj/agent-flow/changes/current/gates",
+    "root": "/Users/hassene/Projects/kardaj/agent-flow",
+    "templates": "/Users/hassene/Projects/kardaj/agent-flow/.agent-flow/templates"
+  },
+  "project": {
+    "flavor": "python-lib",
+    "name": "agent-flow"
+  },
+  "pyproject_integration": true,
+  "storage": {
+    "branch": "",
+    "checkout_id": "",
+    "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+    "execution_id": "",
+    "local_state": "",
+    "mode": "embedded",
+    "project_id": "",
+    "remote": "",
+    "root": "/Users/hassene/Projects/kardaj/agent-flow",
+    "work_home": ""
+  }
+}
+
+codex
+The explicit target is an ad hoc objective artifact; there is no active Change Brief. The diff is limited to the template newline fix, guidance/docs updates, matching coverage, and regenerated embedded asset. I’m checking the canonical rules, the referenced verification artifacts, and the configured validators now.
+exec
+/bin/zsh -lc 'cat docs/contact-surfaces.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Contact Surface Selection
+
+A contact surface is a part of the change that someone outside the change depends on. Name that person, then describe what they do, what they observe, and what fails and how. A brief lists a surface only when the change alters that person's experience or contract. Select the surface by whose contract changes, not merely by transport or technology.
+
+The person may run a CLI command, write configuration, import a library, call an API, operate a service, or use an app. An adapter, test fake, argument table, or internal retry loop is not a contact surface by itself. Put material implementation choices in `High-Level Implementation Notes` and behavior to prove in `Behavioral Test Scenarios`.
+
+## HTTP And Service Boundaries
+
+- Use `api` when the change owns, introduces, or modifies an HTTP contract that an API client calls. Describe what the client sends, receives, and sees on failure. The strict structured `### api` grammar remains required so that client can read the schema and the CLI can validate it.
+- Use `backend_integration` when a client application consumes its first-party application backend without owning or changing that backend contract. Describe what the app user sees when the client selects data, displays it, or handles a failure. Name the authoritative backend API specification instead of copying unchanged schemas or server-side validation rules.
+- Use `external_integrations` when an application user depends on a direct third-party provider or service, such as a payment, mapping, or analytics provider. Describe what that user sees when provider data arrives, is delayed, or fails. Put provider transport and test fake details in implementation notes only when material.
+
+A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and independently changes what the app user sees. Keep each subsection focused on its user and do not duplicate unchanged schemas.
+
+## Implementation Launch
+
+Explicit `implement` invocations explain when `workflow.start_launches_agent = false` prevents launching and ask whether to launch the selected provider once anyway (default No). Accepting preserves the saved configuration and the invocation's brief or objective. Declining starts no session; missing confirmation input aborts. A missing provider command is an error rather than a successful disabled launch plan. Automatic launching and other commands retain their configured behavior.
+
+`implement <brief>` also activates a reviewed queued brief before launching, preparing its current snapshot, workbook, and gate records. Activation requires a valid todo brief and a fresh ready brief review. Repeating implementation of the selected active brief preserves its state; another active brief must be completed or abandoned first. Declining the launch confirmation leaves a queued brief inactive. The `start` command and `Project.start` API are removed; library callers use `Project.implement` to activate without launching a provider. Agent-flow inspects Git only and never creates or switches branches, even when legacy branch settings request it. Ad hoc objectives continue to launch without creating a managed change.
+
+Brief references accept full IDs, slugs, paths, or the exact padded sequence, such as `0001` for `0001-fix-login.md`. A sequence must identify a unique brief across queued and archived briefs and the active snapshot; the active snapshot and its stored copy count as the same candidate. Ambiguity is an error. An unresolved numeric sequence or numbered ID (with optional `.md`, including relative or absolute path forms) is an error before confirmation or provider launch, with the searched brief store and storage-selection guidance. It never becomes an ad hoc objective. Free-form prose objectives retain their ad hoc behavior.
+
+`implement <ordinary.md>` accepts an existing ordinary Markdown file outside the managed brief, current and archive stores as an ad hoc request. Its UTF-8 contents and absolute source path are included in the implementation prompt, so external request files do not require additional provider directory permissions. No brief format, todo status or brief-review gate is required. The explicit ad hoc objective takes precedence over an existing current brief as the implementation target, while preserving managed brief/execution state. Managed brief paths, including relative paths and symlink aliases, retain their normal activation, validation and review requirements. Existing one-time launch confirmation and provider selection apply to Markdown requests too.
+
+## Installed Review Providers (`external_integrations`)
+
+The following embedded paths have resolved external equivalents in stealth mode; see [storage modes](storage-modes.md). Both modes use the same review commands and read-only provider controls. Stealth allows targets in its resolved external brief and execution stores and requires output logs outside the source checkout. Config, template, and active-brief references use their resolved locations; canonical documentation and test checklists continue to use source-checkout-relative paths.
+
+Agent-flow launches installed Codex or Claude CLIs as separate non-interactive reviewers from the project root with the canned review prompt rendered in memory from package templates and `.agent-flow/templates` overrides, plus native read-only controls. The provider owns workspace exploration, hosted authentication, transport, and its native event format. Agent-flow owns literal process arguments, optional complete stdout/stderr transcripts, and exit-status propagation; it does not retry, fall back, prepare evidence, or record clean gates automatically. Brief and implementation reviews stream native output. Alignment reviews extract and validate the final structured result and render it for the selected audience.
+
+All provider processes, including owner sessions and reviews, receive optional user-level `adapters.<provider>.env` defaults from `~/.config/agent-flow/settings.toml` (relocatable with `AGENT_FLOW_USER_CONFIG`). Inherited variables take precedence. The provider home contract and dotfiles examples are documented in [storage modes](storage-modes.md#provider-homes).
+
+Use `agent review brief --target <brief>` or `agent review implementation`, optionally with `--agent codex|claude` and `-o/--output <log>`; `agent gate review --gate <gate>` supports the same options. Relative log paths belong to the caller's directory. Logs overwrite existing content and protect the explicit target and implementation review's existing current brief (including symlink/hard-link aliases). Open failure prevents launch; write failure preserves partial output and drains the reviewer to completion, with a nonzero child status taking precedence over logging errors.
+
+For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
+
+Use `agent-flow alignment-review` to review the whole repository against every configured `canonical_docs.<id>.paths` document and print a concise human report: verdict, summary, documentation coherence, actionable findings with references and corrections, coverage counts, and limitations. `.agent-flow/cli.sh alignment-review` has the same human presentation. `agent-flow agent alignment-review`, `.agent-flow/cli.sh agent alignment-review`, and `agent review alignment` return one validated JSON object on stdout, with `schema_version: 1`, `status`, `summary`, `findings`, document `coverage`, `documentation_coherence`, `test_checklist`, `limitations`, and wrapper-owned `reviewer` metadata (provider, model, effort, and session ID). The status values are `aligned`, `needs work`, and `blocked`. Findings include category, severity, title, canonical rule, document and repository locations, expected and observed behavior, evidence, and correction. JSON preserves the detailed evidence and per-area checklist coverage; the human presentation keeps individual descriptions concise.
+
+Both alignment variants use the same review, configured provider, and canned prompt available from `agent prompt alignment-review`; local overrides belong in `.agent-flow/templates/prompts/alignment-review.md.j2` and must return the structured contract. Codex uses native `--json` events and `--output-schema`; Claude uses native `stream-json` and `--json-schema`. Agent-flow validates the extracted final response, configured document inventory, checklist selection, and completion claims before presenting it. Provider exploration events, prompts, file contents, and diagnostics are hidden by default. `--verbose` streams the complete native transcript to stderr while stdout remains the final human report or JSON. `-o/--output <path>` saves the complete provider stdout/stderr transcript, not the final report; redirect stdout to save the report itself. Relative transcript paths belong to the caller's directory. Transcript open failure prevents launch; write failure drains the provider to completion and reports failure. A nonzero provider exit retains its status and takes precedence over transcript errors. Invalid or missing final results fail without falling back to raw output; agent callers receive a versioned JSON `error` object and nonzero exit. A successfully produced review returns zero regardless of its alignment verdict; automation should inspect `status`.
+
+At least one documentation path must be configured. Existing behavior is in scope, and an active change is not required. Missing documents and incomplete verification must be disclosed and prevent an `aligned` conclusion. The command does not edit the repository or record or satisfy quality gates. Alignment transcript paths protect `agent-flow.config`, every configured documentation path, the configured test checklist, and any existing active brief, including symlink/hard-link aliases.
+
+Codex alignment reviews use `[alignment_review]` settings: `model` defaults to `gpt-6-luna` and `effort` defaults to `xhigh`. The invocation enables native sub-agents and sets their default model and effort to the same values. The canned prompt requires a dedicated documentation reviewer and permits additional read-only delegation for independent repository and test areas. It directs the parent to explicitly use these settings with a generic agent, wait for all results, verify and deduplicate findings, and reconcile coverage. Sub-agents must not edit files, mark gates clean, or delegate further. Custom Codex agent roles can override native defaults, so the prompt requires avoiding roles that override these settings. Claude selection keeps `review.claude` settings and uses its native delegation when available; it does not run Luna sub-agents. Brief and implementation reviews retain their prohibition on delegation.
+
+Every alignment review assigns one sub-agent the canned documentation coherence contract from `agent prompt review-docs`, available for local override at `.agent-flow/templates/prompts/review-docs.md.j2`. This reviewer reads the entire configured canonical-document inventory and checks consistency within and across documents, using their scopes and explicit exceptions to distinguish contradictions from legitimate differences. Its scope excludes implementation, tests, diffs, briefs, and unconfigured documents as authorities for documentation meaning. Each conflict cites both document locations, the shared condition where their rules apply, why they cannot both be followed, and the clarification or decision needed. Material ambiguity is labeled separately. The parent checks this evidence against the documents, includes documentation issues in `findings`, and reports reviewer identity, comparisons, conclusion, and limitations in `documentation_coherence`; the human report summarizes that conclusion and any limitations. Missing documents, unfinished comparisons, or unavailable delegation prevent an `aligned` conclusion; parent self-review cannot substitute for this required independent pass. The documentation reviewer reports `coherent`, `needs clarification`, or `incomplete`; the parent retains the overall `aligned`, `needs work`, or `blocked` conclusion.
+
+When `[test_review]` is configured, alignment review reads `checklist_path` and applies the whole file, or only `checklist_section` and its nested content, to all existing tests. For large suites, the reviewer can split disjoint test areas across sub-agents, each applying the relevant checklist items and reporting evidence, failures, items that do not apply, and unverified items. Shared fixtures and cross-area behavior must have an assigned owner, and incomplete checklist coverage prevents an `aligned` conclusion. Implementation review continues to apply the same checklist to new or edited scenarios.
+
+`review.provider` selects the reviewer and follows `adapters.default` when omitted; `--agent codex|claude` overrides it for one call. `review.codex.model` and `review.codex.effort` default to `gpt-6-luna` at `xhigh`, and `review.claude.model` is required whenever Claude is selected, with optional `review.claude.effort` passed as `--effort`. Configure each provider executable and extra arguments under `adapters.codex` and `adapters.claude`. Provider availability is inferred from the configured command on `PATH`; a missing executable fails the review with `configured <provider> command not found: <command>`. Review-only model/effort settings do not affect owner launches. Extra arguments conflicting with wrapper-owned model, read-only, output, or permission options are rejected even when identical; remove those arguments or use the dedicated reviewer settings. Non-conflicting arguments remain usable.
+
+Shared model policy lives in `agent_flow/defaults.py`: the Luna preset uses `gpt-6-luna` at `xhigh`, the Sol preset uses `gpt-6.1-sol` at `xhigh`, and both review workflow assignments currently select Luna. `init` and every `sync` materialize the shipped workflow defaults in `[review.codex]` and `[alignment_review]` of the target repository's `agent-flow.config`, overwriting any existing model/effort choices, including custom models and efforts. Other config values, comments, provider selection, Claude settings, and owner-launch arguments are preserved. Unchanged config content is not rewritten. Update the installed agent-flow package before syncing downstream repositories to distribute a new policy; an older embedded CLI only knows the defaults bundled in its own version. Loading config and invoking reviews remain read-only and honor explicit values until sync replaces them. Invalid config is rejected before sync modifies it.
+
+## Backend Integration Detail
+
+When material, a `backend_integration` entry links the authoritative API specification and explains which existing data the app user receives, when it changes, and what error they see if the backend fails. Endpoint selection belongs here when it changes the user's result. Header forwarding, serialization, mapping, caching, and test fake design belong in implementation notes only if they guide a material implementation choice.
+
+For example, a user asking for global filters sees results from `/filters`, while a user asking for one system sees results from `/systems/{system_id}/filters`. The brief records that visible selection and what happens if either request fails. The backend API specification remains authoritative for unchanged endpoint schemas and validation rules.
+
+## Authentication Boundary
+
+Forwarding an established authentication header exactly as the backend specification defines it, or showing an existing backend authentication failure to the app user, stays within `backend_integration`. Select `auth` in addition only when a user sees changed login or session behavior, credentials, authorization policy, permissions, or another authentication contract.
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-regression-before.log' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+_ test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces0] _
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-546/test_brief_prompts_keep_auth_g0')
+surfaces = ('api', 'external_integrations', 'auth')
+
+    @pytest.mark.parametrize(
+        "surfaces",
+        [
+            ("api", "external_integrations", "auth"),
+            ("api", "backend_integration", "auth"),
+        ],
+    )
+    def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+        tmp_path: Path, surfaces: tuple[str, ...]
+    ) -> None:
+        Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+        write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+    
+        for mode in ("clarify", "review-brief"):
+            lines = served_prompt(tmp_path, mode).splitlines()
+            assert any(line.startswith("- Surface ownership:") for line in lines)
+>           assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+E           assert False
+E            +  where False = any(<generator object test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership.<locals>.<genexpr> at 0x10b203440>)
+
+tests/test_workflow.py:1376: AssertionError
+_ test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces1] _
+
+tmp_path = PosixPath('/private/var/folders/yt/_g1xnhcj2bd383q3xjqr26640000gp/T/pytest-of-hassene/pytest-546/test_brief_prompts_keep_auth_g1')
+surfaces = ('api', 'backend_integration', 'auth')
+
+    @pytest.mark.parametrize(
+        "surfaces",
+        [
+            ("api", "external_integrations", "auth"),
+            ("api", "backend_integration", "auth"),
+        ],
+    )
+    def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+        tmp_path: Path, surfaces: tuple[str, ...]
+    ) -> None:
+        Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+        write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+    
+        for mode in ("clarify", "review-brief"):
+            lines = served_prompt(tmp_path, mode).splitlines()
+            assert any(line.startswith("- Surface ownership:") for line in lines)
+>           assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+E           assert False
+E            +  where False = any(<generator object test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership.<locals>.<genexpr> at 0x10bdddbe0>)
+
+tests/test_workflow.py:1376: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_workflow.py::test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces0]
+FAILED tests/test_workflow.py::test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership[surfaces1]
+2 failed, 163 deselected in 1.57s
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-regression-after.log' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat docs/prompt-workflow-philosophy.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+.........                                                                [100%]
+9 passed, 242 deselected in 9.03s
+
+ succeeded in 0ms:
+# Prompt Workflow Philosophy
+
+This document is the durable policy for future agent-flow prompt and configuration work. It extracts the prompt workflow principles from `brainstorm/CLARIFIED.md`; brainstorm notes can remain historical context, but this file should be the concise reference.
+
+## Principles
+
+- Keep rendered prompts simple and directly actionable. Model-facing owner prompts must contain the short operational rules needed for completion, while long rationale belongs in docs.
+- Compose prompt templates from shared partials plus flavor-specific additions. Universal behavior such as implementation workflow, finding resolution, quality-gate loops, and review output shape should not be duplicated across every flavor.
+- Add flavor-specific text only where behavior truly differs, such as public API compatibility for Python libraries, route and accessibility concerns for web apps, backend operational concerns, or Swift UI visual moments. Brief prompts (`clarify`, `review-brief`) render contact-surface guidance only for the project's enabled surfaces; configuration prompts describe selectable surfaces because their job is choosing them.
+- Prefer stating each rule once per prompt; retain targeted repetition when evaluation shows it improves compliance. For rules enforced by CLI validation, a reviewer's read-only sandbox, or an output schema, keep the short instruction the model needs to act and avoid redundant procedural detail. Evaluate prompt changes on the configured model and workload before claiming equivalent quality.
+- Prefer mechanical CLI commands over repeated procedural detail when the CLI owns the behavior. Prompts should point to commands such as `.agent-flow/cli.sh agent status`, `.agent-flow/cli.sh agent validate brief <path>`, and `.agent-flow/cli.sh agent gate status` instead of reimplementing those checks in prose.
+- Prompts are rendered on demand with the resolved CLI's `agent prompt <mode>` so agents and humans can inspect the exact model-facing contract. Embedded mode uses `.agent-flow/cli.sh`; stealth mode uses the installed `agent-flow` and external paths. Durable behavior belongs in the selected `agent-flow.config`, package templates, and resolved template overrides. See [storage modes](storage-modes.md) for remote discovery and execution ownership.
+- Treat existing `[surfaces].enabled` values as user-owned preferences. Configuration repairs and migrations must preserve exact valid values and ordering unless the user explicitly requests a surface change or agent-flow itself has retired a surface. The configure flow removes retired IDs while preserving every other entry's order and tells the user; non-interactive commands ignore retired IDs without rewriting the file. If retired IDs are the only configured surfaces, ask the user to choose replacements before writing the config. Flavor defaults and repository inference apply only when no preference exists. If the list contains another invalid ID or non-string entry, inspect the exact raw list, retain valid string selections in their original relative order, and ask the user how to resolve invalid entries instead of silently discarding or replacing the selection. Render unknown strings as escaped data so they cannot introduce prompt structure.
+- Treat repository `prompts/agent-flow-*.md` files as retired generated artifacts. Doctor reports each file as deprecated and needing deletion in a separate explicit cleanup change. Configuration flows must not create, refresh, or silently delete them.
+- Keep canned review prompts as the review authority. Owner-loop prompts should tell agents to invoke the configured independent read-only reviewer with the configured canned prompt, model, and reasoning effort, then wait for and act on the result instead of substituting self-review or ad hoc review instructions.
+- Separate owner-agent and reviewer-agent responsibilities. The owner agent clarifies or implements, investigates findings, edits files when appropriate, verifies, and records clean gates only after an independent reviewer reports `ready`. Brief and implementation quality-gate reviewers remain read-only and must not edit files, implement fixes, mark gates clean, or spawn further agents. Standalone alignment review remains read-only, requires a dedicated sub-agent to review coherence within and across all configured canonical documents, and may delegate independent repository or test checklist areas to additional read-only sub-agents. Sub-agents must not delegate further. The documentation reviewer uses only canonical documents to judge coherence; it must not use current implementation to resolve conflicting rules. The alignment reviewer owns verification of findings and complete coverage before its conclusion, and its result does not satisfy a quality gate.
+- Review the final filesystem state independently of Git mutation. Git status and diffs are useful discovery inputs, but a quality gate must inspect relevant untracked files directly and must never require staging, committing, or other Git mutation as a condition of readiness.
+- An implementation gate fingerprints every tracked file, every untracked file Git does not ignore, and every file under `.agent-flow/templates/` even when Git ignores it, except for the excluded paths below. It excludes `changes/current/`, `changes/briefs/.gates/`, the rest of `.agent-flow/` outside `templates/`, and other untracked ignored files. The queued brief review records under `changes/briefs/.gates/` are excluded even when tracked or unignored, so recording one cannot stale an implementation review through the workspace fingerprint. The active brief under `changes/current/` has its own hash, independent of the separately hashed review target; an explicitly targeted queued record still stales the gate when changed.
+- Git submodules contribute their indexed gitlink commit and checkout state to the implementation fingerprint. Initialized checkouts also contribute HEAD and recursively fingerprint tracked and non-ignored untracked files, including nested submodules. Absent and empty uninitialized directories have explicit states retaining the indexed commit. Inspection errors, malformed Git paths or output, unmerged gitlinks, symlink gitlink paths, and nonempty uninitialized directories prevent recording a clean gate and preserve the previous record.
+- In stealth mode, gate records remain machine-local and additionally bind evidence to the selected execution context, checkout HEAD, external configuration, and external template overrides. Canonical brief revision changes require explicit reviewed adoption; completing an attempt and closing its brief are separate actions. Source checkout discovery and instruction lookup remain read-only.
+- Preserve concise rendered prompts even when linking to this policy. A prompt may name this document as background for prompt work, but it must still include the mandatory mechanics required to prevent self-review.
+
+exec
+/bin/zsh -lc 'cat docs/storage-modes.md' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-checks.exit' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat docs/testing.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+0
+
+ succeeded in 0ms:
+# Testing
+
+Tests run the real agent-flow against a controlled stand-in for everything it does not own, act through the CLI the way users and agents do, and check what they observe and what the outside world recorded. Design rules for adapters and seams live in `AGENTS.md` under "Testable Boundaries"; this document is the review checklist for test scenarios.
+
+## Model
+
+- **World**: state agent-flow does not own. That means Git repositories, the stealth work repository, provider CLIs (`codex`, `claude`), `uv`, the process environment, and the clock.
+- **Checkout**: one source checkout and its machine-local state, such as embedded `changes/current/`, stealth bindings, and gate records. Several checkouts may share one world and disagree with it.
+- **Driver**: how a scenario acts. Prefer the installed CLI through subprocess calls from a throwaway project. In-process `CliRunner` is acceptable for argument parsing, output, error paths, and launches through an injected fake adapter, including the prompt the fake receives.
+- **Probe**: how a scenario observes. World probes read what the world accepted, such as work-repository files, provider invocations, and Git state. Checkout probes read what the checkout shows, such as status JSON, local records, and exit codes.
+
+## Fakes
+
+- Fake at the lowest practical boundary so production code above it still runs. Provider stub executables on `PATH` and real `git` in throwaway repositories are the defaults; adapter-level fakes such as `FakeAgentCli` skip invocation building and output handling, so keep subprocess coverage for those paths.
+- Keep shared fakes in `tests/fakes.py` with per-instance state. Inject them through production seams: keyword parameters such as `sync_project(tool_runner=...)`, or `CliAdapters` passed as the root Click context object (`CliRunner().invoke(cli, args, obj=CliAdapters(agent_cli=fake))`).
+- Reserve a fake `GitAdapter` for conditions real Git cannot cheaply produce, such as a missing executable, malformed output, or timeouts. Production constructs `SubprocessGitAdapter` directly today, so add a seam before writing such a test.
+- Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
+- Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
+
+## Review Checklist
+
+Apply each item to every new or edited test scenario.
+
+- The test name states the behavior, not the function under test.
+- The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
+- Setup reaches project state through real commands or the `Project` API, not by writing internal records directly, unless the scenario is about corrupt or stale records.
+- External conditions are named in setup, such as a missing provider, a failed exit, or an unavailable package, rather than implied by hard-coded values.
+- Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, install, and migration, assert the project filesystem contract.
+- When a scenario changes the world, check the world and the checkout with separate assertions.
+- Expected values are written out or derived independently; they are not computed with the production helper under test.
+- Idempotency claims compare byte content or hashes of managed outputs across repeated commands.
+- Material negative cases are covered when they guard plausible regressions, such as stale metadata, corrupt artifacts, missing config, an unchanged version with changed source, or a repeated command dirtying generated files.
+- Template changes are verified through the prompt the resolved CLI serves (`agent prompt <mode>`: `.agent-flow/cli.sh` in embedded mode, the installed `agent-flow` in stealth mode), and project-local overrides are distinguished from package defaults.
+- A check that cannot run in the current environment fails or skips with a stated reason; it never passes silently.
+- The workbook, or the objective artifact for ad hoc work, records the result of each `AGENTS.md` "Local Verification" step for the reviewed change. A missing or failing step is a blocking test gap.
+
+## Evidence
+
+| Evidence | Covers | Status |
+|---|---|---|
+| Scenario suite | Every workflow scenario, every change | Exists (`tests/`) |
+| Provider CLI check | The real `codex` and `claude` still list every flag agent-flow passes (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
+
+ succeeded in 0ms:
+# Embedded and stealth workflows
+
+Agent-flow supports embedded installations and a personal stealth workflow. Embedded remains the default for `init` and preserves the existing single-current-change lifecycle. Stealth uses the installed `agent-flow` executable, identifies projects by Git remote, and stores all workflow configuration and records outside the source checkout. It does not install instructions, embedded assets, hooks, ignore entries, or Git configuration in that checkout. Requested implementation changes still modify source files normally.
+
+## Personal setup
+
+```sh
+agent-flow home init ~/work
+cd ~/src/my-project
+agent-flow init --mode stealth --no-agent
+agent-flow status --explain
+```
+
+The work directory can be a Git repository managed by the user. Agent-flow creates neither commits nor Git synchronization operations there. `home init` creates a versioned `agent-flow.toml` marker and records the absolute work directory in `~/.config/agent-flow/settings.toml`, preserving other settings and comments. `AGENT_FLOW_USER_CONFIG` can relocate that settings file. `--home PATH` takes precedence over `AGENT_FLOW_HOME`, then the user setting; the fallback is `~/.local/share/agent-flow/work`. Machine-local state defaults to `~/.local/state/agent-flow`, overridden by `AGENT_FLOW_STATE_HOME`. Stealth rejects storage inside the source checkout, including paths resolving there through symlinks.
+
+### Provider homes
+
+Set personal provider environment defaults in `~/.config/agent-flow/settings.toml` to use homes generated by your dotfiles:
+
+```toml
+[adapters.codex.env]
+CODEX_HOME = "/Users/hassene/.dotfiles/harness/output/codex/kardaj"
+
+[adapters.claude.env]
+CLAUDE_CONFIG_DIR = "/Users/hassene/.dotfiles/harness/output/claude/kardaj"
+```
+
+These optional tables apply in both embedded and stealth mode to implementation, clarification, configuration, and all review launches. A `work_home` setting is optional. Each provider receives only its own defaults. Already-exported environment variables take precedence, including explicitly empty values. Values must be strings and are passed literally: use absolute home paths, as shell variables and `~` are not expanded. Invalid settings fail before a provider starts. Agent-flow does not change the parent environment or include these values in launch plans. Shell aliases are not evaluated by subprocess launches; configuring the home here avoids relying on an alias to set it. Keep these machine-specific settings out of repository `agent-flow.config`.
+
+```text
+work/
+  agent-flow.toml
+  projects/<project-id>/
+    project.json
+    agent-flow.config
+    templates/                    # optional template overrides
+    briefs/0001-example.md
+    executions/<execution-id>/
+      execution.json
+      CHANGE.md                   # adopted brief snapshot
+      WORKBOOK.md
+      artifacts.json              # when used
+      artifacts/                  # when used
+```
+
+Project IDs are stable directory identifiers initially derived from normalized remote identity. `project.json` contains schema version 1, the ID, and normalized remote aliases. Source checkout paths and ownership records are stored only in local state. Execution records contain portable IDs, branch, adopted brief hash, lifecycle status, and timestamps. Execution IDs are independent random identifiers, so separate attempts do not overwrite each other. Local verification records, locks, and checkout/branch bindings are not stored in the work repository. Concurrent local lifecycle operations are serialized with OS locks; Git synchronization of a work repository is not distributed locking. Numbered brief allocation is serialized locally; independently created briefs on different machines can still require ordinary Git conflict resolution.
+
+## Remote discovery and precedence
+
+Discovery reads local Git metadata without network access or Git mutation. SSH scp syntax, SSH URLs, and HTTPS URLs normalize to host/repository identity. Credentials and SSH usernames are discarded; meaningful ports and repository path case are retained. Custom SSH host aliases are deliberately not expanded through SSH configuration.
+
+1. `--config PATH` selects an explicit external configuration and uses stealth storage.
+2. Without that flag, a repository-local `agent-flow.config` selects embedded mode unless `--mode stealth` explicitly selects the external registration.
+3. Otherwise, the normalized `origin` remote selects a registered project.
+4. If there is no `origin`, exactly one matching registered project across the remaining remotes is accepted. Multiple project matches fail with an ambiguity diagnostic.
+5. An unmatched repository is unconfigured. `agent discover` reports this without creating files. Explicit stealth selection fails with registration instructions.
+
+`init` creates a managed configuration and rejects `--config` before writing any files. Use `init --mode stealth` for registration; use `--config PATH configure` to edit an existing explicit external configuration.
+
+An unregistered fork's `origin` does not inherit its upstream project's configuration. Register aliases explicitly from a checkout already resolving to the desired project:
+
+```sh
+agent-flow remote-alias git@github-alias:team/project.git
+```
+
+After a repository rename, add the new remote as an alias before replacing the old one, or update the external registration. Alias collisions fail. An explicit configuration for an unregistered project requires `origin`; it uses that remote's project identity for external briefs and executions. Configurations are selected whole, not silently merged. `--mode embedded` explicitly opts out of external discovery. Invalid registrations, missing explicit config files, and Git inspection failures are errors rather than reasons to select an unrelated default.
+
+## Briefs and execution attempts
+
+```sh
+agent-flow new fix-login
+# Edit and validate the external brief, then run its independent brief review.
+agent-flow implement 0001-fix-login --provider codex
+# The unique padded sequence also works: agent-flow implement 0001
+# Or: agent-flow implement 0001-fix-login --provider claude
+agent-flow finish
+agent-flow close 0001-fix-login
+```
+
+`implement <brief>` activates a valid todo brief with a fresh ready brief review before launching the provider. It creates a new execution with a snapshot of the reviewed brief, leaving the canonical brief unchanged. Repeating `implement` for that active brief reuses its execution and workbook; choosing another brief requires finishing or abandoning the active attempt first. If automatic launching is disabled, declining the one-time launch confirmation does not activate a new brief. There is no separate `start` command. Agent-flow never creates or switches Git branches in either storage mode; branch management belongs to the user. Legacy `[git]` settings remain accepted for compatibility and do not enable branch mutations. Embedded activation records the current branch when a Git checkout is available rather than proposing a new one.
+
+An unresolved numbered brief reference, including a relative or absolute numbered path, fails before launching; it does not become an ad hoc objective. Check `agent-flow agent discover` and its `work_home` when an existing brief is missing. Selecting a different work home does not migrate registrations or scan previous stores. Explicit `--home` takes precedence over `AGENT_FLOW_HOME`, user settings, and the default store, in that order. Sequence references such as `0001` must be unique across queued and archived briefs and the active snapshot; the snapshot and its stored copy count as one candidate. Resolving an active snapshot does not bypass stealth revision checks when its canonical source is missing or changed.
+
+For an ad hoc request, `agent-flow implement ./PLAN.md` accepts an existing ordinary Markdown file outside the managed brief/current/archive stores. Agent-flow passes its UTF-8 contents and absolute path to the provider without activating or modifying a managed brief, and no brief-review gate is needed. This also works with an external absolute file path and when a managed brief is already active. Explicit ad hoc invocation context determines the implementation target. Managed brief paths keep their review and validation requirements.
+
+Each checkout and branch has at most one selected stealth execution. Different clones and linked worktrees share project configuration and canonical briefs, but have independent selections and gates. Switching to an unbound branch selects no execution; switching back restores that branch's selection. Checkout identity is local and derived from its canonical root and Git directory; moving a checkout requires a new attempt, while the previous portable records remain available.
+
+`finish` requires a fresh implementation gate and completes the execution while clearing its local binding. It preserves the execution directory and leaves the brief todo. `close BRIEF` marks the canonical brief done only after a completed attempt of its current revision exists. Abandoning an attempt also preserves its records and leaves the brief unchanged. Embedded `finish` retains its existing archive-and-close behavior for compatibility.
+
+```sh
+agent-flow agent execution list
+agent-flow agent execution update pause
+agent-flow agent execution update resume
+agent-flow agent execution update abandon
+agent-flow agent --execution EXECUTION_ID execution update rebind
+```
+
+Paused attempts remain selected but cannot launch implementation until resumed. An explicit execution selection must belong to the current checkout; it cannot import another checkout's verification. This selection also permits inspecting an owned execution in detached HEAD. Starting a new execution or rebinding requires a named branch. Branch rename recovery uses explicit selection followed by `rebind`; it refuses to replace another execution already bound to the destination branch. Detached or changed branch contexts do not automatically inherit a prior gate.
+
+Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration and template overrides, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change, template change, or relevant file change invalidates affected evidence.
+
+## Codex and Claude integration
+
+The installed CLI is the entry point for both providers. `agent-flow instructions` exports the minimal user-level instructions, and `agent-flow lockdown` exports a harness-neutral command policy for Codex and Claude. See [User-level harness integration](harness-integration.md) for the dotfiles import contract and its prefix-policy boundaries. The discovery instruction is:
+
+```markdown
+Before working in a repository, run `agent-flow agent discover`. If it reports a configured project, follow its returned workflow instruction.
+```
+
+No repository instruction files are required. Alternatively, launch through `agent-flow implement`, `clarify`, or `configure` with `--provider codex|claude`. Owner launches use the source checkout as their working directory and request provider access to the selected external project store, local state directory, and the selected configuration's parent directory. This includes explicit configurations outside the registered project store. Workflow directories are created before launching a provider when necessary. Provider permissions still apply; an already-running session may require access to those directories before it can edit workflow records. Read-only reviews retain their existing native permission controls and can target resolved external briefs or execution snapshots.
+
+`agent paths` exposes the actual paths; prompts and downstream commands use the installed CLI with the resolved work home and config. `status --explain` and `agent discover` show storage mode, matched remote, project, config, checkout, branch, and execution provenance. `sync` in stealth mode refreshes shared model defaults in the selected external config only. Config-relative workflow paths never replace the source root: test commands, canonical documentation, and test checklists still resolve against the source checkout.
+
+Agents put storage options after the group, for example `agent-flow agent --home ~/work --mode stealth current`; user root commands keep their existing option syntax. Configuration assistants use `agent sync` for mechanical synchronization. Root commands are operator entry points.
+
+Existing embedded installations are not automatically removed or migrated by selecting stealth. Explicit stealth selection can coexist with an embedded config for evaluation. Removing old workflow files or transferring historical work is a separate deliberate migration.
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-assets.log' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+Refreshed global agent-flow tool from /Users/hassene/Projects/kardaj/agent-flow
+Synchronized agent-flow for agent-flow (python-lib).
+Local CLI: /Users/hassene/Projects/kardaj/agent-flow/.agent-flow/cli.sh
+Embedded artifact: /Users/hassene/Projects/kardaj/agent-flow/.agent-flow/agent-flow.pyz
+
+exec
+/bin/zsh -lc 'find changes/current/artifacts -maxdepth 1 -type f -print' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+changes/current/artifacts/unlocked-dependencies-review-2.exit
+changes/current/artifacts/ci-interpreter-review.log
+changes/current/artifacts/stealth-review-1.log
+changes/current/artifacts/submodule-review-2-launcher.log
+changes/current/artifacts/stealth-tests.exit
+changes/current/artifacts/submodule-review-1.log
+changes/current/artifacts/unlocked-dependencies-review-2.log
+changes/current/artifacts/submodule-investigation.exit
+changes/current/artifacts/prompt-tweak-lint.log
+changes/current/artifacts/stealth-final-gate.json
+changes/current/artifacts/stealth-review-repro.exit
+changes/current/artifacts/unlocked-dependencies-review-2.console.log
+changes/current/artifacts/submodule-review-2.exit
+changes/current/artifacts/submodule-focused.exit
+changes/current/artifacts/submodule-sync.exit
+changes/current/artifacts/stealth-review-repro.log
+changes/current/artifacts/submodule-tool-refresh.exit
+changes/current/artifacts/stealth-review-2.log
+changes/current/artifacts/stealth-init-repro.log
+changes/current/artifacts/stealth-review-1.exit
+changes/current/artifacts/ci-interpreter-objective.md
+changes/current/artifacts/submodule-review-2.log
+changes/current/artifacts/prompt-audit-gate-status.json
+changes/current/artifacts/stealth-boundaries-full.exit
+changes/current/artifacts/stealth-review-3.log
+changes/current/artifacts/stealth-review-1.launch.log
+changes/current/artifacts/prompt-tweak-review-driver.log
+changes/current/artifacts/prompt-tweak-tests.log
+changes/current/artifacts/stealth-review-7.log
+changes/current/artifacts/submodule-real-checkout.json
+changes/current/artifacts/unlocked-dependencies-status.json
+changes/current/artifacts/stealth-review-4.launch.log
+changes/current/artifacts/stealth-review-6.log
+changes/current/artifacts/unlocked-dependencies-smoke.exit
+changes/current/artifacts/harness-checks.log
+changes/current/artifacts/prompt-audit-tests.log
+changes/current/artifacts/stealth-format.log
+changes/current/artifacts/stealth-review-4.log
+changes/current/artifacts/unlocked-dependencies-review.exit
+changes/current/artifacts/ci-interpreter-review-console.log
+changes/current/artifacts/stealth-final-full.log
+changes/current/artifacts/stealth-review-5.log
+changes/current/artifacts/unlocked-dependencies-review.log
+changes/current/artifacts/prompt-wording-trim-objective.md
+changes/current/artifacts/stealth-review-7.exit
+changes/current/artifacts/prompt-audit-checks.sh
+changes/current/artifacts/prompt-tweak-sync.log
+changes/current/artifacts/submodule-final-tests.log
+changes/current/artifacts/submodule-fix-objective.md
+changes/current/artifacts/stealth-full.exit
+changes/current/artifacts/harness-review-1.log
+changes/current/artifacts/prompt-audit-review.log
+changes/current/artifacts/stealth-tests.log
+changes/current/artifacts/stealth-checks.log
+changes/current/artifacts/stealth-review-3.launch.log
+changes/current/artifacts/prompt-tweak-checks.sh
+changes/current/artifacts/unlocked-dependencies-smoke.log
+changes/current/artifacts/stealth-review-6.launch.log
+changes/current/artifacts/prompt-audit-review.sh
+changes/current/artifacts/stealth-config-fix.log
+changes/current/artifacts/prompt-tweak-review.log
+changes/current/artifacts/stealth-repair-full.log
+changes/current/artifacts/stealth-boundaries-repro.log
+changes/current/artifacts/harness-review-1.exit
+changes/current/artifacts/stealth-review-fix.log
+changes/current/artifacts/prompt-tweak-review.sh
+changes/current/artifacts/harness-consumer-check.py
+changes/current/artifacts/prompt-simplification-objective.md
+changes/current/artifacts/stealth-review-6.exit
+changes/current/artifacts/stealth-checks.exit
+changes/current/artifacts/unlocked-dependencies-review-resolution.md
+changes/current/artifacts/submodule-fix-status.json
+changes/current/artifacts/harness-fix.exit
+changes/current/artifacts/harness-review-1.launch.log
+changes/current/artifacts/submodule-checks.log
+changes/current/artifacts/stealth-boundaries-full.log
+changes/current/artifacts/stealth-review-5.exit
+changes/current/artifacts/prompt-audit-types.log
+changes/current/artifacts/stealth-review-resolution.md
+changes/current/artifacts/submodule-sync.log
+changes/current/artifacts/stealth-review-5.launch.log
+changes/current/artifacts/submodule-investigation.log
+changes/current/artifacts/stealth-access-full.exit
+changes/current/artifacts/stealth-config-fix.exit
+changes/current/artifacts/submodule-reproduction.log
+changes/current/artifacts/prompt-tweak-types.log
+changes/current/artifacts/stealth-repair-prompt-repro.exit
+changes/current/artifacts/stealth-init-repro.exit
+changes/current/artifacts/stealth-access-full.log
+changes/current/artifacts/harness-fix.log
+changes/current/artifacts/stealth-access-repro.exit
+changes/current/artifacts/harness-consumer-check.log
+changes/current/artifacts/test-practice-alignment-objective.md
+changes/current/artifacts/stealth-repair-full.exit
+changes/current/artifacts/prompt-audit-checks.exit
+changes/current/artifacts/harness-objective.md
+changes/current/artifacts/prompt-tweak-checks.exit
+changes/current/artifacts/stealth-review-4.exit
+changes/current/artifacts/stealth-boundaries-repro.exit
+changes/current/artifacts/submodule-checks.exit
+changes/current/artifacts/prompt-audit-review-driver.log
+changes/current/artifacts/prompt-tweak-regression-before.log
+changes/current/artifacts/unlocked-dependencies-final-gate.json
+changes/current/artifacts/harness-consumer-check.exit
+changes/current/artifacts/submodule-final-gate.json
+changes/current/artifacts/harness-checks.exit
+changes/current/artifacts/submodule-reproduction.exit
+changes/current/artifacts/prompt-audit-fixes-objective.md
+changes/current/artifacts/stealth-review-7.launch.log
+changes/current/artifacts/prompt-tweak-objective.md
+changes/current/artifacts/harness-final-gate.json
+changes/current/artifacts/prompt-audit-lint.log
+changes/current/artifacts/submodule-review-1-launcher.log
+changes/current/artifacts/prompt-tweak-assets.log
+changes/current/artifacts/stealth-full.log
+changes/current/artifacts/prompt-audit-gate-record.json
+changes/current/artifacts/stealth-review-3.exit
+changes/current/artifacts/submodule-tool-refresh.log
+changes/current/artifacts/prompt-tweak-format.log
+changes/current/artifacts/unlocked-dependencies-objective.md
+changes/current/artifacts/stealth-access-repro.log
+changes/current/artifacts/prompt-tweak-regression-after.log
+changes/current/artifacts/prompt-audit-format.log
+changes/current/artifacts/prompt-audit-review.exit
+changes/current/artifacts/stealth-format.exit
+changes/current/artifacts/stealth-final-full.exit
+changes/current/artifacts/submodule-focused.log
+changes/current/artifacts/stealth-review-2.exit
+changes/current/artifacts/submodule-final-tests.exit
+changes/current/artifacts/stealth-config-repro.log
+changes/current/artifacts/stealth-review-2.launch.log
+changes/current/artifacts/testing-checklist-objective.md
+changes/current/artifacts/stealth-review-fix.exit
+changes/current/artifacts/stealth-objective.md
+changes/current/artifacts/test-suite-cleanup-objective.md
+changes/current/artifacts/stealth-repair-prompt-repro.log
+changes/current/artifacts/submodule-review-1.exit
+changes/current/artifacts/stealth-config-repro.exit
+
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent workbook validate' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent artifacts validate' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 206ms:
+{
+  "errors": [],
+  "ok": true,
+  "warnings": []
+}
+
+ succeeded in 208ms:
+{
+  "errors": [],
+  "ok": true,
+  "warnings": []
+}
+
+exec
+/bin/zsh -lc 'cat .agent-flow/cli.sh' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-sync.log' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-types.log' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-format.log' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+Resolved 25 packages in 478ms
+Checked 24 packages in 2ms
+
+ succeeded in 0ms:
+Success: no issues found in 27 source files
+
+ succeeded in 0ms:
+#!/usr/bin/env sh
+set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ "${PYTHON:-}" ]; then
+  PYTHON_BIN="$PYTHON"
+else
+  PYTHON_BIN=
+  for candidate in python3.13 python3.12 python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      break
+    fi
+  done
+fi
+
+if [ -z "$PYTHON_BIN" ]; then
+  echo "agent-flow requires Python 3.12 or newer, but no Python interpreter was found." >&2
+  exit 1
+fi
+
+if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'
+then
+  PYTHON_VERSION=$("$PYTHON_BIN" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))')
+  echo "agent-flow requires Python 3.12 or newer; $PYTHON_BIN is Python $PYTHON_VERSION." >&2
+  exit 1
+fi
+
+exec "$PYTHON_BIN" "$SCRIPT_DIR/agent-flow.pyz" "$@"
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-checks.sh' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat docs/contact-surfaces.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+39 files already formatted
+
+ succeeded in 0ms:
+#!/bin/sh
+set -eu
+artifact_dir=changes/current/artifacts
+trap 'result=$?; printf "%s\n" "$result" > "$artifact_dir/prompt-tweak-checks.exit"' EXIT
+uv sync --python 3.12 > "$artifact_dir/prompt-tweak-sync.log" 2>&1
+uv run --active ruff format --check agent_flow tests > "$artifact_dir/prompt-tweak-format.log" 2>&1
+uv run --active ruff check agent_flow tests > "$artifact_dir/prompt-tweak-lint.log" 2>&1
+uv run --active mypy agent_flow > "$artifact_dir/prompt-tweak-types.log" 2>&1
+uv run --active pytest tests > "$artifact_dir/prompt-tweak-tests.log" 2>&1
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-lint.log' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'cat docs/storage-modes.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Contact Surface Selection
+
+A contact surface is a part of the change that someone outside the change depends on. Name that person, then describe what they do, what they observe, and what fails and how. A brief lists a surface only when the change alters that person's experience or contract. Select the surface by whose contract changes, not merely by transport or technology.
+
+The person may run a CLI command, write configuration, import a library, call an API, operate a service, or use an app. An adapter, test fake, argument table, or internal retry loop is not a contact surface by itself. Put material implementation choices in `High-Level Implementation Notes` and behavior to prove in `Behavioral Test Scenarios`.
+
+## HTTP And Service Boundaries
+
+- Use `api` when the change owns, introduces, or modifies an HTTP contract that an API client calls. Describe what the client sends, receives, and sees on failure. The strict structured `### api` grammar remains required so that client can read the schema and the CLI can validate it.
+- Use `backend_integration` when a client application consumes its first-party application backend without owning or changing that backend contract. Describe what the app user sees when the client selects data, displays it, or handles a failure. Name the authoritative backend API specification instead of copying unchanged schemas or server-side validation rules.
+- Use `external_integrations` when an application user depends on a direct third-party provider or service, such as a payment, mapping, or analytics provider. Describe what that user sees when provider data arrives, is delayed, or fails. Put provider transport and test fake details in implementation notes only when material.
+
+A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and independently changes what the app user sees. Keep each subsection focused on its user and do not duplicate unchanged schemas.
+
+## Implementation Launch
+
+Explicit `implement` invocations explain when `workflow.start_launches_agent = false` prevents launching and ask whether to launch the selected provider once anyway (default No). Accepting preserves the saved configuration and the invocation's brief or objective. Declining starts no session; missing confirmation input aborts. A missing provider command is an error rather than a successful disabled launch plan. Automatic launching and other commands retain their configured behavior.
+
+`implement <brief>` also activates a reviewed queued brief before launching, preparing its current snapshot, workbook, and gate records. Activation requires a valid todo brief and a fresh ready brief review. Repeating implementation of the selected active brief preserves its state; another active brief must be completed or abandoned first. Declining the launch confirmation leaves a queued brief inactive. The `start` command and `Project.start` API are removed; library callers use `Project.implement` to activate without launching a provider. Agent-flow inspects Git only and never creates or switches branches, even when legacy branch settings request it. Ad hoc objectives continue to launch without creating a managed change.
+
+Brief references accept full IDs, slugs, paths, or the exact padded sequence, such as `0001` for `0001-fix-login.md`. A sequence must identify a unique brief across queued and archived briefs and the active snapshot; the active snapshot and its stored copy count as the same candidate. Ambiguity is an error. An unresolved numeric sequence or numbered ID (with optional `.md`, including relative or absolute path forms) is an error before confirmation or provider launch, with the searched brief store and storage-selection guidance. It never becomes an ad hoc objective. Free-form prose objectives retain their ad hoc behavior.
+
+`implement <ordinary.md>` accepts an existing ordinary Markdown file outside the managed brief, current and archive stores as an ad hoc request. Its UTF-8 contents and absolute source path are included in the implementation prompt, so external request files do not require additional provider directory permissions. No brief format, todo status or brief-review gate is required. The explicit ad hoc objective takes precedence over an existing current brief as the implementation target, while preserving managed brief/execution state. Managed brief paths, including relative paths and symlink aliases, retain their normal activation, validation and review requirements. Existing one-time launch confirmation and provider selection apply to Markdown requests too.
+
+## Installed Review Providers (`external_integrations`)
+
+The following embedded paths have resolved external equivalents in stealth mode; see [storage modes](storage-modes.md). Both modes use the same review commands and read-only provider controls. Stealth allows targets in its resolved external brief and execution stores and requires output logs outside the source checkout. Config, template, and active-brief references use their resolved locations; canonical documentation and test checklists continue to use source-checkout-relative paths.
+
+Agent-flow launches installed Codex or Claude CLIs as separate non-interactive reviewers from the project root with the canned review prompt rendered in memory from package templates and `.agent-flow/templates` overrides, plus native read-only controls. The provider owns workspace exploration, hosted authentication, transport, and its native event format. Agent-flow owns literal process arguments, optional complete stdout/stderr transcripts, and exit-status propagation; it does not retry, fall back, prepare evidence, or record clean gates automatically. Brief and implementation reviews stream native output. Alignment reviews extract and validate the final structured result and render it for the selected audience.
+
+All provider processes, including owner sessions and reviews, receive optional user-level `adapters.<provider>.env` defaults from `~/.config/agent-flow/settings.toml` (relocatable with `AGENT_FLOW_USER_CONFIG`). Inherited variables take precedence. The provider home contract and dotfiles examples are documented in [storage modes](storage-modes.md#provider-homes).
+
+Use `agent review brief --target <brief>` or `agent review implementation`, optionally with `--agent codex|claude` and `-o/--output <log>`; `agent gate review --gate <gate>` supports the same options. Relative log paths belong to the caller's directory. Logs overwrite existing content and protect the explicit target and implementation review's existing current brief (including symlink/hard-link aliases). Open failure prevents launch; write failure preserves partial output and drains the reviewer to completion, with a nonzero child status taking precedence over logging errors.
+
+For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
+
+Use `agent-flow alignment-review` to review the whole repository against every configured `canonical_docs.<id>.paths` document and print a concise human report: verdict, summary, documentation coherence, actionable findings with references and corrections, coverage counts, and limitations. `.agent-flow/cli.sh alignment-review` has the same human presentation. `agent-flow agent alignment-review`, `.agent-flow/cli.sh agent alignment-review`, and `agent review alignment` return one validated JSON object on stdout, with `schema_version: 1`, `status`, `summary`, `findings`, document `coverage`, `documentation_coherence`, `test_checklist`, `limitations`, and wrapper-owned `reviewer` metadata (provider, model, effort, and session ID). The status values are `aligned`, `needs work`, and `blocked`. Findings include category, severity, title, canonical rule, document and repository locations, expected and observed behavior, evidence, and correction. JSON preserves the detailed evidence and per-area checklist coverage; the human presentation keeps individual descriptions concise.
+
+Both alignment variants use the same review, configured provider, and canned prompt available from `agent prompt alignment-review`; local overrides belong in `.agent-flow/templates/prompts/alignment-review.md.j2` and must return the structured contract. Codex uses native `--json` events and `--output-schema`; Claude uses native `stream-json` and `--json-schema`. Agent-flow validates the extracted final response, configured document inventory, checklist selection, and completion claims before presenting it. Provider exploration events, prompts, file contents, and diagnostics are hidden by default. `--verbose` streams the complete native transcript to stderr while stdout remains the final human report or JSON. `-o/--output <path>` saves the complete provider stdout/stderr transcript, not the final report; redirect stdout to save the report itself. Relative transcript paths belong to the caller's directory. Transcript open failure prevents launch; write failure drains the provider to completion and reports failure. A nonzero provider exit retains its status and takes precedence over transcript errors. Invalid or missing final results fail without falling back to raw output; agent callers receive a versioned JSON `error` object and nonzero exit. A successfully produced review returns zero regardless of its alignment verdict; automation should inspect `status`.
+
+At least one documentation path must be configured. Existing behavior is in scope, and an active change is not required. Missing documents and incomplete verification must be disclosed and prevent an `aligned` conclusion. The command does not edit the repository or record or satisfy quality gates. Alignment transcript paths protect `agent-flow.config`, every configured documentation path, the configured test checklist, and any existing active brief, including symlink/hard-link aliases.
+
+Codex alignment reviews use `[alignment_review]` settings: `model` defaults to `gpt-6-luna` and `effort` defaults to `xhigh`. The invocation enables native sub-agents and sets their default model and effort to the same values. The canned prompt requires a dedicated documentation reviewer and permits additional read-only delegation for independent repository and test areas. It directs the parent to explicitly use these settings with a generic agent, wait for all results, verify and deduplicate findings, and reconcile coverage. Sub-agents must not edit files, mark gates clean, or delegate further. Custom Codex agent roles can override native defaults, so the prompt requires avoiding roles that override these settings. Claude selection keeps `review.claude` settings and uses its native delegation when available; it does not run Luna sub-agents. Brief and implementation reviews retain their prohibition on delegation.
+
+Every alignment review assigns one sub-agent the canned documentation coherence contract from `agent prompt review-docs`, available for local override at `.agent-flow/templates/prompts/review-docs.md.j2`. This reviewer reads the entire configured canonical-document inventory and checks consistency within and across documents, using their scopes and explicit exceptions to distinguish contradictions from legitimate differences. Its scope excludes implementation, tests, diffs, briefs, and unconfigured documents as authorities for documentation meaning. Each conflict cites both document locations, the shared condition where their rules apply, why they cannot both be followed, and the clarification or decision needed. Material ambiguity is labeled separately. The parent checks this evidence against the documents, includes documentation issues in `findings`, and reports reviewer identity, comparisons, conclusion, and limitations in `documentation_coherence`; the human report summarizes that conclusion and any limitations. Missing documents, unfinished comparisons, or unavailable delegation prevent an `aligned` conclusion; parent self-review cannot substitute for this required independent pass. The documentation reviewer reports `coherent`, `needs clarification`, or `incomplete`; the parent retains the overall `aligned`, `needs work`, or `blocked` conclusion.
+
+When `[test_review]` is configured, alignment review reads `checklist_path` and applies the whole file, or only `checklist_section` and its nested content, to all existing tests. For large suites, the reviewer can split disjoint test areas across sub-agents, each applying the relevant checklist items and reporting evidence, failures, items that do not apply, and unverified items. Shared fixtures and cross-area behavior must have an assigned owner, and incomplete checklist coverage prevents an `aligned` conclusion. Implementation review continues to apply the same checklist to new or edited scenarios.
+
+`review.provider` selects the reviewer and follows `adapters.default` when omitted; `--agent codex|claude` overrides it for one call. `review.codex.model` and `review.codex.effort` default to `gpt-6-luna` at `xhigh`, and `review.claude.model` is required whenever Claude is selected, with optional `review.claude.effort` passed as `--effort`. Configure each provider executable and extra arguments under `adapters.codex` and `adapters.claude`. Provider availability is inferred from the configured command on `PATH`; a missing executable fails the review with `configured <provider> command not found: <command>`. Review-only model/effort settings do not affect owner launches. Extra arguments conflicting with wrapper-owned model, read-only, output, or permission options are rejected even when identical; remove those arguments or use the dedicated reviewer settings. Non-conflicting arguments remain usable.
+
+Shared model policy lives in `agent_flow/defaults.py`: the Luna preset uses `gpt-6-luna` at `xhigh`, the Sol preset uses `gpt-6.1-sol` at `xhigh`, and both review workflow assignments currently select Luna. `init` and every `sync` materialize the shipped workflow defaults in `[review.codex]` and `[alignment_review]` of the target repository's `agent-flow.config`, overwriting any existing model/effort choices, including custom models and efforts. Other config values, comments, provider selection, Claude settings, and owner-launch arguments are preserved. Unchanged config content is not rewritten. Update the installed agent-flow package before syncing downstream repositories to distribute a new policy; an older embedded CLI only knows the defaults bundled in its own version. Loading config and invoking reviews remain read-only and honor explicit values until sync replaces them. Invalid config is rejected before sync modifies it.
+
+## Backend Integration Detail
+
+When material, a `backend_integration` entry links the authoritative API specification and explains which existing data the app user receives, when it changes, and what error they see if the backend fails. Endpoint selection belongs here when it changes the user's result. Header forwarding, serialization, mapping, caching, and test fake design belong in implementation notes only if they guide a material implementation choice.
+
+For example, a user asking for global filters sees results from `/filters`, while a user asking for one system sees results from `/systems/{system_id}/filters`. The brief records that visible selection and what happens if either request fails. The backend API specification remains authoritative for unchanged endpoint schemas and validation rules.
+
+## Authentication Boundary
+
+Forwarding an established authentication header exactly as the backend specification defines it, or showing an existing backend authentication failure to the app user, stays within `backend_integration`. Select `auth` in addition only when a user sees changed login or session behavior, credentials, authorization policy, permissions, or another authentication contract.
+
+ succeeded in 0ms:
+All checks passed!
+
+ succeeded in 0ms:
+# Embedded and stealth workflows
+
+Agent-flow supports embedded installations and a personal stealth workflow. Embedded remains the default for `init` and preserves the existing single-current-change lifecycle. Stealth uses the installed `agent-flow` executable, identifies projects by Git remote, and stores all workflow configuration and records outside the source checkout. It does not install instructions, embedded assets, hooks, ignore entries, or Git configuration in that checkout. Requested implementation changes still modify source files normally.
+
+## Personal setup
+
+```sh
+agent-flow home init ~/work
+cd ~/src/my-project
+agent-flow init --mode stealth --no-agent
+agent-flow status --explain
+```
+
+The work directory can be a Git repository managed by the user. Agent-flow creates neither commits nor Git synchronization operations there. `home init` creates a versioned `agent-flow.toml` marker and records the absolute work directory in `~/.config/agent-flow/settings.toml`, preserving other settings and comments. `AGENT_FLOW_USER_CONFIG` can relocate that settings file. `--home PATH` takes precedence over `AGENT_FLOW_HOME`, then the user setting; the fallback is `~/.local/share/agent-flow/work`. Machine-local state defaults to `~/.local/state/agent-flow`, overridden by `AGENT_FLOW_STATE_HOME`. Stealth rejects storage inside the source checkout, including paths resolving there through symlinks.
+
+### Provider homes
+
+Set personal provider environment defaults in `~/.config/agent-flow/settings.toml` to use homes generated by your dotfiles:
+
+```toml
+[adapters.codex.env]
+CODEX_HOME = "/Users/hassene/.dotfiles/harness/output/codex/kardaj"
+
+[adapters.claude.env]
+CLAUDE_CONFIG_DIR = "/Users/hassene/.dotfiles/harness/output/claude/kardaj"
+```
+
+These optional tables apply in both embedded and stealth mode to implementation, clarification, configuration, and all review launches. A `work_home` setting is optional. Each provider receives only its own defaults. Already-exported environment variables take precedence, including explicitly empty values. Values must be strings and are passed literally: use absolute home paths, as shell variables and `~` are not expanded. Invalid settings fail before a provider starts. Agent-flow does not change the parent environment or include these values in launch plans. Shell aliases are not evaluated by subprocess launches; configuring the home here avoids relying on an alias to set it. Keep these machine-specific settings out of repository `agent-flow.config`.
+
+```text
+work/
+  agent-flow.toml
+  projects/<project-id>/
+    project.json
+    agent-flow.config
+    templates/                    # optional template overrides
+    briefs/0001-example.md
+    executions/<execution-id>/
+      execution.json
+      CHANGE.md                   # adopted brief snapshot
+      WORKBOOK.md
+      artifacts.json              # when used
+      artifacts/                  # when used
+```
+
+Project IDs are stable directory identifiers initially derived from normalized remote identity. `project.json` contains schema version 1, the ID, and normalized remote aliases. Source checkout paths and ownership records are stored only in local state. Execution records contain portable IDs, branch, adopted brief hash, lifecycle status, and timestamps. Execution IDs are independent random identifiers, so separate attempts do not overwrite each other. Local verification records, locks, and checkout/branch bindings are not stored in the work repository. Concurrent local lifecycle operations are serialized with OS locks; Git synchronization of a work repository is not distributed locking. Numbered brief allocation is serialized locally; independently created briefs on different machines can still require ordinary Git conflict resolution.
+
+## Remote discovery and precedence
+
+Discovery reads local Git metadata without network access or Git mutation. SSH scp syntax, SSH URLs, and HTTPS URLs normalize to host/repository identity. Credentials and SSH usernames are discarded; meaningful ports and repository path case are retained. Custom SSH host aliases are deliberately not expanded through SSH configuration.
+
+1. `--config PATH` selects an explicit external configuration and uses stealth storage.
+2. Without that flag, a repository-local `agent-flow.config` selects embedded mode unless `--mode stealth` explicitly selects the external registration.
+3. Otherwise, the normalized `origin` remote selects a registered project.
+4. If there is no `origin`, exactly one matching registered project across the remaining remotes is accepted. Multiple project matches fail with an ambiguity diagnostic.
+5. An unmatched repository is unconfigured. `agent discover` reports this without creating files. Explicit stealth selection fails with registration instructions.
+
+`init` creates a managed configuration and rejects `--config` before writing any files. Use `init --mode stealth` for registration; use `--config PATH configure` to edit an existing explicit external configuration.
+
+An unregistered fork's `origin` does not inherit its upstream project's configuration. Register aliases explicitly from a checkout already resolving to the desired project:
+
+```sh
+agent-flow remote-alias git@github-alias:team/project.git
+```
+
+After a repository rename, add the new remote as an alias before replacing the old one, or update the external registration. Alias collisions fail. An explicit configuration for an unregistered project requires `origin`; it uses that remote's project identity for external briefs and executions. Configurations are selected whole, not silently merged. `--mode embedded` explicitly opts out of external discovery. Invalid registrations, missing explicit config files, and Git inspection failures are errors rather than reasons to select an unrelated default.
+
+## Briefs and execution attempts
+
+```sh
+agent-flow new fix-login
+# Edit and validate the external brief, then run its independent brief review.
+agent-flow implement 0001-fix-login --provider codex
+# The unique padded sequence also works: agent-flow implement 0001
+# Or: agent-flow implement 0001-fix-login --provider claude
+agent-flow finish
+agent-flow close 0001-fix-login
+```
+
+`implement <brief>` activates a valid todo brief with a fresh ready brief review before launching the provider. It creates a new execution with a snapshot of the reviewed brief, leaving the canonical brief unchanged. Repeating `implement` for that active brief reuses its execution and workbook; choosing another brief requires finishing or abandoning the active attempt first. If automatic launching is disabled, declining the one-time launch confirmation does not activate a new brief. There is no separate `start` command. Agent-flow never creates or switches Git branches in either storage mode; branch management belongs to the user. Legacy `[git]` settings remain accepted for compatibility and do not enable branch mutations. Embedded activation records the current branch when a Git checkout is available rather than proposing a new one.
+
+An unresolved numbered brief reference, including a relative or absolute numbered path, fails before launching; it does not become an ad hoc objective. Check `agent-flow agent discover` and its `work_home` when an existing brief is missing. Selecting a different work home does not migrate registrations or scan previous stores. Explicit `--home` takes precedence over `AGENT_FLOW_HOME`, user settings, and the default store, in that order. Sequence references such as `0001` must be unique across queued and archived briefs and the active snapshot; the snapshot and its stored copy count as one candidate. Resolving an active snapshot does not bypass stealth revision checks when its canonical source is missing or changed.
+
+For an ad hoc request, `agent-flow implement ./PLAN.md` accepts an existing ordinary Markdown file outside the managed brief/current/archive stores. Agent-flow passes its UTF-8 contents and absolute path to the provider without activating or modifying a managed brief, and no brief-review gate is needed. This also works with an external absolute file path and when a managed brief is already active. Explicit ad hoc invocation context determines the implementation target. Managed brief paths keep their review and validation requirements.
+
+Each checkout and branch has at most one selected stealth execution. Different clones and linked worktrees share project configuration and canonical briefs, but have independent selections and gates. Switching to an unbound branch selects no execution; switching back restores that branch's selection. Checkout identity is local and derived from its canonical root and Git directory; moving a checkout requires a new attempt, while the previous portable records remain available.
+
+`finish` requires a fresh implementation gate and completes the execution while clearing its local binding. It preserves the execution directory and leaves the brief todo. `close BRIEF` marks the canonical brief done only after a completed attempt of its current revision exists. Abandoning an attempt also preserves its records and leaves the brief unchanged. Embedded `finish` retains its existing archive-and-close behavior for compatibility.
+
+```sh
+agent-flow agent execution list
+agent-flow agent execution update pause
+agent-flow agent execution update resume
+agent-flow agent execution update abandon
+agent-flow agent --execution EXECUTION_ID execution update rebind
+```
+
+Paused attempts remain selected but cannot launch implementation until resumed. An explicit execution selection must belong to the current checkout; it cannot import another checkout's verification. This selection also permits inspecting an owned execution in detached HEAD. Starting a new execution or rebinding requires a named branch. Branch rename recovery uses explicit selection followed by `rebind`; it refuses to replace another execution already bound to the destination branch. Detached or changed branch contexts do not automatically inherit a prior gate.
+
+Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration and template overrides, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change, template change, or relevant file change invalidates affected evidence.
+
+## Codex and Claude integration
+
+The installed CLI is the entry point for both providers. `agent-flow instructions` exports the minimal user-level instructions, and `agent-flow lockdown` exports a harness-neutral command policy for Codex and Claude. See [User-level harness integration](harness-integration.md) for the dotfiles import contract and its prefix-policy boundaries. The discovery instruction is:
+
+```markdown
+Before working in a repository, run `agent-flow agent discover`. If it reports a configured project, follow its returned workflow instruction.
+```
+
+No repository instruction files are required. Alternatively, launch through `agent-flow implement`, `clarify`, or `configure` with `--provider codex|claude`. Owner launches use the source checkout as their working directory and request provider access to the selected external project store, local state directory, and the selected configuration's parent directory. This includes explicit configurations outside the registered project store. Workflow directories are created before launching a provider when necessary. Provider permissions still apply; an already-running session may require access to those directories before it can edit workflow records. Read-only reviews retain their existing native permission controls and can target resolved external briefs or execution snapshots.
+
+`agent paths` exposes the actual paths; prompts and downstream commands use the installed CLI with the resolved work home and config. `status --explain` and `agent discover` show storage mode, matched remote, project, config, checkout, branch, and execution provenance. `sync` in stealth mode refreshes shared model defaults in the selected external config only. Config-relative workflow paths never replace the source root: test commands, canonical documentation, and test checklists still resolve against the source checkout.
+
+Agents put storage options after the group, for example `agent-flow agent --home ~/work --mode stealth current`; user root commands keep their existing option syntax. Configuration assistants use `agent sync` for mechanical synchronization. Root commands are operator entry points.
+
+Existing embedded installations are not automatically removed or migrated by selecting stealth. Explicit stealth selection can coexist with an embedded config for evaluation. Removing old workflow files or transferring historical work is a separate deliberate migration.
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-tests.log' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+============================= test session starts ==============================
+platform darwin -- Python 3.12.13, pytest-8.4.2, pluggy-1.6.0
+rootdir: /Users/hassene/Projects/kardaj/agent-flow
+configfile: pyproject.toml
+plugins: cov-7.1.0, xdist-3.8.0
+collected 565 items
+
+tests/test_gate_submodules.py .......................................... [  7%]
+..........                                                               [  9%]
+tests/test_harness.py .....                                              [ 10%]
+tests/test_implementation_launch.py ........................             [ 14%]
+tests/test_migration_readiness.py ........................               [ 18%]
+tests/test_model_defaults.py ...........                                 [ 20%]
+tests/test_per_brief_review_records.py .............                     [ 22%]
+tests/test_provider_cli_contract.py ss                                   [ 23%]
+tests/test_reviews.py .................................................. [ 32%]
+........................................................................ [ 44%]
+.............................................................            [ 55%]
+tests/test_stealth.py .................................................. [ 64%]
+....................................                                     [ 70%]
+tests/test_workflow.py ................................................. [ 79%]
+........................................................................ [ 92%]
+............................................                             [100%]
+
+================================ tests coverage ================================
+___________________________________ coverage ___________________________________
+
+Name                                               Stmts   Miss  Cover   Missing
+--------------------------------------------------------------------------------
+agent_flow/adapters/__init__.py                       36      2    94%   101-102
+agent_flow/adapters/agent_cli.py                     137     67    51%   91, 99-100, 104-105, 110-141, 145-153, 157-170, 184, 193, 196, 198, 200-202, 212-220
+agent_flow/adapters/git.py                           108     60    44%   65-79, 84-87, 92-109, 114-119, 122-127, 130-134, 139-140, 149-152, 156-157
+agent_flow/adapters/structured_review.py             142    105    26%   46-51, 54-63, 66-77, 80-87, 90-95, 101-105, 117-128, 131-166, 171-174, 177-187, 190-196
+agent_flow/alignment.py                               81     65    20%   72-123, 127-145, 151-182
+agent_flow/api_surface.py                            263     34    87%   74, 87, 108, 149, 151-152, 165, 167, 176-177, 179, 181-182, 196-197, 211, 214-215, 219-222, 244, 252-253, 258-261, 280-281, 286, 298, 309-310, 312-313, 336
+agent_flow/assets/__init__.py                          0      0   100%
+agent_flow/assets/templates/__init__.py                0      0   100%
+agent_flow/assets/templates/briefs/__init__.py         0      0   100%
+agent_flow/assets/templates/partials/__init__.py       0      0   100%
+agent_flow/assets/templates/prompts/__init__.py        0      0   100%
+agent_flow/brief.py                                  267     83    69%   46, 58, 66, 91, 129, 136-137, 143-144, 154-188, 198, 206-208, 212-215, 220, 242, 277, 281, 283, 296, 298, 317-324, 335, 349-362, 370, 375, 380, 382-383, 387-396, 405, 411, 428
+agent_flow/cli.py                                    618    226    63%   59-63, 69, 104-109, 119-124, 131-133, 140-142, 149-151, 182, 187-189, 221-230, 241-242, 255-256, 262-266, 284-292, 296-297, 300-301, 310, 323-334, 341-345, 353-356, 390-392, 398-402, 408-410, 416-420, 438, 446-449, 456, 463, 485-500, 508, 516-517, 542-543, 565, 572, 587, 594, 601, 615, 641, 651, 663, 675, 682-725, 741-742, 764, 767-768, 770-771, 773, 780, 782-785, 791, 794, 796, 805-813, 824, 834, 841, 847-848, 861, 865-866, 872-891, 910, 913-914, 917, 938, 949-956, 974, 977-978, 980-984, 1006-1007, 1014-1023, 1045
+agent_flow/config.py                                 283     25    91%   136-138, 261, 288, 326, 335, 344, 353, 362, 382-383, 473, 489, 496, 534, 553, 563, 569, 577, 586, 594, 597, 612-613
+agent_flow/defaults.py                                 9      0   100%
+agent_flow/executions.py                             152    120    21%   18, 22, 26-27, 31-33, 38-40, 44-49, 57, 59, 62, 64, 70-73, 77-138, 142-164, 168-173, 177-185, 189-202, 206-226
+agent_flow/flavors.py                                 22      0   100%
+agent_flow/harness.py                                 30     14    53%   28, 34, 44-65
+agent_flow/models.py                                 141      2    99%   216-217
+agent_flow/paths.py                                   10      0   100%
+agent_flow/project.py                                 63     22    65%   51-58, 60, 68, 79, 87, 93, 98-102, 105-112, 117
+agent_flow/storage.py                                241    176    27%   36, 41-57, 62, 65-68, 72, 80-82, 88, 92-107, 111-125, 129-142, 146-149, 153-159, 165-176, 192, 194-233, 260-273, 277-311, 315-327, 333-336, 346
+agent_flow/structured_surfaces.py                    131      6    95%   51-54, 56-65, 211, 219
+agent_flow/templates.py                               63      7    89%   47, 54, 60-62, 78, 89
+agent_flow/user_settings.py                           35      9    74%   22-23, 25-27, 30, 34, 37, 40
+agent_flow/workflow.py                               811    301    63%   150, 167, 200, 211, 246, 250, 291, 353-355, 366, 373, 376, 382, 387, 415-425, 433, 436, 441, 463, 494-511, 527, 534-537, 542, 544-562, 574, 577-580, 584, 604, 609-641, 645-656, 662-691, 695, 699-713, 717-718, 732, 737, 739-744, 756-763, 772-782, 788-798, 804-847, 862, 865, 876-901, 907-956, 960-979, 983-984, 1026, 1035, 1056-1058, 1066-1068, 1076, 1081, 1085, 1087, 1115-1116, 1131, 1187, 1206, 1245-1246, 1252, 1258-1260, 1285, 1293-1296, 1421, 1428, 1441, 1465, 1468-1469, 1471, 1480, 1484-1492
+--------------------------------------------------------------------------------
+TOTAL                                               3643   1324    64%
+=========== 563 passed, 2 skipped, 33 warnings in 410.11s (0:06:50) ============
+
+exec
+/bin/zsh -lc "sed -n '500,555p' tests/test_stealth.py && sed -n '1325,1390p' tests/test_workflow.py && rg -n \"def served_prompt|def write_minimal_config\" tests/test_workflow.py tests/conftest.py tests/fakes.py" in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+    request = (w.base if external else w.source) / filename
+    content = "# Request\n\nImplement the frobnicator without a managed brief.\n"
+    request.write_text(content)
+    argument = str(request) if external else request.name
+    w.run("implement", argument)
+    invocation = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())
+    prompt = invocation["args"][-1]
+    assert "Mode: ad hoc implementation" in prompt
+    assert "Mode: brief-targeted implementation" not in prompt
+    assert str(request) in prompt and content in prompt
+    assert w.json("agent", "current") == {}
+    assert request.read_text() == content
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_markdown_request_preserves_existing_active_brief(workspace, mode):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = w.brief()
+    w.run("implement", brief.stem)
+    paths = w.json("agent", "paths")
+    current = w.json("agent", "current")
+    before = {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()}
+    request = w.source / "PLAN.md"
+    request.write_text("# Separate ad hoc request\n")
+    w.run("implement", request.name)
+    prompt = json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
+    assert "Mode: ad hoc implementation" in prompt
+    assert request.read_text() in prompt
+    assert "review implementation --target <path> -o <log>" in prompt
+    assert "gate status --gate implementation-review --target <path>" in prompt
+    assert "holding the original request verbatim" in prompt
+    assert "Include any findings or prior context the request refers to" in prompt
+    review_prompt = w.run("agent", "prompt", "review").stdout
+    assert (
+        "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
+        in review_prompt
+    )
+    assert w.json("agent", "current") == current
+    assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("alias", [False, True])
+def test_managed_markdown_path_cannot_bypass_brief_review(workspace, mode, alias):
+    w = workspace
+    w.run("init", "--mode", mode, "--no-agent")
+    brief = Path(w.run("new", "needs-review").stdout.strip())
+    if alias:
+        request = w.source / "PLAN.md"
+        request.symlink_to(brief)
+        argument = request.name
+    else:
+        argument = str(brief.relative_to(w.source)) if mode == "embedded" else str(brief)
+    result = w.run("implement", argument, ok=False)
+    assert "fresh ready brief quality gate" in result.stderr
+        prompt = served_prompt(tmp_path, mode)
+        assert "- `public_api`: for each changed CLI command or library call" in prompt
+        for disabled in (
+            "`persistence`",
+            "`api`:",
+            "`backend_integration`",
+            "`background_jobs`",
+            "`ui`",
+            "Contract notation:",
+        ):
+            assert disabled not in prompt
+
+
+@pytest.mark.parametrize(
+    ("surfaces", "present", "absent"),
+    [
+        (("api", "public_api"), "- Surface ownership: use `api` for an HTTP contract", "`external_integrations`"),
+        (("api", "public_api"), "- Surface ownership: use `api` for an HTTP contract", "`backend_integration`"),
+        (("public_api",), "- `public_api`: for each changed CLI command", "`api`"),
+        (("auth",), "- `auth`: say who gains or loses access", "`permissions`"),
+        (("backend_integration",), "- `backend_integration`: describe", "`auth`"),
+    ],
+)
+def test_brief_prompts_omit_cross_references_to_disabled_surfaces(
+    tmp_path: Path, surfaces: tuple[str, ...], present: str, absent: str
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+
+    for mode in ("clarify", "review-brief"):
+        prompt = served_prompt(tmp_path, mode)
+        assert present in prompt
+        assert absent not in prompt
+
+
+@pytest.mark.parametrize(
+    "surfaces",
+    [
+        ("api", "external_integrations", "auth"),
+        ("api", "backend_integration", "auth"),
+    ],
+)
+def test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership(
+    tmp_path: Path, surfaces: tuple[str, ...]
+) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    write_minimal_config(tmp_path / "agent-flow.config", surfaces=surfaces)
+
+    for mode in ("clarify", "review-brief"):
+        lines = served_prompt(tmp_path, mode).splitlines()
+        assert any(line.startswith("- Surface ownership:") for line in lines)
+        assert any(line.startswith("- `auth`: say who gains or loses access") for line in lines)
+
+
+def test_configuration_prompts_keep_failure_rule_as_its_own_bullet(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    for mode in ("configure", "init-config"):
+        lines = served_prompt(tmp_path, mode).splitlines()
+        assert any(line.startswith("- If validation or sync fails") for line in lines)
+
+
+def test_configuration_prompts_select_surfaces_by_service_ownership(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Client", flavor="web-app", update_agents_md=False)
+
+    init_prompt = rendered_prompt(tmp_path, "init-config")
+tests/test_workflow.py:189:def write_minimal_config(
+tests/test_workflow.py:1309:def served_prompt(root: Path, mode: str) -> str:
+
+exec
+/bin/zsh -lc "sed -n '1,160p' changes/current/artifacts/prompt-tweak-review-driver.log" in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc "sed -n '1,180p' changes/current/artifacts/prompt-tweak-review.log" in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+OpenAI Codex v0.162.1
+--------
+workdir: /Users/hassene/Projects/kardaj/agent-flow
+model: gpt-6-luna
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 01a13934-7ccc-7a30-bd70-c269d4ce3e9f
+--------
+user
+You are reviewing implementation work as a read-only quality gate. Do not edit files, implement fixes, mark gates clean, spawn agents, or expand scope. Report only actionable issues that matter for current readiness.
+
+- Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff. Git status and diffs are discovery aids, not the review scope: inspect relevant untracked files directly, and never require staging, committing, or other Git mutation. An untracked, unstaged, or uncommitted file is not by itself a finding or blocker.
+- An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists. Read that file as the brief or ad hoc objective; an unrelated current brief and its workbook or artifacts do not add requirements. Without an explicit target, use the current Change Brief reported by `.agent-flow/cli.sh agent current`; if none exists, infer the objective from the current diff and repository state. Queued briefs under `changes/briefs/` are not implicit contracts for ad hoc work. Never activate or replace a managed brief during review.
+
+## Canonical alignment
+
+Configured canonical documents:
+
+- `testing`:
+  - `docs/testing.md`
+- `prompt_workflow`:
+  - `docs/prompt-workflow-philosophy.md`
+- `contact_surfaces`:
+  - `docs/contact-surfaces.md`
+- `storage`:
+  - `docs/storage-modes.md`
+
+- Before returning `ready`, read every listed document that exists; disclose any unavailable path in `Scope Notes` and do not claim it was reviewed.
+- Compare the applicable rules with both the final workspace change and the active brief or objective. Return `needs work` for a material mismatch or an unresolved conflict between the brief or objective and a canonical rule; do not silently choose one contract over the other.
+- Cite the document and rule or section, the mismatch, and the implementation location for each finding, plus the conflicting brief or objective requirement for a contract conflict.
+
+Enabled contact surfaces:
+
+- `public_api`: Public API
+- `packaging`: Packaging
+- `configuration`: Configuration
+- `observability`: Observability
+- `external_integrations`: External integrations
+
+Use these mechanical commands where applicable:
+
+- `.agent-flow/cli.sh agent status`
+- `.agent-flow/cli.sh agent current`
+- `.agent-flow/cli.sh agent validate brief <path>`
+- `.agent-flow/cli.sh agent workbook validate`
+- `.agent-flow/cli.sh agent artifacts validate`
+
+Configured test review checklist:
+
+- Apply the configured checklist to every new or edited test scenario in the reviewed change.
+- Checklist file: `docs/testing.md`
+
+Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
+
+## Findings
+
+List actionable readiness issues first, ordered by severity. If there are no findings, write `No findings.`
+
+## Test Gaps
+
+List missing coverage for any Behavioral Test Scenario or acceptance criterion as blocking. A missing pre-fix reproducer for a review or PR bug is blocking unless the workbook explains why one was impractical. If there are no gaps, write `No test gaps.`
+
+## Scope Notes
+
+Label each note `introduced-by-current-diff`, `pre-existing-blocking`, `pre-existing-non-blocking`, or `needs-user-scope-decision`. Put blocking notes in Findings too. Mention pre-existing or unrelated concerns only when they explain review boundaries.
+
+## Readiness
+
+Write one of:
+
+- `ready`
+- `needs work`
+- `blocked`
+
+## agent-flow review invocation context
+
+Gate: implementation-review
+Target: changes/current/artifacts/prompt-tweak-objective.md
+
+codex
+I’ll inspect the explicit target, discover the workflow state, and review relevant workspace changes and canonical docs read-only. I’ll treat the target as the contract, regardless of any active Change Brief.
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent discover' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 147ms:
+{
+  "configured": true,
+  "instruction": "Before implementation or PR work run `.agent-flow/cli.sh agent prompt implement`; before creating or editing briefs run `.agent-flow/cli.sh agent prompt clarify` and follow its output.",
+  "storage": {
+    "branch": "",
+    "checkout_id": "",
+    "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+    "execution_id": "",
+    "local_state": "",
+    "mode": "embedded",
+    "project_id": "",
+    "remote": "",
+    "root": "/Users/hassene/Projects/kardaj/agent-flow",
+    "work_home": ""
+  }
+}
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-objective.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Prompt tweak fixes
+
+Original user request verbatim: "ok, please fix that"
+
+Referenced review findings: the surface-ownership bullet in the contact-surface template loses its terminating newline because Jinja trims the closing conditional, merging the following authentication guidance into the same bullet. Fix that rendering regression in both clarify and review-brief prompts, including when backend integration is enabled or disabled. Also clarify that ad hoc objective artifacts must preserve any findings or prior context referenced by the original request, so an independent reviewer can understand conversational requests such as "fix that" without the conversation. Preserve the original request verbatim and existing protections for managed work.
+
+Scope: minimal template and matching documentation changes, rendered CLI regression coverage, required local verification, embedded asset synchronization, and independent implementation review. No unrelated prompt redesign or model changes.
+
+Regression evidence: before the fix, both parameterized cases of test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership failed because the authentication bullet did not start its own line (prompt-tweak-regression-before.log). After the fix, all nine focused cases passed, covering the bullet boundary in clarify/review-brief, disabled cross-references, and ad hoc implementation prompts in embedded and stealth modes (prompt-tweak-regression-after.log).
+
+Local verification completed successfully in the required order (prompt-tweak-checks.exit: 0): `uv sync --python 3.12` resolved 25 packages and checked 24; `uv run --active ruff format --check agent_flow tests` reported 39 files already formatted; `uv run --active ruff check agent_flow tests` passed; `uv run --active mypy agent_flow` found no issues in 27 source files; `uv run --active pytest tests` reported 563 passed, 2 skipped, and 33 warnings in 410.11 seconds. The corresponding logs are prompt-tweak-sync.log, prompt-tweak-format.log, prompt-tweak-lint.log, prompt-tweak-types.log, and prompt-tweak-tests.log in this artifacts directory. The embedded CLI was regenerated with `uv run --active agent-flow agent sync`; it also successfully refreshed the global source installation (prompt-tweak-assets.log). `git diff --check` passed.
+
+exec
+/bin/zsh -lc 'git ls-files --others --exclude-standard' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'git status --short' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ M .agent-flow/agent-flow.pyz
+ M agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+ M agent_flow/assets/templates/partials/implementation-workflow.md.j2
+ M docs/contact-surfaces.md
+ M tests/test_stealth.py
+ M tests/test_workflow.py
+
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'git diff --stat && git diff --' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ .agent-flow/agent-flow.pyz                         | Bin 578313 -> 578361 bytes
+ .../partials/contact-surface-contract.md.j2        |   1 +
+ .../partials/implementation-workflow.md.j2         |   2 +-
+ docs/contact-surfaces.md                           |   2 +-
+ tests/test_stealth.py                              |   1 +
+ tests/test_workflow.py                             |  19 +++++++++++++++++++
+ 6 files changed, 23 insertions(+), 2 deletions(-)
+diff --git a/.agent-flow/agent-flow.pyz b/.agent-flow/agent-flow.pyz
+index 51be373..03998be 100755
+Binary files a/.agent-flow/agent-flow.pyz and b/.agent-flow/agent-flow.pyz differ
+diff --git a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2 b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+index bb7add3..c65bd41 100644
+--- a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
++++ b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+@@ -33,6 +33,7 @@ Critical Contact Surfaces contract shape:
+ {% endif %}
+ {% if "api" in enabled %}
+ - Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}.{% if "backend_integration" in enabled %} Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.{% endif %}
++
+ {% endif %}
+ {% if "auth" in enabled or "permissions" in enabled %}
+ - {% for surface in ["auth", "permissions"] if surface in enabled %}`{{ surface }}`{% if not loop.last %} and {% endif %}{% endfor %}: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
+diff --git a/agent_flow/assets/templates/partials/implementation-workflow.md.j2 b/agent_flow/assets/templates/partials/implementation-workflow.md.j2
+index cbc0942..34330ce 100644
+--- a/agent_flow/assets/templates/partials/implementation-workflow.md.j2
++++ b/agent_flow/assets/templates/partials/implementation-workflow.md.j2
+@@ -27,7 +27,7 @@ If the work changes anything other than its workbook, it is not complete until a
+ Choose one review target, `<path>`, and use it for implementation, review, and gate freshness:
+ 
+ - Managed work: the active brief.
+-- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Do not replace or activate a managed brief or overwrite its workbook.
++- Ad hoc work: a separate Markdown artifact in the resolved workflow workspace holding the original request verbatim, including request-file contents, plus any user-approved clarifications. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. Do not replace or activate a managed brief or overwrite its workbook.
+ - Pass the target explicitly, even when another current brief exists.
+ 
+ Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
+diff --git a/docs/contact-surfaces.md b/docs/contact-surfaces.md
+index 00c1fb3..3b9abbe 100644
+--- a/docs/contact-surfaces.md
++++ b/docs/contact-surfaces.md
+@@ -32,7 +32,7 @@ All provider processes, including owner sessions and reviews, receive optional u
+ 
+ Use `agent review brief --target <brief>` or `agent review implementation`, optionally with `--agent codex|claude` and `-o/--output <log>`; `agent gate review --gate <gate>` supports the same options. Relative log paths belong to the caller's directory. Logs overwrite existing content and protect the explicit target and implementation review's existing current brief (including symlink/hard-link aliases). Open failure prevents launch; write failure preserves partial output and drains the reviewer to completion, with a nonzero child status taking precedence over logging errors.
+ 
+-For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
++For implementation review, an explicit `--target <path>` selects the brief or ad hoc objective as the review contract, taking precedence over a current Change Brief without activating or replacing it. Owner agents pass the same contract to review, `gate mark-clean`, and `gate status --gate implementation-review`. For ad hoc work, the owner saves the original request verbatim, including supplied request-file contents, plus user-approved clarifications as a separate Markdown artifact in the resolved workflow workspace; this also gives external requests a readable review target within the permitted stores. Include any findings or prior context the request refers to so the reviewer can understand the objective without the conversation. The target's content hash participates in gate freshness. Without an explicit target, the reviewer uses the current brief, or infers the objective from the diff and repository state when no current brief exists. Unrelated managed work and queued briefs do not silently supply an ad hoc contract.
+
+ succeeded in 0ms:
+Launching configured implementation-review reviewer: provider=codex model=gpt-6-luna
+Review output log: /Users/hassene/Projects/kardaj/agent-flow/changes/current/artifacts/prompt-tweak-review.log
+OpenAI Codex v0.162.1
+--------
+workdir: /Users/hassene/Projects/kardaj/agent-flow
+model: gpt-6-luna
+provider: openai
+approval: on-request
+sandbox: read-only
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 01a13934-7ccc-7a30-bd70-c269d4ce3e9f
+--------
+user
+You are reviewing implementation work as a read-only quality gate. Do not edit files, implement fixes, mark gates clean, spawn agents, or expand scope. Report only actionable issues that matter for current readiness.
+
+- Review the final workspace state against the brief or objective, tests, artifacts, workbook, and current diff. Git status and diffs are discovery aids, not the review scope: inspect relevant untracked files directly, and never require staging, committing, or other Git mutation. An untracked, unstaged, or uncommitted file is not by itself a finding or blocker.
+- An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists. Read that file as the brief or ad hoc objective; an unrelated current brief and its workbook or artifacts do not add requirements. Without an explicit target, use the current Change Brief reported by `.agent-flow/cli.sh agent current`; if none exists, infer the objective from the current diff and repository state. Queued briefs under `changes/briefs/` are not implicit contracts for ad hoc work. Never activate or replace a managed brief during review.
+
+## Canonical alignment
+
+Configured canonical documents:
+
+- `testing`:
+  - `docs/testing.md`
+- `prompt_workflow`:
+  - `docs/prompt-workflow-philosophy.md`
+- `contact_surfaces`:
+  - `docs/contact-surfaces.md`
+- `storage`:
+  - `docs/storage-modes.md`
+
+- Before returning `ready`, read every listed document that exists; disclose any unavailable path in `Scope Notes` and do not claim it was reviewed.
+- Compare the applicable rules with both the final workspace change and the active brief or objective. Return `needs work` for a material mismatch or an unresolved conflict between the brief or objective and a canonical rule; do not silently choose one contract over the other.
+- Cite the document and rule or section, the mismatch, and the implementation location for each finding, plus the conflicting brief or objective requirement for a contract conflict.
+
+Enabled contact surfaces:
+
+- `public_api`: Public API
+- `packaging`: Packaging
+- `configuration`: Configuration
+- `observability`: Observability
+- `external_integrations`: External integrations
+
+Use these mechanical commands where applicable:
+
+- `.agent-flow/cli.sh agent status`
+- `.agent-flow/cli.sh agent current`
+- `.agent-flow/cli.sh agent validate brief <path>`
+- `.agent-flow/cli.sh agent workbook validate`
+- `.agent-flow/cli.sh agent artifacts validate`
+
+Configured test review checklist:
+
+- Apply the configured checklist to every new or edited test scenario in the reviewed change.
+- Checklist file: `docs/testing.md`
+
+Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
+
+## Findings
+
+List actionable readiness issues first, ordered by severity. If there are no findings, write `No findings.`
+
+## Test Gaps
+
+List missing coverage for any Behavioral Test Scenario or acceptance criterion as blocking. A missing pre-fix reproducer for a review or PR bug is blocking unless the workbook explains why one was impractical. If there are no gaps, write `No test gaps.`
+
+## Scope Notes
+
+Label each note `introduced-by-current-diff`, `pre-existing-blocking`, `pre-existing-non-blocking`, or `needs-user-scope-decision`. Put blocking notes in Findings too. Mention pre-existing or unrelated concerns only when they explain review boundaries.
+
+## Readiness
+
+Write one of:
+
+- `ready`
+- `needs work`
+- `blocked`
+
+## agent-flow review invocation context
+
+Gate: implementation-review
+Target: changes/current/artifacts/prompt-tweak-objective.md
+
+codex
+I’ll inspect the explicit target, discover the workflow state, and review relevant workspace changes and canonical docs read-only. I’ll treat the target as the contract, regardless of any active Change Brief.
+exec
+/bin/zsh -lc '.agent-flow/cli.sh agent discover' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 147ms:
+{
+  "configured": true,
+  "instruction": "Before implementation or PR work run `.agent-flow/cli.sh agent prompt implement`; before creating or editing briefs run `.agent-flow/cli.sh agent prompt clarify` and follow its output.",
+  "storage": {
+    "branch": "",
+    "checkout_id": "",
+    "config": "/Users/hassene/Projects/kardaj/agent-flow/agent-flow.config",
+    "execution_id": "",
+    "local_state": "",
+    "mode": "embedded",
+    "project_id": "",
+    "remote": "",
+    "root": "/Users/hassene/Projects/kardaj/agent-flow",
+    "work_home": ""
+  }
+}
+
+exec
+/bin/zsh -lc 'cat changes/current/artifacts/prompt-tweak-objective.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Prompt tweak fixes
+
+Original user request verbatim: "ok, please fix that"
+
+Referenced review findings: the surface-ownership bullet in the contact-surface template loses its terminating newline because Jinja trims the closing conditional, merging the following authentication guidance into the same bullet. Fix that rendering regression in both clarify and review-brief prompts, including when backend integration is enabled or disabled. Also clarify that ad hoc objective artifacts must preserve any findings or prior context referenced by the original request, so an independent reviewer can understand conversational requests such as "fix that" without the conversation. Preserve the original request verbatim and existing protections for managed work.
+
+Scope: minimal template and matching documentation changes, rendered CLI regression coverage, required local verification, embedded asset synchronization, and independent implementation review. No unrelated prompt redesign or model changes.
+
+Regression evidence: before the fix, both parameterized cases of test_brief_prompts_keep_auth_guidance_separate_from_surface_ownership failed because the authentication bullet did not start its own line (prompt-tweak-regression-before.log). After the fix, all nine focused cases passed, covering the bullet boundary in clarify/review-brief, disabled cross-references, and ad hoc implementation prompts in embedded and stealth modes (prompt-tweak-regression-after.log).
+
+Local verification completed successfully in the required order (prompt-tweak-checks.exit: 0): `uv sync --python 3.12` resolved 25 packages and checked 24; `uv run --active ruff format --check agent_flow tests` reported 39 files already formatted; `uv run --active ruff check agent_flow tests` passed; `uv run --active mypy agent_flow` found no issues in 27 source files; `uv run --active pytest tests` reported 563 passed, 2 skipped, and 33 warnings in 410.11 seconds. The corresponding logs are prompt-tweak-sync.log, prompt-tweak-format.log, prompt-tweak-lint.log, prompt-tweak-types.log, and prompt-tweak-tests.log in this artifacts directory. The embedded CLI was regenerated with `uv run --active agent-flow agent sync`; it also successfully refreshed the global source installation (prompt-tweak-assets.log). `git diff --check` passed.
+
+exec
+/bin/zsh -lc 'git ls-files --others --exclude-standard' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'git status --short' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ M .agent-flow/agent-flow.pyz
+ M agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+ M agent_flow/assets/templates/partials/implementation-workflow.md.j2
+ M docs/contact-surfaces.md
+ M tests/test_stealth.py
+ M tests/test_workflow.py
+
+ succeeded in 0ms:
+exec
+/bin/zsh -lc 'git diff --stat && git diff --' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+ .agent-flow/agent-flow.pyz                         | Bin 578313 -> 578361 bytes
+ .../partials/contact-surface-contract.md.j2        |   1 +
+ .../partials/implementation-workflow.md.j2         |   2 +-
+ docs/contact-surfaces.md                           |   2 +-
+ tests/test_stealth.py                              |   1 +
+ tests/test_workflow.py                             |  19 +++++++++++++++++++
+ 6 files changed, 23 insertions(+), 2 deletions(-)
+diff --git a/.agent-flow/agent-flow.pyz b/.agent-flow/agent-flow.pyz
+index 51be373..03998be 100755
+Binary files a/.agent-flow/agent-flow.pyz and b/.agent-flow/agent-flow.pyz differ
+diff --git a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2 b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+index bb7add3..c65bd41 100644
+--- a/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
++++ b/agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+@@ -33,6 +33,7 @@ Critical Contact Surfaces contract shape:
+ {% endif %}
+ {% if "api" in enabled %}
+ - Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies{% if "external_integrations" in enabled %}, and `external_integrations` for direct third-party provider or service behavior{% endif %}.{% if "backend_integration" in enabled %} Select both `api` and `backend_integration` only when their users notice independent changes; do not duplicate unchanged schemas.{% endif %}
++
+ {% endif %}
+ {% if "auth" in enabled or "permissions" in enabled %}
+ - {% for surface in ["auth", "permissions"] if surface in enabled %}`{{ surface }}`{% if not loop.last %} and {% endif %}{% endfor %}: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
+diff --git a/agent_flow/assets/templates/partials/implementation-workflow.md.j2 b/agent_flow/assets/templates/partials/implementation-workflow.md.j2
+
+exec
+/bin/zsh -lc "sed -n '180,215p' tests/test_workflow.py && sed -n '1295,1335p' tests/test_workflow.py" in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+    return path
+
+
+def rendered_prompt(root: Path, mode: str) -> str:
+    """Return the prompt text `agent prompt <mode>` serves for a project root."""
+
+    return render_prompt(load_config(root), mode)
+
+
+def write_minimal_config(
+    path: Path,
+    *,
+    name: str = "Example",
+    surfaces: tuple[str, ...] = ("public_api", "packaging", "configuration", "observability"),
+    extra: list[str] | None = None,
+) -> None:
+    lines = [
+        "[project]",
+        f'name = "{name}"',
+        'flavor = "python-lib"',
+        "",
+        "[surfaces]",
+        f"enabled = {json.dumps(list(surfaces))}",
+        "",
+    ]
+    if extra:
+        lines.extend(extra)
+    path.write_text("\n".join(lines))
+
+
+def test_backend_integration_catalog_and_flavor_defaults_match_ownership_boundaries() -> None:
+    surface = SURFACE_CATALOG["backend_integration"]
+
+    assert surface.label == "Backend integration"
+    assert {"first-party backend", "application backend", "backend API consumption"} <= set(surface.aliases)
+    assert "backend_integration" in default_surfaces_for_flavor("web-app")
+    assert "Put the few material implementation choices in `High-Level Implementation Notes`" in clarify_prompt
+
+    for prompt in (clarify_prompt, review_prompt):
+        assert "`persistence`: the `### persistence` body is raw DBML" in prompt
+        assert "- Surface ownership: use `api` for an HTTP contract" in prompt
+        assert "`external_integrations` for direct third-party provider or service behavior" in prompt
+        assert "`tests`:" not in prompt
+
+    assert "`api`: write `### api` as the strict bullet grammar checked by" in clarify_prompt
+    assert "`api`: `### api` must pass `.agent-flow/cli.sh agent validate brief`" in review_prompt
+    assert "`Desired Behavior` should open with BLUF plain-English sentences" in review_prompt
+    assert "Flag entries with no such person" in review_prompt
+
+
+def served_prompt(root: Path, mode: str) -> str:
+    """Return the prompt the embedded CLI serves for `agent prompt <mode>`."""
+
+    return subprocess.run(
+        [str(root / ".agent-flow" / "cli.sh"), "agent", "prompt", mode],
+        cwd=root,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout
+
+
+def test_brief_prompts_render_guidance_only_for_enabled_surfaces(tmp_path: Path) -> None:
+    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+
+    for mode in ("clarify", "review-brief"):
+        prompt = served_prompt(tmp_path, mode)
+        assert "- `public_api`: for each changed CLI command or library call" in prompt
+        for disabled in (
+            "`persistence`",
+            "`api`:",
+            "`backend_integration`",
+            "`background_jobs`",
+            "`ui`",
+            "Contract notation:",
+        ):
+            assert disabled not in prompt
+
+exec
+/bin/zsh -lc 'git diff --numstat' in /Users/hassene/Projects/kardaj/agent-flow
+exec
+/bin/zsh -lc 'git diff --check' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+-	-	.agent-flow/agent-flow.pyz
+1	0	agent_flow/assets/templates/partials/contact-surface-contract.md.j2
+1	1	agent_flow/assets/templates/partials/implementation-workflow.md.j2
+1	1	docs/contact-surfaces.md
+1	0	tests/test_stealth.py
+19	0	tests/test_workflow.py
+
+ succeeded in 0ms:
+codex
+The regression evidence reproduces both failing surface combinations before the change and reports the focused set passing afterward. The new test exercises the actual embedded CLI prompt in both `clarify` and `review-brief`; I’m finishing the storage-doc read and confirming the focused verification records are complete.
+exec
+/bin/zsh -lc 'cat docs/storage-modes.md' in /Users/hassene/Projects/kardaj/agent-flow
+ succeeded in 0ms:
+# Embedded and stealth workflows
+
+Agent-flow supports embedded installations and a personal stealth workflow. Embedded remains the default for `init` and preserves the existing single-current-change lifecycle. Stealth uses the installed `agent-flow` executable, identifies projects by Git remote, and stores all workflow configuration and records outside the source checkout. It does not install instructions, embedded assets, hooks, ignore entries, or Git configuration in that checkout. Requested implementation changes still modify source files normally.
+
+## Personal setup
+
+```sh
+agent-flow home init ~/work
+cd ~/src/my-project
+agent-flow init --mode stealth --no-agent
+agent-flow status --explain
+```
+
+The work directory can be a Git repository managed by the user. Agent-flow creates neither commits nor Git synchronization operations there. `home init` creates a versioned `agent-flow.toml` marker and records the absolute work directory in `~/.config/agent-flow/settings.toml`, preserving other settings and comments. `AGENT_FLOW_USER_CONFIG` can relocate that settings file. `--home PATH` takes precedence over `AGENT_FLOW_HOME`, then the user setting; the fallback is `~/.local/share/agent-flow/work`. Machine-local state defaults to `~/.local/state/agent-flow`, overridden by `AGENT_FLOW_STATE_HOME`. Stealth rejects storage inside the source checkout, including paths resolving there through symlinks.
+
+### Provider homes
+
+Set personal provider environment defaults in `~/.config/agent-flow/settings.toml` to use homes generated by your dotfiles:
+
+```toml
+[adapters.codex.env]
+CODEX_HOME = "/Users/hassene/.dotfiles/harness/output/codex/kardaj"
+
+[adapters.claude.env]
+CLAUDE_CONFIG_DIR = "/Users/hassene/.dotfiles/harness/output/claude/kardaj"
+```
+
+These optional tables apply in both embedded and stealth mode to implementation, clarification, configuration, and all review launches. A `work_home` setting is optional. Each provider receives only its own defaults. Already-exported environment variables take precedence, including explicitly empty values. Values must be strings and are passed literally: use absolute home paths, as shell variables and `~` are not expanded. Invalid settings fail before a provider starts. Agent-flow does not change the parent environment or include these values in launch plans. Shell aliases are not evaluated by subprocess launches; configuring the home here avoids relying on an alias to set it. Keep these machine-specific settings out of repository `agent-flow.config`.
+
+```text
+work/
+  agent-flow.toml
+  projects/<project-id>/
+    project.json
+    agent-flow.config
+    templates/                    # optional template overrides
+    briefs/0001-example.md
+    executions/<execution-id>/
+      execution.json
+      CHANGE.md                   # adopted brief snapshot
+      WORKBOOK.md
+      artifacts.json              # when used
+      artifacts/                  # when used
+```
+
+Project IDs are stable directory identifiers initially derived from normalized remote identity. `project.json` contains schema version 1, the ID, and normalized remote aliases. Source checkout paths and ownership records are stored only in local state. Execution records contain portable IDs, branch, adopted brief hash, lifecycle status, and timestamps. Execution IDs are independent random identifiers, so separate attempts do not overwrite each other. Local verification records, locks, and checkout/branch bindings are not stored in the work repository. Concurrent local lifecycle operations are serialized with OS locks; Git synchronization of a work repository is not distributed locking. Numbered brief allocation is serialized locally; independently created briefs on different machines can still require ordinary Git conflict resolution.
+
+## Remote discovery and precedence
+
+Discovery reads local Git metadata without network access or Git mutation. SSH scp syntax, SSH URLs, and HTTPS URLs normalize to host/repository identity. Credentials and SSH usernames are discarded; meaningful ports and repository path case are retained. Custom SSH host aliases are deliberately not expanded through SSH configuration.
+
+1. `--config PATH` selects an explicit external configuration and uses stealth storage.
+2. Without that flag, a repository-local `agent-flow.config` selects embedded mode unless `--mode stealth` explicitly selects the external registration.
+3. Otherwise, the normalized `origin` remote selects a registered project.
+4. If there is no `origin`, exactly one matching registered project across the remaining remotes is accepted. Multiple project matches fail with an ambiguity diagnostic.
+5. An unmatched repository is unconfigured. `agent discover` reports this without creating files. Explicit stealth selection fails with registration instructions.
+
+`init` creates a managed configuration and rejects `--config` before writing any files. Use `init --mode stealth` for registration; use `--config PATH configure` to edit an existing explicit external configuration.
+
+An unregistered fork's `origin` does not inherit its upstream project's configuration. Register aliases explicitly from a checkout already resolving to the desired project:
+
+```sh
+agent-flow remote-alias git@github-alias:team/project.git
+```
+
+After a repository rename, add the new remote as an alias before replacing the old one, or update the external registration. Alias collisions fail. An explicit configuration for an unregistered project requires `origin`; it uses that remote's project identity for external briefs and executions. Configurations are selected whole, not silently merged. `--mode embedded` explicitly opts out of external discovery. Invalid registrations, missing explicit config files, and Git inspection failures are errors rather than reasons to select an unrelated default.
+
+## Briefs and execution attempts
+
+```sh
+agent-flow new fix-login
+# Edit and validate the external brief, then run its independent brief review.
+agent-flow implement 0001-fix-login --provider codex
+# The unique padded sequence also works: agent-flow implement 0001
+# Or: agent-flow implement 0001-fix-login --provider claude
+agent-flow finish
+agent-flow close 0001-fix-login
+```
+
+`implement <brief>` activates a valid todo brief with a fresh ready brief review before launching the provider. It creates a new execution with a snapshot of the reviewed brief, leaving the canonical brief unchanged. Repeating `implement` for that active brief reuses its execution and workbook; choosing another brief requires finishing or abandoning the active attempt first. If automatic launching is disabled, declining the one-time launch confirmation does not activate a new brief. There is no separate `start` command. Agent-flow never creates or switches Git branches in either storage mode; branch management belongs to the user. Legacy `[git]` settings remain accepted for compatibility and do not enable branch mutations. Embedded activation records the current branch when a Git checkout is available rather than proposing a new one.
+
+An unresolved numbered brief reference, including a relative or absolute numbered path, fails before launching; it does not become an ad hoc objective. Check `agent-flow agent discover` and its `work_home` when an existing brief is missing. Selecting a different work home does not migrate registrations or scan previous stores. Explicit `--home` takes precedence over `AGENT_FLOW_HOME`, user settings, and the default store, in that order. Sequence references such as `0001` must be unique across queued and archived briefs and the active snapshot; the snapshot and its stored copy count as one candidate. Resolving an active snapshot does not bypass stealth revision checks when its canonical source is missing or changed.
+
+For an ad hoc request, `agent-flow implement ./PLAN.md` accepts an existing ordinary Markdown file outside the managed brief/current/archive stores. Agent-flow passes its UTF-8 contents and absolute path to the provider without activating or modifying a managed brief, and no brief-review gate is needed. This also works with an external absolute file path and when a managed brief is already active. Explicit ad hoc invocation context determines the implementation target. Managed brief paths keep their review and validation requirements.
+
+Each checkout and branch has at most one selected stealth execution. Different clones and linked worktrees share project configuration and canonical briefs, but have independent selections and gates. Switching to an unbound branch selects no execution; switching back restores that branch's selection. Checkout identity is local and derived from its canonical root and Git directory; moving a checkout requires a new attempt, while the previous portable records remain available.
+
+`finish` requires a fresh implementation gate and completes the execution while clearing its local binding. It preserves the execution directory and leaves the brief todo. `close BRIEF` marks the canonical brief done only after a completed attempt of its current revision exists. Abandoning an attempt also preserves its records and leaves the brief unchanged. Embedded `finish` retains its existing archive-and-close behavior for compatibility.
+
+```sh
+agent-flow agent execution list
+agent-flow agent execution update pause
+agent-flow agent execution update resume
+agent-flow agent execution update abandon
+agent-flow agent --execution EXECUTION_ID execution update rebind
+```
+
+Paused attempts remain selected but cannot launch implementation until resumed. An explicit execution selection must belong to the current checkout; it cannot import another checkout's verification. This selection also permits inspecting an owned execution in detached HEAD. Starting a new execution or rebinding requires a named branch. Branch rename recovery uses explicit selection followed by `rebind`; it refuses to replace another execution already bound to the destination branch. Detached or changed branch contexts do not automatically inherit a prior gate.
+
+Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration and template overrides, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change, template change, or relevant file change invalidates affected evidence.
+
+## Codex and Claude integration
+
+The installed CLI is the entry point for both providers. `agent-flow instructions` exports the minimal user-level instructions, and `agent-flow lockdown` exports a harness-neutral command policy for Codex and Claude. See [User-level harness integration](harness-integration.md) for the dotfiles import contract and its prefix-policy boundaries. The discovery instruction is:
+
+```markdown
+Before working in a repository, run `agent-flow agent discover`. If it reports a configured project, follow its returned workflow instruction.
+```
+
+No repository instruction files are required. Alternatively, launch through `agent-flow implement`, `clarify`, or `configure` with `--provider codex|claude`. Owner launches use the source checkout as their working directory and request provider access to the selected external project store, local state directory, and the selected configuration's parent directory. This includes explicit configurations outside the registered project store. Workflow directories are created before launching a provider when necessary. Provider permissions still apply; an already-running session may require access to those directories before it can edit workflow records. Read-only reviews retain their existing native permission controls and can target resolved external briefs or execution snapshots.
+
+`agent paths` exposes the actual paths; prompts and downstream commands use the installed CLI with the resolved work home and config. `status --explain` and `agent discover` show storage mode, matched remote, project, config, checkout, branch, and execution provenance. `sync` in stealth mode refreshes shared model defaults in the selected external config only. Config-relative workflow paths never replace the source root: test commands, canonical documentation, and test checklists still resolve against the source checkout.
+
+Agents put storage options after the group, for example `agent-flow agent --home ~/work --mode stealth current`; user root commands keep their existing option syntax. Configuration assistants use `agent sync` for mechanical synchronization. Root commands are operator entry points.
+
+Existing embedded installations are not automatically removed or migrated by selecting stealth. Explicit stealth selection can coexist with an embedded config for evaluation. Removing old workflow files or transferring historical work is a separate deliberate migration.
+
+codex
+## Findings
+
+No findings.
+
+## Test Gaps
+
+No test gaps. The rendered CLI regression test covers both backend-integration settings in `clarify` and `review-brief`; the ad hoc guidance test covers embedded and stealth prompts. The objective also records the pre-fix failures and post-fix passes.
+
+## Scope Notes
+
+- **pre-existing-non-blocking:** No active brief is present. The explicit target, [prompt-tweak-objective.md](/Users/hassene/Projects/kardaj/agent-flow/changes/current/artifacts/prompt-tweak-objective.md), controlled the review; queued briefs did not add requirements. All four configured canonical documents were available and read.
+- Workbook and artifact validators passed. The objective records successful local verification with exit status 0, and `git diff --check` passed.
+
+## Readiness
+
+ready
+tokens used
+56 474
+## Findings
+
+No findings.
+
+## Test Gaps
+
+No test gaps. The rendered CLI regression test covers both backend-integration settings in `clarify` and `review-brief`; the ad hoc guidance test covers embedded and stealth prompts. The objective also records the pre-fix failures and post-fix passes.
+
+## Scope Notes
+
+- **pre-existing-non-blocking:** No active brief is present. The explicit target, [prompt-tweak-objective.md](/Users/hassene/Projects/kardaj/agent-flow/changes/current/artifacts/prompt-tweak-objective.md), controlled the review; queued briefs did not add requirements. All four configured canonical documents were available and read.
+- Workbook and artifact validators passed. The objective records successful local verification with exit status 0, and `git diff --check` passed.
+
+## Readiness
+
+ready

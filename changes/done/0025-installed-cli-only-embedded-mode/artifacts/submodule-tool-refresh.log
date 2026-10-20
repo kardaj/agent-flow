@@ -1,0 +1,13 @@
+Resolved 7 packages in 757ms
+   Building agent-flow @ file:///Users/hassene/Projects/kardaj/agent-flow
+      Built agent-flow @ file:///Users/hassene/Projects/kardaj/agent-flow
+Prepared 7 packages in 76ms
+Installed 7 packages in 6ms
+ + agent-flow==0.1.0 (from file:///Users/hassene/Projects/kardaj/agent-flow)
+ + click==8.5.0
+ + jinja2==3.1.6
+ + markupsafe==3.0.4
+ + pydbml==1.2.1
+ + pyparsing==3.3.3
+ + tomlkit==0.15.1
+Installed 1 executable: agent-flow

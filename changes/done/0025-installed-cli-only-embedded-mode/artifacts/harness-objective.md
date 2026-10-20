@@ -1,0 +1,5 @@
+# Harness integration objective
+
+Add xdev-cli-style project-independent `lockdown` (harness-factory schema 1 JSON) and `instructions` (minimal Markdown bullets) exports to agent-flow. Allow installed and common relative embedded `agent` prefixes; explicitly deny registered operator root commands without a conflicting blanket executable deny. Document the limits of prefix-only policies and the consumer contract. Do not modify the user's dotfiles or global installation.
+
+Preserve the agent/user namespace boundary by moving execution operations under `agent execution`, accepting storage selectors after `agent`, and emitting only that agent prefix in default prompts and discovery instructions. Provide mechanical `agent sync` for configuration agents while retaining user root sync. Preserve existing user root storage selectors. Verify installed and embedded exports, execution behavior, prompt routing, and compatibility with the actual harness-factory parser and provider renderers. Existing stealth work in the working tree has already passed independent review; focus this review on the harness additions and their interaction with that work.

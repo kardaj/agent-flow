@@ -181,10 +181,12 @@ def reject_review_arguments(
     """Reject extra options owned by the review invocation, including attached short values."""
 
     def reject(argument: str) -> None:
-        raise ValueError(
-            f"{provider} review argument {argument!r} conflicts with the review invocation; "
-            f"use the dedicated {settings_table or f'review.{provider}'} model/effort settings or remove the protected argument"
+        guidance = (
+            "use the AGENT_FLOW_CODEX_* task environment selection or remove the protected argument"
+            if provider == "codex"
+            else f"use the dedicated {settings_table or f'review.{provider}'} model/effort settings or remove the protected argument"
         )
+        raise ValueError(f"{provider} review argument {argument!r} conflicts with the review invocation; {guidance}")
 
     arguments = iter(args)
     for argument in arguments:
