@@ -1,6 +1,6 @@
 # Testing practices review
 
-`agent-flow testing-review` assesses a repository's tests against a bundled standard and proposes documentation and a finite improvement backlog. It works before agent-flow initialization. The first supported flavor is `python-lib`; `python-backend` and other flavors are not yet supported. Alignment review checks conformance with repository documentation; testing review evaluates practices against the bundled standard while reporting conflicts with existing guidance.
+`agent-flow testing-review` assesses a repository's tests against a bundled standard and proposes documentation and a finite improvement backlog. It works before agent-flow initialization. Supported flavors are `python-lib` and `python-backend`; other flavors are not yet supported. Alignment review checks conformance with repository documentation; testing review evaluates practices against the bundled standard while reporting conflicts with existing guidance.
 
 ## Invocation
 
@@ -17,7 +17,12 @@ Codex is the default reviewer, using the package-owned `TESTING_REVIEW` policy: 
 
 ## Assessment
 
-The bundled standard is `python-lib-testing` version 2, stored in `agent_flow/assets/templates/standards/python-lib-testing.md.j2`. Version 2 adds the test-naming convention: `test_<component>[_should_<behavior>][_when_<condition>]` in snake_case, with optional `_should_` and `_when_` parts. Increment its version when changing its rules. The reviewer inventories every test area, public entry points, shared harnesses, dependency seams, fakes, adapter verification and existing instructions, including unchanged tests. Each area accounts for all eleven numbered checklist items with evidence, a reason for non-applicability, or an explicit verification gap. Representative static inspection does not establish execution correctness; unsampled or unverified behavior must be disclosed. The reviewer does not run suites that write files, start services or use live dependencies.
+Each flavor has one bundled standard in `agent_flow/assets/templates/standards/`, named after its id. Increment a standard's version when changing its rules.
+
+- `python-lib` uses `python-lib-testing` version 2, with eleven checklist items. Version 2 adds the test-naming convention: `test_<component>[_should_<behavior>][_when_<condition>]` in snake_case, with optional `_should_` and `_when_` parts.
+- `python-backend` uses `python-backend-testing` version 1, with fourteen checklist items. It adapts the library items to services, where scenarios build worlds through product events and act through HTTP, scripts and task entry points, and adds API contract validation, the authorization matrix and placement of coverage by responsibility. It ends with the bindings a repository's own testing guide records: framework conventions, harness and clients, the world-builder API, approved exceptions and legacy suites.
+
+The reviewer inventories every test area, public entry points, shared harnesses, dependency seams, fakes, adapter verification and existing instructions, including unchanged tests. Each area accounts for every numbered item of the selected standard with evidence, a reason for non-applicability, or an explicit verification gap. Representative static inspection does not establish execution correctness; unsampled or unverified behavior must be disclosed. The reviewer does not run suites that write files, start services or use live dependencies.
 
 Findings distinguish material gaps, guidance conflicts and optional suggestions. Each names concrete locations, affected checklist items, coverage to preserve, the smallest correction and how to verify its benefit. Existing behavioral contracts are not silently overridden. Style preferences alone do not create a refactoring obligation. Prior findings, when available, are reconciled to support bounded sequential improvements.
 

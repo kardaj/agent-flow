@@ -13,13 +13,18 @@ from fakes import StructuredReviewProvider
 from test_stealth import Workspace
 
 COMMANDS = [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")]
+STANDARDS = {
+    "python-lib": ({"id": "python-lib-testing", "version": 2}, 11),
+    "python-backend": ({"id": "python-backend-testing", "version": 1}, 14),
+}
 
 
-def assessment() -> dict[str, Any]:
+def assessment(flavor: str = "python-lib", items: int | None = None) -> dict[str, Any]:
+    standard, size = STANDARDS[flavor]
     return {
         "schema_version": 1,
-        "flavor": "python-lib",
-        "standard": {"id": "python-lib-testing", "version": 2},
+        "flavor": flavor,
+        "standard": dict(standard),
         "status": "satisfied",
         "summary": "Test scenarios use focused public workflows and controlled dependencies.",
         "areas": [
@@ -35,7 +40,7 @@ def assessment() -> dict[str, Any]:
                         "status": "satisfied",
                         "evidence": f"tests/test_api.py: item {number} inspected.",
                     }
-                    for number in range(1, 12)
+                    for number in range(1, (items or size) + 1)
                 ],
                 "preserve": ["Invalid input is rejected before storage writes."],
                 "limitations": [],
@@ -139,7 +144,7 @@ def test_missing_flavor_and_unsupported_configured_flavor_fail_before_launch(
     repository: Path, provider: StructuredReviewProvider, initialized: bool
 ) -> None:
     if initialized:
-        (repository / "agent-flow.config").write_text('[project]\nflavor = "python-backend"\n')
+        (repository / "agent-flow.config").write_text('[project]\nflavor = "web-app"\n')
     before = snapshot(repository)
 
     result = invoke(repository, "agent", "testing-review")
@@ -197,6 +202,36 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
     assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
     assert "finite refactoring backlog" in result.stdout
     assert "Do not edit files, initialize agent-flow" in result.stdout
+
+
+def test_backend_flavor_reviews_against_the_backend_standard(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    provider.complete(assessment("python-backend"))
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-backend")
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["standard"] == {"id": "python-backend-testing", "version": 1}
+    prompt = provider.prompt.read_text()
+    assert "python-backend-testing v1" in prompt
+    assert "Apply all 14 numbered checklist items" in prompt
+    assert "checklist items `1` through `14` exactly once" in prompt
+    assert "4. **Build worlds through product events.**" in prompt
+    assert "14. **Place coverage by responsibility.**" in prompt
+    assert "python-lib-testing" not in prompt
+
+
+@pytest.mark.parametrize("flavor,items", [("python-backend", 11), ("python-lib", 14)])
+def test_report_sized_for_another_standard_fails_with_json_error(
+    repository: Path, provider: StructuredReviewProvider, flavor: str, items: int
+) -> None:
+    provider.complete(assessment(flavor, items))
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", flavor)
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
 
 
 @pytest.mark.parametrize(

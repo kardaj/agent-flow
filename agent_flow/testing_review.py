@@ -1,4 +1,4 @@
-"""Repository testing assessment against a bundled, versioned library standard."""
+"""Repository testing assessment against bundled, versioned per-flavor standards."""
 
 from __future__ import annotations
 
@@ -12,50 +12,63 @@ from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, obj
 from agent_flow.storage import OPTIONS, resolve_paths
 from agent_flow.templates import render_template
 
-TESTING_FLAVORS = ("python-lib",)
-STANDARD: dict[str, Any] = {"id": "python-lib-testing", "version": 2}
-CHECKLIST_ITEMS = tuple(str(number) for number in range(1, 12))
+STANDARDS: dict[str, dict[str, Any]] = {
+    "python-lib": {"id": "python-lib-testing", "version": 2},
+    "python-backend": {"id": "python-backend-testing", "version": 1},
+}
+CHECKLIST_SIZES = {"python-lib": 11, "python-backend": 14}
+TESTING_FLAVORS = tuple(STANDARDS)
 
-TESTING_REVIEW_SCHEMA = object_schema(
-    schema_version={"type": "integer", "enum": [1]},
-    flavor=enum_schema(*TESTING_FLAVORS),
-    standard=object_schema(id=enum_schema(STANDARD["id"]), version={"type": "integer", "enum": [STANDARD["version"]]}),
-    status=enum_schema("satisfied", "needs work", "incomplete"),
-    summary=TEXT,
-    areas=array_schema(
-        object_schema(
-            area=TEXT,
-            public_entry_points=TEXTS,
-            dependencies=TEXTS,
-            checklist=array_schema(
-                object_schema(
-                    item=enum_schema(*CHECKLIST_ITEMS),
-                    status=enum_schema("satisfied", "needs work", "not applicable", "unverified"),
-                    evidence=TEXT,
-                )
-            ),
-            preserve=TEXTS,
-            limitations=TEXTS,
-        )
-    ),
-    findings=array_schema(
-        object_schema(
-            id=TEXT,
-            kind=enum_schema("gap", "guidance conflict", "suggestion"),
-            severity=enum_schema("high", "medium", "low"),
-            area=TEXT,
-            checklist_items=array_schema(enum_schema(*CHECKLIST_ITEMS)),
-            title=TEXT,
-            locations=TEXTS,
-            evidence=TEXT,
-            correction=TEXT,
-            preserve=TEXTS,
-            verification=TEXT,
-        )
-    ),
-    documentation=array_schema(object_schema(path=TEXT, purpose=TEXT, changes=TEXTS)),
-    limitations=TEXTS,
-)
+
+def checklist_items(flavor: str) -> tuple[str, ...]:
+    return tuple(str(number) for number in range(1, CHECKLIST_SIZES[flavor] + 1))
+
+
+def testing_review_schema(flavor: str) -> dict[str, Any]:
+    standard = STANDARDS[flavor]
+    items = checklist_items(flavor)
+    return object_schema(
+        schema_version={"type": "integer", "enum": [1]},
+        flavor=enum_schema(flavor),
+        standard=object_schema(
+            id=enum_schema(standard["id"]), version={"type": "integer", "enum": [standard["version"]]}
+        ),
+        status=enum_schema("satisfied", "needs work", "incomplete"),
+        summary=TEXT,
+        areas=array_schema(
+            object_schema(
+                area=TEXT,
+                public_entry_points=TEXTS,
+                dependencies=TEXTS,
+                checklist=array_schema(
+                    object_schema(
+                        item=enum_schema(*items),
+                        status=enum_schema("satisfied", "needs work", "not applicable", "unverified"),
+                        evidence=TEXT,
+                    )
+                ),
+                preserve=TEXTS,
+                limitations=TEXTS,
+            )
+        ),
+        findings=array_schema(
+            object_schema(
+                id=TEXT,
+                kind=enum_schema("gap", "guidance conflict", "suggestion"),
+                severity=enum_schema("high", "medium", "low"),
+                area=TEXT,
+                checklist_items=array_schema(enum_schema(*items)),
+                title=TEXT,
+                locations=TEXTS,
+                evidence=TEXT,
+                correction=TEXT,
+                preserve=TEXTS,
+                verification=TEXT,
+            )
+        ),
+        documentation=array_schema(object_schema(path=TEXT, purpose=TEXT, changes=TEXTS)),
+        limitations=TEXTS,
+    )
 
 
 def testing_review_config(root: Path, flavor: str | None = None) -> ProjectConfig:
@@ -94,18 +107,19 @@ def render_testing_review_prompt(config: ProjectConfig) -> str:
         {
             "root": config.paths.root,
             "flavor": config.flavor,
-            "standard": STANDARD,
+            "standard": STANDARDS[config.flavor],
+            "item_count": CHECKLIST_SIZES[config.flavor],
             "guidance": guidance,
-            "checklist": render_template("standards/python-lib-testing.md.j2", {}),
+            "checklist": render_template(f"standards/{STANDARDS[config.flavor]['id']}.md.j2", {}),
         },
     )
 
 
 def validate_testing_review_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
-    validate_schema(report, TESTING_REVIEW_SCHEMA, "report", label="testing report")
-    if report["flavor"] != config.flavor or report["standard"] != STANDARD:
+    validate_schema(report, testing_review_schema(config.flavor), "report", label="testing report")
+    if report["flavor"] != config.flavor or report["standard"] != STANDARDS[config.flavor]:
         raise ValueError("testing report flavor and standard must match the selected review")
-    failures, incomplete = _validate_areas(report["areas"])
+    failures, incomplete = _validate_areas(report["areas"], checklist_items(config.flavor))
     actionable = _validate_findings(report["findings"], {area["area"] for area in report["areas"]})
     for area, item in failures:
         if not any(finding["area"] == area and item in finding["checklist_items"] for finding in actionable):
@@ -118,7 +132,7 @@ def validate_testing_review_report(report: Any, config: ProjectConfig) -> dict[s
     return report
 
 
-def _validate_areas(areas: list[dict[str, Any]]) -> tuple[list[tuple[str, str]], bool]:
+def _validate_areas(areas: list[dict[str, Any]], expected: tuple[str, ...]) -> tuple[list[tuple[str, str]], bool]:
     names = [entry["area"] for entry in areas]
     if len(set(names)) != len(names) or any(not name.strip() for name in names):
         raise ValueError("testing report areas must have unique nonempty names")
@@ -126,8 +140,8 @@ def _validate_areas(areas: list[dict[str, Any]]) -> tuple[list[tuple[str, str]],
     failures = []
     for area in areas:
         items = [entry["item"] for entry in area["checklist"]]
-        if set(items) != set(CHECKLIST_ITEMS) or len(items) != len(CHECKLIST_ITEMS):
-            raise ValueError("every testing area must account for all eleven checklist items exactly once")
+        if set(items) != set(expected) or len(items) != len(expected):
+            raise ValueError(f"every testing area must account for all {len(expected)} checklist items exactly once")
         for entry in area["checklist"]:
             if not entry["evidence"].strip():
                 raise ValueError("testing checklist outcomes require evidence or a reason")

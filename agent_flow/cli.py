@@ -28,9 +28,9 @@ from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
 from agent_flow.testing_review import (
-    TESTING_REVIEW_SCHEMA,
     human_testing_review_report,
     testing_review_config,
+    testing_review_schema,
     validate_testing_review_report,
 )
 from agent_flow.workflow import (
@@ -786,7 +786,7 @@ def _run_testing_review(
         )
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
-        result = _adapters().structured_review.review(invocation, TESTING_REVIEW_SCHEMA, verbose=verbose)
+        result = _adapters().structured_review.review(invocation, testing_review_schema(config.flavor), verbose=verbose)
         exit_code = result.returncode or 1
         if result.error:
             raise ValueError(result.error)
