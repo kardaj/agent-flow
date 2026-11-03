@@ -100,6 +100,7 @@ def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restor
                 "model": model,
                 "effort": effort,
                 "session_id": "test-review-session",
+                "repair": None,
             }
         if task == "ALIGNMENT":
             args = provider.args.read_text().splitlines()

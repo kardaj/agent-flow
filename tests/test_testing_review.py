@@ -133,6 +133,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
             "model": "gpt-6.1-sol",
             "effort": "high",
             "session_id": "test-review-session",
+            "repair": None,
         }
     else:
         assert "Testing: satisfied" in result.stdout
@@ -304,6 +305,56 @@ def test_valid_reports_distinguish_gaps_incomplete_coverage_and_optional_suggest
     assert json.loads(result.stdout)["status"] == status
 
 
+def test_inconsistent_report_is_repaired_once_with_its_located_violations(
+    repository: Path, provider: StructuredReviewProvider, tmp_path: Path
+) -> None:
+    inconsistent = assessment()
+    inconsistent["areas"][0]["checklist"][6]["status"] = "needs work"
+    inconsistent["findings"] = [{**gap(), "kind": "suggestion"}]
+    repaired = assessment()
+    repaired["status"] = "needs work"
+    repaired["areas"][0]["checklist"][6]["status"] = "needs work"
+    repaired["findings"] = [gap()]
+    provider.complete(inconsistent, repaired)
+    log = tmp_path / "transcripts/testing.log"
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib", "-o", str(log))
+
+    assert result.returncode == 0, result.stderr
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
+    violation = (
+        "area 'public API', item 7: needs work without a gap or guidance-conflict finding for that area and item"
+    )
+    repair_prompt = provider.prompt.read_text()
+    assert f"- {violation}" in repair_prompt
+    assert json.dumps(inconsistent, indent=2) in repair_prompt
+    assert "python-lib-testing v2" in repair_prompt
+    assert "Review report has 1 contract violation; requesting one repair." in result.stderr
+    report = json.loads(result.stdout)
+    assert report["findings"] == [gap()]
+    assert report["reviewer"]["session_id"] == "test-review-session"
+    assert report["reviewer"]["repair"] == {"session_id": "test-review-session-2", "violations": [violation]}
+    assert "test-review-session" in log.read_text() and "test-review-session-2" in log.read_text()
+
+
+def test_report_still_inconsistent_after_repair_fails_with_every_violation(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    report = assessment()
+    report["areas"][0]["checklist"][6]["status"] = "needs work"
+    report["documentation"][0]["path"] = "../testing.md"
+    provider.complete(report)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
+
+    assert result.returncode == 1
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
+    message = json.loads(result.stdout)["error"]["message"]
+    assert message.startswith("report repair failed: testing report violates its contract:")
+    assert "- area 'public API', item 7: needs work without a gap" in message
+    assert "- documentation proposal '../testing.md' requires a repository-relative Markdown path" in message
+
+
 def test_transcript_and_verbose_mode_keep_machine_stdout_clean(
     repository: Path, provider: StructuredReviewProvider, tmp_path: Path
 ) -> None:
@@ -345,6 +396,7 @@ def test_provider_failure_propagates_exit_code_without_exposing_transcript(
 
     assert result.returncode == 7
     assert "exited with status 7" in json.loads(result.stdout)["error"]["message"]
+    assert provider.calls.read_text().splitlines() == ["launch"]
     assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
 
 

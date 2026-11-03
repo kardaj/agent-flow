@@ -65,7 +65,7 @@ def review_project(tmp_path: Path) -> Path:
             'while [ "$#" -gt 1 ]; do case "$1" in --json|--json-schema) structured=1;; esac; printf "%s\\n" "$1" >> provider-args; shift; done\n'
             'if [ "$1" = "-" ]; then cat > provider-prompt; else printf "%s" "$1" > provider-prompt; fi\n'
             "touch provider-launched\n"
-            'if [ "$structured" ]; then cat structured-events; printf "%s\\n" "provider diagnostic" >&2; touch provider-finished; exit "${REVIEW_EXIT:-0}"; fi\n'
+            'if [ "$structured" ]; then if [ -f provider-finished ] && [ -f repaired-events ]; then cat repaired-events; else cat structured-events; fi; printf "%s\\n" "provider diagnostic" >&2; touch provider-finished; exit "${REVIEW_EXIT:-0}"; fi\n'
             'printf "%s\\n" "session-id: review-123" "progress: inspecting workspace"\n'
             'printf "%s\\n" "provider diagnostic" >&2\n'
             'if [ "${REVIEW_LARGE_OUTPUT:-}" ]; then head -c 200000 /dev/zero | tr "\\000" x; fi\n'
@@ -485,6 +485,31 @@ def test_agent_alignment_returns_json_errors_without_transcript(
     assert (root / "provider-finished").exists()
 
 
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_alignment_report_with_contradictory_status_is_repaired_once(review_project: Path, provider: str) -> None:
+    root = review_project
+    configure_alignment(root)
+    contradictory = alignment_report()
+    contradictory["status"] = "aligned"
+    write_alignment_events(root, alignment_report(), provider)
+    (root / "structured-events").rename(root / "repaired-events")
+    write_alignment_events(root, contradictory, provider)
+    transcript = root.parent / f"{root.name}-alignment.log"
+
+    result = invoke(root, "agent", "alignment-review", "--agent", provider, "-o", str(transcript))
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["status"] == "blocked"
+    violations = report["reviewer"]["repair"]["violations"]
+    assert "missing canonical document prevents aligned: docs/unavailable.md" in violations
+    repair_prompt = (root / "provider-prompt").read_text()
+    assert "agent-flow rejected your alignment report" in repair_prompt
+    assert "- missing canonical document prevents aligned: docs/unavailable.md" in repair_prompt
+    assert "Review: alignment-review" in repair_prompt
+    assert transcript.read_text().count("WHOLE REPO TRANSCRIPT") >= 2
+
+
 def test_alignment_human_report_shows_findings_and_coverage_limits(review_project: Path) -> None:
     root = review_project
     configure_alignment(root)
@@ -676,8 +701,8 @@ from pathlib import Path
 import agent_flow.cli as cli
 from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
 class FailingWriter:
-    def __init__(self, path):
-        self.file = path.open("wb")
+    def __init__(self, path, append=False):
+        self.file = path.open("ab" if append else "wb")
     def write(self, chunk):
         self.file.write(chunk[:10])
         raise OSError("fake disk full")

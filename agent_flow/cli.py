@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import shlex
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -18,7 +20,11 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
     resolve_executable,
 )
-from agent_flow.adapters.structured_review import StructuredReviewAdapter, SubprocessStructuredReviewAdapter
+from agent_flow.adapters.structured_review import (
+    StructuredReviewAdapter,
+    StructuredReviewResult,
+    SubprocessStructuredReviewAdapter,
+)
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
@@ -27,6 +33,8 @@ from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
 from agent_flow.project import Project
+from agent_flow.review_schema import ReportViolations
+from agent_flow.templates import render_template
 from agent_flow.testing_review import (
     human_testing_review_report,
     testing_review_config,
@@ -755,10 +763,65 @@ def agent_testing_review(flavor: str | None, review_agent: str | None, output: P
 agent_review.add_command(agent_testing_review, "testing")
 
 
+class ReviewRunError(ValueError):
+    """A structured reviewer that failed before delivering a report, keeping its exit status."""
+
+    def __init__(self, message: str, returncode: int) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+
+
+def _validated_review(
+    invocation: AgentCliInvocation,
+    schema: dict[str, Any],
+    validate: Callable[[Any], dict[str, Any]],
+    *,
+    label: str,
+    verbose: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run a structured review, allowing one repair turn when only the delivered report breaks its contract."""
+
+    result = _structured_review(invocation, schema, verbose=verbose)
+    try:
+        return validate(result.report), {"session_id": result.session_id, "repair": None}
+    except ReportViolations as exc:
+        violations = exc.violations
+    count = f"{len(violations)} contract violation{'s' if len(violations) != 1 else ''}"
+    click.echo(f"Review report has {count}; requesting one repair.", err=True)
+    prompt = render_template(
+        "prompts/report-repair.md.j2",
+        {
+            "review": label,
+            "root": invocation.cwd,
+            "violations": violations,
+            "report": json.dumps(result.report, indent=2),
+            "prompt": invocation.prompt,
+        },
+    )
+    try:
+        repaired = _structured_review(replace(invocation, prompt=prompt), schema, verbose=verbose, append=True)
+        repair = {"session_id": repaired.session_id, "violations": violations}
+        return validate(repaired.report), {"session_id": result.session_id, "repair": repair}
+    except ReviewRunError as exc:
+        raise ReviewRunError(f"report repair failed: {exc}", exc.returncode) from exc
+    except ReportViolations as exc:
+        raise ValueError(f"report repair failed: {exc}") from exc
+
+
+def _structured_review(
+    invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool, append: bool = False
+) -> StructuredReviewResult:
+    result = _adapters().structured_review.review(invocation, schema, verbose=verbose, append=append)
+    if result.error:
+        raise ReviewRunError(result.error, result.returncode or 1)
+    if result.log_error:
+        raise OSError(f"review transcript failed: {result.log_error}")
+    return result
+
+
 def _run_testing_review(
     flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool
 ) -> None:
-    exit_code = 1
     try:
         config = testing_review_config(discover_root(), flavor)
         plan = testing_review_plan(config, review_agent)
@@ -786,18 +849,18 @@ def _run_testing_review(
         )
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
-        result = _adapters().structured_review.review(invocation, testing_review_schema(config.flavor), verbose=verbose)
-        exit_code = result.returncode or 1
-        if result.error:
-            raise ValueError(result.error)
-        if result.log_error:
-            raise OSError(f"review transcript failed: {result.log_error}")
-        report = validate_testing_review_report(result.report, config)
+        report, reviewer = _validated_review(
+            invocation,
+            testing_review_schema(config.flavor),
+            lambda value: validate_testing_review_report(value, config),
+            label="testing",
+            verbose=verbose,
+        )
         report["reviewer"] = {
             "provider": plan["adapter"],
             "model": plan["model"],
             "effort": plan["reasoning_effort"],
-            "session_id": result.session_id,
+            **reviewer,
         }
         if json_output:
             _json(report)
@@ -805,6 +868,7 @@ def _run_testing_review(
             click.echo(human_testing_review_report(report))
     except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
         message = str(exc)
+        exit_code = exc.returncode if isinstance(exc, ReviewRunError) else 1
         if json_output:
             _json({"schema_version": 1, "error": {"code": "testing_review_failed", "message": message}})
         click.echo(f"Error: {message}", err=True)
@@ -812,7 +876,6 @@ def _run_testing_review(
 
 
 def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
-    exit_code = 1
     try:
         config = _existing_valid_config(review_agent=review_agent)
         plan = alignment_review_plan(config, review_agent)
@@ -835,18 +898,18 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
         )
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
-        result = _adapters().structured_review.review(invocation, ALIGNMENT_SCHEMA, verbose=verbose)
-        exit_code = result.returncode or 1
-        if result.error:
-            raise ValueError(result.error)
-        if result.log_error:
-            raise OSError(f"review transcript failed: {result.log_error}")
-        report = validate_alignment_report(result.report, config)
+        report, reviewer = _validated_review(
+            invocation,
+            ALIGNMENT_SCHEMA,
+            lambda value: validate_alignment_report(value, config),
+            label="alignment",
+            verbose=verbose,
+        )
         report["reviewer"] = {
             "provider": plan["adapter"],
             "model": plan["model"],
             "effort": plan["reasoning_effort"],
-            "session_id": result.session_id,
+            **reviewer,
         }
         if json_output:
             _json(report)
@@ -854,6 +917,7 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
             click.echo(human_alignment_report(report))
     except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
         message = str(exc)
+        exit_code = exc.returncode if isinstance(exc, ReviewRunError) else 1
         if json_output:
             _json({"schema_version": 1, "error": {"code": "alignment_review_failed", "message": message}})
             click.echo(f"Error: {message}", err=True)

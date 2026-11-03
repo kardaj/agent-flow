@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from agent_flow.models import ProjectConfig
-from agent_flow.review_schema import TEXT, TEXTS
+from agent_flow.review_schema import TEXT, TEXTS, ReportViolations, validate_report_schema
 from agent_flow.review_schema import array_schema as _array
 from agent_flow.review_schema import enum_schema as _enum
 from agent_flow.review_schema import object_schema as _object
-from agent_flow.review_schema import validate_schema as _validate
 
 NULLABLE_TEXT = {"type": ["string", "null"]}
 ALIGNMENT_SCHEMA = _object(
@@ -59,23 +58,15 @@ ALIGNMENT_SCHEMA = _object(
 def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
     """Validate our schema subset and reject contradictory completion claims."""
 
-    _validate(report, ALIGNMENT_SCHEMA, "report", label="alignment report")
+    validate_report_schema(report, ALIGNMENT_SCHEMA, label="alignment report")
     documents = {path for paths in config.canonical_docs.values() for path in paths}
-    coverage = [entry["document"] for entry in report["coverage"]]
-    if set(coverage) != documents or len(coverage) != len(documents):
-        raise ValueError("alignment report must account for every configured document exactly once")
+    violations = _coverage_violations(report, config, documents)
     coherence = report["documentation_coherence"]
-    if set(coherence["documents"]) != documents:
-        raise ValueError("documentation coherence coverage must include every configured document")
     checklist = report["test_checklist"]
-    expected_path = config.test_review.checklist_path if config.test_review else None
-    expected_section = config.test_review.checklist_section if config.test_review else None
-    if (checklist["path"], checklist["section"]) != (expected_path, expected_section):
-        raise ValueError("alignment report test checklist does not match configured path and section")
     if report["status"] == "needs work" and not report["findings"]:
-        raise ValueError("needs work requires at least one finding")
+        violations.append("needs work requires at least one finding")
     if report["status"] == "blocked" and report["findings"]:
-        raise ValueError("a report with findings must conclude needs work")
+        violations.append("a report with findings must conclude needs work")
     incomplete = (
         report["limitations"]
         or coherence["status"] != "coherent"
@@ -103,14 +94,41 @@ def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, A
         )
     )
     if report["status"] == "blocked" and not incomplete:
-        raise ValueError("blocked requires incomplete verification")
+        violations.append("blocked requires incomplete verification")
     if report["status"] == "aligned":
         missing = [path for path in sorted(documents) if not (config.paths.root / path).is_file()]
         if missing:
-            raise ValueError(f"missing canonical document prevents aligned: {', '.join(missing)}")
+            violations.append(f"missing canonical document prevents aligned: {', '.join(missing)}")
     if report["status"] == "aligned" and (report["findings"] or incomplete):
-        raise ValueError("aligned requires no findings and complete independent documentation and checklist coverage")
+        violations.append("aligned requires no findings and complete independent documentation and checklist coverage")
+    if violations:
+        raise ReportViolations("alignment report", violations)
     return report
+
+
+def _coverage_violations(report: dict[str, Any], config: ProjectConfig, documents: set[str]) -> list[str]:
+    violations = []
+    coverage = [entry["document"] for entry in report["coverage"]]
+    if set(coverage) != documents or len(coverage) != len(documents):
+        violations.append(
+            "alignment report must account for every configured document exactly once:"
+            f" expected {sorted(documents)}, got {coverage}"
+        )
+    coherence = report["documentation_coherence"]["documents"]
+    if set(coherence) != documents:
+        violations.append(
+            "documentation coherence coverage must include every configured document:"
+            f" expected {sorted(documents)}, got {coherence}"
+        )
+    checklist = report["test_checklist"]
+    expected_path = config.test_review.checklist_path if config.test_review else None
+    expected_section = config.test_review.checklist_section if config.test_review else None
+    if (checklist["path"], checklist["section"]) != (expected_path, expected_section):
+        violations.append(
+            "alignment report test checklist does not match configured path and section:"
+            f" expected {expected_path!r}/{expected_section!r}, got {checklist['path']!r}/{checklist['section']!r}"
+        )
+    return violations
 
 
 def human_alignment_report(report: dict[str, Any]) -> str:

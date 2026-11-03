@@ -21,6 +21,21 @@ TEXT = {"type": "string"}
 TEXTS = array_schema(TEXT)
 
 
+class ReportViolations(ValueError):
+    """A delivered report that breaks its contract, with every violation located."""
+
+    def __init__(self, label: str, violations: list[str]) -> None:
+        super().__init__(f"{label} violates its contract:\n" + "\n".join(f"- {violation}" for violation in violations))
+        self.violations = violations
+
+
+def validate_report_schema(value: Any, schema: dict[str, Any], *, label: str) -> None:
+    try:
+        validate_schema(value, schema, "report", label=label)
+    except ValueError as exc:
+        raise ReportViolations(label, [str(exc)]) from exc
+
+
 def validate_schema(value: Any, schema: dict[str, Any], location: str, *, label: str = "review report") -> None:
     kind = schema["type"]
     valid = {

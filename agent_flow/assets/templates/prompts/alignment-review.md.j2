@@ -70,6 +70,7 @@ Return only one JSON object matching the supplied output schema, without Markdow
 - `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each completed area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`. Report unfinished areas as unverified with limitations.
 - Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
 - `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.
+- Before returning, check the report against each rule above, especially that `status` follows from the findings and coverage.
 
 ## Documentation child contract
 

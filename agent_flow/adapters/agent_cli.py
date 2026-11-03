@@ -100,9 +100,9 @@ def _run_agent_cli(command: list[str], stdin_text: str | None, cwd: Path | None,
     return AgentCliResult(completed.returncode)
 
 
-def _open_review_log(path: Path) -> BinaryIO:
+def _open_review_log(path: Path, append: bool = False) -> BinaryIO:
     path.parent.mkdir(parents=True, exist_ok=True)
-    return path.open("wb", buffering=0)
+    return path.open("ab" if append else "wb", buffering=0)
 
 
 def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener, env: dict[str, str]) -> AgentCliResult:

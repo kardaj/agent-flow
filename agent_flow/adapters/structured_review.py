@@ -10,12 +10,11 @@ import tempfile
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, BinaryIO, Protocol
+from typing import Any, BinaryIO, Callable, Protocol
 
 from agent_flow.adapters.agent_cli import (
     AgentCliCommandNotFoundError,
     AgentCliInvocation,
-    LogOpener,
     _feed_review_prompt,
     _open_review_log,
     resolve_executable,
@@ -32,11 +31,14 @@ class StructuredReviewResult:
     log_error: str | None = None
 
 
+TranscriptOpener = Callable[[Path, bool], BinaryIO]
+
+
 class StructuredReviewAdapter(Protocol):
     def review(
-        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False
+        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False, append: bool = False
     ) -> StructuredReviewResult:
-        """Run a reviewer and return only its final structured result."""
+        """Run a reviewer and return only its final structured result; `append` extends an existing transcript."""
 
 
 class ReviewEvents:
@@ -108,11 +110,11 @@ def structured_output_args(adapter: str, schema: dict[str, Any], directory: Path
 class SubprocessStructuredReviewAdapter:
     """Drain both streams without exposing exploration output by default."""
 
-    def __init__(self, log_opener: LogOpener | None = None) -> None:
+    def __init__(self, log_opener: TranscriptOpener | None = None) -> None:
         self._log_opener = log_opener or _open_review_log
 
     def review(
-        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False
+        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False, append: bool = False
     ) -> StructuredReviewResult:
         if resolve_executable(invocation.command, invocation.cwd) is None:
             raise AgentCliCommandNotFoundError(invocation.command)
@@ -120,7 +122,7 @@ class SubprocessStructuredReviewAdapter:
         with tempfile.TemporaryDirectory(prefix="agent-flow-review-") as directory:
             args = [*invocation.args, *structured_output_args(invocation.adapter, schema, Path(directory))]
             invocation = replace(invocation, args=args)
-            log = self._log_opener(invocation.output_path) if invocation.output_path is not None else None
+            log = self._log_opener(invocation.output_path, append) if invocation.output_path is not None else None
             sink = _Transcript(log, verbose)
             try:
                 return self._run(invocation, sink, environment)

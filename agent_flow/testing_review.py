@@ -8,7 +8,15 @@ from typing import Any
 
 from agent_flow.config import default_config, load_config
 from agent_flow.models import ProjectConfig
-from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_schema
+from agent_flow.review_schema import (
+    TEXT,
+    TEXTS,
+    ReportViolations,
+    array_schema,
+    enum_schema,
+    object_schema,
+    validate_report_schema,
+)
 from agent_flow.storage import OPTIONS, resolve_paths
 from agent_flow.templates import render_template
 
@@ -116,35 +124,47 @@ def render_testing_review_prompt(config: ProjectConfig) -> str:
 
 
 def validate_testing_review_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
-    validate_schema(report, testing_review_schema(config.flavor), "report", label="testing report")
+    validate_report_schema(report, testing_review_schema(config.flavor), label="testing report")
+    violations: list[str] = []
     if report["flavor"] != config.flavor or report["standard"] != STANDARDS[config.flavor]:
-        raise ValueError("testing report flavor and standard must match the selected review")
-    failures, incomplete = _validate_areas(report["areas"], checklist_items(config.flavor))
-    actionable = _validate_findings(report["findings"], {area["area"] for area in report["areas"]})
+        violations.append("testing report flavor and standard must match the selected review")
+    failures, incomplete = _validate_areas(report["areas"], checklist_items(config.flavor), violations)
+    actionable = _validate_findings(report["findings"], {area["area"] for area in report["areas"]}, violations)
     for area, item in failures:
         if not any(finding["area"] == area and item in finding["checklist_items"] for finding in actionable):
-            raise ValueError("each failing checklist item requires an actionable finding")
-    _validate_documentation(report["documentation"])
+            violations.append(
+                f"area {area!r}, item {item}: needs work without a gap or guidance-conflict finding for that area and item"
+            )
+    _validate_documentation(report["documentation"], violations)
     incomplete |= bool(report["limitations"])
     expected = "needs work" if actionable else "incomplete" if incomplete else "satisfied"
     if report["status"] != expected:
-        raise ValueError(f"testing report must conclude {expected!r} for its findings and coverage")
+        violations.append(f"status is {report['status']!r} but its findings and coverage require {expected!r}")
+    if violations:
+        raise ReportViolations("testing report", violations)
     return report
 
 
-def _validate_areas(areas: list[dict[str, Any]], expected: tuple[str, ...]) -> tuple[list[tuple[str, str]], bool]:
+def _validate_areas(
+    areas: list[dict[str, Any]], expected: tuple[str, ...], violations: list[str]
+) -> tuple[list[tuple[str, str]], bool]:
     names = [entry["area"] for entry in areas]
     if len(set(names)) != len(names) or any(not name.strip() for name in names):
-        raise ValueError("testing report areas must have unique nonempty names")
+        violations.append(f"areas must have unique nonempty names: {names}")
     incomplete = not areas
     failures = []
     for area in areas:
         items = [entry["item"] for entry in area["checklist"]]
         if set(items) != set(expected) or len(items) != len(expected):
-            raise ValueError(f"every testing area must account for all {len(expected)} checklist items exactly once")
+            missing = [item for item in expected if item not in items]
+            repeated = [item for item in expected if items.count(item) > 1]
+            violations.append(
+                f"area {area['area']!r} must account for all {len(expected)} checklist items exactly once"
+                f" (missing: {', '.join(missing) or 'none'}; repeated: {', '.join(repeated) or 'none'})"
+            )
         for entry in area["checklist"]:
             if not entry["evidence"].strip():
-                raise ValueError("testing checklist outcomes require evidence or a reason")
+                violations.append(f"area {area['area']!r}, item {entry['item']}: outcome requires evidence or a reason")
             incomplete |= entry["status"] == "unverified"
             if entry["status"] == "needs work":
                 failures.append((area["area"], entry["item"]))
@@ -152,27 +172,33 @@ def _validate_areas(areas: list[dict[str, Any]], expected: tuple[str, ...]) -> t
     return failures, incomplete
 
 
-def _validate_findings(findings: list[dict[str, Any]], areas: set[str]) -> list[dict[str, Any]]:
+def _validate_findings(findings: list[dict[str, Any]], areas: set[str], violations: list[str]) -> list[dict[str, Any]]:
     identifiers = [finding["id"] for finding in findings]
     if len(set(identifiers)) != len(identifiers) or any(not identifier.strip() for identifier in identifiers):
-        raise ValueError("testing findings require unique nonempty IDs")
+        violations.append(f"findings require unique nonempty IDs: {identifiers}")
     for finding in findings:
-        if finding["area"] not in areas or not finding["checklist_items"]:
-            raise ValueError("testing findings must reference an inventoried area and checklist items")
+        if finding["area"] not in areas:
+            violations.append(f"finding {finding['id']!r}: area {finding['area']!r} is not an inventoried area")
+        if not finding["checklist_items"]:
+            violations.append(f"finding {finding['id']!r} must reference checklist items")
         if not finding["locations"] or any(
             not finding[field].strip() for field in ("title", "evidence", "correction", "verification")
         ):
-            raise ValueError("testing findings require locations, evidence, a correction and verification")
+            violations.append(
+                f"finding {finding['id']!r} requires locations, a title, evidence, a correction and verification"
+            )
     return [finding for finding in findings if finding["kind"] != "suggestion"]
 
 
-def _validate_documentation(proposals: list[dict[str, Any]]) -> None:
+def _validate_documentation(proposals: list[dict[str, Any]], violations: list[str]) -> None:
     for proposal in proposals:
         path = Path(proposal["path"])
         if not proposal["path"].strip() or path.is_absolute() or ".." in path.parts or path.suffix != ".md":
-            raise ValueError("documentation proposals require repository-relative Markdown paths")
+            violations.append(
+                f"documentation proposal {proposal['path']!r} requires a repository-relative Markdown path"
+            )
         if not proposal["purpose"].strip() or not proposal["changes"]:
-            raise ValueError("documentation proposals require a purpose and concrete changes")
+            violations.append(f"documentation proposal {proposal['path']!r} requires a purpose and concrete changes")
 
 
 def human_testing_review_report(report: dict[str, Any]) -> str:

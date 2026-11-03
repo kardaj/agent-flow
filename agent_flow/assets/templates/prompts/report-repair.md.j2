@@ -1,0 +1,31 @@
+agent-flow rejected your {{ review }} report because it violates the report contract. Return one corrected report. Repository: `{{ root }}`.
+
+Do not edit files, review the repository again, mark gates clean, or start further agents. You may read a location the report already cites only to confirm its existing evidence.
+
+## Violations
+
+{% for violation in violations %}
+- {{ violation }}
+{% endfor %}
+
+## How to correct
+
+- Resolve every violation and change nothing else; keep the assessment, its evidence and its wording otherwise intact.
+- Never invent evidence or findings. When resolving a violation would require evidence the report does not contain, disclose the gap as a limitation or unverified outcome, as the original contract allows, instead of asserting a result.
+- Recompute the overall status from the corrected report using the original contract's rules.
+
+## Rejected report
+
+```json
+{{ report }}
+```
+
+## Original instructions
+
+These instructions define the report contract. Use them to correct the report; do not repeat their review procedure.
+
+<original_instructions>
+{{ prompt }}
+</original_instructions>
+
+Return only one JSON object matching the supplied schema.
