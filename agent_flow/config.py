@@ -661,7 +661,7 @@ def _markdown_headings(text: str) -> set[str]:
     return headings
 
 
-def sync_model_defaults(config_path: Path) -> None:
+def sync_model_defaults(config_path: Path, *, dry_run: bool = False) -> bool:
     """Remove legacy Codex policy, preserving other TOML and comments.
 
     The caller validates the existing config before allowing this write.
@@ -682,8 +682,9 @@ def sync_model_defaults(config_path: Path) -> None:
         if removed:
             _prune_empty_policy_tables(document, path)
     after = tomlkit.dumps(document)
-    if after != before:
+    if after != before and not dry_run:
         config_path.write_bytes(after.encode("utf-8"))
+    return after != before
 
 
 def _toml_table_at(document: Any, path: tuple[str, ...]) -> Any:

@@ -34,3 +34,5 @@ Configuration loop:
 5. Validate, replace, and sync as described above, then verify the resolved workflow directories and on-demand prompt output are up to date.
 
 Report the final config changes, validation result, sync result, and any remaining assumptions.
+
+`{{ agent_cli }} sync --dry-run` previews all maintenance without writes. Ordinary sync also migrates supported gate records on a best-effort basis; report partial migration warnings, but do not block normal work or refresh review evidence to clear them. Upgrade shared-storage readers/writers to agent-flow 0.2.0 before writing or migrating version 2 gate records.

@@ -3,11 +3,74 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, AgentCliResult
+from agent_flow.gate_records import write_gate_record
+
+
+class ConcurrentGateReplacement:
+    """A cooperating writer arrives after the byte comparison, before atomic rename."""
+
+    def __init__(self, record: dict[str, Any]) -> None:
+        self.record = record
+        self.blocked = False
+        self.destination: Path | None = None
+
+    def replace(self, source: Path, destination: Path) -> None:
+        self.destination = destination
+        try:
+            write_gate_record(destination, self.record, wait=False)
+        except BlockingIOError:
+            self.blocked = True
+        os.replace(source, destination)
+
+    def finish_waiting_writer(self) -> None:
+        assert self.destination is not None
+        if self.blocked:
+            write_gate_record(self.destination, self.record)
+
+
+class FakeGateFiles:
+    """Owned record bytes with named discovery, read, replacement and interruption faults."""
+
+    def __init__(self, records: dict[Path, bytes]) -> None:
+        self.records = dict(records)
+        self.unreadable: set[Path] = set()
+        self.unlistable: set[Path] = set()
+        self.unwritable: set[Path] = set()
+        self.interrupt_at: Path | None = None
+        self.replaced: list[Path] = []
+
+    def children(self, path: Path, boundary: Path) -> list[Path]:
+        if path in self.unlistable:
+            raise OSError("test-directory-unavailable")
+        return sorted(
+            {
+                path / candidate.relative_to(path).parts[0]
+                for candidate in self.records.keys() | self.unlistable
+                if candidate.is_relative_to(path) and candidate != path
+            }
+        )
+
+    def read(self, path: Path, boundary: Path) -> bytes:
+        if path in self.unreadable:
+            raise OSError("test-record-unreadable")
+        return self.records[path]
+
+    def replace(self, path: Path, boundary: Path, before: bytes, after: bytes) -> None:
+        if path == self.interrupt_at:
+            raise KeyboardInterrupt
+        if path in self.unwritable:
+            raise OSError("test-atomic-replacement-failed")
+        assert self.records[path] == before
+        self.records[path] = after
+        self.replaced.append(path)
 
 
 class FakeAgentCli:
@@ -90,3 +153,130 @@ class StructuredReviewProvider:
                 "structured_output": report,
             }
         ]
+
+
+class WorkflowWorkspace:
+    """Stateful Git/provider process fake; all workflow code runs in real subprocesses."""
+
+    def __init__(self, root: Path):
+        self.base = root
+        self.source = root / "checkout"
+        self.source.mkdir()
+        (self.source / "source.txt").write_text("original\n")
+        self.home = root / "work"
+        self.state = root / "state"
+        self.git_state = root / "git.json"
+        self.checkouts = {}
+        self.add_checkout(self.source)
+        binaries = root / "bin"
+        binaries.mkdir()
+        git = binaries / "git"
+        git.write_text(
+            f"#!{sys.executable}\n"
+            + """import json, os, pathlib, sys
+state = json.loads(pathlib.Path(os.environ["FAKE_GIT_STATE"]).read_text())
+cwd = pathlib.Path.cwd()
+root = next((p for p in [cwd, *cwd.parents] if str(p) in state), None)
+if root is None:
+    print("fatal: not a git repository", file=sys.stderr)
+    sys.exit(128)
+data = state[str(root)]
+args = sys.argv[1:]
+if args == ["rev-parse", "--show-toplevel"]: print(root)
+elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
+elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
+    if not data["branch"]: sys.exit(1)
+    print(data["branch"])
+elif args == ["remote"]: print("\\n".join(data["remotes"]))
+elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
+elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
+    sys.stdout.write("".join(path + "\\0" for path in data.get("files", ["source.txt"])))
+elif args == ["ls-files", "--stage", "-z"]:
+    sys.stdout.write("".join("160000 " + commit + " 0\\t" + path + "\\0" for path, commit in data.get("gitlinks", {}).items()))
+else:
+    print("Unexpected Git operation: " + repr(args), file=sys.stderr)
+    sys.exit(90)
+"""
+        )
+        git.chmod(0o755)
+        for provider in ("codex", "claude"):
+            executable = binaries / provider
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                + """import json, os, pathlib, sys
+pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys.argv[1:], "cwd": os.getcwd()}))
+pathlib.Path(os.environ["FAKE_PROVIDER_LOG"] + ".home").write_text(os.environ.get("CODEX_HOME" if pathlib.Path(sys.argv[0]).name == "codex" else "CLAUDE_CONFIG_DIR", ""))
+if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
+    sys.stdout.write(pathlib.Path(events).read_text())
+"""
+            )
+            executable.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+            "AGENT_FLOW_HOME": str(self.home),
+            "AGENT_FLOW_STATE_HOME": str(self.state),
+            "AGENT_FLOW_USER_CONFIG": str(root / "settings.toml"),
+            "FAKE_GIT_STATE": str(self.git_state),
+            "FAKE_PROVIDER_LOG": str(root / "provider.json"),
+        }
+
+    def add_checkout(self, path: Path, remote: str = "git@github.com:example/project.git"):
+        path.mkdir(exist_ok=True)
+        (path / "source.txt").write_text("original\n")
+        self.checkouts[str(path)] = {
+            "branch": "main",
+            "git_dir": str(self.base / "gitdirs" / path.name),
+            "head": "a" * 40,
+            "remotes": {"origin": remote},
+        }
+        self.save()
+
+    def save(self):
+        self.git_state.write_text(json.dumps(self.checkouts))
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
+        result = subprocess.run(
+            ["agent-flow", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            input=input_text,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+            assert result.returncode != 0, result.stdout
+        return result
+
+    def json(self, *args: str, **kwargs):
+        if args[0] == "implement":
+            self.run(*args, **kwargs)
+            return {"current": self.json("agent", "current", **kwargs)}
+        return json.loads(self.run(*args, **kwargs).stdout)
+
+    def init(self):
+        self.run("init", "--mode", "stealth", "--no-agent")
+        return self.json("agent", "paths")
+
+    def brief(self, slug="example"):
+        path = Path(self.run("new", slug).stdout.strip())
+        self.mark("brief-review", path)
+        return path
+
+    def mark(self, gate: str, path: Path, **kwargs):
+        return self.json(
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            gate,
+            "--target",
+            str(path),
+            "--review-agent-id",
+            "fake-reviewed",
+            **kwargs,
+        )

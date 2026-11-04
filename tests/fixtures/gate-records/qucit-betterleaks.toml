@@ -1,0 +1,50 @@
+[extend]
+useDefault = true
+
+# Scoped per rule, not global: a global allowlist also filters rule components, so a test_-named
+# label beside a real multi-part token (e.g. a Tableau PAT name) would drop the real token.
+
+[[rules]]
+id = "generic-password"
+[[rules.allowlists]]
+description = "Org convention: a credential value starting with test- / test_ is a test fixture, never a secret."
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[^:\s]{0,128}:['"]?test[-_]|['"]?test[-_][^:]*:?['"]?$)''']
+
+[[rules.allowlists]]
+description = "Docker-network-local postgres default: a password that is exactly `postgres` is the image default, never a secret."
+regexTarget = "secret"
+regexes = ['''^['"]?postgres['"]?$''']
+
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Org convention: a credential value starting with test- / test_ is a test fixture, never a secret."
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[^:\s]{0,128}:['"]?test[-_]|['"]?test[-_][^:]*:?['"]?$)''']
+
+[[rules]]
+id = "generic-credential-uri"
+[[rules.allowlists]]
+description = "Org convention: a credential value starting with test- / test_ is a test fixture, never a secret."
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[^:\s]{0,128}:['"]?test[-_]|['"]?test[-_][^:]*:?['"]?$)''']
+
+[[rules.allowlists]]
+description = "Docker-network-local postgres default: a password that is exactly `postgres` is the image default, never a secret."
+regexTarget = "secret"
+regexes = ['''^['"]?postgres['"]?$''']
+
+[[rules]]
+id = "curl-auth-user"
+[[rules.allowlists]]
+description = "Org convention: a credential value starting with test- / test_ is a test fixture, never a secret."
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[^:\s]{0,128}:['"]?test[-_]|['"]?test[-_][^:]*:?['"]?$)''']
+
+[[rules]]
+id = "curl-auth-header"
+[[rules.allowlists]]
+description = "Org convention: a credential value starting with test- / test_ is a test fixture, never a secret."
+regexTarget = "secret"
+regexes = ['''(?i)^(?:[^:\s]{0,128}:['"]?test[-_]|['"]?test[-_][^:]*:?['"]?$)''']

@@ -12,6 +12,8 @@ Migration leaves symlinked installation and skill directories intact and skips i
 
 Developers reinstall manually with uv tool install --force --reinstall . after changing the source package; sync never reinstalls the tool.
 
+Sync also converts supported gate records to the explicit version 2 format on a best-effort basis. Upgrade shared-storage readers/writers to agent-flow 0.2.0 first. `agent-flow agent sync --dry-run` previews all maintenance without writes; ordinary sync reports partial migration warnings without blocking continued work. Legacy records remain readable without immediate migration. See [gate record compatibility and migration](gate-records.md) for formats, storage boundaries, recovery and historical-artifact staleness.
+
 ## Personal setup
 
 ```sh

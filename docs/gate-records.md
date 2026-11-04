@@ -1,0 +1,59 @@
+# Gate record compatibility and migration
+
+Gate schema version 2 requires agent-flow **0.2.0 or later**. The compatible Git revision will be assigned when this change is committed/released; the implementation currently exists as uncommitted source, so there is no compatible commit identifier to install yet. For revision-based installs, use the eventual commit/release containing this reader, not an earlier 0.1.0 revision. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Older binaries are not assumed to understand version 2. Upgraded readers continue accepting legacy records without requiring migration first.
+
+## Representation
+
+A missing `schema_version` identifies the legacy representation. Other version values are unsupported and fail closed. Legacy workspace entries are strings:
+
+```json
+{
+  "workspace_files": {
+    "pipeline_ctl/api.py": "<existing fingerprint>"
+  }
+}
+```
+
+New writes use version 2 and algorithm-labelled entries:
+
+```json
+{
+  "schema_version": 2,
+  "workspace_files": {
+    "pipeline_ctl/api.py": {"sha256": "<same existing fingerprint>"},
+    "vendor/submodule": {"sha256": "<existing gitlink fingerprint>"},
+    "@execution": {"sha256": "<existing execution fingerprint>"},
+    "@workflow": {"sha256": "<existing prompt fingerprint>"},
+    "@head": {"git_commit": "<existing Git commit ID>"}
+  }
+}
+```
+
+The placeholders above describe values, not valid digests. SHA-256 values are 64 lowercase hexadecimal characters. Git identities use the existing Git object-ID contract (40 or 64 lowercase hexadecimal characters, excluding the all-zero identity). `@execution`, `@workflow` and `@head` retain their existing stealth meanings; embedded files bearing those names remain ordinary SHA-256 file fingerprints. Each version 2 entry has exactly its documented label; a Git identity is never labelled SHA-256, even when it has 64 characters. Top-level fields such as `target_hash`, `active_brief_hash` and `workspace_fingerprint` retain their existing representations. Duplicate JSON members, non-standard constants such as `NaN`/`Infinity`, non-finite numbers, and excessive nesting (64 container levels or more) are rejected with a record diagnostic rather than aborting status or migration.
+
+The `sha256` label identifies the algorithm, not a plain file-byte checksum. Regular-file fingerprints hash the user-executable flag (`b"1"` or `b"0"`), a NUL byte and contents. Symlinks hash link text with the same executable-state prefix. Gitlinks preserve their indexed commit, initialized/uninitialized state, initialized checkout HEAD and recursive child fingerprints. Workspace aggregation still uses the original ordered path and raw-value inputs, including stealth metadata. Encoding a record does not recompute or alter these inputs or any digest.
+
+Invalidated records can remain as small as `{"schema_version": 2, "gate": "implementation-review", "readiness": "invalidated", "reason": "withdrawn", "recorded_at": "<original time>"}`. Incomplete records keep missing evidence missing. Neither versioning nor migration makes such a record ready. Readers validate fields that are present and normalize entries before freshness comparison and added/changed/removed diagnostics. Unsupported versions report `record_schema_unsupported`; malformed evidence reports `record_invalid` with record-path and problem details. Neither result is a fresh review. Valid non-ready and incomplete records retain their normal `not_ready` or `record_outdated` meaning.
+
+## Operator procedure
+
+1. Upgrade all readers and writers sharing storage to at least 0.2.0. A migration is optional for continued use of legacy reviews, but new gate writes already use version 2.
+2. Preview the selected project's entire sync operation with `agent-flow agent sync --dry-run`. Storage selection remains after `agent`, for example `agent-flow agent --home ~/work --mode stealth sync --dry-run`. Operator root syntax remains `agent-flow sync --dry-run` with root storage options before the command.
+3. Run the same command without `--dry-run`. Sync performs its normal maintenance and automatically migrates supported gate records on a best-effort basis. It prints each record outcome and totals. Partial conversion produces warnings, not a migration-induced nonzero exit status or a workflow prerequisite. Other fatal sync errors still fail normally.
+4. Inspect warnings and retry sync when convenient. Each record replacement is atomic, retains permissions and checks that evidence has not changed during conversion. Upgraded gate writers and migration coordinate with a native lock on the stable parent directory, held across the comparison and replacement; migration skips a busy directory with a warning. These locks create no workflow artifacts and dry-run does not acquire them. Direct file edits and older binaries do not participate in that protocol, which is another reason to upgrade all writers first. An interrupted run leaves each record original or fully converted; repeated sync leaves current record bytes untouched. No review evidence is recalculated to make a failed or stale review pass.
+
+Dry-run performs no writes, creates no directories and does not alter configuration, ignore entries, retired installation files or queued-gate locations. It previews that existing maintenance as well as gate conversion. Discovery and read/write failures are reported explicitly; an inaccessible subtree has unknown coverage rather than an invented record count. No-record projects need no special repair. A partial migration leaves usable legacy reviews available, and unrelated work can continue. A malformed record still cannot satisfy its affected gate; that is the ordinary evidence rule, not a global migration blocker.
+
+Embedded discovery is bounded to `changes/current/gates/*.json`, `changes/briefs/.gates/*.json`, `changes/done/*/gates/*.json` and `changes/archived/*/*/gates/*.json`. It does not search saved JSON/log artifacts. Stealth discovery stays in the selected project's machine-local state: `brief-gates/*.json`, `executions/*/gates/*.json` and `checkouts/*/*/gates/*.json`, including records for completed or abandoned attempts. It neither selects those executions nor imports their verification. Stealth has no supported gate archive in the external work repository; portable artifacts, other projects and verification available only on other machines remain untouched. Symlinks escaping these storage boundaries are rejected and reported.
+
+Conversion preserves all original review evidence, including reviewer identity, time, readiness/invalidation fields, target and target digest, active-brief digest, workspace entries, aggregate fingerprint and unrelated fields. It does not approve work, change brief/execution status, move historical records or mutate Git. Existing sync maintenance, including its older queued-brief relocation rule, still applies independently.
+
+Historical gate files can themselves be fingerprinted by a later review. Migrating those files legitimately changes the later review's workspace and can make it stale. Sync preserves that later review's original evidence and lets normal freshness diagnostics report the change. Do not silently refresh it to avoid the stale result.
+
+`Project.sync()` keeps returning the same `Project`, including after partial gate conversion. Partial migration emits `agent_flow.gate_records.GateMigrationWarning`; its `report.entries` provides each path, outcome and reason, and `report.totals` separates migrated, current, failed and discovery-failed counts. Capture this warning to inspect failures. No migration-specific exception or completion flag blocks further operations. Existing fatal sync exceptions retain their behavior.
+
+## Scanner acceptance
+
+Fixture provenance, immutable configuration identity and content hash, scanner version, and expected baseline are maintained in `tests/fixtures/gate-records/provenance.json`. Execution results and sanitized before/after reports belong in the change workbook and its evidence artifacts.
+
+Run the real scanner acceptance test with `BETTERLEAKS_BIN=/absolute/path/to/betterleaks uv run --active pytest tests/test_gate_scanner.py`; the binary must report exactly 1.8.1. Without that explicit prerequisite the test skips with a reason; a fake scanner cannot satisfy this proof. The test reproduces 18 `generic-api-key` and two `new-relic-user-api-id` findings on legacy evidence, checks zero on converted evidence, and verifies both rules still detect the same non-secret fingerprint values placed in credential contexts elsewhere in gate JSON and ordinary code/config files. It enables no provider validation, exclusions, inline ignores or rule weakening. Scanner installation is not a runtime prerequisite for agent-flow.

@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,15 @@ from agent_flow.executions import (
     update_execution,
 )
 from agent_flow.flavors import RETIRED_SURFACE_IDS, surface_rows
+from agent_flow.gate_records import (
+    LocalGateFiles,
+    MigrationReport,
+    migrate_gate_records,
+    normalized_files,
+    parse_gate_record,
+    warn_partial_migration,
+    write_gate_record,
+)
 from agent_flow.models import (
     CURRENT_DIR,
     GateName,
@@ -110,48 +120,96 @@ def init_project(
     return config
 
 
-def sync_project(root: Path) -> ProjectConfig:
+@dataclass
+class SyncReport:
+    """Prospective or applied maintenance, separate from the configuration return API."""
+
+    changes: list[str] = field(default_factory=list)
+    gates: MigrationReport | None = None
+
+
+def sync_project(root: Path, *, dry_run: bool = False, report: SyncReport | None = None) -> ProjectConfig:
     """Refresh defaults and workflow directories, removing retired installation files."""
 
-    config = _sync_project_config(root)
-    if config.paths.mode == "stealth":
-        return config
-    _remove_retired_installation(config)
-    _refresh_workflow_directories(config)
+    supplied_report = report is not None
+    report = report if report is not None else SyncReport()
+    config = _sync_project_config(root, dry_run=dry_run, changes=report.changes)
+    report.gates = migrate_gate_records(config.paths, dry_run=dry_run)
+    if config.paths.mode != "stealth":
+        _remove_retired_installation(config, dry_run=dry_run, changes=report.changes)
+        _refresh_workflow_directories(config, dry_run=dry_run, changes=report.changes)
+    if not supplied_report:
+        warn_partial_migration(report.gates)
     return config
 
 
-def _sync_project_config(root: Path) -> ProjectConfig:
+def _sync_project_config(root: Path, *, dry_run: bool = False, changes: list[str] | None = None) -> ProjectConfig:
     root = root.resolve()
     config = load_config(root)
     config_path = config.paths.config
     if not config_path.exists():
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
     _raise_for_config_validation(validate_config(root, config_path, current_flavor=config.flavor))
-    sync_model_defaults(config_path)
+    if sync_model_defaults(config_path, dry_run=dry_run) and changes is not None:
+        changes.append(f"Normalize configuration: {config_path}")
     return load_config(root)
 
 
-def _refresh_workflow_directories(config: ProjectConfig) -> None:
+def _refresh_workflow_directories(
+    config: ProjectConfig, *, dry_run: bool = False, changes: list[str] | None = None
+) -> None:
     for directory in (config.paths.briefs, config.paths.current, config.paths.done, config.paths.gate_dir):
-        directory.mkdir(parents=True, exist_ok=True)
-    _migrate_queued_brief_gate(config)
+        if not directory.exists() and not directory.is_symlink():
+            if changes is not None:
+                changes.append(f"Create directory: {directory}")
+            if not dry_run:
+                directory.mkdir(parents=True, exist_ok=True)
+    _migrate_queued_brief_gate(config, dry_run=dry_run, changes=changes)
     if config.integration.manage_gitignore:
-        ensure_current_gitignored(config)
+        ensure_current_gitignored(config, dry_run=dry_run, changes=changes)
 
 
-def _remove_retired_installation(config: ProjectConfig) -> None:
+def _remove_retired_installation(
+    config: ProjectConfig, *, dry_run: bool = False, changes: list[str] | None = None
+) -> None:
     root = config.paths.root
+    _remove_retired_assets(config, dry_run=dry_run, changes=changes)
+    _remove_retired_skill(config, dry_run=dry_run, changes=changes)
+    for path, cleanup in (
+        (config.paths.agents_md, _remove_agents_md_instruction),
+        (root / "pyproject.toml", _remove_pyproject_metadata),
+    ):
+        if path.resolve().is_relative_to(root):
+            if cleanup(path, dry_run=dry_run) and changes is not None:
+                changes.append(f"Remove retired metadata: {path}")
+
+
+def _remove_retired_assets(config: ProjectConfig, *, dry_run: bool, changes: list[str] | None) -> None:
+    root = config.paths.root
+    actions = changes if changes is not None else []
     directory = config.paths.agent_flow_dir
     if not directory.is_symlink() and directory.resolve().is_relative_to(root):
+        removed = set()
         for name in ("cli.sh", "agent-flow.pyz", "templates"):
             path = directory / name
             if path.is_symlink() or path.is_file():
-                path.unlink()
+                removed.add(path)
+                if not dry_run:
+                    path.unlink()
             elif path.is_dir():
-                shutil.rmtree(path)
-        if directory.is_dir() and not any(directory.iterdir()):
-            directory.rmdir()
+                removed.add(path)
+                if not dry_run:
+                    shutil.rmtree(path)
+            if path in removed:
+                actions.append(f"Remove retired installation: {path}")
+        if directory.is_dir() and not any(path not in removed for path in directory.iterdir()):
+            actions.append(f"Remove empty installation directory: {directory}")
+            if not dry_run:
+                directory.rmdir()
+
+
+def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list[str] | None) -> None:
+    root = config.paths.root
     skill_dir = root / config.adapters.codex.skill_dir
     skill = skill_dir / "SKILL.md"
     if (
@@ -159,15 +217,15 @@ def _remove_retired_installation(config: ProjectConfig) -> None:
         and skill_dir.resolve().is_relative_to(root)
         and (skill.is_file() or skill.is_symlink())
     ):
-        skill.unlink()
-        if not any(skill_dir.iterdir()):
-            skill_dir.rmdir()
-    for path, cleanup in (
-        (config.paths.agents_md, _remove_agents_md_instruction),
-        (root / "pyproject.toml", _remove_pyproject_metadata),
-    ):
-        if path.resolve().is_relative_to(root):
-            cleanup(path)
+        if changes is not None:
+            changes.append(f"Remove retired skill: {skill}")
+        if not dry_run:
+            skill.unlink()
+        if not any(path != skill for path in skill_dir.iterdir()):
+            if changes is not None:
+                changes.append(f"Remove empty skill directory: {skill_dir}")
+            if not dry_run:
+                skill_dir.rmdir()
 
 
 def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None) -> str:
@@ -441,48 +499,73 @@ def gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> d
             and (config.paths.root / target).parent == config.paths.briefs
         )
     ):
-        return _gate_result(gate_name, None, "brief_revision_changed")
+        return _stored_gate_status(config, gate_name, target, blocked_reason="brief_revision_changed")
     return _stored_gate_status(config, gate_name, target)
 
 
-def _stored_gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> dict[str, Any]:
+def _stored_gate_status(
+    config: ProjectConfig, gate_name: str, target: Path | None, *, blocked_reason: str | None = None
+) -> dict[str, Any]:
     try:
         record_path = _gate_record_path(config, gate_name, target)
     except ValueError:
         if gate_name != GateName.BRIEF_REVIEW.value:
             raise
         record_path = _gate_record_path(config, gate_name)
-    if not record_path.exists():
-        return _gate_result(gate_name, None, "no_record")
-    record = json.loads(record_path.read_text())
+    try:
+        record = parse_gate_record(record_path.read_bytes())
+        recorded_files = normalized_files(record, stealth=config.paths.mode == "stealth")
+    except FileNotFoundError:
+        return _gate_result(gate_name, None, blocked_reason or "no_record")
+    except (OSError, ValueError, UnicodeError) as exc:
+        reason = getattr(exc, "reason", "record_invalid")
+        return _gate_result(gate_name, None, reason, detail=f"{record_path}: {exc}")
+    if blocked_reason:
+        return _gate_result(gate_name, None, blocked_reason)
+    return _validated_gate_status(config, gate_name, record, recorded_files, target)
+
+
+def _validated_gate_status(
+    config: ProjectConfig, gate_name: str, record: dict[str, Any], recorded_files: dict[str, str], target: Path | None
+) -> dict[str, Any]:
     if record.get("readiness") != "ready":
         return _gate_result(gate_name, record, "not_ready")
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
-        if any(key not in record for key in ("workspace_fingerprint", "workspace_files", "active_brief_hash")):
-            return _gate_result(gate_name, record, "record_outdated")
-        try:
-            fingerprint, files = _workspace_fingerprint(config)
-            active_brief_hash = _active_brief_hash(config)
-        except (GitWorkspaceError, OSError) as exc:
-            return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
-        recorded_files = record["workspace_files"]
-        if fingerprint != record["workspace_fingerprint"]:
-            changes = {
-                "added": sorted(files.keys() - recorded_files.keys()),
-                "changed": sorted(
-                    path for path in files.keys() & recorded_files.keys() if files[path] != recorded_files[path]
-                ),
-                "removed": sorted(recorded_files.keys() - files.keys()),
-            }
-            return _gate_result(gate_name, record, "workspace_changed", changes=changes)
-        if active_brief_hash != record["active_brief_hash"]:
-            return _gate_result(gate_name, record, "target_changed")
+        result = _implementation_record_status(config, gate_name, record, recorded_files)
+        if result is not None:
+            return result
     return _gate_target_status(config, gate_name, record, target)
+
+
+def _implementation_record_status(
+    config: ProjectConfig, gate_name: str, record: dict[str, Any], recorded_files: dict[str, str]
+) -> dict[str, Any] | None:
+    if any(key not in record for key in ("workspace_fingerprint", "workspace_files", "active_brief_hash")):
+        return _gate_result(gate_name, record, "record_outdated")
+    try:
+        fingerprint, files = _workspace_fingerprint(config)
+        active_brief_hash = _active_brief_hash(config)
+    except (GitWorkspaceError, OSError) as exc:
+        return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
+    if fingerprint != record["workspace_fingerprint"]:
+        changes = {
+            "added": sorted(files.keys() - recorded_files.keys()),
+            "changed": sorted(
+                path for path in files.keys() & recorded_files.keys() if files[path] != recorded_files[path]
+            ),
+            "removed": sorted(recorded_files.keys() - files.keys()),
+        }
+        return _gate_result(gate_name, record, "workspace_changed", changes=changes)
+    if active_brief_hash != record["active_brief_hash"]:
+        return _gate_result(gate_name, record, "target_changed")
+    return None
 
 
 def _gate_target_status(
     config: ProjectConfig, gate_name: str, record: dict[str, Any], target: Path | None
 ) -> dict[str, Any]:
+    if "target_hash" not in record:
+        return _gate_result(gate_name, record, "record_outdated")
     recorded_target = (
         Path(record["target"]) if gate_name == GateName.IMPLEMENTATION_REVIEW.value and record.get("target") else None
     )
@@ -663,7 +746,7 @@ def mark_gate_clean(
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    write_gate_record(path, record, stealth=config.paths.mode == "stealth")
     return path
 
 
@@ -679,7 +762,7 @@ def invalidate_gate(config: ProjectConfig, gate_name: str, reason: str, target: 
         "reason": reason,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    write_gate_record(path, record, stealth=config.paths.mode == "stealth")
     return path
 
 
@@ -879,11 +962,11 @@ def _doctor_retired_surface_warnings(config: ProjectConfig) -> list[ValidationMe
     ]
 
 
-def _remove_pyproject_metadata(path: Path) -> None:
+def _remove_pyproject_metadata(path: Path, *, dry_run: bool = False) -> bool:
     """Remove the owned table while preserving the rest of the TOML document."""
 
     if not path.exists():
-        return
+        return False
     import tomlkit
 
     text = path.read_text()
@@ -893,7 +976,10 @@ def _remove_pyproject_metadata(path: Path) -> None:
         del tool["agent-flow"]
         updated = tomlkit.dumps(document)
         if updated != text:
-            path.write_text(updated)
+            if not dry_run:
+                path.write_text(updated)
+            return True
+    return False
 
 
 def adapter_settings(config: ProjectConfig, provider: str) -> tuple[str, list[str], str]:
@@ -989,7 +1075,9 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
     }
 
 
-def ensure_current_gitignored(config: ProjectConfig) -> None:
+def ensure_current_gitignored(
+    config: ProjectConfig, *, dry_run: bool = False, changes: list[str] | None = None
+) -> None:
     """Ensure local change state is ignored by Git."""
 
     gitignore = config.paths.root / ".gitignore"
@@ -1005,7 +1093,10 @@ def ensure_current_gitignored(config: ProjectConfig) -> None:
         for entry in expected:
             if entry not in lines:
                 lines.append(entry)
-        gitignore.write_text("\n".join(lines).rstrip() + "\n")
+        if changes is not None:
+            changes.append(f"Update workflow ignore entries: {gitignore}")
+        if not dry_run:
+            gitignore.write_text("\n".join(lines).rstrip() + "\n")
 
 
 def current_is_gitignored(config: ProjectConfig) -> bool:
@@ -1025,22 +1116,25 @@ def _gitignore_lists(config: ProjectConfig, path: Path) -> bool:
     return _gitignore_entry(config, path) in gitignore.read_text().splitlines()
 
 
-def _remove_agents_md_instruction(path: Path) -> None:
+def _remove_agents_md_instruction(path: Path, *, dry_run: bool = False) -> bool:
     """Remove only a marked managed block, keeping surrounding user instructions."""
     if not path.exists():
-        return
+        return False
     text = path.read_text()
     if AGENTS_SNIPPET_START not in text:
-        return
+        return False
     before, rest = text.split(AGENTS_SNIPPET_START, 1)
     if AGENTS_SNIPPET_END not in rest:
-        return
+        return False
     _, after = rest.split(AGENTS_SNIPPET_END, 1)
     updated = "\n\n".join(part for part in (before.rstrip(), after.strip()) if part.strip())
+    if dry_run:
+        return True
     if updated:
         path.write_text(updated + "\n")
     else:
         path.unlink()
+    return True
 
 
 def hash_file(path: Path) -> str:
@@ -1135,7 +1229,9 @@ def _gate_record_path(config: ProjectConfig, gate_name: str, target: Path | None
     return config.paths.gate_dir / f"{safe_name}.json"
 
 
-def _migrate_queued_brief_gate(config: ProjectConfig) -> None:
+def _migrate_queued_brief_gate(
+    config: ProjectConfig, *, dry_run: bool = False, changes: list[str] | None = None
+) -> None:
     """Move a legacy queued brief review record without replacing a newer per-brief record."""
 
     if (config.paths.current / "CHANGE.md").exists():
@@ -1144,11 +1240,17 @@ def _migrate_queued_brief_gate(config: ProjectConfig) -> None:
     if not legacy.is_file():
         return
     try:
-        record = json.loads(legacy.read_text())
+        LocalGateFiles.checked(legacy, config.paths.root / "changes")
+        record = parse_gate_record(legacy.read_bytes())
+        normalized_files(record)
         target = Path(record["target"])
         destination = _gate_record_path(config, GateName.BRIEF_REVIEW.value, target)
+        LocalGateFiles.checked(destination, config.paths.root / "changes")
     except (OSError, ValueError, KeyError, TypeError):
         return
     if destination != legacy and not destination.exists():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        legacy.replace(destination)
+        if changes is not None:
+            changes.append(f"Move queued brief gate: {legacy} -> {destination}")
+        if not dry_run:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            legacy.replace(destination)

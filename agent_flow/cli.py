@@ -44,6 +44,7 @@ from agent_flow.testing_review import (
 from agent_flow.workflow import (
     PROMPT_NAMES,
     ActiveChangeExistsError,
+    SyncReport,
     activate_change,
     alignment_review_plan,
     artifacts_add,
@@ -218,17 +219,37 @@ def configure(provider: str | None) -> None:
 
 
 @cli.command()
-def sync() -> None:
-    """Remove legacy Codex policy and refresh workflow setup."""
+@click.option("--dry-run", is_flag=True, help="Preview all maintenance and gate migrations without writing.")
+def sync(dry_run: bool) -> None:
+    """Refresh workflow setup and migrate gate records on a best-effort basis."""
 
+    report = SyncReport()
     try:
-        config = sync_project(discover_root())
+        config = sync_project(discover_root(), dry_run=dry_run, report=report)
     except Exception as exc:
+        _print_sync_report(report, dry_run=dry_run)
         raise click.ClickException(str(exc)) from exc
-    click.echo(f"Synchronized agent-flow for {config.name} ({config.flavor}).")
+    _print_sync_report(report, dry_run=dry_run)
+    verb = "Previewed synchronization" if dry_run else "Synchronized agent-flow"
+    click.echo(f"{verb} for {config.name} ({config.flavor}).")
     if config.paths.mode == "stealth":
         click.echo(f"External config: {config.paths.config}")
         return
+
+
+def _print_sync_report(report: SyncReport, *, dry_run: bool) -> None:
+    for change in report.changes:
+        click.echo(f"{'Would: ' if dry_run else ''}{change}")
+    if report.gates is None:
+        click.echo("Gate migration: not run.")
+        return
+    for entry in report.gates.entries:
+        failed = entry["outcome"] in {"failed", "discovery_failed"}
+        detail = f": {entry['reason']}" if entry["reason"] else ""
+        click.echo(f"{'Warning: ' if failed else ''}{entry['outcome']}: {entry['path']}{detail}", err=failed)
+    totals = ", ".join(f"{name}={count}" for name, count in report.gates.totals.items())
+    coverage = "complete" if report.gates.complete else "partial; work can continue"
+    click.echo(f"Gate migration{' preview' if dry_run else ''}: {totals}; coverage={coverage}.")
 
 
 @cli.command("new")

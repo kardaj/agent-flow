@@ -1,0 +1,73 @@
+{
+  "active_brief_hash": "a2efe1e554c008ade596c0ab02a559ce72b8cd50cf19dff1eaf9b85277d329c8",
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-04T12:41:30+01:00",
+  "review_agent_id": "01a1a659-4cb0-76b3-894b-3cec8737bb7e",
+  "schema_version": 2,
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "a2efe1e554c008ade596c0ab02a559ce72b8cd50cf19dff1eaf9b85277d329c8",
+  "workspace_files": {
+    "alembic/versions/08b3633e1829_application_auth_integration.py": {
+      "sha256": "2d2887881aeef74892663cb7544dc9b2085ba9aa99d713f56f9601537d9455ce"
+    },
+    "alembic/versions/a4867778b3ef_make_all_sources_accessible_to_qucit_.py": {
+      "sha256": "4bc3be0cb66e5f61b4263b8abc9f288ee2ed351f0516ccc144a33a48863e7207"
+    },
+    "changes/archived/0013-independent-archive-estimates/baed3a73a04540a99c8b9edbbcc74cff/merge-resolution-auth-mock.txt": {
+      "sha256": "103a061f8ef49e90980114e046753958afcaabd4500c1202f50dec497f598c05"
+    },
+    "changes/archived/0013-independent-archive-estimates/baed3a73a04540a99c8b9edbbcc74cff/merge-resolution-auth-scenarios.log": {
+      "sha256": "1ac715fdac4581aee36f7a58da866d3ef8bca4850e41b5ce119277da94199320"
+    },
+    "changes/archived/0013-independent-archive-estimates/baed3a73a04540a99c8b9edbbcc74cff/merge-resolution-auth-source.txt": {
+      "sha256": "3f8becd692fbe937631189b1642a0c921b21b8ff17ff400e20ba5f9d7604c536"
+    },
+    "changes/briefs/0016-application-inventory-read-access.md": {
+      "sha256": "a2efe1e554c008ade596c0ab02a559ce72b8cd50cf19dff1eaf9b85277d329c8"
+    },
+    "infra/checks/authentication_auth_sandbox.json": {
+      "sha256": "b930c9e07bc971375b25afc15bffd09f3694d5334e1a4334920cf012919a1ef9"
+    },
+    "infra/checks/indexation_auth_sandbox.json": {
+      "sha256": "ef9f5eb00ff212e798b416b83b54c4eefda0fa1b42fc416f740e6a21793d2dde"
+    },
+    "infra/docker/compose-int-authentication.test.yml": {
+      "sha256": "90498861cf2b23c9077e043d4b5c9a0bfc5bda18f6dcadda203da3363ed54c23"
+    },
+    "infra/newrelic.ini": {
+      "sha256": "cf92a09c0d2ad51832694f47a26199b7a690062cecc50a36409cdf64556b4472"
+    },
+    "infra/newrelic_celery.ini": {
+      "sha256": "67db5cf5806857dd8bc3cb3c63614efba23447d300d8e1d09ae03736411b192e"
+    },
+    "openapi.yml": {
+      "sha256": "aed64d6065e8ec3e51f392491a8bf5ddf0e2c51cc71d2eeae1d09d9edea129ff"
+    },
+    "pipeline_ctl/api.py": {
+      "sha256": "9b5b373a989dd206b2edba85c0f14938ed2b2d58f025b89384e8e7c09d635959"
+    },
+    "pipeline_ctl/common/scripts/auth_checks.py": {
+      "sha256": "cf102ad87f1608251258a35fe27405811d274fce578642c438a47ce91796cd3d"
+    },
+    "pipeline_ctl/tests/authorization/matrix/openapi_docs.json": {
+      "sha256": "06a8249d8eba98d2a6832308fbd6854a2a988041c2afa21217f32aca6c9a0d93"
+    },
+    "pipeline_ctl/tests/test_compose_secret_wiring.py": {
+      "sha256": "63105b7aa81b451998480e6e822eff9e89fd4302862c5ca9a77c331e090697ef"
+    },
+    "pipeline_ctl/tests/test_config_secrets.py": {
+      "sha256": "d42449e7d7ff11a52866f65b3ca627b630df03390801704514c777f7a1fdc8e0"
+    },
+    "pipeline_ctl/tests/views/datastore/test_datastore_application_access.py": {
+      "sha256": "f336d4ad1fb6265fb2770c4b1aa0b6572435900cf591db72d6fc6873bd13ef09"
+    },
+    "pipeline_ctl/tests/views/datastore/test_datastore_domain_user_access.py": {
+      "sha256": "cf561b1ea0d69feb045f0d32bbfc33d998607e416d03b91b4ef83b863837b2c1"
+    },
+    "pipeline_ctl/tests/views/datastore/test_datastore_qucit_read_access.py": {
+      "sha256": "8c11daadd34507d9e3a5036b6f80d3dfa221a1de8a4c63078108479bf409b61b"
+    }
+  },
+  "workspace_fingerprint": "f682be9654d55ec37198d075fe73e5d38797b190bb1ef90db16565a47bb8667f"
+}
