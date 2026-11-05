@@ -639,7 +639,7 @@ def test_installed_cli_ignores_retired_surface_without_rewriting_config(tmp_path
         assert "- `public_api`: Public API\n- `configuration`: Configuration" in with_retired
         assert "- `tests`:" not in with_retired
         assert "Unknown configured surface (requires repair)" not in with_retired
-        if mode != "configure":
+        if mode not in {"configure", "init-config"}:
             config_path.write_text(
                 before.decode().replace('"public_api", "tests", "configuration"', '"public_api", "configuration"')
             )
@@ -1833,9 +1833,9 @@ def test_installed_cli_configure_preserves_surface_preferences_when_config_canno
     assert "launching configure with repair context so the agent can repair it" in result.stderr
     assert "Config status: agent-flow.config could not be loaded" in prompt
     assert RETIRED_KEY_HINT in prompt
-    enabled_surfaces = prompt.split("Current enabled contact surfaces:", 1)[1].split(
-        "Contact-surface ownership model:", 1
-    )[0]
+    assert "Flavor source: explicit" in prompt
+    assert "Surface source: explicit" in prompt
+    enabled_surfaces = prompt.split("Current enabled contact surfaces:", 1)[1].split("Configuration decisions:", 1)[0]
     expected_ids = [
         surface_id if surface_id in SURFACE_CATALOG else json.dumps(surface_id).replace("`", r"\u0060")
         for surface_id in surface_ids
@@ -1894,9 +1894,12 @@ def test_installed_cli_configure_uses_configured_flavor_defaults_when_surfaces_a
         text=True,
     )
     prompt = captured.read_text()
-    enabled_surfaces = prompt.split("Current enabled contact surfaces:", 1)[1].split(
-        "Contact-surface ownership model:", 1
-    )[0]
+    assert "Flavor source: explicit" in prompt
+    assert "Surface source: default" in prompt
+    assert "Copy its exact valid values" not in prompt
+    enabled_surfaces = prompt.split(
+        "Suggested contact surfaces from defaults; these are not established user preferences:", 1
+    )[1].split("Configuration decisions:", 1)[0]
 
     assert re.findall(r"^- `([^`]+)`:", enabled_surfaces, re.MULTILINE) == default_surfaces_for_flavor("web-app")
 
@@ -1915,6 +1918,9 @@ def test_cli_configure_launches_with_fallback_config_when_config_file_is_missing
     assert default_config(project_dir).name == "unconfigured-project"
     assert "Config status: agent-flow.config could not be loaded" in agent_cli.invocations[0].prompt
     assert f"missing agent-flow.config: {project_dir / 'agent-flow.config'}" in agent_cli.invocations[0].prompt
+    assert "Configuration source: missing" in agent_cli.invocations[0].prompt
+    assert "Flavor source: default" in agent_cli.invocations[0].prompt
+    assert "Surface source: default" in agent_cli.invocations[0].prompt
 
 
 def test_installed_cli_implement_and_sync_still_reject_retired_config_keys(tmp_path: Path) -> None:

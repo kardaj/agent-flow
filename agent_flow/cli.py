@@ -600,18 +600,23 @@ def agent_validate_brief(brief: str) -> None:
 @agent_validate.command("config")
 @click.option("--intended", type=click.Path(path_type=Path), required=True)
 @click.option("--initial", is_flag=True, help="Allow first-run initial project flavor selection.")
-def agent_validate_config(intended: Path, initial: bool) -> None:
+@click.option("--allow-flavor-change", is_flag=True, help="Allow a user-requested change to a saved project flavor.")
+def agent_validate_config(intended: Path, initial: bool, allow_flavor_change: bool) -> None:
     """Validate an intended config file against the current config."""
 
     root = discover_root()
     try:
-        current_flavor: str | None = load_config(root).flavor
+        current_flavor = load_config(root).configured_flavor
     except Exception as exc:
         result = validate_config(root, intended, allow_initial_flavor_change=True)
         result.warnings.append(ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}"))
         _json(result.to_dict())
         return
-    _json(validate_config(root, intended, current_flavor=current_flavor, allow_initial_flavor_change=initial).to_dict())
+    _json(
+        validate_config(
+            root, intended, current_flavor=current_flavor, allow_initial_flavor_change=initial or allow_flavor_change
+        ).to_dict()
+    )
 
 
 @agent_validate.command("brief-review")
@@ -1107,6 +1112,8 @@ def _repair_config_context(root: Path, config_path: Path) -> ProjectConfig:
         name = raw_name if isinstance(raw_name, str) and raw_name.strip() else fallback.name
         flavor = raw_flavor if isinstance(raw_flavor, str) and raw_flavor in FLAVOR_SURFACES else fallback.flavor
         fallback = default_config(root, name=name, flavor=flavor)
+        if raw_flavor == flavor:
+            fallback = replace(fallback, configured_flavor=flavor)
     surfaces = data.get("surfaces")
     if not isinstance(surfaces, dict):
         return fallback

@@ -1,19 +1,41 @@
-You are configuring an initialized repository for agent-flow. Make the smallest safe update to the resolved configuration at `{{ paths.config }}`, then run sync.
+{% if configuration_source == "bootstrap" %}
+You are performing first-run agent-flow configuration. Tailor the bootstrap configuration at `{{ paths.config }}` to this repository and its existing workflow.
+{% else %}
+Configure agent-flow at `{{ paths.config }}` to match this repository and its existing workflow. Distinguish saved explicit choices from resolved defaults before making changes.
+{% endif %}
 
-{% set validate_flags = "" %}
-{% set completion_noun = "configuration" %}
-{% include "partials/setup-reference.md.j2" %}
+Configuration source: {{ configuration_source }}
+Flavor source: {{ flavor_source }}
+Surface source: {{ surface_source }}
 
-
+{% if surface_source == "explicit" %}
 Current enabled contact surfaces:
+{% else %}
+Suggested contact surfaces from defaults; these are not established user preferences:
+{% endif %}
 
 {% for surface in surfaces -%}
 - `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
-Surface preferences:
+Configuration decisions:
 
-- The existing `[surfaces].enabled` list is a user-owned preference. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change it; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `{{ paths.config }}`, retain valid string selections in their original relative order, and ask the user how to resolve the invalid entries.
+1. Read `{{ paths.config }}` if present. If it cannot be loaded, treat repairing it as the first task: recover explicit choices from that raw file and prepare the repair before replacing it; fallback values do not establish user intent. Never infer that a saved config is untouched bootstrap merely because it matches defaults.
+2. Inspect repository structure, package/build metadata, relevant instructions, canonical docs, test guidance, and existing workflow prompts. Infer the primary project flavor from what the repository builds and maintains, not from the resolved fallback. For several packages, use inline `[components.<id>]` tables with required `path` and `flavor` and optional scoped canonical docs and test-review settings. Keep one repository-wide workflow; do not install package configs or invent a dependency/ownership graph.
+3. Map existing workflow requirements to supported configuration using `{{ agent_cli }} config help`: select contact surfaces, canonical documentation paths, test-review checklist paths/sections, and `visual_moments.instruction` when existing instructions require visual evidence. Use supported surface IDs and inspect the full catalog rather than limiting selection to the currently rendered list. Explain material requirements that available settings cannot express, including stricter contracts introduced by a selection.
+{% if flavor_source == "explicit" %}
+4. Preserve the saved explicit flavor during repairs and migrations. If repository evidence contradicts it, report the mismatch; change it only when the user requests that change, validating with `--allow-flavor-change`. Do not describe the request as missing authorization when the user has already supplied it.
+{% else %}
+4. Choose the supported root flavor that best matches the repository. Bootstrap and fallback values are suggestions, not choices to preserve.
+{% endif %}
+{% if surface_source == "explicit" %}
+5. The saved explicit `[surfaces].enabled` list is a user-owned preference. Copy its exact valid values and ordering during repairs and migrations unless the user asks to change it. Report mismatches with repository evidence instead of silently replacing preferences with defaults. If it contains an invalid ID or non-string entry, inspect the exact raw list in `{{ paths.config }}`, retain valid string selections in their original relative order, and ask the user how to resolve the invalid entries.
+{% else %}
+5. Select focused contact surfaces from repository evidence and the existing workflow. Start from the selected flavor's defaults, then explain material additions or omissions; do not carry forward defaults from an unrelated fallback flavor. An enabled surface is available to future briefs; individual briefs select only surfaces whose behavior changes.
+{% endif %}
+6. Summarize the proposed flavor, surfaces, documentation, testing checklist, and visual evidence settings with brief evidence for each choice. Ask only material questions that inspection cannot answer; this summary is not an approval gate. Keep changes focused on configuration and normal sync maintenance. Do not launch testing-review or other independent reviews unless the user requests them; configuring a checklist does not require running an assessment.
+7. Validate, replace, and sync using the mechanics below. Verify resolved paths and representative on-demand prompts, especially `clarify`, for the intended coverage. Report mechanical validation separately from the evidence that the configuration fits the repository; a clean doctor result does not establish that fit.
+
 {% if retired_configured_surfaces %}
 - The raw `[surfaces].enabled` list contains `tests`, which is retired and no longer supported. Drop `tests` from the intended config while keeping every other entry in its original order, and tell the user you removed it without asking first. This retirement is the sole exception to preserving valid surface preferences.
 {% if has_only_retired_surfaces %}
@@ -25,16 +47,10 @@ Surface preferences:
 - This config sets retired workflow path settings: {% for key in retired_settings %}`{{ key }}`{% if not loop.last %}, {% endif %}{% endfor %}. Remove these entries in the next intended config.
 {% endif %}
 
-Configuration loop:
+{% set validate_flags = " --initial" if flavor_source != "explicit" else "" %}
+{% set completion_noun = "configuration" %}
+{% include "partials/setup-reference.md.j2" %}
 
-For multiple packages, use inline `[components.<id>]` tables in the selected root config, with required `path` and `flavor` and optional scoped canonical docs and test-review settings. These supplement optional shared guidance and retain one repository-wide workflow. Adding components does not require changing the initialized root flavor or its explicit surface preferences. Do not install package configs or infer a dependency/ownership graph.
-
-1. If the invocation context reports that `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, then validate, replace, and sync.
-2. Read `{{ paths.config }}`, then inspect on-demand prompt output, canonical docs, and repository structure where they affect configuration.
-3. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
-4. Keep edits focused on `{{ paths.config }}` and do not change `[project].flavor` for an initialized project.
-5. Validate, replace, and sync as described above, then verify the resolved workflow directories and on-demand prompt output are up to date.
-
-Report the final config changes, validation result, sync result, and any remaining assumptions.
+Report the final config choices and their evidence, validation result, sync result, prompt verification, and any remaining assumptions or coverage limits.
 
 `{{ agent_cli }} sync --dry-run` previews all maintenance without writes. Ordinary sync also migrates supported gate records on a best-effort basis; report partial migration warnings, but do not block normal work or refresh review evidence to clear them. Upgrade shared-storage readers/writers to agent-flow 0.2.0 before writing or migrating version 2 gate records.

@@ -195,6 +195,7 @@ class ProjectConfig:
     visual_moments_instruction: str | None = None
     alignment_review: ReviewerSettings = ReviewerSettings(model=ALIGNMENT_REVIEW.model, effort=ALIGNMENT_REVIEW.effort)
     components: dict[str, ComponentConfig] = field(default_factory=dict)
+    configured_flavor: str | None = None
 
 
 @dataclass

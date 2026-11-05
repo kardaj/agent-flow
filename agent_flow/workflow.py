@@ -1155,9 +1155,27 @@ def hash_file(path: Path) -> str:
 
 def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
     configured_surfaces = config.configured_surfaces if config.configured_surfaces is not None else config.surfaces
+    configuration_source = (
+        "bootstrap" if mode == "init-config" else "saved" if config.paths.config.is_file() else "missing"
+    )
     return {
         "project_name": config.name,
         "project_flavor": config.flavor,
+        "configuration_source": configuration_source,
+        "flavor_source": (
+            "bootstrap"
+            if configuration_source == "bootstrap"
+            else "explicit"
+            if config.configured_flavor
+            else "default"
+        ),
+        "surface_source": (
+            "bootstrap"
+            if configuration_source == "bootstrap"
+            else "explicit"
+            if config.configured_surfaces is not None
+            else "default"
+        ),
         "mode": mode,
         "cli": cli_command(config.paths),
         "agent_cli": agent_command(config.paths),

@@ -150,7 +150,9 @@ def load_config(root: Path) -> ProjectConfig:
 def default_config(root: Path, *, name: str | None = None, flavor: str = "python-lib") -> ProjectConfig:
     """Return the default typed config for a root, used when the config file cannot be loaded."""
 
-    return config_from_data(root, {"project": {"name": name or root.name, "flavor": flavor}})
+    return replace(
+        config_from_data(root, {"project": {"name": name or root.name, "flavor": flavor}}), configured_flavor=None
+    )
 
 
 def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
@@ -216,7 +218,8 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         flavor=flavor,
         paths=ProjectPaths.from_root(root, agents_md_path=instructions.agents_md_path),
         surfaces=tuple(surface for surface in configured_surfaces if surface not in RETIRED_SURFACE_IDS),
-        configured_surfaces=configured_surfaces,
+        configured_surfaces=configured_surfaces if "enabled" in surfaces else None,
+        configured_flavor=flavor if "flavor" in project else None,
         retired_settings={
             f"workflow.{key}": workflow_data[key]
             for key in ("briefs_dir", "current_dir", "done_dir")
@@ -574,7 +577,7 @@ def _validate_project(
         errors.append(
             ValidationMessage(
                 "project_flavor_change",
-                "project.flavor changes are not valid configure edits for an initialized project",
+                "changing an explicit project.flavor requires --allow-flavor-change, or --initial during first-run tailoring",
                 "project.flavor",
             )
         )
@@ -864,7 +867,7 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "project",
-                "use": "Identify the project and its flavor; the flavor is chosen once during first-run configuration.",
+                "use": "Infer missing or bootstrap flavors from repository evidence. Preserve a saved explicit flavor during repairs; use validate config --allow-flavor-change only when the user requests a flavor change. --initial remains available for first-run tailoring.",
                 "fields": {
                     "name": "project display name",
                     "flavor": sorted(FLAVOR_SURFACES),
@@ -873,10 +876,11 @@ def config_help() -> dict[str, Any]:
             {
                 "table": "surfaces",
                 "use": (
-                    "Select contact surfaces the workflow should emphasize. The existing enabled list is user-owned "
+                    "Select contact surfaces the workflow should emphasize. A saved explicit enabled list is user-owned "
                     "and config migrations preserve its valid values and ordering unless the user explicitly changes "
                     "it; invalid IDs or non-string entries require an explicit repair decision instead of default "
-                    "replacement."
+                    "replacement. Missing lists and first-run bootstrap values are defaults to tailor from repository "
+                    "evidence and existing workflow prompts, not established user preferences."
                 ),
                 "fields": {"enabled": sorted(SURFACE_CATALOG)},
             },

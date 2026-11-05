@@ -12,6 +12,12 @@ The person may run a CLI command, write configuration, import a library, call an
 
 A change may select both `api` and `backend_integration` when it changes an owned endpoint contract and independently changes what the app user sees. Keep each subsection focused on its user and do not duplicate unchanged schemas.
 
+## Configuration
+
+`configure` distinguishes missing configuration from saved explicit flavor and surface choices. Its prompt inspects repository metadata, docs and existing workflow prompts before selecting supported settings. The initial assistant launched by `init` treats bootstrap values as suggestions; later configure sessions preserve saved explicit preferences during repairs and migrations. Defaulted values are not user preferences, and an explicit surface list keeps its valid values and ordering unless the user requests a change or an ID is retired. Configuration validation checks supported settings, not whether the selected flavor or surfaces match the repository.
+
+`agent validate config --intended <path>` allows flavor selection when no explicit current flavor exists and protects a saved explicit flavor from accidental replacement. Use `--initial` during first-run tailoring or `--allow-flavor-change` when the user requests a correction to a saved flavor. Both flags validate without replacing the config; apply it only after `ok: true`, then sync. Setup does not launch an independent testing assessment unless requested.
+
 ## Implementation Launch
 
 Repositories with nonempty `[components]` use one repository-wide workflow with scoped package context. Discovery/status include declared component IDs, roots and flavors; `agent paths` adds `component:<id>` source paths while preserving the shared workflow locations. Configuration authors use required `path` and `flavor` fields with optional scoped canonical-document and checklist settings. Brief authors keep shared behavior and cross-package contracts once, with affected-component details under `Component Changes`; unknown component subsection IDs fail validation. The exact configuration, scope, alignment coverage and version-2 testing-report contracts are in [monorepo workflows](monorepos.md). Repositories without components preserve existing behavior.

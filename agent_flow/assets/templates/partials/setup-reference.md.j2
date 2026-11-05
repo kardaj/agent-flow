@@ -1,7 +1,6 @@
 Mechanics:
 
 - Inspect state with `{{ agent_cli }} status`, setup diagnostics (including deprecated legacy prompt artifacts) with `{{ agent_cli }} doctor`, paths with `{{ agent_cli }} paths`, and exact model-facing prompts with `{{ agent_cli }} prompt <mode>`.
-- Assess testing practices against a bundled per-flavor standard with `{{ agent_cli }} testing-review --flavor python-lib`. This read-only assessment proposes documentation and a bounded improvement backlog; it never initializes a repository, edits tests or records a gate. Inspect its prompt with `{{ agent_cli }} prompt testing-review --flavor python-lib`.
 - Apply changes in this order: write the intended config to a temporary file in the resolved workflow workspace, run `{{ agent_cli }} validate config --intended <path>{{ validate_flags }}`, replace `{{ paths.config }}` only when validation returns `ok: true`, then run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}Sync removes legacy Codex policy from the external config only; do not install files in the source checkout.{% else %}Sync removes legacy Codex policy, refreshes workflow directories and ignore entries, and removes retired installation files and managed repository instructions.{% endif %}
 
 - If validation or sync fails, report the failure and do not claim {{ completion_noun }} is complete.
