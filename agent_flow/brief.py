@@ -149,6 +149,20 @@ def validate_brief(config: ProjectConfig, path: Path) -> ValidationResult:
     _validate_frontmatter_identity(config, brief, errors)
     _validate_required_sections(config, brief, errors)
     _validate_surfaces(config, brief, errors, warnings)
+    if config.components:
+        section = section_text_by_heading(brief.body).get("component changes", "")
+        in_fence = False
+        for line in section.splitlines():
+            if line.lstrip().startswith(("```", "~~~")):
+                in_fence = not in_fence
+            if not in_fence and (match := re.match(r"^###\s+(.+?)\s*$", line)):
+                identifier = match.group(1).strip("` ")
+                if identifier not in config.components:
+                    errors.append(
+                        ValidationMessage(
+                            "component_unknown", f"unknown component in Component Changes: {identifier}", str(path)
+                        )
+                    )
     if config.visual_moments_instruction and config.visual_moments_instruction.strip():
         _, moment_errors = parse_visual_moments(brief.body, path)
         errors.extend(moment_errors)
@@ -317,7 +331,7 @@ def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, er
 
 
 def _validate_required_sections(config: ProjectConfig, brief: ChangeBrief, errors: list[ValidationMessage]) -> None:
-    flavor = str(brief.frontmatter.get("project_flavor") or config.flavor)
+    flavor = "python-lib" if config.components else str(brief.frontmatter.get("project_flavor") or config.flavor)
     for slot in _missing_required_slots(brief.body, flavor):
         errors.append(
             ValidationMessage("required_slot_missing", f"missing required canonical slot: {slot}", str(brief.path))

@@ -177,6 +177,16 @@ REQUIRED_SLOTS_BY_FLAVOR: dict[str, tuple[str, ...]] = {
     ),
 }
 
+FLAVOR_SURFACES.update(
+    {
+        "swift-lib": ("public_api", "packaging", "configuration", "observability"),
+        "typescript-backend": FLAVOR_SURFACES["python-backend"],
+        "python-cli": ("public_api", "configuration", "packaging", "observability", "external_integrations"),
+    }
+)
+for _flavor in ("swift-lib", "typescript-backend", "python-cli"):
+    REQUIRED_SLOTS_BY_FLAVOR[_flavor] = REQUIRED_SLOTS_BY_FLAVOR["python-lib"]
+
 
 def surface_rows(surface_ids: list[str] | tuple[str, ...]) -> list[dict[str, object]]:
     """Return prompt-friendly surface metadata, flagging unknown configured ids."""

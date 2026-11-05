@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -13,6 +14,7 @@ from agent_flow.defaults import ALIGNMENT_REVIEW, ALIGNMENT_REVIEW_ROLES, CODEX_
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS, SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
+    ComponentConfig,
     GitSettings,
     InstructionSettings,
     IntegrationSettings,
@@ -47,6 +49,7 @@ _ROOT_TABLES = (
     "canonical_docs",
     "test_review",
     "visual_moments",
+    "components",
 )
 
 _TABLE_KEYS: dict[str, tuple[str, ...]] = {
@@ -166,6 +169,7 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     git_data = _table(data, "git")
 
     flavor = _string(project, "flavor", "project.flavor", "python-lib")
+    components = _components(root, data)
     workflow = WorkflowSettings(
         sequence_digits=_integer(workflow_data, "sequence_digits", "workflow.sequence_digits", 4),
         start_launches_agent=_boolean(workflow_data, "start_launches_agent", "workflow.start_launches_agent", True),
@@ -194,11 +198,20 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         model=ALIGNMENT_REVIEW.model,
         effort=ALIGNMENT_REVIEW.effort,
     )
-    configured_surfaces = _string_tuple(
-        surfaces, "enabled", "surfaces.enabled", tuple(default_surfaces_for_flavor(flavor))
+    defaults = (
+        list(
+            dict.fromkeys(
+                surface
+                for component in components.values()
+                for surface in default_surfaces_for_flavor(component.flavor)
+            )
+        )
+        if components
+        else default_surfaces_for_flavor(flavor)
     )
+    configured_surfaces = _string_tuple(surfaces, "enabled", "surfaces.enabled", tuple(defaults))
 
-    return ProjectConfig(
+    config = ProjectConfig(
         name=_string(project, "name", "project.name", root.name),
         flavor=flavor,
         paths=ProjectPaths.from_root(root, agents_md_path=instructions.agents_md_path),
@@ -228,7 +241,50 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         ),
         canonical_docs=_canonical_docs(data),
         test_review=_test_review_settings(data),
+        components=components,
     )
+    if components:
+        for doc_id, paths in config.canonical_docs.items():
+            for path in paths:
+                _source_path(root, path, f"canonical_docs.{doc_id}.paths", directory=False)
+        result = validate_test_review(config)
+        if result.errors:
+            error = result.errors[0]
+            raise ConfigError(error.path or "test_review", error.message)
+    return config
+
+
+def _source_path(root: Path, value: str, key: str, *, directory: bool) -> None:
+    selected = root / value
+    if not _is_safe_relative_config_path(value) or not selected.resolve().is_relative_to(root.resolve()):
+        raise ConfigError(key, f"{key} must resolve inside the source checkout: {value!r}")
+    if not (selected.is_dir() if directory else selected.is_file()):
+        raise ConfigError(key, f"{key} does not name an existing {'directory' if directory else 'file'}: {value!r}")
+
+
+def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
+    result = {}
+    for identifier, value in _table(data, "components").items():
+        key = f"components.{identifier}"
+        if not identifier.strip() or not isinstance(value, dict):
+            raise ConfigError(key, f"{key} must be a named component table")
+        for field in value:
+            if field not in {"path", "flavor", "canonical_docs", "test_review"}:
+                _reject_key(f"{key}.{field}", value[field])
+        for field in ("path", "flavor"):
+            if field not in value:
+                raise ConfigError(f"{key}.{field}", f"{key}.{field} is required")
+        path = _string(value, "path", f"{key}.path", "")
+        flavor = _string(value, "flavor", f"{key}.flavor", "")
+        _source_path(root, path, f"{key}.path", directory=True)
+        if flavor not in FLAVOR_SURFACES:
+            raise ConfigError(f"{key}.flavor", f"{key}.flavor must be one of {', '.join(FLAVOR_SURFACES)}")
+        docs = _canonical_docs(value, prefix=key + ".")
+        for doc_id, paths in docs.items():
+            for document in paths:
+                _source_path(root, document, f"{key}.canonical_docs.{doc_id}.paths", directory=False)
+        result[identifier] = ComponentConfig(path, flavor, docs, _test_review_settings(value, prefix=key + "."))
+    return result
 
 
 def _provider_settings(adapters: dict[str, Any], provider: str, command: str, **extra: str) -> ProviderSettings:
@@ -253,11 +309,11 @@ def _reviewer_settings(
     )
 
 
-def _canonical_docs(data: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+def _canonical_docs(data: dict[str, Any], *, prefix: str = "") -> dict[str, tuple[str, ...]]:
     canonical_docs = _table(data, "canonical_docs")
     documents: dict[str, tuple[str, ...]] = {}
     for doc_id, doc in canonical_docs.items():
-        dotted = f"canonical_docs.{doc_id}"
+        dotted = f"{prefix}canonical_docs.{doc_id}"
         if not isinstance(doc, dict):
             raise ConfigError(dotted, f"{dotted} must be a TOML table")
         for key in doc:
@@ -267,18 +323,21 @@ def _canonical_docs(data: dict[str, Any]) -> dict[str, tuple[str, ...]]:
     return documents
 
 
-def _test_review_settings(data: dict[str, Any]) -> TestReviewSettings | None:
+def _test_review_settings(data: dict[str, Any], *, prefix: str = "") -> TestReviewSettings | None:
     if "test_review" not in data:
         return None
-    table = _table(data, "test_review")
+    table = _table(data, "test_review", f"{prefix}test_review")
+    for key in table:
+        if key not in {"checklist_path", "checklist_section"}:
+            _reject_key(f"{prefix}test_review.{key}", table[key])
     if "checklist_path" not in table:
         raise ConfigError(
-            "test_review.checklist_path",
-            "test_review.checklist_path is required when test_review is configured",
+            f"{prefix}test_review.checklist_path",
+            f"{prefix}test_review.checklist_path is required when test_review is configured",
         )
     return TestReviewSettings(
-        checklist_path=_string(table, "checklist_path", "test_review.checklist_path", ""),
-        checklist_section=_optional_string(table, "checklist_section", "test_review.checklist_section", None),
+        checklist_path=_string(table, "checklist_path", f"{prefix}test_review.checklist_path", ""),
+        checklist_section=_optional_string(table, "checklist_section", f"{prefix}test_review.checklist_section", None),
     )
 
 
@@ -421,6 +480,39 @@ def retired_setting_warnings(config: ProjectConfig) -> list[ValidationMessage]:
 
 
 def validate_test_review(config: ProjectConfig) -> ValidationResult:
+    """Validate shared and component checklists without losing their scope."""
+    errors = list(_validate_test_review(config).errors)
+    for identifier, component in config.components.items():
+        result = _validate_test_review(replace(config, test_review=component.test_review))
+        for error in result.errors:
+            errors.append(
+                ValidationMessage(
+                    error.code,
+                    error.message.replace("test_review.", f"components.{identifier}.test_review."),
+                    (error.path or "test_review").replace("test_review", f"components.{identifier}.test_review", 1),
+                )
+            )
+        if component.test_review:
+            try:
+                _source_path(
+                    config.paths.root,
+                    component.test_review.checklist_path,
+                    f"components.{identifier}.test_review.checklist_path",
+                    directory=False,
+                )
+            except ConfigError as exc:
+                errors.append(ValidationMessage("path_value_invalid", str(exc), exc.key))
+    if config.components and config.test_review:
+        try:
+            _source_path(
+                config.paths.root, config.test_review.checklist_path, "test_review.checklist_path", directory=False
+            )
+        except ConfigError as exc:
+            errors.append(ValidationMessage("path_value_invalid", str(exc), exc.key))
+    return ValidationResult(ok=not errors, errors=errors)
+
+
+def _validate_test_review(config: ProjectConfig) -> ValidationResult:
     """Validate the configured test-review checklist file and section."""
 
     test_review = config.test_review
@@ -759,6 +851,17 @@ def config_help() -> dict[str, Any]:
         ],
         "do_not_edit_directly": [],
         "extension_points": [
+            {
+                "table": "components.<id>",
+                "use": "Declare package context within one repository-wide workflow. Optional scoped authorities supplement shared guidance; paths resolve against the source checkout, including in stealth mode.",
+                "fields": {
+                    "path": "required existing source-relative package directory; '.' is valid",
+                    "flavor": sorted(FLAVOR_SURFACES),
+                    "canonical_docs.<doc_id>.paths": "optional source-relative documentation paths",
+                    "test_review.checklist_path": "required source-relative Markdown path when a component checklist is configured",
+                    "test_review.checklist_section": "optional checklist heading",
+                },
+            },
             {
                 "table": "project",
                 "use": "Identify the project and its flavor; the flavor is chosen once during first-run configuration.",

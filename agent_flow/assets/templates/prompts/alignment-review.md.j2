@@ -32,15 +32,24 @@ You are reviewing the whole repository, read-only, for alignment with its config
 - It reports confirmed mismatches with rule citations, expected and observed behavior, concrete repository evidence and the smallest correction. Unverified concerns and missing coverage are limitations. It must not use current implementation to settle documentation conflicts or invent new requirements.
 - Include the child's identity and verified contributions in the relevant document `coverage` evidence. If it is unavailable, fails or leaves areas unreviewed, disclose that limitation; coordinator self-review cannot substitute for this mandatory pass.
 
-{% if test_review %}
+{% if test_review or checklists %}
 ## Test checklist
 
+{% if test_review %}
 - Checklist file: `{{ test_review.checklist_path }}`
 {% if test_review.checklist_section -%}
 - Checklist section: `{{ test_review.checklist_section }}`
 - Apply only the configured section and its nested content.
 {% else -%}
 - Apply the entire checklist file.
+{% endif %}
+{% endif %}
+{% if components %}
+For every configured checklist scope, assign workers to the applicable source/test areas. Root testing rules apply repository-wide and component rules supplement them. Report each area's scope in `test_checklist.areas[].area` using the exact prefix listed below, followed by its area name; preserve separate coverage even when paths or local names repeat.
+{% for scope, checklist in checklists.items() %}
+- Scope {{ scope | tojson }}: prefix {{ checklist_area_prefix(scope) | tojson }}; file {{ checklist.checklist_path | tojson }}; section {{ checklist.checklist_section | tojson }}.
+{% endfor %}
+The singular `test_checklist.path` and `section` fields retain the root selection (or null); scoped area entries establish all component checklist coverage. The canonical document inventory also includes each configured checklist so its rules and scope are reviewed.
 {% endif %}
 - Launch one or more read-only checklist workers for disjoint code/test areas, applying each applicable checklist item to all existing test scenarios, including unchanged tests. Assign shared fixtures and cross-area behavior to an explicit worker. Each worker inventories its areas and reports checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and code/test locations.
 - Include worker identities and verified contributions in each checklist area's evidence. Even when no tests or applicable checklist items exist, a worker must report its inventory and explain not-applicability. Coordinator self-review cannot substitute for these configured checklist workers.
@@ -52,7 +61,7 @@ You are reviewing the whole repository, read-only, for alignment with its config
 - For Codex, the coordinator uses fixed package policy `{{ alignment_selection.model }}` with effort `{{ alignment_selection.effort }}`. Use the generic `default` agent for each child and set its complete selection explicitly:
   - Documentation reviewer: model `{{ alignment_roles.documentation.model }}`, reasoning effort `{{ alignment_roles.documentation.effort }}`.
   - Repository-alignment reviewer: model `{{ alignment_roles.repository.model }}`, reasoning effort `{{ alignment_roles.repository.effort }}`.
-{% if test_review %}
+{% if test_review or checklists %}
   - Code/test checklist workers: model `{{ alignment_roles.checklist.model }}`, reasoning effort `{{ alignment_roles.checklist.effort }}`.
 {% endif %}
 - Start Codex children with `fork_turns="none"` and provide their full scoped instructions and inputs; do not inherit the coordinator's conversation. Do not use a built-in or custom role whose configuration overrides the assigned model/effort. Sub-agents inherit the parent's read-only permissions. There is no alignment model/effort environment override.

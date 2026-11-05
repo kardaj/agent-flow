@@ -55,7 +55,9 @@ Critical Contact Surfaces contract shape:
 {% endif %}
 {% if ui_surfaces | select("in", enabled) | list %}
 - {% for surface in ui_surfaces if surface in enabled %}`{{ surface }}`{% if not loop.last %}, {% endif %}{% endfor %}: describe the app user's action and visible result, including the relevant failure, accessibility, language, or offline behavior.
-{% if "ui" in enabled and project_flavor in ["swift-app", "web-app"] %}
+{% if "ui" in enabled and config.components %}
+- For component-aware app UI, describe copy, layout and user flows under the affected component in `Component Changes`, including accessibility and failure states. Keep cross-component UI contracts once in the shared contact surfaces and reference them locally. A `### ui` entry can reference those component details without repeating them; the retained root flavor does not require separate top-level app sections.
+{% elif "ui" in enabled and project_flavor in ["swift-app", "web-app"] %}
 - For app UI, write the full UI contract in `Copy` and `Design And Layout`. A `### ui` entry refers to those sections and adds only behavior they cannot express, such as an accessibility identifier a test depends on; do not repeat copy or layout there.
 {% endif %}
 {% endif %}

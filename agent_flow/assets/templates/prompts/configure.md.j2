@@ -27,6 +27,8 @@ Surface preferences:
 
 Configuration loop:
 
+For multiple packages, use inline `[components.<id>]` tables in the selected root config, with required `path` and `flavor` and optional scoped canonical docs and test-review settings. These supplement optional shared guidance and retain one repository-wide workflow. Adding components does not require changing the initialized root flavor or its explicit surface preferences. Do not install package configs or infer a dependency/ownership graph.
+
 1. If the invocation context reports that `{{ paths.config }}` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, then validate, replace, and sync.
 2. Read `{{ paths.config }}`, then inspect on-demand prompt output, canonical docs, and repository structure where they affect configuration.
 3. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.

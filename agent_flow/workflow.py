@@ -28,6 +28,7 @@ from agent_flow.brief import (
     validate_brief,
     write_brief,
 )
+from agent_flow.components import canonical_groups, checklist_area_prefix, checklists, component_rows
 from agent_flow.config import (
     CONFIG_FILE_NAME,
     initial_config_text,
@@ -244,6 +245,8 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
         context["documentation_review_contract"] = render_prompt(config, "review-docs")
     prompt = render_template(f"prompts/{mode}.md.j2", context)
+    if config.components:
+        prompt += "\n\n" + render_template("partials/components.md.j2", context)
     if config.paths.mode == "stealth":
         prompt += (
             "\n\nStealth storage contract:\n"
@@ -267,6 +270,7 @@ def status(config: ProjectConfig) -> dict[str, Any]:
 
     return {
         "project": {"name": config.name, "flavor": config.flavor},
+        **({"components": component_rows(config)} if config.components else {}),
         "storage": explain(config.paths),
         "paths": paths_dict(config),
         "briefs": sorted(config.paths.display(path) for path in config.paths.briefs.glob("*.md")),
@@ -295,6 +299,10 @@ def paths_dict(config: ProjectConfig) -> dict[str, str]:
         "agents_md": str(paths.agents_md),
         "gates": str(paths.gate_dir),
         "artifacts_registry": str(paths.artifacts_registry),
+        **{
+            f"component:{identifier}": str(paths.root / component.path)
+            for identifier, component in config.components.items()
+        },
     }
 
 
@@ -905,7 +913,7 @@ def doctor(config: ProjectConfig) -> ValidationResult:
                 str(legacy_prompt),
             )
         )
-    for doc_id, paths in config.canonical_docs.items():
+    for doc_id, paths in canonical_groups(config).items():
         for relative_path in paths:
             canonical_doc = config.paths.root / relative_path
             if not canonical_doc.is_file():
@@ -1032,7 +1040,9 @@ def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = 
 def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
     """Return a standalone repository review against configured canonical docs."""
 
-    if not any(config.canonical_docs.values()):
+    if not any(config.canonical_docs.values()) and not any(
+        paths for component in config.components.values() for paths in component.canonical_docs.values()
+    ):
         raise ValueError("alignment-review requires documentation paths configured under canonical_docs.<id>.paths")
     return _review_plan(config, "alignment-review", agent)
 
@@ -1159,7 +1169,10 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),
         "retired_settings": config.retired_settings,
         "visual_moments_instruction": config.visual_moments_instruction,
-        "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in config.canonical_docs.items()},
+        "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in canonical_groups(config).items()},
+        "components": component_rows(config),
+        "checklists": checklists(config),
+        "checklist_area_prefix": checklist_area_prefix,
         "test_review": config.test_review,
         "config": config,
     }

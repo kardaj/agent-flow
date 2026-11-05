@@ -165,6 +165,16 @@ class TestReviewSettings:
 
 
 @dataclass(frozen=True)
+class ComponentConfig:
+    """Package context inside one repository workflow, without file ownership."""
+
+    path: str
+    flavor: str
+    canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    test_review: TestReviewSettings | None = None
+
+
+@dataclass(frozen=True)
 class ProjectConfig:
     """Project configuration used by CLI and library workflows."""
 
@@ -184,6 +194,7 @@ class ProjectConfig:
     retired_settings: dict[str, Any] = field(default_factory=dict)
     visual_moments_instruction: str | None = None
     alignment_review: ReviewerSettings = ReviewerSettings(model=ALIGNMENT_REVIEW.model, effort=ALIGNMENT_REVIEW.effort)
+    components: dict[str, ComponentConfig] = field(default_factory=dict)
 
 
 @dataclass

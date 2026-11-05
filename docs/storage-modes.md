@@ -4,6 +4,8 @@ Agent-flow supports embedded installations and a personal stealth workflow. Embe
 
 ## Embedded setup
 
+Both storage modes support [inline component context](monorepos.md) in the selected root configuration. Package roots, canonical docs and testing checklists resolve against the source checkout even when configuration lives externally. Package directories share one repository-wide brief store and execution context. Scoped documentation layers are optional; component setup does not create package configs, instructions or workflow directories in the source checkout. Existing discovery and explicit storage-selection precedence are unchanged.
+
 Install agent-flow on PATH before working in either mode; repositories provide no CLI fallback. Embedded mode commits only configuration in agent-flow.config and Change Briefs under changes/. Its current-work state stays under changes/current/. Prompts and brief templates always come from the installed package.
 
 After upgrading, run agent-flow sync manually in each embedded repository to remove retired installation files, local template files, generated Codex skills, marked repository instructions, and owned pyproject metadata. Sync preserves unrelated files and instructions, removes legacy Codex model/effort settings, and refreshes workflow directories and ignore entries. Legacy instruction and metadata settings remain accepted but have no effect beyond selecting the instruction and skill cleanup paths. Stealth sync leaves source files untouched and leaves old template directories in the external store unused.

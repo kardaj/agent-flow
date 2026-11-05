@@ -32,7 +32,13 @@ def checklist_items(flavor: str) -> tuple[str, ...]:
     return tuple(str(number) for number in range(1, CHECKLIST_SIZES[flavor] + 1))
 
 
-def testing_review_schema(flavor: str) -> dict[str, Any]:
+def testing_review_schema(flavor: str | ProjectConfig) -> dict[str, Any]:
+    if isinstance(flavor, ProjectConfig):
+        if flavor.components:
+            from agent_flow.monorepo_review import report_schema
+
+            return report_schema()
+        flavor = flavor.flavor
     standard = STANDARDS[flavor]
     items = checklist_items(flavor)
     return object_schema(
@@ -90,6 +96,12 @@ def testing_review_config(root: Path, flavor: str | None = None) -> ProjectConfi
         if flavor is None:
             raise ValueError("testing-review requires --flavor for a repository without agent-flow configuration")
         config = default_config(root, flavor=flavor)
+    if config.components:
+        if flavor is not None:
+            raise ValueError(
+                "monorepo testing-review selects guidance from all component declarations; --flavor cannot override it"
+            )
+        return config
     selected = flavor if flavor is not None else config.flavor
     if selected not in TESTING_FLAVORS:
         raise ValueError(
@@ -99,6 +111,10 @@ def testing_review_config(root: Path, flavor: str | None = None) -> ProjectConfi
 
 
 def render_testing_review_prompt(config: ProjectConfig) -> str:
+    if config.components:
+        from agent_flow.monorepo_review import render_prompt
+
+        return render_prompt(config)
     if config.flavor not in TESTING_FLAVORS:
         raise ValueError(f"testing-review does not yet support flavor {config.flavor!r}")
     guidance = list(
@@ -124,6 +140,10 @@ def render_testing_review_prompt(config: ProjectConfig) -> str:
 
 
 def validate_testing_review_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
+    if config.components:
+        from agent_flow.monorepo_review import validate_report
+
+        return validate_report(report, config)
     validate_report_schema(report, testing_review_schema(config.flavor), label="testing report")
     violations: list[str] = []
     if report["flavor"] != config.flavor or report["standard"] != STANDARDS[config.flavor]:
@@ -202,6 +222,10 @@ def _validate_documentation(proposals: list[dict[str, Any]], violations: list[st
 
 
 def human_testing_review_report(report: dict[str, Any]) -> str:
+    if report["schema_version"] == 2:
+        from agent_flow.monorepo_review import human_report
+
+        return human_report(report)
     standard = report["standard"]
     lines = [
         f"Testing: {report['status']}",

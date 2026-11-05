@@ -27,6 +27,7 @@ from agent_flow.adapters.structured_review import (
 )
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
+from agent_flow.components import authority_paths, component_rows
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
 from agent_flow.executions import BriefReviewRequiredError
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
@@ -162,7 +163,7 @@ def remote_alias(remote: str) -> None:
 @click.option(
     "--flavor",
     default="python-lib",
-    type=click.Choice(["swift-app", "web-app", "python-backend", "python-lib"]),
+    type=click.Choice(list(FLAVOR_SURFACES)),
     show_default=True,
 )
 @click.option(
@@ -443,6 +444,7 @@ def agent_discover() -> None:
         {
             "configured": configured,
             "storage": explain(config.paths),
+            **({"components": component_rows(config)} if config.components else {}),
             "instruction": (
                 f"Before implementation or PR work run `{agent_command(config.paths)} prompt implement`; "
                 f"before creating or editing briefs run `{agent_command(config.paths)} prompt clarify` and follow its output."
@@ -872,7 +874,7 @@ def _run_testing_review(
             click.echo(f"Review transcript: {output_path}", err=True)
         report, reviewer = _validated_review(
             invocation,
-            testing_review_schema(config.flavor),
+            testing_review_schema(config),
             lambda value: validate_testing_review_report(value, config),
             label="testing",
             verbose=verbose,
@@ -1006,9 +1008,7 @@ def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None)
         protected.append(active_brief)
     if review_name == "alignment-review":
         protected.append(config.paths.config)
-        protected.extend(config.paths.root / path for paths in config.canonical_docs.values() for path in paths)
-        if config.test_review is not None:
-            protected.append(config.paths.root / config.test_review.checklist_path)
+        protected.extend(authority_paths(config))
     return protected
 
 

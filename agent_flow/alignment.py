@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_flow.components import canonical_groups, checklist_area_prefix, checklists
 from agent_flow.models import ProjectConfig
 from agent_flow.review_schema import TEXT, TEXTS, ReportViolations, validate_report_schema
 from agent_flow.review_schema import array_schema as _array
@@ -59,7 +60,7 @@ def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, A
     """Validate our schema subset and reject contradictory completion claims."""
 
     validate_report_schema(report, ALIGNMENT_SCHEMA, label="alignment report")
-    documents = {path for paths in config.canonical_docs.values() for path in paths}
+    documents = {path for paths in canonical_groups(config).values() for path in paths}
     violations = _coverage_violations(report, config, documents)
     coherence = report["documentation_coherence"]
     checklist = report["test_checklist"]
@@ -93,6 +94,16 @@ def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, A
             )
         )
     )
+    if config.components:
+        incomplete = bool(incomplete)
+        for scope in checklists(config):
+            areas = [area for area in checklist["areas"] if area["area"].startswith(checklist_area_prefix(scope))]
+            incomplete |= not areas or any(
+                not area["evidence"].strip()
+                or not (area["checked_items"] or area["not_applicable"])
+                or any(not item.strip() for item in area["checked_items"] + area["not_applicable"])
+                for area in areas
+            )
     if report["status"] == "blocked" and not incomplete:
         violations.append("blocked requires incomplete verification")
     if report["status"] == "aligned":
@@ -121,6 +132,11 @@ def _coverage_violations(report: dict[str, Any], config: ProjectConfig, document
             f" expected {sorted(documents)}, got {coherence}"
         )
     checklist = report["test_checklist"]
+    if config.components:
+        prefixes = [checklist_area_prefix(scope) for scope in checklists(config)]
+        for area in checklist["areas"]:
+            if not any(area["area"].startswith(prefix) for prefix in prefixes):
+                violations.append(f"test checklist area has no configured scope: {area['area']!r}")
     expected_path = config.test_review.checklist_path if config.test_review else None
     expected_section = config.test_review.checklist_section if config.test_review else None
     if (checklist["path"], checklist["section"]) != (expected_path, expected_section):

@@ -2385,6 +2385,7 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     assert "migrations preserve its valid values and ordering" in surfaces_help["use"]
     assert "invalid IDs or non-string entries require an explicit repair decision" in surfaces_help["use"]
     assert tables == {
+        "components.<id>",
         "project",
         "surfaces",
         "workflow",

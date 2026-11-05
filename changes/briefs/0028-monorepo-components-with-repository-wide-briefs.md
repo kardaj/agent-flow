@@ -4,9 +4,9 @@ sequence: 28
 slug: monorepo-components-with-repository-wide-briefs
 status: todo
 created_at: 2026-11-04T19:35:30+01:00
-started_at:
+started_at: 2026-11-05T09:13:55+01:00
 finished_at:
-branch:
+branch: main
 project_flavor: python-lib
 contact_surfaces:
   - public_api

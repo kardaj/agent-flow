@@ -1,0 +1,33 @@
+## Repository and component context
+
+This is one repository-wide workflow. Package roots locate context and do not assign exclusive file ownership, including a package rooted at `.`. Determine impact from behavior, code, applicable repository instructions and the configured documents. Revisit other packages and shared files even when the brief initially names only one component.
+
+{% for component in components %}
+### Component {{ component.id | tojson }}
+
+- Source root: `{{ component.path }}`; flavor: `{{ component.flavor }}`.
+{% set focus_flavor = component.flavor %}
+{% if mode not in ["review-docs", "alignment-review"] %}
+{% include "partials/flavor-focus.md.j2" %}
+{% endif %}
+{% endfor %}
+
+Shared rules remain applicable. Component documentation and testing guidance supplement shared rules; report material conflicts instead of silently overriding either scope. Either documentation layer can be absent. Do not generate documents just to fill a missing layer.
+
+{% if mode not in ["review-docs", "alignment-review"] %}
+{% for scope, group in canonical_docs.items() %}
+- Canonical authority {{ scope | tojson }}: {{ group.paths | tojson }}.
+{% endfor %}
+{% endif %}
+
+{% for scope, checklist in checklists.items() %}
+- Test checklist for {{ scope | tojson }}: `{{ checklist.checklist_path }}`{% if checklist.checklist_section %}, heading {{ checklist.checklist_section | tojson }} and its nested content{% else %}, whole file{% endif %}.
+{% endfor %}
+
+{% if mode not in ["review-docs", "alignment-review"] %}
+Briefs have shared request, overall desired behavior, contact-surface contracts, cross-component scenarios and repository-wide acceptance criteria. Under `Component Changes`, use `### <configured component ID>` only for affected components, with local behavior, compatibility, acceptance criteria and focused scenarios. Relevant unchanged components need only a short impact note. Repository-only changes can omit component subsections. Describe shared contracts once, referenced from component sections. Component requirements do not silently override the shared contract.
+
+Clarification and brief review check impact and both scopes of requirements. Implementation review applies shared and relevant package checklists to changed scenarios. Alignment reviews every configured document and checklist, with scopes preserved even when local document IDs repeat. Missing evidence prevents a complete readiness claim. Keep one brief, workbook, execution and independent gate lifecycle for the complete change; do not narrow workspace fingerprints by component.
+{% else %}
+Preserve the authority scopes above. Canonical documentation is the review contract; component flavors and workflow briefs cannot override its rules or invent additional canonical requirements. Documentation coherence uses only those authorities, with their scopes and explicit exceptions. Repository alignment and checklist review inspect implementation and tests separately.
+{% endif %}
