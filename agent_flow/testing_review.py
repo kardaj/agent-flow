@@ -24,8 +24,9 @@ STANDARDS: dict[str, dict[str, Any]] = {
     "python-lib": {"id": "python-lib-testing", "version": 2},
     "python-backend": {"id": "python-backend-testing", "version": 1},
     "swift-app": {"id": "swift-app-testing", "version": 1},
+    "web-app": {"id": "web-app-testing", "version": 1},
 }
-CHECKLIST_SIZES = {"python-lib": 11, "python-backend": 14, "swift-app": 16}
+CHECKLIST_SIZES = {"python-lib": 11, "python-backend": 14, "swift-app": 16, "web-app": 16}
 TESTING_FLAVORS = tuple(STANDARDS)
 
 
