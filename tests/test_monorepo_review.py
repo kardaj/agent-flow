@@ -442,6 +442,7 @@ def test_alignment_should_protect_component_authority_aliases_before_launch(tmp_
     [
         ("python-lib", {"id": "python-lib-testing", "version": 2}, 11),
         ("python-backend", {"id": "python-backend-testing", "version": 1}, 14),
+        ("swift-app", {"id": "swift-app-testing", "version": 1}, 16),
     ],
 )
 @pytest.mark.parametrize("missing_item", [False, True])

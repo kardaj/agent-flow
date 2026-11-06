@@ -16,6 +16,7 @@ COMMANDS = [("testing-review",), ("agent", "testing-review"), ("agent", "review"
 STANDARDS = {
     "python-lib": ({"id": "python-lib-testing", "version": 2}, 11),
     "python-backend": ({"id": "python-backend-testing", "version": 1}, 14),
+    "swift-app": ({"id": "swift-app-testing", "version": 1}, 16),
 }
 
 
@@ -175,8 +176,9 @@ def test_configured_flavor_can_be_overridden_without_changing_config_or_review_p
 
 
 @pytest.mark.parametrize("mode", ["uninitialized", "embedded", "stealth"])
+@pytest.mark.parametrize("flavor", ["python-lib", "swift-app"])
 def test_prompt_contains_bundled_standard_and_assessment_contract_without_creating_files(
-    tmp_path: Path, repository: Path, mode: str
+    tmp_path: Path, repository: Path, mode: str, flavor: str
 ) -> None:
     if mode == "stealth":
         directory = tmp_path / "stealth"
@@ -185,22 +187,36 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
         world.init()
         root = world.source
         before = snapshot(world.base)
-        result = world.run("agent", "prompt", "testing-review", "--flavor", "python-lib")
+        result = world.run("agent", "prompt", "testing-review", "--flavor", flavor)
         assert snapshot(world.base) == before
     else:
         root = repository
         if mode == "embedded":
-            (root / "agent-flow.config").write_text('[project]\nflavor = "python-lib"\n')
+            (root / "agent-flow.config").write_text(f'[project]\nflavor = "{flavor}"\n')
         before = snapshot(root)
-        result = invoke(root, "agent", "prompt", "testing-review", "--flavor", "python-lib")
+        result = invoke(root, "agent", "prompt", "testing-review", "--flavor", flavor)
         assert snapshot(root) == before
     assert result.returncode == 0, result.stderr
     assert f"Repository: `{root}`" in result.stdout
-    assert "python-lib-testing v2" in result.stdout
-    assert "11. **Cover variations" in result.stdout
+    standard, size = STANDARDS[flavor]
+    assert f"{standard['id']} v{standard['version']}" in result.stdout
+    assert f"Apply all {size} numbered checklist items" in result.stdout
+    assert f"checklist items `1` through `{size}` exactly once" in result.stdout
     assert "test_<component>[_should_<behavior>][_when_<condition>]" in result.stdout
-    assert "The `test_` prefix is required; `_should_` and `_when_` are optional" in result.stdout
-    assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
+    if flavor == "python-lib":
+        assert "11. **Cover variations" in result.stdout
+        assert "The `test_` prefix is required; `_should_` and `_when_` are optional" in result.stdout
+        assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
+    else:
+        assert "12. **Choose the cheapest layer that can falsify the contract.**" in result.stdout
+        assert "13. **Make UI tests faithful user journeys.**" in result.stdout
+        assert "14. **Control time and asynchronous lifecycles.**" in result.stdout
+        assert "16. **Make verification coverage explicit.**" in result.stdout
+        assert "Swift Testing scenarios use descriptive names" in result.stdout
+        assert "authentic historical schemas or frozen fixtures" in result.stdout
+        assert "opt-in smoke or physical-device checks" in result.stdout
+        assert "guidance conflicts requiring a decision" in result.stdout
+        assert "python-lib-testing" not in result.stdout
     assert "finite refactoring backlog" in result.stdout
     assert "Do not edit files, initialize agent-flow" in result.stdout
 
@@ -223,7 +239,35 @@ def test_backend_flavor_reviews_against_the_backend_standard(
     assert "python-lib-testing" not in prompt
 
 
-@pytest.mark.parametrize("flavor,items", [("python-backend", 11), ("python-lib", 14)])
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("initialized", [False, True])
+def test_swift_app_should_review_with_explicit_or_configured_flavor_without_changing_source(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], initialized: bool
+) -> None:
+    (repository / "Example.xctestplan").write_text('{"testTargets": []}\n')
+    (repository / "Package.swift").write_text("// swift-tools-version: 6.0\n")
+    if initialized:
+        (repository / "agent-flow.config").write_text('[project]\nflavor = "swift-app"\n')
+    provider.complete(assessment("swift-app"))
+    before = snapshot(repository)
+
+    result = invoke(repository, *command, *([] if initialized else ["--flavor", "swift-app"]))
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    assert "swift-app-testing v1" in provider.prompt.read_text()
+    assert "--sandbox\nread-only\n" in provider.args.read_text()
+    if command[0] == "agent":
+        report = json.loads(result.stdout)
+        assert report["flavor"] == "swift-app"
+        assert report["standard"] == {"id": "swift-app-testing", "version": 1}
+        assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 17)]
+    else:
+        assert "Testing: satisfied" in result.stdout
+        assert "swift-app-testing v1" in result.stdout
+
+
+@pytest.mark.parametrize("flavor,items", [("python-backend", 11), ("python-lib", 14), ("swift-app", 14)])
 def test_report_sized_for_another_standard_fails_with_json_error(
     repository: Path, provider: StructuredReviewProvider, flavor: str, items: int
 ) -> None:
