@@ -18,6 +18,7 @@ STANDARDS = {
     "python-backend": ({"id": "python-backend-testing", "version": 1}, 14),
     "swift-app": ({"id": "swift-app-testing", "version": 1}, 16),
     "web-app": ({"id": "web-app-testing", "version": 1}, 16),
+    "typescript-backend": ({"id": "typescript-backend-testing", "version": 1}, 14),
 }
 
 
@@ -159,6 +160,25 @@ def test_missing_flavor_and_unsupported_configured_flavor_fail_before_launch(
     assert snapshot(repository) == before
 
 
+@pytest.mark.parametrize("flavor", ["swift-lib", "python-cli"])
+@pytest.mark.parametrize("configured", [False, True])
+def test_unsupported_flavor_should_fail_before_launch_and_list_supported_flavors(
+    repository: Path, provider: StructuredReviewProvider, flavor: str, configured: bool
+) -> None:
+    if configured:
+        (repository / "agent-flow.config").write_text(f'[project]\nflavor = "{flavor}"\n')
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "testing-review", *([] if configured else ["--flavor", flavor]))
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert f"does not yet support flavor {flavor!r}" in result.stderr
+    assert "supported: python-lib, python-backend, swift-app, web-app, typescript-backend" in result.stderr
+    assert not provider.args.exists()
+    assert snapshot(repository) == before
+
+
 @pytest.mark.parametrize("flavor,override", [("python-lib", []), ("python-backend", ["--flavor", "python-lib"])])
 def test_configured_flavor_can_be_overridden_without_changing_config_or_review_policy(
     repository: Path, provider: StructuredReviewProvider, flavor: str, override: list[str]
@@ -177,7 +197,7 @@ def test_configured_flavor_can_be_overridden_without_changing_config_or_review_p
 
 
 @pytest.mark.parametrize("mode", ["uninitialized", "embedded", "stealth"])
-@pytest.mark.parametrize("flavor", ["python-lib", "swift-app", "web-app"])
+@pytest.mark.parametrize("flavor", ["python-lib", "swift-app", "web-app", "typescript-backend"])
 def test_prompt_contains_bundled_standard_and_assessment_contract_without_creating_files(
     tmp_path: Path, repository: Path, mode: str, flavor: str
 ) -> None:
@@ -219,6 +239,18 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
         assert "opt-in smoke or physical-device checks" in result.stdout
         assert "guidance conflicts requiring a decision" in result.stdout
         assert "python-lib-testing" not in result.stdout
+    elif flavor == "typescript-backend":
+        assert 'describe("when <condition>")' in result.stdout
+        assert 'it("should <behavior>")' in result.stdout
+        assert "4. **Build worlds through product events.**" in result.stdout
+        assert "7. **Keep simulation mechanics in the harness.**" in result.stdout
+        assert "12. **Validate every exchange against the API contract.**" in result.stdout
+        assert "14. **Place coverage by responsibility.**" in result.stdout
+        assert "Node, Bun, Deno, or a Workers-style platform" in result.stdout
+        assert "`vi.mock`, `jest.mock`, `mock.module`" in result.stdout
+        assert "Type checking belongs to the verification path" in result.stdout
+        assert "python-backend-testing" not in result.stdout
+        assert "test_<component>" not in result.stdout
     else:
         assert 'describe("when <condition>")' in result.stdout
         assert "12. **Control asynchronous conditions at the boundary.**" in result.stdout
@@ -283,8 +315,59 @@ def test_apps_should_review_with_explicit_or_configured_flavor_without_changing_
         assert f"{flavor}-testing v1" in result.stdout
 
 
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("initialized", [False, True])
+def test_typescript_backend_should_review_against_its_standard_without_changing_source(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], initialized: bool
+) -> None:
+    (repository / "package.json").write_text('{"name": "example-service", "scripts": {"test": "vitest run"}}\n')
+    if initialized:
+        (repository / "agent-flow.config").write_text('[project]\nflavor = "typescript-backend"\n')
+    provider.complete(assessment("typescript-backend"))
+    before = snapshot(repository)
+
+    result = invoke(repository, *command, *([] if initialized else ["--flavor", "typescript-backend"]))
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    prompt = provider.prompt.read_text()
+    assert "typescript-backend-testing v1" in prompt
+    assert "Apply all 14 numbered checklist items" in prompt
+    assert "python-backend-testing" not in prompt
+    if command[0] == "agent":
+        report = json.loads(result.stdout)
+        assert report["standard"] == {"id": "typescript-backend-testing", "version": 1}
+        assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 15)]
+    else:
+        assert "Testing: satisfied" in result.stdout
+        assert "typescript-backend-testing v1" in result.stdout
+
+
 @pytest.mark.parametrize(
-    "flavor,items", [("python-backend", 11), ("python-lib", 14), ("swift-app", 14), ("web-app", 14)]
+    "corrupt",
+    [
+        lambda report: report["areas"][0]["checklist"].pop(),
+        lambda report: report.update(standard={"id": "python-backend-testing", "version": 1}),
+        lambda report: report.update(standard={"id": "typescript-backend-testing", "version": 2}),
+    ],
+    ids=["missing item", "python-backend id", "wrong version"],
+)
+def test_typescript_backend_should_reject_a_report_for_another_standard(
+    repository: Path, provider: StructuredReviewProvider, corrupt: Any
+) -> None:
+    report = assessment("typescript-backend")
+    corrupt(report)
+    provider.complete(report)
+
+    result = invoke(repository, "agent", "testing-review", "--flavor", "typescript-backend")
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+
+
+@pytest.mark.parametrize(
+    "flavor,items",
+    [("python-backend", 11), ("python-lib", 14), ("swift-app", 14), ("web-app", 14), ("typescript-backend", 16)],
 )
 def test_report_sized_for_another_standard_fails_with_json_error(
     repository: Path, provider: StructuredReviewProvider, flavor: str, items: int

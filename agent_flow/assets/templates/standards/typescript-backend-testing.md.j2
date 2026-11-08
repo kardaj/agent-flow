@@ -1,0 +1,45 @@
+# Testing Guidelines
+
+A test reads as a short product scenario: a minimal world built through product events, one action through a public interface, and an observable result. The rules apply on any runtime (Node, Bun, Deno, or a Workers-style platform), any framework, and any test runner.
+
+## Test Scenario Quality Checklist
+
+1. **Tests are living documentation.** Name scenarios after the behavior they demonstrate. A reader should understand the service's contract without reading its implementation.
+   - **Name tests:** Nest `describe("<component>")`, optional `describe("when <condition>")`, and `it("should <behavior>")` blocks. The `when` and `should` parts are optional but preferred when they make the behavior clearer. A repository's existing equivalent convention satisfies this item; runner syntax alone is not a gap.
+
+2. **Keep scenarios short.** Aim for 7–15 lines of meaningful setup, action, and assertions. Split different behaviors into separate scenarios. Extract plumbing when it obscures the story; clarity takes precedence over length. A repository may set a hard cap.
+
+3. **Reuse the shared harness.** The harness owns application composition with injected bindings (database, key-value and object storage, queues, secrets, clock), per-suite or per-test isolation, awaited or synchronously drained background work, and cleanup. Scenarios never reach live dependencies and initialize only what they need.
+
+4. **Build worlds through product events.** The world builder is an event-driven façade: its methods mirror how the product reaches a state, return the resulting entity, and own timestamps and side effects. Do not insert rows with hand-written SQL, reach into query-builder or ORM internals, or write platform bindings directly in scenarios or helpers to stand in for product events. When a state is unreachable, add a product-like event to the builder.
+
+5. **Keep each scenario's world minimal and independent.** Shared setup hooks may supply clients, authentication, and system defaults; domain entities belong in the scenario. Shared helpers and harness wiring never hold seeded or cached domain state, including module-level state reused across tests. Scenarios must not depend on execution order or on another test file running first.
+
+6. **Exercise public interfaces.** Drive behavior through the interfaces callers use: HTTP through the contract-validating test client, queue and scheduled-event consumers, and scripts. Do not call services or data-access modules from scenarios; list any exception in the repository guide. Nominal scenarios use the canonical contract; deprecated and backward-compatible behavior get dedicated scenarios. Explicitly construct legacy, invalid, or partial external states only when they are the behavior under test.
+
+7. **Keep simulation mechanics in the harness.** Provide shared controls for time, dependency failures, and other external conditions through injection points. Suites do not use module mocking (`vi.mock`, `jest.mock`, `mock.module`) or globally patch `fetch`, timers, or `Date`; do so only for an environment failure that cannot otherwise be reached, keep the patched surface minimal, and justify it in the test. Fake timers are used only through the harness's clock control. Keep production parsing, validation, decisions, and state transitions real. A local platform emulator counts as real isolated infrastructure for adapter contracts; ordinary scenarios still use the harness's injected fakes where they decide behavior.
+
+8. **Assert the behavioral contract.** Check status, meaningful values, and persisted effects observable through public interfaces. For failures, show what remains available, what can be retried, and what gets cleaned up. When a change optimizes querying or bulk updates, assert the visible effects that motivated it, such as ordering or removed and retained rows. Do not assert values that come from hidden helper defaults or presence already guaranteed by schema validation or the type system.
+
+9. **Helpers should reveal intent.** Prefer small, composable helpers that name a domain event and return the object that matters. Avoid broad seeding functions, context bags, hidden mutations, hidden default ordering, and helpers extracted merely to shorten a test. Helpers may hold small invariant assertions that reject unreachable setups.
+
+10. **Separate usage scenarios from infrastructure contracts.** Keep performance budgets, migrations, binding and external client adapters, and harness mechanics in focused suites. Performance tests pin query or round-trip counts and coarse query shape, such as allow-listed columns or no unexpected relation loads, never SQL text. Schema-migration tests are infrastructure; data-migration tests are smoke tests whose prerequisites live in the test, not the migration. Type checking belongs to the verification path; type-level assertions do not replace behavioral scenarios.
+
+11. **Cover variations without obscuring behavior.** Parameterize equivalent inputs with independently reported cases; give distinct workflows and compatibility behavior their own named scenarios.
+
+12. **Validate every exchange against the API contract.** Validate requests and responses against the published contract, such as an OpenAPI document or the repository's shared schema definitions, rather than shapes re-declared in tests. Disable validation only to send deliberately malformed data, and fix the specification or endpoint rather than skipping a mismatch. For request attributes with endpoint-specific behavior, cover a valid value, an unknown reference or enum value, a wrong type, an omitted required attribute, and an omitted optional attribute with its default or no-change behavior, asserting both the status and the error's field location. A service without external clients may record this item as not applicable with its reason.
+
+13. **Cover authorization exhaustively.** Every endpoint declares an explicit expected outcome for every access type in one colocated matrix, without default or override shorthand.
+
+14. **Place coverage by responsibility.** Before adding tests, find existing coverage of the behavior and extend it in place. Create a suite only when no existing one owns the responsibility, and keep suites to about 20 scenarios by splitting into explicit files or `describe` blocks, never by generating tests from shared mutable state. Legacy suites are not examples; migrate them incrementally when touched.
+
+## Repository Guide
+
+The repository's testing guide binds this checklist to local mechanisms and records only:
+
+- Framework conventions: runner, assertion style, parameterization form, and test layout.
+- The harness, client factories, binding fakes or emulators, and how to obtain authenticated clients.
+- The world-builder API and the single approved setup path per entity.
+- Approved exceptions to items 6 and 7, each with its reason.
+- Locations of the API contract, authorization matrix, access-type definitions, performance helpers, and infrastructure suites.
+- Legacy suites.

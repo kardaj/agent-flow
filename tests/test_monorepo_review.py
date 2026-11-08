@@ -44,6 +44,25 @@ def scope(areas: list[dict[str, Any]], *, flavor: str | None = None) -> dict[str
     }
 
 
+TYPESCRIPT_BACKEND = {"id": "typescript-backend-testing", "version": 1}
+
+
+def standard_scope(identifier: str, standard: dict[str, Any], size: int) -> dict[str, Any]:
+    """A component whose bundled standard was fully assessed in its local area."""
+    local = scope([area("public interface", f"{identifier}-TESTING.md")])
+    local["standards"] = [standard]
+    local["areas"][0]["checklist"].extend(
+        {
+            "source": f"standard:{standard['id']}@{standard['version']}",
+            "item": str(number),
+            "status": "satisfied",
+            "evidence": "Reviewed the component's public test entry points.",
+        }
+        for number in range(1, size + 1)
+    )
+    return local
+
+
 def assessment() -> dict[str, Any]:
     return {
         "schema_version": 2,
@@ -52,17 +71,26 @@ def assessment() -> dict[str, Any]:
         "shared": scope([area("wire flow", "SHARED.md")]),
         "components": [
             {
-                "id": identifier,
-                "path": path,
-                "flavor": flavor,
+                "id": "sdk",
+                "path": ".",
+                "flavor": "swift-lib",
                 "shared_areas": ["wire flow"],
-                "assessment": scope([area("public interface", f"{identifier}-TESTING.md")], flavor=flavor),
-            }
-            for identifier, path, flavor in (
-                ("sdk", ".", "swift-lib"),
-                ("server", "server", "typescript-backend"),
-                ("cli", "cli", "python-cli"),
-            )
+                "assessment": scope([area("public interface", "sdk-TESTING.md")], flavor="swift-lib"),
+            },
+            {
+                "id": "server",
+                "path": "server",
+                "flavor": "typescript-backend",
+                "shared_areas": [],
+                "assessment": standard_scope("server", TYPESCRIPT_BACKEND, 14),
+            },
+            {
+                "id": "cli",
+                "path": "cli",
+                "flavor": "python-cli",
+                "shared_areas": ["wire flow"],
+                "assessment": scope([area("public interface", "cli-TESTING.md")], flavor="python-cli"),
+            },
         ],
         "limitations": [],
     }
@@ -98,7 +126,8 @@ def shared_failure(report: dict[str, Any]) -> None:
     ]
     shared["status"] = report["status"] = "needs work"
     for row in report["components"]:
-        row["assessment"]["status"] = "needs work"
+        if "wire flow" in row["shared_areas"]:
+            row["assessment"]["status"] = "needs work"
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -272,6 +301,7 @@ def test_testing_review_should_resolve_internal_package_aliases_for_instruction_
         "duplicate reference",
         "false satisfaction",
         "ignored shared failure",
+        "omitted typescript-backend standard",
     ],
 )
 def test_testing_review_should_reject_invalid_monorepo_reports_without_a_single_project_fallback(
@@ -305,6 +335,9 @@ def invalid_assessment(fault: str) -> dict[str, Any]:
         "duplicate reference": lambda: row.update(shared_areas=["wire flow", "wire flow"]),
         "false satisfaction": lambda: report.update(status="satisfied"),
         "ignored shared failure": lambda: ignored_shared_failure(report),
+        "omitted typescript-backend standard": lambda: report["components"][1]["assessment"].update(
+            scope([area("public interface", "server-TESTING.md")], flavor="typescript-backend")
+        ),
     }
     malformed[fault]()
     return report
@@ -444,6 +477,7 @@ def test_alignment_should_protect_component_authority_aliases_before_launch(tmp_
         ("python-backend", {"id": "python-backend-testing", "version": 1}, 14),
         ("swift-app", {"id": "swift-app-testing", "version": 1}, 16),
         ("web-app", {"id": "web-app-testing", "version": 1}, 16),
+        ("typescript-backend", TYPESCRIPT_BACKEND, 14),
     ],
 )
 @pytest.mark.parametrize("missing_item", [False, True])
