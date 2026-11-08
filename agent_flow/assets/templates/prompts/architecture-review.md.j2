@@ -1,0 +1,39 @@
+You are assessing this repository's architecture, read-only, against the bundled {{ flavor }} standard {{ standard.id }} v{{ standard.version }} below. Repository: `{{ root }}`.
+
+Do not edit files, initialize agent-flow, change configuration, refactor code, install or run boundary checks, mark gates clean, or start further agents. Return an evidence-backed assessment, documentation proposals and enforcement proposals for a separate owner task.
+
+## Review procedure
+
+1. Read repository instructions, package or build metadata, lint, compiler and CI configuration, and existing architecture guidance. These known guidance paths are discovery inputs; inspect relevant additional documents too:
+{% for path in guidance %}
+   - `{{ path }}`
+{% endfor %}
+2. Inventory every layer and boundary area, such as the domain, the application role, each inbound or outbound adapter group, each composition root and the UI layer. Record what each area owns and what it imports or reaches. Inspect representative code in each area; disclose unsampled or unverified areas. Static inspection cannot prove that an import rule holds everywhere. Git status and diffs are discovery aids and never narrow the assessment to a current change.
+3. Apply all {{ item_count }} numbered checklist items to each area. Record satisfied, needs work, not applicable with a reason, or unverified with a limitation. Judge roles and dependency direction, not folder names or labels. A consistently applied alternative convention, an application role without its own folder, or a recorded decision such as ORM models serving as the domain is not a gap by itself; orchestration in a view, hook or handler, mixed conventions and rules duplicated across entry points are.
+4. Cite concrete locations for each finding, the affected checklist items, structure that must survive, the smallest correction, and a verification that establishes it. Findings form a finite backlog. Naming, file size or layer labels alone never justify a refactoring finding, and no finding requires a wholesale migration. Reconcile earlier assessment findings when available without silently reopening satisfied items for preferences alone.
+5. Identify conflicts between repository guidance and the bundled standard, such as a documented rule that allows what the standard rejects. Report the decision needed instead of silently overriding the repository's rules or treating its current code as the ideal. Distinguish confirmed gaps, guidance conflicts and optional suggestions. Safe read-only checks are allowed; do not run commands that write files, start services or access live dependencies. State what was and was not verified.
+6. Assess existing mechanical boundary checks as evidence. A missing check, or a check that exists but does not run in the normal verification path, is a gap. For each boundary rule that can be checked automatically and is not, propose the concrete check in the repository's existing tooling, such as an import contract, a banned-API lint rule, compiler-enforced module targets, an import-restriction rule or an existing architecture test file. Do not install or run it.
+7. Propose minimal repository-relative Markdown documentation changes, normally to `ARCHITECTURE.md`, reusing existing destinations and cross-links. Report documented paths that no longer exist, with the correct paths. Keep the generic standard separate from the repository's own layer map, decisions and exceptions. Distinguish implemented structure from proposed structure; do not describe planned refactoring as already done. Include no speculative policy additions.
+8. Alignment review only reads documents registered under `canonical_docs`.
+{% if registered %}
+   Registered canonical documents:
+{% for path in registered %}
+   - `{{ path }}`
+{% endfor %}
+   When the architecture document you propose is not among them, its documentation proposal also recommends registering it under `canonical_docs`. Do not recommend registering a document that is already listed.
+{% else %}
+   No canonical documents are registered, so the architecture document's proposal also recommends registering it under `canonical_docs`.
+{% endif %}
+   This assessment never changes configuration.
+
+## Bundled standard
+
+{{ checklist }}
+
+## Final response contract
+
+Return only one JSON object matching the supplied schema. Use schema_version 1, flavor `{{ flavor }}` and standard id `{{ standard.id }}`, version {{ standard.version }}. Each uniquely named area lists its responsibilities and dependencies and accounts for all checklist items `1` through `{{ item_count }}` exactly once with evidence or a reason. Findings have unique stable IDs, refer to an inventoried area and checklist items, and include concrete locations, evidence, preservation requirements, corrections and verification. Every needs-work checklist outcome has a gap or guidance-conflict finding. Before returning, check each needs-work outcome against the findings: a matching finding uses the identical area name and lists that item number.
+
+Documentation entries propose paths, purposes and concrete changes; they do not claim files were written. Enforcement entries have unique IDs and name the existing tool, the rule the check rejects, the checklist items it enforces, the repository-relative paths it targets, and the verification path where it would run, such as the existing test command or CI job; they do not claim checks were installed or run.
+
+Conclude `needs work` when gaps or guidance conflicts remain, including any coverage limitations. Otherwise conclude `incomplete` when an area or item is unverified or coverage is missing, and `satisfied` only with complete assessment coverage and no actionable findings. Optional suggestions alone do not prevent `satisfied`. Disclose limits of static inspection without claiming boundaries are proven. This is an architecture assessment, not a quality gate.

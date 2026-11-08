@@ -1,0 +1,671 @@
+"""Architecture assessments through the installed CLI in disposable repositories."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import tomlkit
+from fakes import StructuredReviewProvider, WorkflowWorkspace
+from test_monorepo import monorepo
+from test_stealth import Workspace
+
+COMMANDS = [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")]
+SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 19, "typescript-backend": 17}
+OVERLAYS = {
+    "python-lib": ("## Python Library Overlay", "16. **Keep the public API stable at the package boundary.**"),
+    "python-backend": ("## Python Backend Overlay", "21. **Enforce layer contracts mechanically.**"),
+    "swift-app": ("## Swift App Overlay", "19. **Keep debug fixtures passive.**"),
+    "web-app": ("## Web App Overlay", "19. **Keep I/O in adapters.**"),
+    "typescript-backend": ("## TypeScript Backend Overlay", "17. **Enforce layer contracts mechanically.**"),
+}
+
+
+def standard(flavor: str) -> dict[str, Any]:
+    return {"id": f"{flavor}-architecture", "version": 1}
+
+
+def enforcement(items: list[Any]) -> dict[str, Any]:
+    return {
+        "id": "E1",
+        "tool": "import-linter contract",
+        "rule": "Domain modules must not import adapters or frameworks.",
+        "checklist_items": items,
+        "targets": ["src/package/domain"],
+        "verification_path": "The default test command in CI.",
+    }
+
+
+def assessment(flavor: str = "python-lib", items: int | None = None) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "flavor": flavor,
+        "standard": standard(flavor),
+        "status": "satisfied",
+        "summary": "The domain is framework-free and adapters sit behind capability ports.",
+        "areas": [
+            {
+                "area": "domain",
+                "responsibilities": ["Entry values, policies and errors."],
+                "dependencies": ["Standard library only."],
+                "checklist": [
+                    {"item": str(number), "status": "satisfied", "evidence": f"src/domain: item {number} inspected."}
+                    for number in range(1, (items or SIZES[flavor]) + 1)
+                ],
+                "preserve": ["Domain errors stay transport-free."],
+                "limitations": [],
+            }
+        ],
+        "findings": [],
+        "documentation": [
+            {
+                "path": "ARCHITECTURE.md",
+                "purpose": "Record the layer map and boundary checks.",
+                "changes": ["Add the dependency rule.", "Register ARCHITECTURE.md under canonical_docs."],
+            }
+        ],
+        "enforcement": [enforcement(["1", "12"])],
+        "limitations": [],
+    }
+
+
+def gap(kind: str = "gap") -> dict[str, Any]:
+    return {
+        "id": "A1",
+        "kind": kind,
+        "severity": "medium",
+        "area": "domain",
+        "checklist_items": ["7"],
+        "title": "Domain reads the wall clock",
+        "locations": ["src/domain/expiry.py:12"],
+        "evidence": "Expiry calls datetime.now() directly.",
+        "correction": "Inject a clock capability through the use case.",
+        "preserve": ["Expiry rejection behavior."],
+        "verification": "A fake clock drives before, at and after expiry.",
+    }
+
+
+def invoke(root: Path, *args: str, **environment: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["agent-flow", *args],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1]), **environment},
+        capture_output=True,
+        text=True,
+    )
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.fixture
+def provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
+    fake = StructuredReviewProvider(tmp_path / "provider tools")
+    fake.complete(assessment())
+    monkeypatch.setenv("PATH", f"{fake.directory}{os.pathsep}{os.environ['PATH']}")
+    return fake
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    root = tmp_path / "service"
+    root.mkdir()
+    (root / "AGENTS.md").write_text("Keep the domain framework-free.\n")
+    (root / "src/domain").mkdir(parents=True)
+    (root / "src/domain/entry.py").write_text("class Entry: pass\n")
+    return root
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("flavor", list(SIZES))
+def test_architecture_review_should_assess_each_flavor_read_only_without_initialization(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], flavor: str
+) -> None:
+    provider.complete(assessment(flavor))
+    before = snapshot(repository)
+
+    result = invoke(repository, *command, "--flavor", flavor)
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    args = provider.args.read_text().splitlines()
+    assert args[args.index("--model") + 1] == "gpt-6.1-sol"
+    assert 'model_reasoning_effort="high"' in args
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    prompt = provider.prompt.read_text()
+    assert f"{flavor}-architecture v1" in prompt
+    assert f"Apply all {SIZES[flavor]} numbered checklist items" in prompt
+    assert "## Hexagonal Core" in prompt and OVERLAYS[flavor][0] in prompt
+    if command[0] == "agent":
+        report = json.loads(result.stdout)
+        assert report["standard"] == standard(flavor)
+        assert report["enforcement"] == [enforcement(["1", "12"])]
+        assert report["reviewer"] == {
+            "provider": "codex",
+            "model": "gpt-6.1-sol",
+            "effort": "high",
+            "session_id": "test-review-session",
+            "repair": None,
+        }
+    else:
+        assert "Architecture: satisfied" in result.stdout
+        assert f"Standard: {flavor}-architecture v1 ({flavor})" in result.stdout
+        assert "Proposed enforcement:" in result.stdout
+        assert "- E1: Domain modules must not import adapters or frameworks. (import-linter contract)" in result.stdout
+        assert "Coverage: 1 architecture areas." in result.stdout
+
+
+@pytest.mark.parametrize("flavor", list(SIZES))
+def test_architecture_prompt_should_compose_the_shared_core_with_only_its_flavor_overlay(
+    repository: Path, flavor: str
+) -> None:
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor)
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    prompt = result.stdout
+    assert f"Repository: `{repository}`" in prompt
+    assert f"checklist items `1` through `{SIZES[flavor]}` exactly once" in prompt
+    assert prompt.count("## Hexagonal Core") == 1
+    assert "2. **Treat the application layer as a required role, not a required folder.**" in prompt
+    assert "without a `Port` suffix" in prompt
+    assert "12. **Run the boundary rules automatically.**" in prompt
+    heading, last_item = OVERLAYS[flavor]
+    assert heading in prompt and last_item in prompt
+    assert all(other[0] not in prompt for key, other in OVERLAYS.items() if key != flavor)
+    assert "Do not edit files, initialize agent-flow, change configuration, refactor code" in prompt
+    assert "testing-review" not in prompt and "-testing" not in prompt
+
+
+@pytest.mark.parametrize("flavor", ["swift-app", "typescript-backend"])
+def test_architecture_prompt_should_render_in_stealth_mode_without_changing_any_state(
+    tmp_path: Path, flavor: str
+) -> None:
+    directory = tmp_path / "stealth"
+    directory.mkdir()
+    world = Workspace(directory)
+    world.init()
+    before = snapshot(world.base)
+
+    result = world.run("agent", "prompt", "architecture-review", "--flavor", flavor)
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(world.base) == before
+    assert f"Repository: `{world.source}`" in result.stdout
+    assert f"{flavor}-architecture v1" in result.stdout
+    assert OVERLAYS[flavor][0] in result.stdout and OVERLAYS[flavor][1] in result.stdout
+    assert result.stdout.count("## Hexagonal Core") == 1
+
+
+def test_architecture_standards_should_carry_the_approved_flavor_rules(repository: Path) -> None:
+    def prompt(flavor: str) -> str:
+        return invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor).stdout
+
+    swift = prompt("swift-app")
+    assert "Keep Combine out of the domain and application." in swift
+    assert "preferring Observation (`@Observable`)" in swift
+    assert "explicit, cancellable timer owned by one adapter or use case and driven by an injected clock" in swift
+    assert "bounded migration backlog" in swift
+    backend = prompt("python-backend")
+    assert "When ORM models also serve as the domain, record that as a repository decision" in backend
+    assert "Run side effects after commit." in backend
+    typescript = prompt("typescript-backend")
+    assert "Platform binding or environment objects never enter domain or application code." in typescript
+    assert "Node, Bun, Deno, or a Workers-style platform" in typescript
+    assert "Let presenters alone write output." in prompt("python-lib")
+    assert "Put user-navigable state in the URL." in prompt("web-app")
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_initialized_project_should_use_its_configured_flavor(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
+) -> None:
+    (repository / "agent-flow.config").write_text('[project]\nflavor = "swift-app"\n')
+    provider.complete(assessment("swift-app"))
+    before = snapshot(repository)
+
+    result = invoke(repository, *command)
+
+    assert result.returncode == 0, result.stderr
+    assert snapshot(repository) == before
+    assert "swift-app-architecture v1" in provider.prompt.read_text()
+
+
+@pytest.mark.parametrize(
+    "arguments,configuration,message",
+    [
+        ([], None, "architecture-review requires --flavor"),
+        (["--flavor", "swift-lib"], None, "architecture-review does not yet support flavor 'swift-lib'"),
+        ([], '[project]\nflavor = "python-cli"\n', "architecture-review does not yet support flavor 'python-cli'"),
+    ],
+    ids=["missing flavor", "unsupported flavor", "unsupported configured flavor"],
+)
+@pytest.mark.parametrize("command", COMMANDS)
+def test_missing_or_unsupported_flavor_should_fail_before_launch(
+    repository: Path,
+    provider: StructuredReviewProvider,
+    command: tuple[str, ...],
+    arguments: list[str],
+    configuration: str | None,
+    message: str,
+) -> None:
+    if configuration:
+        (repository / "agent-flow.config").write_text(configuration)
+    before = snapshot(repository)
+
+    result = invoke(repository, *command, *arguments)
+
+    assert result.returncode != 0
+    assert message in result.stderr
+    if "support" in message:
+        assert "supported: python-lib, python-backend, swift-app, web-app, typescript-backend" in result.stderr
+    if command[0] == "agent":
+        assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+    else:
+        assert result.stdout == ""
+    assert not provider.args.exists()
+    assert snapshot(repository) == before
+
+
+@pytest.mark.parametrize("status", ["needs work", "incomplete", "satisfied"])
+def test_valid_reports_should_order_gaps_then_incomplete_coverage_then_satisfied(
+    repository: Path, provider: StructuredReviewProvider, status: str
+) -> None:
+    report = assessment()
+    report["status"] = status
+    checklist = report["areas"][0]["checklist"]
+    if status == "needs work":
+        conflict = {**gap("guidance conflict"), "id": "A2", "checklist_items": ["15"]}
+        report["findings"] = [gap(), conflict, {**gap("suggestion"), "id": "A3"}]
+        checklist[6]["status"] = checklist[14]["status"] = "needs work"
+        checklist[11]["status"] = "unverified"
+    elif status == "incomplete":
+        checklist[11]["status"] = "unverified"
+        report["findings"] = [{**gap("suggestion"), "id": "A3"}]
+    else:
+        report["findings"] = [{**gap("suggestion"), "id": "A3"}]
+    provider.complete(report)
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    delivered = json.loads(result.stdout)
+    assert delivered["status"] == status
+    assert delivered["documentation"] == report["documentation"]
+    assert delivered["enforcement"] == report["enforcement"]
+
+
+def _area(report: dict[str, Any]) -> dict[str, Any]:
+    return report["areas"][0]
+
+
+CORRUPTIONS: dict[str, Any] = {
+    "wrong version": lambda report: report["standard"].update(version=2),
+    "testing standard": lambda report: report.update(standard={"id": "python-lib-testing", "version": 2}),
+    "missing item": lambda report: _area(report)["checklist"].pop(),
+    "needs work without finding": lambda report: _area(report)["checklist"][6].update(status="needs work"),
+    "finding with unknown area": lambda report: report.update(findings=[{**gap(), "area": "presentation"}]),
+    "finding with unknown item": lambda report: report.update(findings=[{**gap(), "checklist_items": ["17"]}]),
+    "enforcement with unknown item": lambda report: report.update(enforcement=[enforcement(["17"])]),
+    "enforcement without items": lambda report: report.update(enforcement=[enforcement([])]),
+    "enforcement escaping target": lambda report: report.update(
+        enforcement=[{**enforcement(["12"]), "targets": ["../other"]}]
+    ),
+    "testing-shaped areas": lambda report: _area(report).update(
+        public_entry_points=_area(report).pop("responsibilities")
+    ),
+    "missing enforcement": lambda report: report.pop("enforcement"),
+}
+
+
+def invalid(failure: str) -> dict[str, Any]:
+    report = assessment()
+    CORRUPTIONS[failure](report)
+    return report
+
+
+@pytest.mark.parametrize("failure", list(CORRUPTIONS))
+@pytest.mark.parametrize("command", [("agent", "architecture-review"), ("architecture-review",)])
+def test_invalid_reports_should_fail_after_one_repair(
+    repository: Path, provider: StructuredReviewProvider, failure: str, command: tuple[str, ...]
+) -> None:
+    provider.complete(invalid(failure))
+
+    result = invoke(repository, *command, "--flavor", "python-lib")
+
+    assert result.returncode == 1
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
+    assert "report repair failed: architecture report violates its contract:" in result.stderr
+    if command[0] == "agent":
+        assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+    else:
+        assert result.stdout == ""
+    assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
+
+
+def test_inconsistent_report_should_be_repaired_once_with_its_violations(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    broken = invalid("enforcement with unknown item")
+    repaired = assessment()
+    provider.complete(broken, repaired)
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    assert "python-lib-architecture v1" in provider.prompt.read_text()
+    assert json.dumps(broken, indent=2) in provider.prompt.read_text()
+    report = json.loads(result.stdout)
+    assert report["reviewer"]["repair"]["session_id"] == "test-review-session-2"
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_prompt_should_recommend_registering_an_unregistered_architecture_document(
+    repository: Path, provider: StructuredReviewProvider, registered: bool
+) -> None:
+    (repository / "docs").mkdir()
+    (repository / "docs/ARCHITECTURE.md").write_text("# Architecture\n")
+    documents = '[canonical_docs.architecture]\npaths = ["docs/ARCHITECTURE.md"]\n' if registered else ""
+    (repository / "agent-flow.config").write_text(f'[project]\nflavor = "python-lib"\n{documents}')
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "architecture-review")
+
+    assert result.returncode == 0, result.stderr
+    prompt = provider.prompt.read_text()
+    if registered:
+        assert "Registered canonical documents:\n   - `docs/ARCHITECTURE.md`" in prompt
+        assert "Do not recommend registering a document that is already listed." in prompt
+    else:
+        assert "No canonical documents are registered" in prompt
+        assert "recommends registering it under `canonical_docs`" in prompt
+    assert snapshot(repository) == before
+
+
+@pytest.mark.parametrize("target", ["source", "hardlink"])
+def test_transcripts_should_not_overwrite_the_reviewed_project(
+    repository: Path, provider: StructuredReviewProvider, tmp_path: Path, target: str
+) -> None:
+    source = repository / "src/domain/entry.py"
+    log = source if target == "source" else tmp_path / "outside.log"
+    if target == "hardlink":
+        os.link(source, log)
+    before = snapshot(repository)
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib", "-o", str(log))
+
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+    assert snapshot(repository) == before
+    assert not provider.args.exists()
+
+
+def test_transcript_and_verbose_mode_should_keep_machine_stdout_clean(
+    repository: Path, provider: StructuredReviewProvider, tmp_path: Path
+) -> None:
+    log = tmp_path / "transcripts/architecture.log"
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib", "--verbose", "-o", str(log))
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "satisfied"
+    assert "PRIVATE EXPLORATION" in log.read_text() and "PRIVATE EXPLORATION" in result.stderr
+
+
+def test_provider_failure_should_propagate_its_exit_status(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    provider.complete(assessment(), returncode=7)
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib")
+
+    assert result.returncode == 7
+    assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+    assert provider.calls.read_text().splitlines() == ["launch"]
+
+
+def test_explicit_claude_should_use_its_configured_selection(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    (repository / "agent-flow.config").write_text(
+        '[project]\nflavor = "python-lib"\n[review.claude]\nmodel = "test-claude"\neffort = "medium"\n'
+    )
+    provider.complete(assessment(), provider="claude")
+
+    result = invoke(repository, "agent", "architecture-review", "--agent", "claude")
+
+    assert result.returncode == 0, result.stderr
+    args = provider.args.read_text().splitlines()
+    assert args[args.index("--permission-mode") + 1] == "plan"
+    assert json.loads(result.stdout)["reviewer"]["model"] == "test-claude"
+
+
+# Composite monorepo reports: sdk (swift-lib) has no architecture standard, server (typescript-backend) has one,
+# cli (python-cli) has none.
+
+SERVER = {"id": "typescript-backend-architecture", "version": 1}
+
+
+def area(name: str, document: str, item: str = "Scenarios") -> dict[str, Any]:
+    return {
+        "area": name,
+        "responsibilities": ["Owns the declared boundary."],
+        "dependencies": ["Domain values only."],
+        "checklist": [
+            {
+                "source": f"document:{document}",
+                "item": item,
+                "status": "satisfied",
+                "evidence": "Inspected imports and composition.",
+            }
+        ],
+        "preserve": ["Compatibility of the wire format."],
+        "limitations": [],
+    }
+
+
+def scope(areas: list[dict[str, Any]], *, flavor: str | None = None) -> dict[str, Any]:
+    return {
+        "status": "incomplete" if flavor else "satisfied",
+        "summary": "The declared architecture area was inspected.",
+        "coverage": {"status": "reviewed", "evidence": ["Reviewed imports and composition roots."]},
+        "standards": [],
+        "areas": areas,
+        "findings": [],
+        "documentation": [],
+        "enforcement": [],
+        "limitations": [f"No bundled architecture standard for {flavor}."] if flavor else [],
+    }
+
+
+def composite() -> dict[str, Any]:
+    server = scope([area("server core", "server-TESTING.md")])
+    server["standards"] = [SERVER]
+    server["areas"][0]["checklist"].extend(
+        {
+            "source": "standard:typescript-backend-architecture@1",
+            "item": str(number),
+            "status": "satisfied",
+            "evidence": "Reviewed server handlers and adapters.",
+        }
+        for number in range(1, 18)
+    )
+    server["enforcement"] = [
+        {
+            **enforcement([{"source": "standard:typescript-backend-architecture@1", "item": "17"}]),
+            "tool": "ESLint import restriction",
+            "targets": ["server/src/domain"],
+        }
+    ]
+    server["documentation"] = [
+        {
+            "path": "server/ARCHITECTURE.md",
+            "purpose": "Record the server layer map.",
+            "changes": ["Register server/ARCHITECTURE.md under the server component's canonical_docs."],
+        }
+    ]
+    shared = scope([area("wire contract", "SHARED.md", "Shared rules")])
+    shared["enforcement"] = [
+        {
+            **enforcement([{"source": "document:SHARED.md", "item": "Shared rules"}]),
+            "id": "E-shared",
+            "tool": "architecture test",
+            "targets": ["protocol", "server", "cli"],
+        }
+    ]
+    return {
+        "schema_version": 2,
+        "status": "incomplete",
+        "summary": "Shared contracts and every component were inspected.",
+        "shared": shared,
+        "components": [
+            {
+                "id": "sdk",
+                "path": ".",
+                "flavor": "swift-lib",
+                "shared_areas": ["wire contract"],
+                "assessment": scope([area("sdk core", "sdk-TESTING.md")], flavor="swift-lib"),
+            },
+            {
+                "id": "server",
+                "path": "server",
+                "flavor": "typescript-backend",
+                "shared_areas": [],
+                "assessment": server,
+            },
+            {
+                "id": "cli",
+                "path": "cli",
+                "flavor": "python-cli",
+                "shared_areas": ["wire contract"],
+                "assessment": scope([area("cli core", "cli-TESTING.md")], flavor="python-cli"),
+            },
+        ],
+        "limitations": [],
+    }
+
+
+def monorepo_provider(world: WorkflowWorkspace, tmp_path: Path, *reports: dict[str, Any]) -> StructuredReviewProvider:
+    fake = StructuredReviewProvider(tmp_path / "review-provider")
+    fake.complete(*reports)
+    world.env["PATH"] = f"{fake.directory}{os.pathsep}{world.env['PATH']}"
+    return fake
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("command", COMMANDS)
+def test_monorepo_should_return_a_composite_report_with_scoped_enforcement(
+    tmp_path: Path, mode: str, command: tuple[str, ...]
+) -> None:
+    world, _ = monorepo(tmp_path, mode, documents=True)
+    report = composite()
+    fake = monorepo_provider(world, tmp_path, report)
+    before = snapshot(world.source)
+
+    result = world.run(*command, cwd=world.source / "cli")
+
+    prompt = fake.prompt.read_text()
+    assert "whole monorepo" in prompt
+    assert "typescript-backend-architecture version 1 (typescript-backend)" in prompt
+    assert "Checks that span components belong to `shared`." in prompt
+    assert '"server": ["server-TESTING.md"]' in prompt
+    assert "-testing version" not in prompt
+    if command[0] == "agent":
+        delivered = json.loads(result.stdout)
+        assert {key: value for key, value in delivered.items() if key != "reviewer"} == report
+    else:
+        assert "Architecture: incomplete" in result.stdout
+        assert "- E-shared: Domain modules must not import adapters or frameworks. (architecture test)" in result.stdout
+        assert "No bundled architecture standard for swift-lib" in result.stdout
+        assert "Coverage: reviewed; 1 local architecture areas." in result.stdout
+    assert snapshot(world.source) == before
+
+
+def test_monorepo_should_reject_single_flavor_overrides_before_launch(tmp_path: Path) -> None:
+    world, _ = monorepo(tmp_path, "embedded")
+    fake = monorepo_provider(world, tmp_path, composite())
+    for command in COMMANDS + [("agent", "prompt", "architecture-review")]:
+        result = world.run(*command, "--flavor", "typescript-backend", ok=False)
+        assert "monorepo architecture-review selects guidance from all component declarations" in result.stderr
+    assert not fake.calls.exists()
+
+
+def unresolved_finding(report: dict[str, Any]) -> None:
+    server = report["components"][1]["assessment"]
+    server["areas"][0]["checklist"][1]["status"] = "needs work"
+    server["findings"] = [
+        {
+            **gap(),
+            "area": "server core",
+            "checklist_items": [{"source": "standard:typescript-backend-architecture@1", "item": "18"}],
+        }
+    ]
+    server["status"] = report["status"] = "needs work"
+
+
+def misplaced_enforcement(report: dict[str, Any]) -> None:
+    report["shared"]["enforcement"][0]["checklist_items"] = [
+        {"source": "standard:typescript-backend-architecture@1", "item": "17"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        unresolved_finding,
+        lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
+            checklist_items=[{"source": "standard:typescript-backend-architecture@1", "item": "18"}]
+        ),
+        lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
+            checklist_items=[{"source": "document:unknown.md", "item": "Scenarios"}]
+        ),
+        misplaced_enforcement,
+        lambda report: report["components"][1]["assessment"].update(standards=[]),
+        lambda report: report["components"][0]["assessment"].update(limitations=[]),
+        lambda report: report["components"][1]["assessment"].pop("enforcement"),
+    ],
+    ids=[
+        "finding with unresolved item",
+        "enforcement with unresolved item",
+        "enforcement with unresolved source",
+        "enforcement referencing another scope",
+        "omitted component standard",
+        "undisclosed missing standard",
+        "missing scoped enforcement",
+    ],
+)
+def test_monorepo_should_reject_unresolved_scoped_references(tmp_path: Path, corrupt: Any) -> None:
+    world, _ = monorepo(tmp_path, "embedded", documents=True)
+    report = copy.deepcopy(composite())
+    corrupt(report)
+    fake = monorepo_provider(world, tmp_path, report)
+
+    result = world.run("agent", "architecture-review", ok=False)
+
+    assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+    assert "monorepo architecture report violates its contract" in result.stderr
+    assert fake.calls.read_text().splitlines() == ["launch", "launch"]
+
+
+def test_monorepo_prompt_should_list_registered_documents_per_scope(tmp_path: Path) -> None:
+    world, config = monorepo(tmp_path, "embedded", documents=True)
+    data = tomlkit.parse(config.read_text())
+    del data["components"]["cli"]["canonical_docs"]
+    config.write_text(tomlkit.dumps(data))
+    before = config.read_bytes()
+
+    prompt = world.run("agent", "prompt", "architecture-review").stdout
+
+    assert '"shared": ["SHARED.md"]' in prompt
+    assert '"sdk": ["sdk-TESTING.md"]' in prompt and '"cli": []' in prompt
+    assert "recommends registering it under that scope's `canonical_docs`" in prompt
+    assert "cli-TESTING.md" not in prompt.split("Registered canonical documents per scope")[1]
+    assert config.read_bytes() == before

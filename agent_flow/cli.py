@@ -33,15 +33,19 @@ from agent_flow.executions import BriefReviewRequiredError
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
 from agent_flow.paths import discover_root
+from agent_flow.practice_review import (
+    ARCHITECTURE,
+    KINDS,
+    TESTING,
+    PracticeKind,
+    human_review_report,
+    review_config,
+    review_schema,
+    validate_review_report,
+)
 from agent_flow.project import Project
 from agent_flow.review_schema import ReportViolations
 from agent_flow.templates import render_template
-from agent_flow.testing_review import (
-    human_testing_review_report,
-    testing_review_config,
-    testing_review_schema,
-    validate_testing_review_report,
-)
 from agent_flow.workflow import (
     PROMPT_NAMES,
     ActiveChangeExistsError,
@@ -61,10 +65,10 @@ from agent_flow.workflow import (
     mark_gate_clean,
     new_change,
     paths_dict,
+    practice_review_plan,
     render_prompt,
     status,
     sync_project,
-    testing_review_plan,
     validate_all,
     validate_workbook,
     workbook_append,
@@ -464,14 +468,16 @@ def agent_status() -> None:
 
 @agent.command("prompt")
 @click.argument("mode", type=click.Choice(list(PROMPT_NAMES)))
-@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None, help="Testing-review standard.")
+@click.option(
+    "--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None, help="Testing- or architecture-review standard."
+)
 def agent_prompt(mode: str, flavor: str | None) -> None:
     """Print one rendered workflow prompt."""
 
     try:
-        if flavor is not None and mode != "testing-review":
-            raise ValueError("--flavor is available only for the testing-review prompt")
-        config = testing_review_config(discover_root(), flavor) if mode == "testing-review" else _config()
+        if flavor is not None and mode not in KINDS:
+            raise ValueError("--flavor is available only for the testing-review and architecture-review prompts")
+        config = review_config(KINDS[mode], discover_root(), flavor) if mode in KINDS else _config()
         click.echo(render_prompt(config, mode), nl=False)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -756,39 +762,62 @@ def agent_alignment_review(review_agent: str | None, output: Path | None, verbos
 agent_review.add_command(agent_alignment_review, "alignment")
 
 
+def _practice_review_options(verbose_help: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
+    def decorate(function: Callable[..., None]) -> Callable[..., None]:
+        for option in (
+            click.option("--verbose", is_flag=True, help=verbose_help),
+            click.option(
+                "-o",
+                "--output",
+                type=click.Path(path_type=Path),
+                default=None,
+                help="Save the provider transcript outside the repository.",
+            ),
+            click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None),
+            click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None),
+        ):
+            function = option(function)
+        return function
+
+    return decorate
+
+
+ROOT_VERBOSE = "Stream the provider transcript to stderr."
+AGENT_VERBOSE = "Stream the provider transcript to stderr; stdout stays JSON."
+
+
 @cli.command("testing-review")
-@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None)
-@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
-@click.option(
-    "-o",
-    "--output",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Save the provider transcript outside the repository.",
-)
-@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr.")
+@_practice_review_options(ROOT_VERBOSE)
 def testing_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
     """Assess testing practices against a bundled standard and propose documentation."""
-    _run_testing_review(flavor, review_agent, output, verbose, json_output=False)
+    _run_practice_review(TESTING, flavor, review_agent, output, verbose, json_output=False)
 
 
 @agent.command("testing-review")
-@click.option("--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None)
-@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
-@click.option(
-    "-o",
-    "--output",
-    type=click.Path(path_type=Path),
-    default=None,
-    help="Save the provider transcript outside the repository.",
-)
-@click.option("--verbose", is_flag=True, help="Stream the provider transcript to stderr; stdout stays JSON.")
+@_practice_review_options(AGENT_VERBOSE)
 def agent_testing_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
     """Assess testing practices and return one validated JSON result without initializing."""
-    _run_testing_review(flavor, review_agent, output, verbose, json_output=True)
+    _run_practice_review(TESTING, flavor, review_agent, output, verbose, json_output=True)
 
 
 agent_review.add_command(agent_testing_review, "testing")
+
+
+@cli.command("architecture-review")
+@_practice_review_options(ROOT_VERBOSE)
+def architecture_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Assess hexagonal architecture against a bundled standard and propose documentation and checks."""
+    _run_practice_review(ARCHITECTURE, flavor, review_agent, output, verbose, json_output=False)
+
+
+@agent.command("architecture-review")
+@_practice_review_options(AGENT_VERBOSE)
+def agent_architecture_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Assess architecture and return one validated JSON result without initializing."""
+    _run_practice_review(ARCHITECTURE, flavor, review_agent, output, verbose, json_output=True)
+
+
+agent_review.add_command(agent_architecture_review, "architecture")
 
 
 class ReviewRunError(ValueError):
@@ -847,31 +876,37 @@ def _structured_review(
     return result
 
 
-def _run_testing_review(
-    flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool
+def _run_practice_review(
+    kind: PracticeKind,
+    flavor: str | None,
+    review_agent: str | None,
+    output: Path | None,
+    verbose: bool,
+    *,
+    json_output: bool,
 ) -> None:
     try:
-        config = testing_review_config(discover_root(), flavor)
-        plan = testing_review_plan(config, review_agent)
+        config = review_config(kind, discover_root(), flavor)
+        plan = practice_review_plan(config, kind.command, review_agent)
         protected = _review_inputs(config, "alignment-review", None)
         protected.append(config.paths.agents_md)
         output_path = _review_output_path(output, protected, config=config)
         if output_path is not None and output_path.is_relative_to(config.paths.root):
-            raise ValueError("testing-review transcripts must be outside the source repository")
+            raise ValueError(f"{kind.command} transcripts must be outside the source repository")
         if output_path is not None and output_path.exists() and output_path.stat().st_nlink > 1:
-            raise ValueError("testing-review transcript must not overwrite a hard-linked file")
+            raise ValueError(f"{kind.command} transcript must not overwrite a hard-linked file")
         invocation = AgentCliInvocation(
             adapter=str(plan["adapter"]),
             command=str(plan["command"]),
             args=list(plan["args"]),
             prompt=str(plan["prompt"]),
-            mode="testing-review",
+            mode=kind.command,
             prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
             cwd=config.paths.root,
             output_path=output_path,
         )
         click.echo(
-            f"Reviewing testing: provider={plan['adapter']}"
+            f"Reviewing {kind.name}: provider={plan['adapter']}"
             + (f" model={plan['model']} effort={plan['reasoning_effort']}" if plan["adapter"] != "codex" else ""),
             err=True,
         )
@@ -879,9 +914,9 @@ def _run_testing_review(
             click.echo(f"Review transcript: {output_path}", err=True)
         report, reviewer = _validated_review(
             invocation,
-            testing_review_schema(config),
-            lambda value: validate_testing_review_report(value, config),
-            label="testing",
+            review_schema(kind, config),
+            lambda value: validate_review_report(kind, value, config),
+            label=kind.name,
             verbose=verbose,
         )
         report["reviewer"] = {
@@ -893,12 +928,12 @@ def _run_testing_review(
         if json_output:
             _json(report)
         else:
-            click.echo(human_testing_review_report(report))
+            click.echo(human_review_report(kind, report))
     except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
         message = str(exc)
         exit_code = exc.returncode if isinstance(exc, ReviewRunError) else 1
         if json_output:
-            _json({"schema_version": 1, "error": {"code": "testing_review_failed", "message": message}})
+            _json({"schema_version": 1, "error": {"code": kind.error_code, "message": message}})
         click.echo(f"Error: {message}", err=True)
         raise click.exceptions.Exit(exit_code) from exc
 

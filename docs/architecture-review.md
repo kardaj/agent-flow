@@ -1,0 +1,51 @@
+# Architecture review
+
+`agent-flow architecture-review` assesses a repository's architecture against a bundled hexagonal standard and proposes `ARCHITECTURE.md` changes, automatic boundary checks and a finite improvement backlog. It works before agent-flow initialization. Bundled standards support `python-lib`, `python-backend`, `swift-app`, `web-app`, and `typescript-backend`; monorepo assessment also inspects components without a bundled standard and reports that coverage limit.
+
+The review is the first step of a three-part loop. The review proposes architecture documentation and checks. A separate owner task adopts them and registers the document under `canonical_docs`. From then on, [alignment review](contact-surfaces.md#installed-review-providers-external_integrations) keeps the code aligned with that document, and the adopted checks run in the repository's normal verification path. Repository templates are the complement for new projects.
+
+## Invocation
+
+```sh
+cd /path/to/repository
+agent-flow architecture-review --flavor swift-app
+agent-flow agent architecture-review --flavor python-backend
+agent-flow agent review architecture --flavor web-app
+agent-flow agent prompt architecture-review --flavor typescript-backend
+```
+
+Flavor selection, root discovery, read-only configuration loading and monorepo behavior match [testing review](testing-review.md): an explicit `--flavor` selects the standard for that invocation, an initialized repository otherwise uses `[project].flavor`, an uninitialized repository must supply the flag, and a component configuration selects every component's standard automatically and rejects `--flavor`. An unsupported flavor fails before launching a provider and lists the supported flavors.
+
+Codex is the default reviewer, using the package-owned `ARCHITECTURE_REVIEW` policy: `gpt-6.1-sol` with `high` reasoning effort. `AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW` replaces its complete selection using `model:effort[:tier]`, independently of the other review tasks, with the same validation as the other [task controls](contact-surfaces.md#installed-review-providers-external_integrations). Explicit `--agent claude` uses the configured `review.claude` selection. No `agent-flow.config` setting is added.
+
+## Standards
+
+Each standard is one shared hexagonal core plus a flavor overlay. The core lives once in `agent_flow/assets/templates/standards/partials/architecture-core.md.j2`; each flavor file in `agent_flow/assets/templates/standards/` includes it and adds its overlay and a repository guide. Every standard has its own id and version; increment a standard's version when changing its rules, including core rules.
+
+The core has twelve items: a framework-free domain; the application layer as a required role rather than a folder; narrow capability-sized ports named after their capability without a `Port` suffix; adapters named `<Technology><Capability>` that translate technology and vendor failures; no framework or vendor values crossing a port; one composition root per process with no service locators; injected clock, identifiers and configuration; plain read models from use cases; a thin stateful fake per port with no test doubles in production modules; each domain rule defined once; vertical slices without speculative layers; and boundary rules that run automatically in the normal verification path.
+
+- `python-lib` uses `python-lib-architecture` version 1, with sixteen items. It follows the hexagonal Python CLI template: separate inbound and outbound adapters, presenters as the only output writers, capabilities granted per use case, and public API stability at the package boundary.
+- `python-backend` uses `python-backend-architecture` version 1, with twenty-one items: thin inbound adapters, authentication separate from use-case authorization, no transport exceptions in the core or adapters, one unit of work per inbound call, side effects after commit or through an outbox, thin background tasks, query-free serialization with tested query budgets, whole-API authorization and audit coverage, and mechanically enforced layer contracts. ORM models serving as the domain are recorded as a repository decision rather than a rewrite.
+- `swift-app` uses `swift-app-architecture` version 1, with nineteen items: `@MainActor` view models that solely own screen state, first load distinct from refresh with stale results discarded, Combine-free domain and application code using Swift concurrency and Observation, `MainActor` for UI only, waiting on events instead of polling (a cancellable, single-owner timer driven by an injected clock may schedule remote refresh), documented UIKit bridges, and passive debug fixtures. Existing `ObservableObject` use is a bounded migration backlog.
+- `web-app` uses `web-app-architecture` version 1, with nineteen items: inward dependencies from views to view models to ports and model, view models testable without rendering, user-navigable state in the URL, loading, empty and error states, latest-request-wins, UI primitives confined to the design system, and I/O only in adapters.
+- `typescript-backend` uses `typescript-backend-architecture` version 1, with seventeen items. It has no reference repository and is derived from `python-backend`, neutral about runtime and framework: thin inbound handlers, platform resources only through ports, one unit of work per inbound call, schemas at the inbound boundary, and mechanically enforced layer contracts.
+
+The standards are distilled from the owner's reference applications and templates. Those repositories' current violations informed the rules but are not endorsed, and their stacks, helper names and folder layouts are not requirements.
+
+## Assessment
+
+The reviewer inventories every layer and boundary area, such as the domain, the application role, adapter groups, composition roots and the UI layer, with each area's responsibilities and dependencies. Each area accounts for every numbered item of the selected standard with evidence, a reason for non-applicability, or an explicit verification gap. Static inspection cannot prove that an import rule holds everywhere; unsampled areas are disclosed.
+
+Findings distinguish material gaps, guidance conflicts and optional suggestions, and form a finite backlog. Each names locations, affected checklist items, structure to preserve, the smallest correction and how to verify it. Naming, file size or layer labels alone never justify a refactoring finding, and no finding requires a wholesale migration. A consistently applied alternative convention, an application role without its own folder, or a recorded decision is not a gap by itself. Repository rules that conflict with the bundled standard are reported as guidance conflicts needing a decision. Documented paths that no longer exist are reported with the correct paths.
+
+Existing mechanical checks are assessment evidence. A missing check, or one that exists but does not run in the normal verification path, is a gap. For each rule that can be checked automatically and is not, the report proposes a concrete check in the repository's existing tooling, such as an import-linter contract, a ruff banned-API rule, SwiftPM targets, an ESLint import restriction or an existing architecture test file.
+
+Documentation proposals name repository-relative Markdown paths, purposes and concrete changes. When the proposed architecture document is not registered under the applicable root or component `canonical_docs`, the proposal also recommends registering it, because alignment review only reads configured documents. The review never writes documentation, configuration, workflow state or gates, never installs or runs checks, and never refactors code.
+
+## Results
+
+The root command prints a concise report. `agent architecture-review` and its `agent review architecture` alias return one validated JSON object with `schema_version: 1`, `flavor`, `standard`, `status`, `summary`, `areas` (with `responsibilities`, `dependencies`, `checklist`, `preserve` and `limitations`), `findings`, `documentation`, `enforcement`, `limitations` and wrapper-owned `reviewer` metadata, including `repair`. Each enforcement proposal has a unique `id`, the existing `tool`, the `rule` it rejects, the `checklist_items` it enforces, repository-relative `targets`, and the `verification_path` where it would run. Outcomes follow the testing review: `needs work` with material gaps or conflicts, otherwise `incomplete` with incomplete coverage, and `satisfied` only with complete coverage and no actionable findings. Suggestions and enforcement proposals alone do not change the status.
+
+Monorepo reports use the version-2 composite contract from [monorepo workflows](monorepos.md). Each scoped assessment also carries its own `enforcement` list whose `checklist_items` are source-qualified (`source` and `item`) references to items inventoried in that scope. Checks that span components belong to `shared`.
+
+Provider, failure, transcript and report-repair behavior match the testing review: the command waits until the provider exits, nonzero provider exits propagate, a contract-breaking report gets one repair run, and invalid results fail with a nonzero exit. Agent entry points print a versioned JSON `error` object with code `architecture_review_failed`; the root command prints a human diagnostic. `-o/--output` saves the provider transcript outside the source repository and refuses hard-linked targets, and `--verbose` streams it to stderr. A valid assessment exits zero whatever its verdict.

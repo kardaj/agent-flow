@@ -1,0 +1,30 @@
+## Hexagonal Core
+
+The core describes the product's concepts and workflows; adapters translate between the core and the outside world. Anything the application does not fully control is the outside world: storage, networks, platform services, processes, clocks, identifiers, configuration, files, and user-interface frameworks.
+
+Roles matter, not folders. A repository may name and arrange its layers differently, use a consistent alternative naming convention, or record a deliberate exception; judge the dependency direction and responsibilities, not the labels. Naming, file size, or layer labels alone never justify a refactoring finding, and no item requires a wholesale migration. When a rule can be checked mechanically, item 12 asks for the concrete check in the repository's existing tooling.
+
+1. **Keep the domain free of frameworks.** Domain values, entities, policies, outcomes, and errors import no user-interface, persistence, transport, platform, or vendor code. They are constructible and testable in plain process memory.
+
+2. **Treat the application layer as a required role, not a required folder.** Orchestration across several ports, invariants, retries or compensation, authorization decisions, and logic shared across entry points live in framework-free use cases. A view model or inbound adapter may call a single port directly for a rule-free read or write. Orchestration in a view, hook, controller, or task, and rules duplicated across entry points, are gaps.
+
+3. **Own narrow, capability-sized ports expressed in domain terms.** The application side defines each port around one capability it needs, such as loading an entry or publishing an event, not around a technology or a generic executor. Ports are named after their capability without a `Port` suffix. A use case receives only the capabilities it needs; observing state does not silently grant mutation.
+
+4. **Let adapters translate technology.** Adapters implement ports and translate requests, responses, and technology or vendor failures into domain values and errors. Adapters are named `<Technology><Capability>`, such as `SQLiteEntryStore` or `HTTPPaymentGateway`. Mixed conventions within one repository, and adapter names that hide their technology, are findings; a consistently applied alternative convention is not.
+
+5. **Keep framework and vendor values out of ports.** No request objects, ORM rows, SDK models, platform handles, response types, or vendor error classes cross a port in either direction.
+
+6. **Compose each process exactly once.** Every process (application, server, worker, command-line tool, extension) has one composition root that wires production adapters to use cases. No other module constructs adapters on demand, reaches a global container, or acts as a service locator.
+
+7. **Inject clock, identifiers, and configuration.** Current time, random or generated identifiers, and configuration reach the core through injected capabilities or values, never through direct calls or environment reads inside domain or application code.
+
+8. **Return plain read models from use cases.** Use cases return domain values or plain read models that callers can present or serialize, not persistence rows, lazy proxies, transport responses, or framework view state.
+
+9. **Give every port a thin stateful fake, and ship no test double in production modules.** Each port has an in-memory fake, named `Fake<Capability>` or `InMemory<Capability>`, that models the external conditions the core cares about, such as missing records, failures, and partial results, without reimplementing domain rules. Fakes live in test or dedicated testing modules that production composition never imports.
+
+10. **Define each domain rule once.** A rule, calculation, or validation exists in one domain or application location and is reused by every entry point, adapter, and presentation layer that needs it.
+
+11. **Grow features as vertical slices without speculative layers.** A feature adds the domain concepts, use case, narrow port, fake, adapter mapping, entry-point or presentation code, and coverage it needs. Do not add generic layers, base classes, or abstractions for hypothetical future use.
+
+12. **Run the boundary rules automatically.** The repository's dependency and import rules run as mechanical checks in its normal verification path, such as the default test command or CI: an import contract, a banned-API lint rule, compiler-enforced module targets, an import-restriction rule, or an architecture test. A rule that is only documented, or a check that exists but does not run in the normal verification path, is a gap. Propose the concrete check for the repository's existing tooling.
+

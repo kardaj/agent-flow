@@ -1076,7 +1076,11 @@ def test_configuration_prompts_treat_rendered_prompts_as_on_demand_output(tmp_pa
 def test_general_workflow_prompts_do_not_expose_project_name_or_flavor(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Sensitive Name", flavor="python-backend", update_agents_md=False)
 
-    prompt_text = "\n".join(rendered_prompt(tmp_path, name) for name in PROMPT_NAMES if name != "testing-review")
+    prompt_text = "\n".join(
+        rendered_prompt(tmp_path, name)
+        for name in PROMPT_NAMES
+        if name not in {"testing-review", "architecture-review"}
+    )
 
     assert "Sensitive Name" not in prompt_text
     assert "Project flavor" not in prompt_text

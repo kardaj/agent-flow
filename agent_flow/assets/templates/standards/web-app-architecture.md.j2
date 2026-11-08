@@ -1,0 +1,32 @@
+# Architecture Guidelines
+
+A web application is a hexagonal core presented through MVVM: views render view-model state, view models call use cases or a single port, and adapters own HTTP, storage, browser APIs, and vendor SDKs. The standard does not require a particular framework, state library, or folder layout.
+
+{% include "standards/partials/architecture-core.md.j2" %}
+
+## Web App Overlay
+
+13. **Point dependencies inward.** Dependencies flow from views to view models to ports and the model. Views never import adapters, and the model never imports views, view models, or framework code.
+
+14. **Keep view models testable without rendering.** View models, whether classes or hooks, expose state and commands that tests can drive without rendering a component tree. Views only bind state and forward user intent.
+
+15. **Put user-navigable state in the URL.** State a user can navigate to, share, reload, or move through with back and forward, such as selection, filters, tabs, and pagination, lives in the URL rather than only in memory.
+
+16. **Model loading, empty, and error states.** Every asynchronous view model exposes distinct loading, empty, and error states, and views render each one deliberately.
+
+17. **Let the latest request win.** Superseded requests are cancelled or ignored, so an older response never overwrites state from a newer one.
+
+18. **Confine UI primitives to the design system.** Only the design-system layer imports UI primitive libraries; features compose design-system components.
+
+19. **Keep I/O in adapters.** HTTP calls, storage, browser APIs such as location, history, timers, clipboard, and media, and vendor SDKs are reached only through adapters behind ports.
+
+## Repository Guide
+
+The repository's architecture document binds this standard to local structure and records only:
+
+- The layer map and dependency rule with actual paths, including the design-system boundary.
+- The composition root and how tests and previews compose.
+- The port inventory, the naming convention, and where fakes live.
+- Recorded decisions and approved exceptions, each with its reason.
+- The mechanical boundary checks, such as import-restriction rules, and the verification path that runs them.
+- The migration backlog.

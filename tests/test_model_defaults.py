@@ -13,6 +13,7 @@ TASK_VARIABLES = (
     "AGENT_FLOW_CODEX_BRIEF_REVIEW",
     "AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW",
     "AGENT_FLOW_CODEX_TESTING_REVIEW",
+    "AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW",
 )
 
 
@@ -106,6 +107,7 @@ def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_p
     help_data = world.json("agent", "config", "help")["codex_review_policy"]
     assert {item["variable"] for item in help_data["tasks"].values()} == set(TASK_VARIABLES)
     assert help_data["tasks"]["testing-review"]["default"] == "gpt-6.1-sol:high"
+    assert help_data["tasks"]["architecture-review"]["default"] == "gpt-6.1-sol:high"
     assert help_data["alignment"]["coordinator"] == "gpt-6.1-sol:high"
     assert help_data["alignment"]["roles"] == {
         "documentation": "gpt-6.1-sol:high",
@@ -113,7 +115,9 @@ def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_p
         "checklist": "gpt-6-luna:high",
     }
     assert all(
-        item["default"] == "gpt-6-luna:xhigh" for task, item in help_data["tasks"].items() if task != "testing-review"
+        item["default"] == "gpt-6-luna:xhigh"
+        for task, item in help_data["tasks"].items()
+        if task not in {"testing-review", "architecture-review"}
     )
     for prompt_mode in ("configure", "init-config"):
         prompt = world.run("agent", "prompt", prompt_mode).stdout

@@ -2,11 +2,11 @@
 id: 0029-add-architecture-practices-review
 sequence: 29
 slug: add-architecture-practices-review
-status: todo
+status: done
 created_at: 2026-11-07T19:13:28+01:00
-started_at:
-finished_at:
-branch:
+started_at: 2026-11-08T08:33:13+01:00
+finished_at: 2026-11-08T09:29:29+01:00
+branch: main
 project_flavor: python-lib
 contact_surfaces:
   - public_api

@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-08T07:13:48+01:00",
+  "review_agent_id": "01a1b9c7-59b9-7db0-b82e-a353478409db",
+  "schema_version": 2,
+  "target": "changes/briefs/0029-add-architecture-practices-review.md",
+  "target_hash": "70a50d50361af6441679563470512e892ba364753c423f1b78111fb0bd6919eb"
+}

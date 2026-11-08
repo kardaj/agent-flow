@@ -79,6 +79,7 @@ PROMPT_NAMES = (
     "review",
     "alignment-review",
     "testing-review",
+    "architecture-review",
     "review-docs",
     "configure",
     "init-config",
@@ -234,10 +235,10 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
-    if mode == "testing-review":
-        from agent_flow.testing_review import render_testing_review_prompt
+    if mode in {"testing-review", "architecture-review"}:
+        from agent_flow.practice_review import KINDS, render_review_prompt
 
-        return render_testing_review_prompt(config)
+        return render_review_prompt(KINDS[mode], config)
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
     if mode == "alignment-review":
@@ -1047,9 +1048,9 @@ def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> di
     return _review_plan(config, "alignment-review", agent)
 
 
-def testing_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
-    """Assess testing practices with the bundled standard and dedicated Codex policy."""
-    return _review_plan(config, "testing-review", agent or "codex")
+def practice_review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None = None) -> dict[str, Any]:
+    """Assess testing or architecture practices with the bundled standard and that review's Codex policy."""
+    return _review_plan(config, prompt_mode, agent or "codex")
 
 
 def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> dict[str, Any]:
@@ -1066,7 +1067,7 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
-    if prompt_mode in {"alignment-review", "testing-review"} and provider == "claude":
+    if prompt_mode in {"alignment-review", "testing-review", "architecture-review"} and provider == "claude":
         reject_review_arguments(extra_args, provider, {"--json-schema"})
     if resolve_executable(command, config.paths.root) is None:
         raise RuntimeError(f"configured {provider} command not found: {command}")

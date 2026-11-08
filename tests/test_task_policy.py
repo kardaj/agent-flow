@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider
+from test_architecture_review import assessment as architecture_assessment
 from test_reviews import alignment_report
 from test_testing_review import assessment
 
@@ -20,12 +21,19 @@ TASKS = {
     ],
     "ALIGNMENT": [("alignment-review",), ("agent", "alignment-review"), ("agent", "review", "alignment")],
     "TESTING": [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")],
+    "ARCHITECTURE": [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")],
 }
 OVERRIDES = {
     "BRIEF": "gpt-6-luna:high",
     "IMPLEMENTATION": "gpt-6.1-sol:medium",
     "TESTING": "gpt-6-astra:high",
+    "ARCHITECTURE": "gpt-6-astra:medium:fast",
 }
+REPORTS = {"TESTING": assessment, "ARCHITECTURE": architecture_assessment}
+
+
+def report(task: str) -> dict[str, object]:
+    return REPORTS.get(task, alignment_report)()
 
 
 def invoke(root: Path, *args: str, **environment: str) -> subprocess.CompletedProcess[str]:
@@ -73,11 +81,11 @@ def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restor
     policy_project: tuple[Path, StructuredReviewProvider], task: str, command: tuple[str, ...]
 ) -> None:
     root, provider = policy_project
-    provider.complete(assessment() if task == "TESTING" else alignment_report())
+    provider.complete(report(task))
     before = (root / "agent-flow.config").read_bytes()
     other_tasks = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "invalid-other-task" for other in TASKS if other != task}
     default_model, default_effort = (
-        ("gpt-6.1-sol", "high") if task in {"ALIGNMENT", "TESTING"} else ("gpt-6-luna", "xhigh")
+        ("gpt-6.1-sol", "high") if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} else ("gpt-6-luna", "xhigh")
     )
     selection = OVERRIDES.get(task, "gpt-6.1-sol:high").split(":")
     values = (
@@ -94,7 +102,7 @@ def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restor
         assert_selection(provider, model, effort, tier)
         assert "model=" not in result.stderr and "effort=" not in result.stderr
         assert (root / "agent-flow.config").read_bytes() == before
-        if task in {"ALIGNMENT", "TESTING"} and command[0] == "agent":
+        if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} and command[0] == "agent":
             assert json.loads(result.stdout)["reviewer"] == {
                 "provider": "codex",
                 "model": model,
@@ -141,7 +149,7 @@ def test_provider_rejection_propagates_once_without_selection_fallback(
     policy_project: tuple[Path, StructuredReviewProvider], tmp_path: Path, task: str
 ) -> None:
     root, provider = policy_project
-    provider.complete(assessment() if task == "TESTING" else alignment_report(), returncode=29)
+    provider.complete(report(task), returncode=29)
     transcript = tmp_path / "rejection.log"
     result = invoke(
         root,
@@ -165,7 +173,7 @@ def test_claude_reviews_ignore_malformed_codex_task_environment(
     policy_project: tuple[Path, StructuredReviewProvider], task: str
 ) -> None:
     root, provider = policy_project
-    provider.complete(assessment() if task == "TESTING" else alignment_report(), provider="claude")
+    provider.complete(report(task), provider="claude")
     arguments = command_arguments(task, TASKS[task][1])
     arguments[arguments.index("codex")] = "claude"
     environment = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "" for other in TASKS}

@@ -1,4 +1,4 @@
-"""Composite testing assessment; process and provider controls remain in the shared runner."""
+"""Composite practice assessment; process and provider controls remain in the shared runner."""
 
 from __future__ import annotations
 
@@ -6,6 +6,14 @@ from typing import Any
 
 from agent_flow.components import canonical_groups, checklists, component_rows, instruction_paths
 from agent_flow.models import ProjectConfig
+from agent_flow.practice_review import (
+    PracticeKind,
+    enforcement_schema,
+    human_enforcement,
+    registered_documents,
+    validate_documentation,
+    validate_enforcement,
+)
 from agent_flow.review_schema import (
     TEXT,
     TEXTS,
@@ -16,22 +24,21 @@ from agent_flow.review_schema import (
     validate_report_schema,
 )
 from agent_flow.templates import render_template
-from agent_flow.testing_review import STANDARDS, _validate_documentation, checklist_items
 
 OUTCOMES = ("satisfied", "needs work", "incomplete")
 
 
-def report_schema() -> dict[str, Any]:
+def report_schema(kind: PracticeKind) -> dict[str, Any]:
     reference = object_schema(source=TEXT, item=TEXT)
-    assessment = object_schema(
-        status=enum_schema(*OUTCOMES),
-        summary=TEXT,
-        coverage=object_schema(status=enum_schema("reviewed", "not applicable", "unverified"), evidence=TEXTS),
-        standards=array_schema(object_schema(id=TEXT, version={"type": "integer"})),
-        areas=array_schema(
+    fields: dict[str, Any] = {
+        "status": enum_schema(*OUTCOMES),
+        "summary": TEXT,
+        "coverage": object_schema(status=enum_schema("reviewed", "not applicable", "unverified"), evidence=TEXTS),
+        "standards": array_schema(object_schema(id=TEXT, version={"type": "integer"})),
+        "areas": array_schema(
             object_schema(
                 area=TEXT,
-                public_entry_points=TEXTS,
+                **{kind.area_field: TEXTS},
                 dependencies=TEXTS,
                 checklist=array_schema(
                     object_schema(
@@ -45,7 +52,7 @@ def report_schema() -> dict[str, Any]:
                 limitations=TEXTS,
             )
         ),
-        findings=array_schema(
+        "findings": array_schema(
             object_schema(
                 id=TEXT,
                 kind=enum_schema("gap", "guidance conflict", "suggestion"),
@@ -60,9 +67,12 @@ def report_schema() -> dict[str, Any]:
                 verification=TEXT,
             )
         ),
-        documentation=array_schema(object_schema(path=TEXT, purpose=TEXT, changes=TEXTS)),
-        limitations=TEXTS,
-    )
+        "documentation": array_schema(object_schema(path=TEXT, purpose=TEXT, changes=TEXTS)),
+    }
+    if kind.enforcement:
+        fields["enforcement"] = enforcement_schema(reference)
+    fields["limitations"] = TEXTS
+    assessment = object_schema(**fields)
     return object_schema(
         schema_version={"type": "integer", "enum": [2]},
         status=enum_schema(*OUTCOMES),
@@ -75,10 +85,13 @@ def report_schema() -> dict[str, Any]:
     )
 
 
-def source_rules(config: ProjectConfig, identifier: str | None) -> dict[str, tuple[str, ...] | None]:
+def source_rules(
+    kind: PracticeKind, config: ProjectConfig, identifier: str | None
+) -> dict[str, tuple[str, ...] | None]:
     """Available sources; shared document candidates are further limited per area."""
     if identifier is None:
-        documents = [path for paths in canonical_groups(config).values() for path in paths]
+        groups = canonical_groups(config) if kind.test_checklists else _document_groups(config)
+        documents = [path for paths in groups.values() for path in paths]
         documents.extend(path for key in config.components for path in instruction_paths(config, key))
         flavors = [component.flavor for component in config.components.values()]
     else:
@@ -87,36 +100,45 @@ def source_rules(config: ProjectConfig, identifier: str | None) -> dict[str, tup
             path for paths in (*config.canonical_docs.values(), *component.canonical_docs.values()) for path in paths
         ]
         documents.extend(instruction_paths(config, identifier))
-        documents.extend(
-            settings.checklist_path
-            for scope, settings in checklists(config).items()
-            if scope in {"repository", f"component:{identifier}"}
-        )
+        if kind.test_checklists:
+            documents.extend(
+                settings.checklist_path
+                for scope, settings in checklists(config).items()
+                if scope in {"repository", f"component:{identifier}"}
+            )
         flavors = [component.flavor]
     rules: dict[str, tuple[str, ...] | None] = {f"document:{path}": None for path in documents}
     for flavor in flavors:
-        if flavor in STANDARDS:
-            standard = STANDARDS[flavor]
-            rules[f"standard:{standard['id']}@{standard['version']}"] = checklist_items(flavor)
+        if flavor in kind.standards:
+            standard = kind.standards[flavor]
+            rules[f"standard:{standard['id']}@{standard['version']}"] = kind.items(flavor)
     return rules
 
 
-def repository_document_sources(config: ProjectConfig) -> set[str]:
+def _document_groups(config: ProjectConfig) -> dict[str, tuple[str, ...]]:
+    """Canonical documents without testing checklists, which only inform testing reviews."""
+    groups = dict(config.canonical_docs)
+    for identifier, component in config.components.items():
+        groups.update({f"{identifier}/{key}": paths for key, paths in component.canonical_docs.items()})
+    return groups
+
+
+def repository_document_sources(kind: PracticeKind, config: ProjectConfig) -> set[str]:
     paths = [path for documents in config.canonical_docs.values() for path in documents]
     paths.extend(instruction_paths(config))
-    if config.test_review:
+    if kind.test_checklists and config.test_review:
         paths.append(config.test_review.checklist_path)
     return {f"document:{path}" for path in paths}
 
 
-def _check_shared_sources(report: dict[str, Any], config: ProjectConfig, errors: list[str]) -> None:
+def _check_shared_sources(kind: PracticeKind, report: dict[str, Any], config: ProjectConfig, errors: list[str]) -> None:
     """Package authority follows the existing component-to-shared-area evidence link."""
-    repository_sources = repository_document_sources(config)
+    repository_sources = repository_document_sources(kind, config)
     for area in report["shared"]["areas"]:
         allowed = set(repository_sources)
         for row in report["components"]:
             if row["id"] in config.components and area["area"] in row["shared_areas"]:
-                allowed.update(source_rules(config, row["id"]))
+                allowed.update(source_rules(kind, config, row["id"]))
         for item in area["checklist"]:
             source = item["source"]
             if source.startswith("document:") and source not in allowed:
@@ -126,24 +148,30 @@ def _check_shared_sources(report: dict[str, Any], config: ProjectConfig, errors:
                 )
 
 
-def render_prompt(config: ProjectConfig) -> str:
+def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
     flavors = list(
-        dict.fromkeys(component.flavor for component in config.components.values() if component.flavor in STANDARDS)
+        dict.fromkeys(
+            component.flavor for component in config.components.values() if component.flavor in kind.standards
+        )
     )
     return render_template(
-        "prompts/monorepo-testing-review.md.j2",
+        f"prompts/monorepo-{kind.command}.md.j2",
         {
             "root": str(config.paths.root),
             "components": component_rows(config),
-            "shared_sources": source_rules(config, None),
-            "repository_sources": sorted(repository_document_sources(config)),
-            "component_sources": {key: source_rules(config, key) for key in config.components},
+            "shared_sources": source_rules(kind, config, None),
+            "repository_sources": sorted(repository_document_sources(kind, config)),
+            "component_sources": {key: source_rules(kind, config, key) for key in config.components},
             "checklists": checklists(config),
+            "registered": {
+                "shared": registered_documents(config.canonical_docs),
+                **{key: registered_documents(component.canonical_docs) for key, component in config.components.items()},
+            },
             "standards": [
                 {
-                    **STANDARDS[flavor],
+                    **kind.standards[flavor],
                     "flavor": flavor,
-                    "checklist": render_template(f"standards/{STANDARDS[flavor]['id']}.md.j2", {}),
+                    "checklist": render_template(f"standards/{kind.standards[flavor]['id']}.md.j2", {}),
                 }
                 for flavor in flavors
             ],
@@ -180,6 +208,7 @@ def _require_standard_items(
 
 
 def _check_standards(
+    kind: PracticeKind,
     assessment: dict[str, Any],
     config: ProjectConfig,
     identifier: str | None,
@@ -192,11 +221,8 @@ def _check_standards(
     if len(standard_ids) != len(set(standard_ids)) or any(source not in rules for source in standard_ids):
         errors.append(f"{label}: standard inventory must contain unique applicable bundled standards")
     if identifier is not None:
-        expected = (
-            [STANDARDS[config.components[identifier].flavor]]
-            if config.components[identifier].flavor in STANDARDS
-            else []
-        )
+        flavor = config.components[identifier].flavor
+        expected = [kind.standards[flavor]] if flavor in kind.standards else []
         if standards != expected:
             errors.append(f"{label}: standard inventory does not match configured flavor")
         if not expected and not any("standard" in text.lower() and text.strip() for text in assessment["limitations"]):
@@ -235,7 +261,7 @@ def _check_area(
             errors.append(f"{label}, area {area['area']!r}: failing checklist item needs an actionable finding")
 
 
-def _check_findings(assessment: dict[str, Any], label: str, errors: list[str]) -> None:
+def _check_findings(kind: PracticeKind, assessment: dict[str, Any], label: str, errors: list[str]) -> None:
     areas = assessment["areas"]
     finding_ids = [finding["id"] for finding in assessment["findings"]]
     if len(finding_ids) != len(set(finding_ids)) or any(not value.strip() for value in finding_ids):
@@ -253,15 +279,29 @@ def _check_findings(assessment: dict[str, Any], label: str, errors: list[str]) -
             errors.append(
                 f"{label}, finding {finding['id']!r}: provide locations, evidence, correction and verification"
             )
-    _validate_documentation(assessment["documentation"], errors)
+    validate_documentation(assessment["documentation"], errors)
+    if kind.enforcement:
+        inventoried = {(item["source"], item["item"]) for area in areas for item in area["checklist"]}
+        validate_enforcement(
+            assessment["enforcement"],
+            lambda reference: (reference["source"], reference["item"]) in inventoried,
+            f"{label}, ",
+            errors,
+        )
 
 
 def _assess_scope(
-    assessment: dict[str, Any], config: ProjectConfig, identifier: str | None, *, references: bool, errors: list[str]
+    kind: PracticeKind,
+    assessment: dict[str, Any],
+    config: ProjectConfig,
+    identifier: str | None,
+    *,
+    references: bool,
+    errors: list[str],
 ) -> tuple[bool, bool]:
     label = f"component {identifier!r}" if identifier is not None else "shared"
-    rules = source_rules(config, identifier)
-    _check_standards(assessment, config, identifier, rules, label, errors)
+    rules = source_rules(kind, config, identifier)
+    _check_standards(kind, assessment, config, identifier, rules, label, errors)
     coverage = assessment["coverage"]
     if not assessment["summary"].strip() or (
         coverage["status"] != "unverified"
@@ -277,7 +317,7 @@ def _assess_scope(
     for area in areas:
         _check_area(area, assessment, rules, label, errors)
     _require_standard_items(areas, assessment["standards"], rules, label, errors)
-    _check_findings(assessment, label, errors)
+    _check_findings(kind, assessment, label, errors)
     actionable = any(finding["kind"] != "suggestion" for finding in assessment["findings"])
     incomplete = (
         bool(assessment["limitations"])
@@ -285,12 +325,12 @@ def _assess_scope(
         or any(_area_state(area, assessment["findings"])[1] for area in areas)
     )
     incomplete |= not areas and not references and coverage["status"] != "not applicable"
-    incomplete |= identifier is not None and config.components[identifier].flavor not in STANDARDS
+    incomplete |= identifier is not None and config.components[identifier].flavor not in kind.standards
     return actionable, incomplete
 
 
 def _component_result(
-    row: dict[str, Any], shared: dict[str, Any], config: ProjectConfig, errors: list[str]
+    kind: PracticeKind, row: dict[str, Any], shared: dict[str, Any], config: ProjectConfig, errors: list[str]
 ) -> tuple[bool, bool]:
     identifier = row["id"]
     component = config.components[identifier]
@@ -301,11 +341,13 @@ def _component_result(
     if len(references) != len(set(references)) or any(name not in shared_areas for name in references):
         errors.append(f"component {identifier!r}: shared_areas must resolve uniquely to shared area names")
     linked = [shared_areas[name] for name in references if name in shared_areas]
-    action, incomplete = _assess_scope(row["assessment"], config, identifier, references=bool(linked), errors=errors)
+    action, incomplete = _assess_scope(
+        kind, row["assessment"], config, identifier, references=bool(linked), errors=errors
+    )
     _require_standard_items(
         linked,
         row["assessment"]["standards"],
-        source_rules(config, identifier),
+        source_rules(kind, config, identifier),
         f"component {identifier!r}, shared coverage",
         errors,
     )
@@ -319,8 +361,9 @@ def _component_result(
     return action, incomplete
 
 
-def validate_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
-    validate_report_schema(report, report_schema(), label="monorepo testing report")
+def validate_report(kind: PracticeKind, report: Any, config: ProjectConfig) -> dict[str, Any]:
+    label = f"monorepo {kind.label}"
+    validate_report_schema(report, report_schema(kind), label=label)
     errors: list[str] = []
     ids = [component["id"] for component in report["components"]]
     if ids != list(config.components):
@@ -330,26 +373,26 @@ def validate_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
     if not report["summary"].strip():
         errors.append("repository assessment requires a summary")
     shared = report["shared"]
-    _check_shared_sources(report, config, errors)
-    action, incomplete = _assess_scope(shared, config, None, references=False, errors=errors)
+    _check_shared_sources(kind, report, config, errors)
+    action, incomplete = _assess_scope(kind, shared, config, None, references=False, errors=errors)
     if shared["status"] != _outcome(action, incomplete):
         errors.append(f"shared status must be {_outcome(action, incomplete)!r}")
     for row in report["components"]:
         if row["id"] not in config.components:
             continue
-        local_action, local_incomplete = _component_result(row, shared, config, errors)
+        local_action, local_incomplete = _component_result(kind, row, shared, config, errors)
         action |= local_action
         incomplete |= local_incomplete
     expected = _outcome(action, incomplete or bool(report["limitations"]))
     if report["status"] != expected:
         errors.append(f"repository findings and coverage require status {expected!r}")
     if errors:
-        raise ReportViolations("monorepo testing report", errors)
+        raise ReportViolations(label, errors)
     return report
 
 
-def human_report(report: dict[str, Any]) -> str:
-    lines = [f"Testing: {report['status']}", report["summary"]]
+def human_report(kind: PracticeKind, report: dict[str, Any]) -> str:
+    lines = [f"{kind.title}: {report['status']}", report["summary"]]
     scopes = [("Shared", report["shared"], [])] + [
         (f"Component {row['id']} ({row['path']}; {row['flavor']})", row["assessment"], row["shared_areas"])
         for row in report["components"]
@@ -372,7 +415,11 @@ def human_report(report: dict[str, Any]) -> str:
         for proposal in assessment["documentation"]:
             lines.append(f"Proposed documentation: {proposal['path']}: {proposal['purpose']}")
             lines.extend(f"  {change}" for change in proposal["changes"])
-        lines.append(f"Coverage: {assessment['coverage']['status']}; {len(assessment['areas'])} local test areas.")
+        if kind.enforcement and assessment["enforcement"]:
+            lines.extend(["Proposed enforcement:", *human_enforcement(assessment["enforcement"])])
+        lines.append(
+            f"Coverage: {assessment['coverage']['status']}; {len(assessment['areas'])} local {kind.area_noun}."
+        )
         lines.extend(f"Evidence: {value}" for value in assessment["coverage"]["evidence"])
         limits = [
             *assessment["limitations"],
