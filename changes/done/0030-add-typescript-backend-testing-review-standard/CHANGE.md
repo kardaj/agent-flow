@@ -2,10 +2,10 @@
 id: 0030-add-typescript-backend-testing-review-standard
 sequence: 30
 slug: add-typescript-backend-testing-review-standard
-status: todo
+status: done
 created_at: 2026-11-07T19:30:00+01:00
 started_at: 2026-11-08T07:16:23+01:00
-finished_at:
+finished_at: 2026-11-08T08:32:48+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:

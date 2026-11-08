@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-07T19:21:12+01:00",
+  "review_agent_id": "01a1b73c-3e10-7170-afc0-25efb4c6f99f",
+  "schema_version": 2,
+  "target": "changes/briefs/0030-add-typescript-backend-testing-review-standard.md",
+  "target_hash": "058c5023ddc25fb727e63b25d43e82b9d91cc5f1df3d692a7ffc68f28cbfb05c"
+}
