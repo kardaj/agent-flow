@@ -20,6 +20,8 @@ A web application is a hexagonal core presented through MVVM: views render view-
 
 19. **Keep I/O in adapters.** HTTP calls, storage, browser APIs such as location, history, timers, clipboard, and media, and vendor SDKs are reached only through adapters behind ports.
 
+20. **Drive behavior tests and screenshots from the same journeys.** User journeys that do not depend on a test runner drive both behavior tests and deterministic screenshot capture over the same port fakes the behavior tests use, across the declared theme and viewport variants, and a configured design review judges the captured screens. Capture against a live backend, or fixtures that bypass the port fakes, does not satisfy this item.
+
 ## Repository Guide
 
 The repository's architecture document binds this standard to local structure and records only:
@@ -27,6 +29,7 @@ The repository's architecture document binds this standard to local structure an
 - The layer map and dependency rule with actual paths, including the design-system boundary.
 - The composition root and how tests and previews compose.
 - The port inventory, the naming convention, and where fakes live.
+- Where user journeys live and how they drive behavior tests and screenshot capture.
 - Recorded decisions and approved exceptions, each with its reason.
 - The mechanical boundary checks, such as import-restriction rules, and the verification path that runs them.
 - The migration backlog.

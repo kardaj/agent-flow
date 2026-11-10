@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 
+from agent_flow import design_review as design
 from agent_flow.adapters import PROVIDERS
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -20,6 +21,7 @@ from agent_flow.adapters.agent_cli import (
     SubprocessAgentCliAdapter,
     resolve_executable,
 )
+from agent_flow.adapters.capture import CaptureAdapter, CaptureCommandNotFoundError, SubprocessCaptureAdapter
 from agent_flow.adapters.structured_review import (
     StructuredReviewAdapter,
     StructuredReviewResult,
@@ -56,6 +58,7 @@ from agent_flow.workflow import (
     artifacts_list,
     artifacts_validate,
     current,
+    design_review_plan,
     doctor,
     finish_change,
     gate_review_plan,
@@ -471,13 +474,27 @@ def agent_status() -> None:
 @click.option(
     "--flavor", type=click.Choice(list(FLAVOR_SURFACES)), default=None, help="Testing- or architecture-review standard."
 )
-def agent_prompt(mode: str, flavor: str | None) -> None:
+@click.option(
+    "--no-design-review",
+    is_flag=True,
+    help="Architecture review only: disable the web-app design review recommendation.",
+)
+def agent_prompt(mode: str, flavor: str | None, no_design_review: bool) -> None:
     """Print one rendered workflow prompt."""
 
     try:
         if flavor is not None and mode not in KINDS:
             raise ValueError("--flavor is available only for the testing-review and architecture-review prompts")
-        config = review_config(KINDS[mode], discover_root(), flavor) if mode in KINDS else _config()
+        if no_design_review and mode != ARCHITECTURE.command:
+            raise ValueError("--no-design-review is available only for the architecture-review prompt")
+        if mode in KINDS:
+            config = review_config(KINDS[mode], discover_root(), flavor)
+            if no_design_review:
+                config = replace(config, architecture_design_review=False)
+        elif mode == "design-review":
+            config = design.design_review_config(discover_root())
+        else:
+            config = _config()
         click.echo(render_prompt(config, mode), nl=False)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -803,21 +820,83 @@ def agent_testing_review(flavor: str | None, review_agent: str | None, output: P
 agent_review.add_command(agent_testing_review, "testing")
 
 
+NO_DESIGN_REVIEW = click.option(
+    "--no-design-review",
+    "no_design_review",
+    is_flag=True,
+    help="Disable the web-app design review recommendation for this invocation.",
+)
+
+
 @cli.command("architecture-review")
 @_practice_review_options(ROOT_VERBOSE)
-def architecture_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+@NO_DESIGN_REVIEW
+def architecture_review(
+    flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool, no_design_review: bool
+) -> None:
     """Assess hexagonal architecture against a bundled standard and propose documentation and checks."""
-    _run_practice_review(ARCHITECTURE, flavor, review_agent, output, verbose, json_output=False)
+    _run_practice_review(
+        ARCHITECTURE, flavor, review_agent, output, verbose, json_output=False, design_review=not no_design_review
+    )
 
 
 @agent.command("architecture-review")
 @_practice_review_options(AGENT_VERBOSE)
-def agent_architecture_review(flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+@NO_DESIGN_REVIEW
+def agent_architecture_review(
+    flavor: str | None, review_agent: str | None, output: Path | None, verbose: bool, no_design_review: bool
+) -> None:
     """Assess architecture and return one validated JSON result without initializing."""
-    _run_practice_review(ARCHITECTURE, flavor, review_agent, output, verbose, json_output=True)
+    _run_practice_review(
+        ARCHITECTURE, flavor, review_agent, output, verbose, json_output=True, design_review=not no_design_review
+    )
 
 
 agent_review.add_command(agent_architecture_review, "architecture")
+
+
+def _design_review_options(verbose_help: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
+    def decorate(function: Callable[..., None]) -> Callable[..., None]:
+        for option in (
+            click.option("--verbose", is_flag=True, help=verbose_help),
+            click.option(
+                "-o",
+                "--output",
+                type=click.Path(path_type=Path),
+                default=None,
+                help="Save capture output and the provider transcript outside the repository.",
+            ),
+            click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None),
+            click.option(
+                "--no-capture",
+                is_flag=True,
+                help="Review the screenshots left by the last capture instead of running the capture command.",
+            ),
+        ):
+            function = option(function)
+        return function
+
+    return decorate
+
+
+DESIGN_VERBOSE = "Stream capture output, then the provider transcript, to stderr."
+
+
+@cli.command("design-review")
+@_design_review_options(DESIGN_VERBOSE)
+def design_review_command(no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Capture the UI variants and review every screenshot against the design rubric and configured documents."""
+    _run_design_review(no_capture, review_agent, output, verbose, json_output=False)
+
+
+@agent.command("design-review")
+@_design_review_options(DESIGN_VERBOSE + " Stdout stays JSON.")
+def agent_design_review(no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Capture the UI variants, review every screenshot and return one validated JSON result."""
+    _run_design_review(no_capture, review_agent, output, verbose, json_output=True)
+
+
+agent_review.add_command(agent_design_review, "design")
 
 
 class ReviewRunError(ValueError):
@@ -828,6 +907,18 @@ class ReviewRunError(ValueError):
         self.returncode = returncode
 
 
+def _external_transcript(output: Path | None, config: ProjectConfig, command: str) -> Path | None:
+    """Assessment transcripts live outside the source repository and never overwrite a hard-linked file."""
+    protected = _review_inputs(config, "alignment-review", None)
+    protected.append(config.paths.agents_md)
+    output_path = _review_output_path(output, protected, config=config)
+    if output_path is not None and output_path.is_relative_to(config.paths.root):
+        raise ValueError(f"{command} transcripts must be outside the source repository")
+    if output_path is not None and output_path.exists() and output_path.stat().st_nlink > 1:
+        raise ValueError(f"{command} transcript must not overwrite a hard-linked file")
+    return output_path
+
+
 def _validated_review(
     invocation: AgentCliInvocation,
     schema: dict[str, Any],
@@ -835,10 +926,11 @@ def _validated_review(
     *,
     label: str,
     verbose: bool,
+    append: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run a structured review, allowing one repair turn when only the delivered report breaks its contract."""
 
-    result = _structured_review(invocation, schema, verbose=verbose)
+    result = _structured_review(invocation, schema, verbose=verbose, append=append)
     try:
         return validate(result.report), {"session_id": result.session_id, "repair": None}
     except ReportViolations as exc:
@@ -884,17 +976,14 @@ def _run_practice_review(
     verbose: bool,
     *,
     json_output: bool,
+    design_review: bool = True,
 ) -> None:
     try:
         config = review_config(kind, discover_root(), flavor)
+        if not design_review:
+            config = replace(config, architecture_design_review=False)
         plan = practice_review_plan(config, kind.command, review_agent)
-        protected = _review_inputs(config, "alignment-review", None)
-        protected.append(config.paths.agents_md)
-        output_path = _review_output_path(output, protected, config=config)
-        if output_path is not None and output_path.is_relative_to(config.paths.root):
-            raise ValueError(f"{kind.command} transcripts must be outside the source repository")
-        if output_path is not None and output_path.exists() and output_path.stat().st_nlink > 1:
-            raise ValueError(f"{kind.command} transcript must not overwrite a hard-linked file")
+        output_path = _external_transcript(output, config, kind.command)
         invocation = AgentCliInvocation(
             adapter=str(plan["adapter"]),
             command=str(plan["command"]),
@@ -936,6 +1025,95 @@ def _run_practice_review(
             _json({"schema_version": 1, "error": {"code": kind.error_code, "message": message}})
         click.echo(f"Error: {message}", err=True)
         raise click.exceptions.Exit(exit_code) from exc
+
+
+def _run_design_review(
+    no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool
+) -> None:
+    try:
+        config = design.design_review_config(discover_root())
+        settings = design.settings(config)
+        design.check_documents(config)
+        plan = design_review_plan(config, review_agent)
+        output_path = _external_transcript(output, config, "design-review")
+        directory = design.screenshots_directory(config.paths)
+        if output_path is not None and output_path.is_relative_to(directory):
+            raise ValueError("design-review transcripts must be outside the screenshots directory")
+        if output_path is not None:
+            click.echo(f"Review transcript: {output_path}", err=True)
+        if not no_capture:
+            _capture(config, settings.capture, verbose=verbose, output_path=output_path)
+        inventory = design.take_inventory(config)
+        design.require_images(inventory)
+        args = list(plan["args"])
+        if plan["adapter"] == "claude" and not directory.is_relative_to(config.paths.root):
+            args.extend(["--add-dir", str(directory)])
+        invocation = AgentCliInvocation(
+            adapter=str(plan["adapter"]),
+            command=str(plan["command"]),
+            args=args,
+            prompt=design.render_prompt(config),
+            mode="design-review",
+            prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
+            cwd=config.paths.root,
+            output_path=output_path,
+        )
+        click.echo(
+            f"Reviewing design: provider={plan['adapter']} images={len(inventory.paths)}"
+            + (f" model={plan['model']} effort={plan['reasoning_effort']}" if plan["adapter"] != "codex" else ""),
+            err=True,
+        )
+        report, reviewer = _validated_review(
+            invocation,
+            design.REPORT_SCHEMA,
+            lambda value: design.validate_report(value, config, inventory),
+            label="design review",
+            verbose=verbose,
+            append=not no_capture,
+        )
+        report["capture"] = design.capture_summary(config, ran=not no_capture)
+        report["variants"] = design.variant_summary(config, inventory)
+        report["reviewer"] = {
+            "provider": plan["adapter"],
+            "model": plan["model"],
+            "effort": plan["reasoning_effort"],
+            **reviewer,
+        }
+        if json_output:
+            _json(report)
+        else:
+            click.echo(design.human_report(report))
+    except (
+        click.ClickException,
+        AgentCliCommandNotFoundError,
+        CaptureCommandNotFoundError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
+        message = str(exc)
+        exit_code = exc.returncode if isinstance(exc, ReviewRunError) else 1
+        if json_output:
+            _json({"schema_version": 1, "error": {"code": design.ERROR_CODE, "message": message}})
+        click.echo(f"Error: {message}", err=True)
+        raise click.exceptions.Exit(exit_code) from exc
+
+
+def _capture(config: ProjectConfig, command: tuple[str, ...], *, verbose: bool, output_path: Path | None) -> None:
+    directory, environment = design.prepare_capture(config)
+    click.echo(f"Capturing design review variants: {shlex.join(command)} -> {directory}", err=True)
+    result = _adapters().capture.capture(
+        command, config.paths.root, environment, verbose=verbose, output_path=output_path
+    )
+    transcript = f"review transcript failed: {result.log_error}" if result.log_error else None
+    if result.returncode:
+        tail = "\n".join(result.tail) or "(no output)"
+        raise ValueError(
+            f"design review capture command {shlex.join(command)} exited with status {result.returncode}; "
+            f"final output:\n{tail}" + (f"\n{transcript}" if transcript else "")
+        )
+    if transcript:
+        raise OSError(transcript)
 
 
 def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
@@ -1271,6 +1449,7 @@ class CliAdapters:
 
     agent_cli: AgentCliAdapter = field(default_factory=SubprocessAgentCliAdapter)
     structured_review: StructuredReviewAdapter = field(default_factory=SubprocessStructuredReviewAdapter)
+    capture: CaptureAdapter = field(default_factory=SubprocessCaptureAdapter)
 
 
 def _adapters() -> CliAdapters:
@@ -1336,7 +1515,7 @@ def _launch_prompt(
     objective: str | None = None,
     config_status: str | None = None,
 ) -> str:
-    prompt = render_prompt(config, mode)
+    prompt = render_prompt(config, mode, ad_hoc=brief_path is None and objective is not None)
     mode_label = {
         "clarify": "clarification",
         "implement": "implementation",

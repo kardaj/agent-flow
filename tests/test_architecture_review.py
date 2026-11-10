@@ -16,18 +16,18 @@ from test_monorepo import monorepo
 from test_stealth import Workspace
 
 COMMANDS = [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")]
-SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 19, "typescript-backend": 17}
+SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17}
 OVERLAYS = {
     "python-lib": ("## Python Library Overlay", "16. **Keep the public API stable at the package boundary.**"),
     "python-backend": ("## Python Backend Overlay", "21. **Enforce layer contracts mechanically.**"),
     "swift-app": ("## Swift App Overlay", "19. **Keep debug fixtures passive.**"),
-    "web-app": ("## Web App Overlay", "19. **Keep I/O in adapters.**"),
+    "web-app": ("## Web App Overlay", "20. **Drive behavior tests and screenshots from the same journeys.**"),
     "typescript-backend": ("## TypeScript Backend Overlay", "17. **Enforce layer contracts mechanically.**"),
 }
 
 
 def standard(flavor: str) -> dict[str, Any]:
-    return {"id": f"{flavor}-architecture", "version": 1}
+    return {"id": f"{flavor}-architecture", "version": 2 if flavor == "web-app" else 1}
 
 
 def enforcement(items: list[Any]) -> dict[str, Any]:
@@ -139,7 +139,7 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
     assert 'model_reasoning_effort="high"' in args
     assert args[args.index("--sandbox") + 1] == "read-only"
     prompt = provider.prompt.read_text()
-    assert f"{flavor}-architecture v1" in prompt
+    assert f"{flavor}-architecture v{standard(flavor)['version']}" in prompt
     assert f"Apply all {SIZES[flavor]} numbered checklist items" in prompt
     assert "## Hexagonal Core" in prompt and OVERLAYS[flavor][0] in prompt
     if command[0] == "agent":
@@ -155,7 +155,7 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
         }
     else:
         assert "Architecture: satisfied" in result.stdout
-        assert f"Standard: {flavor}-architecture v1 ({flavor})" in result.stdout
+        assert f"Standard: {flavor}-architecture v{standard(flavor)['version']} ({flavor})" in result.stdout
         assert "Proposed enforcement:" in result.stdout
         assert "- E1: Domain modules must not import adapters or frameworks. (import-linter contract)" in result.stdout
         assert "Coverage: 1 architecture areas." in result.stdout
@@ -669,3 +669,146 @@ def test_monorepo_prompt_should_list_registered_documents_per_scope(tmp_path: Pa
     assert "recommends registering it under that scope's `canonical_docs`" in prompt
     assert "cli-TESTING.md" not in prompt.split("Registered canonical documents per scope")[1]
     assert config.read_bytes() == before
+
+
+# The web-app design review recommendation (item 20) and its configuration and per-invocation switch.
+
+ENABLED = "recommends agent-flow's design review loop"
+DISABLED = "the design review recommendation, is disabled for this repository"
+
+
+def without_design_review(report: dict[str, Any]) -> dict[str, Any]:
+    for entry in report["areas"][0]["checklist"]:
+        if entry["item"] == "20":
+            entry.update(status="not applicable", evidence="The design review recommendation is disabled.")
+    return report
+
+
+def test_web_app_prompt_should_recommend_design_review_unless_disabled(repository: Path) -> None:
+    enabled = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app")
+    assert enabled.returncode == 0, enabled.stderr
+    assert "web-app-architecture v2" in enabled.stdout and ENABLED in enabled.stdout
+    assert "same port fakes those tests use" in enabled.stdout and DISABLED not in enabled.stdout
+
+    flagged = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app", "--no-design-review")
+    assert DISABLED in flagged.stdout and ENABLED not in flagged.stdout
+
+    (repository / "agent-flow.config").write_text(
+        '[project]\nname = "ui"\nflavor = "web-app"\n\n[architecture_review]\ndesign_review = false\n'
+    )
+    configured = invoke(repository, "agent", "prompt", "architecture-review")
+    assert configured.returncode == 0, configured.stderr
+    assert DISABLED in configured.stdout
+
+
+@pytest.mark.parametrize("flavor", ["python-lib", "python-backend", "swift-app", "typescript-backend"])
+def test_other_flavors_render_without_the_design_review_recommendation(repository: Path, flavor: str) -> None:
+    default = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor)
+    flagged = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor, "--no-design-review")
+    assert default.stdout == flagged.stdout
+    assert "Design review recommendation" not in default.stdout
+    testing = invoke(repository, "agent", "prompt", "testing-review", "--flavor", "web-app", "--no-design-review")
+    assert testing.returncode != 0 and "only for the architecture-review prompt" in testing.stderr
+    assert "Design review" not in invoke(repository, "agent", "prompt", "testing-review", "--flavor", "web-app").stdout
+
+
+DISABLED_VIOLATIONS = {
+    "item still satisfied": lambda report: report["areas"][0]["checklist"][19].update(status="satisfied"),
+    "finding": lambda report: report["findings"].append({**gap("suggestion"), "checklist_items": ["20"]}),
+    "enforcement": lambda report: report["enforcement"].append({**enforcement(["20"]), "id": "E2"}),
+    "documentation": lambda report: report["documentation"][0]["changes"].append("Configure the design review."),
+}
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("violation", list(DISABLED_VIOLATIONS))
+def test_disabled_design_review_item_must_be_not_applicable_and_unreferenced(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], violation: str
+) -> None:
+    broken = without_design_review(assessment("web-app"))
+    DISABLED_VIOLATIONS[violation](broken)
+    provider.complete(broken, broken)
+
+    result = invoke(repository, *command, "--flavor", "web-app", "--no-design-review")
+
+    assert result.returncode != 0
+    assert "design review" in result.stderr
+    assert len(provider.calls.read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_disabled_design_review_accepts_a_not_applicable_item(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
+) -> None:
+    provider.complete(without_design_review(assessment("web-app")))
+    result = invoke(repository, *command, "--flavor", "web-app", "--no-design-review")
+    assert result.returncode == 0, result.stderr
+    assert DISABLED in provider.prompt.read_text()
+
+    provider.complete(assessment("web-app"))
+    enabled = invoke(repository, *command, "--flavor", "web-app")
+    assert enabled.returncode == 0, enabled.stderr
+
+
+WEB = {"id": "web-app-architecture", "version": 2}
+
+
+def web_monorepo_report(item20: str) -> dict[str, Any]:
+    web = scope(
+        [
+            {
+                "area": "web ui",
+                "responsibilities": ["Views, view models and adapters."],
+                "dependencies": ["Ports only."],
+                "checklist": [
+                    {
+                        "source": "standard:web-app-architecture@2",
+                        "item": str(number),
+                        "status": item20 if number == 20 else "satisfied",
+                        "evidence": "Reviewed views, view models and adapters.",
+                    }
+                    for number in range(1, 21)
+                ],
+                "preserve": [],
+                "limitations": [],
+            }
+        ]
+    )
+    web["standards"] = [WEB]
+    shared = scope([])
+    shared["coverage"] = {"status": "not applicable", "evidence": ["One component owns all code."]}
+    return {
+        "schema_version": 2,
+        "status": "satisfied",
+        "summary": "The web component was inspected.",
+        "shared": shared,
+        "components": [{"id": "web", "path": "web", "flavor": "web-app", "shared_areas": [], "assessment": web}],
+        "limitations": [],
+    }
+
+
+@pytest.mark.parametrize("disable", ["setting", "flag"])
+def test_monorepo_web_components_apply_the_disabled_recommendation(tmp_path: Path, disable: str) -> None:
+    world = WorkflowWorkspace(tmp_path)
+    (world.source / "web").mkdir()
+    world.run("init", "--mode", "embedded", "--no-agent")
+    config = Path(world.json("agent", "paths")["config"])
+    data = tomlkit.parse(config.read_text())
+    del data["surfaces"]
+    data["components"] = {"web": {"path": "web", "flavor": "web-app"}}
+    if disable == "setting":
+        data["architecture_review"] = {"design_review": False}
+    config.write_text(tomlkit.dumps(data))
+    flag = ["--no-design-review"] if disable == "flag" else []
+    broken = web_monorepo_report("satisfied")
+    fake = monorepo_provider(world, tmp_path, broken, broken)
+
+    enabled_prompt = world.run("agent", "prompt", "architecture-review").stdout
+    assert (ENABLED in enabled_prompt) == (disable == "flag")
+    assert DISABLED in world.run("agent", "prompt", "architecture-review", *flag).stdout
+    rejected = world.run("agent", "architecture-review", *flag, ok=False)
+    assert "design review recommendation is disabled" in rejected.stderr
+
+    fake.complete(web_monorepo_report("not applicable"))
+    accepted = world.json("agent", "architecture-review", *flag)
+    assert accepted["components"][0]["assessment"]["areas"][0]["checklist"][19]["status"] == "not applicable"

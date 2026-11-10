@@ -6,8 +6,9 @@ schema, validation and human rendering below are shared. Composite monorepo repo
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ class PracticeKind:
     area_noun: str
     enforcement: bool = False
     test_checklists: bool = False
+    design_review_items: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def command(self) -> str:
@@ -79,15 +81,58 @@ TESTING = PracticeKind(
 ARCHITECTURE = PracticeKind(
     name="architecture",
     standards={
-        flavor: {"id": f"{flavor}-architecture", "version": 1}
+        flavor: {"id": f"{flavor}-architecture", "version": 2 if flavor == "web-app" else 1}
         for flavor in ("python-lib", "python-backend", "swift-app", "web-app", "typescript-backend")
     },
-    sizes={"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 19, "typescript-backend": 17},
+    sizes={"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17},
     area_field="responsibilities",
     area_noun="architecture areas",
     enforcement=True,
+    design_review_items={"web-app": "20"},
 )
 KINDS = {kind.command: kind for kind in (TESTING, ARCHITECTURE)}
+DESIGN_REVIEW_TEXT = re.compile(r"design[ _-]review", re.IGNORECASE)
+
+
+def disabled_items(kind: PracticeKind, config: ProjectConfig) -> dict[str, str]:
+    """Design review recommendation items, by flavor, that the setting or flag turned off."""
+    return {} if config.architecture_design_review else dict(kind.design_review_items)
+
+
+def recommendation_context(kind: PracticeKind, config: ProjectConfig, flavors: list[str]) -> dict[str, Any]:
+    items = {flavor: item for flavor, item in kind.design_review_items.items() if flavor in flavors}
+    return {
+        "design_review_items": [
+            {"flavor": flavor, "item": item, "source": "standard:{id}@{version}".format(**kind.standards[flavor])}
+            for flavor, item in items.items()
+        ],
+        "design_review_enabled": config.architecture_design_review,
+    }
+
+
+def validate_disabled_references(
+    references: list[tuple[str, str]],
+    entries: list[tuple[str, str, str]],
+    documentation: list[dict[str, Any]],
+    label: str,
+    violations: list[str],
+) -> None:
+    """A disabled item is not applicable everywhere and nothing may reference or recommend it.
+
+    `references` are (where, item) pairs from findings and enforcement; `entries` are (area, item, status) outcomes.
+    """
+    for area, item, status in entries:
+        if status != "not applicable":
+            violations.append(
+                f"{label}area {area!r}, item {item}: the design review recommendation is disabled, so the item is not applicable"
+            )
+    for where, _item in references:
+        violations.append(f"{label}{where} must not reference the disabled design review recommendation")
+    for proposal in documentation:
+        if any(DESIGN_REVIEW_TEXT.search(text) for text in [proposal["purpose"], *proposal["changes"]]):
+            violations.append(
+                f"{label}documentation proposal {proposal['path']!r} must not recommend the disabled design review"
+            )
 
 
 def enforcement_schema(reference: dict[str, Any]) -> dict[str, Any]:
@@ -208,6 +253,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             "guidance": guidance,
             "registered": registered,
             "checklist": render_template(f"standards/{kind.standards[config.flavor]['id']}.md.j2", {}),
+            **recommendation_context(kind, config, [config.flavor]),
         },
     )
 
@@ -231,6 +277,29 @@ def validate_review_report(kind: PracticeKind, report: Any, config: ProjectConfi
     validate_documentation(report["documentation"], violations)
     if kind.enforcement:
         validate_enforcement(report["enforcement"], lambda item: True, "", violations)
+    disabled = disabled_items(kind, config).get(config.flavor)
+    if disabled is not None:
+        validate_disabled_references(
+            [
+                (f"finding {finding['id']!r}", disabled)
+                for finding in report["findings"]
+                if disabled in finding["checklist_items"]
+            ]
+            + [
+                (f"enforcement proposal {proposal['id']!r}", disabled)
+                for proposal in report.get("enforcement", [])
+                if disabled in proposal["checklist_items"]
+            ],
+            [
+                (area["area"], entry["item"], entry["status"])
+                for area in report["areas"]
+                for entry in area["checklist"]
+                if entry["item"] == disabled
+            ],
+            report["documentation"],
+            "",
+            violations,
+        )
     incomplete |= bool(report["limitations"])
     expected = "needs work" if actionable else "incomplete" if incomplete else "satisfied"
     if report["status"] != expected:

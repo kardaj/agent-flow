@@ -8,9 +8,12 @@ from agent_flow.components import canonical_groups, checklists, component_rows, 
 from agent_flow.models import ProjectConfig
 from agent_flow.practice_review import (
     PracticeKind,
+    disabled_items,
     enforcement_schema,
     human_enforcement,
+    recommendation_context,
     registered_documents,
+    validate_disabled_references,
     validate_documentation,
     validate_enforcement,
 )
@@ -175,6 +178,7 @@ def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
                 }
                 for flavor in flavors
             ],
+            **recommendation_context(kind, config, flavors),
         },
     )
 
@@ -290,6 +294,42 @@ def _check_findings(kind: PracticeKind, assessment: dict[str, Any], label: str, 
         )
 
 
+def _check_disabled(
+    kind: PracticeKind,
+    assessment: dict[str, Any],
+    config: ProjectConfig,
+    rules: dict[str, tuple[str, ...] | None],
+    label: str,
+    errors: list[str],
+) -> None:
+    for flavor, item in disabled_items(kind, config).items():
+        source = "standard:{id}@{version}".format(**kind.standards[flavor])
+        if source not in rules:
+            continue
+        reference = {"source": source, "item": item}
+        validate_disabled_references(
+            [
+                (f"finding {finding['id']!r}", item)
+                for finding in assessment["findings"]
+                if reference in finding["checklist_items"]
+            ]
+            + [
+                (f"enforcement proposal {proposal['id']!r}", item)
+                for proposal in assessment.get("enforcement", [])
+                if reference in proposal["checklist_items"]
+            ],
+            [
+                (area["area"], f"{source}/{item}", entry["status"])
+                for area in assessment["areas"]
+                for entry in area["checklist"]
+                if (entry["source"], entry["item"]) == (source, item)
+            ],
+            assessment["documentation"],
+            f"{label}, ",
+            errors,
+        )
+
+
 def _assess_scope(
     kind: PracticeKind,
     assessment: dict[str, Any],
@@ -318,6 +358,7 @@ def _assess_scope(
         _check_area(area, assessment, rules, label, errors)
     _require_standard_items(areas, assessment["standards"], rules, label, errors)
     _check_findings(kind, assessment, label, errors)
+    _check_disabled(kind, assessment, config, rules, label, errors)
     actionable = any(finding["kind"] != "suggestion" for finding in assessment["findings"])
     incomplete = (
         bool(assessment["limitations"])

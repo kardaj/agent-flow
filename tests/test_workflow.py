@@ -29,6 +29,7 @@ from agent_flow.config import ConfigError, config_from_data, default_config, loa
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
+    DesignReviewSettings,
     GateName,
     GitSettings,
     InstructionSettings,
@@ -1079,7 +1080,7 @@ def test_general_workflow_prompts_do_not_expose_project_name_or_flavor(tmp_path:
     prompt_text = "\n".join(
         rendered_prompt(tmp_path, name)
         for name in PROMPT_NAMES
-        if name not in {"testing-review", "architecture-review"}
+        if name not in {"testing-review", "architecture-review", "design-review"}
     )
 
     assert "Sensitive Name" not in prompt_text
@@ -1091,8 +1092,9 @@ def test_general_workflow_prompts_do_not_expose_project_name_or_flavor(tmp_path:
 def test_asset_prompts_use_installed_cli_for_project_workflow_commands(tmp_path: Path) -> None:
     template_text = "\n".join(path.read_text() for path in sorted(Path("agent_flow/assets/templates").rglob("*.j2")))
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    config = replace(project.config, design_review=DesignReviewSettings(capture=("capture-ui",)))
 
-    text = "\n".join(render_prompt(project.config, name) for name in PROMPT_NAMES)
+    text = "\n".join(render_prompt(config, name) for name in PROMPT_NAMES)
 
     assert ".agent-flow/cli.sh" not in template_text
     assert "agent-flow agent status" in text
@@ -1104,7 +1106,8 @@ def test_asset_prompts_use_installed_cli_for_project_workflow_commands(tmp_path:
 
 def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    text = "\n".join(render_prompt(project.config, name) for name in PROMPT_NAMES)
+    config = replace(project.config, design_review=DesignReviewSettings(capture=("capture-ui",)))
+    text = "\n".join(render_prompt(config, name) for name in PROMPT_NAMES)
 
     commands = {tuple(match.split()) for match in re.findall(r"`agent-flow((?: [a-z][a-z-]*)+)", text)}
 
@@ -2412,6 +2415,8 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
         "canonical_docs.<id>",
         "test_review",
         "visual_moments",
+        "design_review",
+        "architecture_review",
     }
     assert "agent-flow agent validate config --intended <path>" in "\n".join(data["safe_update_flow"])
     assert not [entry for entry in data["do_not_edit_directly"] if "prompts/agent-flow-" in entry]

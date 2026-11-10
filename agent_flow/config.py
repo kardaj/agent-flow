@@ -13,8 +13,11 @@ import tomlkit
 from agent_flow.defaults import ALIGNMENT_REVIEW, ALIGNMENT_REVIEW_ROLES, CODEX_EFFORTS, CODEX_TASK_DEFAULTS, REVIEW
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS, SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
+    DEFAULT_THEMES,
+    DEFAULT_VIEWPORTS,
     AdapterSettings,
     ComponentConfig,
+    DesignReviewSettings,
     GitSettings,
     InstructionSettings,
     IntegrationSettings,
@@ -26,6 +29,7 @@ from agent_flow.models import (
     TestReviewSettings,
     ValidationMessage,
     ValidationResult,
+    Viewport,
     WorkflowSettings,
 )
 
@@ -50,6 +54,8 @@ _ROOT_TABLES = (
     "test_review",
     "visual_moments",
     "components",
+    "design_review",
+    "architecture_review",
 )
 
 _TABLE_KEYS: dict[str, tuple[str, ...]] = {
@@ -76,6 +82,8 @@ _TABLE_KEYS: dict[str, tuple[str, ...]] = {
     "git": ("enabled", "branch_prefix", "create_branch_on_start"),
     "test_review": ("checklist_path", "checklist_section"),
     "visual_moments": ("instruction",),
+    "design_review": ("capture", "docs", "themes", "viewports"),
+    "architecture_review": ("design_review",),
 }
 
 RETIRED_CONFIG_KEYS: dict[str, str] = {
@@ -112,6 +120,7 @@ RETIRED_CONFIG_KEYS: dict[str, str] = {
 
 _ATX_HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _SETEXT_HEADING_PATTERN = re.compile(r"^\s{0,3}(=+|-+)\s*$")
+_VARIANT_IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
 
 
 class ConfigError(ValueError):
@@ -245,6 +254,10 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         canonical_docs=_canonical_docs(data),
         test_review=_test_review_settings(data),
         components=components,
+        design_review=_design_review_settings(root, data),
+        architecture_design_review=_boolean(
+            _table(data, "architecture_review"), "design_review", "architecture_review.design_review", True
+        ),
     )
     if components:
         for doc_id, paths in config.canonical_docs.items():
@@ -288,6 +301,79 @@ def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
                 _source_path(root, document, f"{key}.canonical_docs.{doc_id}.paths", directory=False)
         result[identifier] = ComponentConfig(path, flavor, docs, _test_review_settings(value, prefix=key + "."))
     return result
+
+
+def _design_review_settings(root: Path, data: dict[str, Any]) -> DesignReviewSettings | None:
+    if "design_review" not in data:
+        return None
+    table = _table(data, "design_review")
+    capture = _string_tuple(table, "capture", "design_review.capture", ())
+    if not capture or not all(argument.strip() for argument in capture):
+        raise ConfigError(
+            "design_review.capture",
+            "design_review.capture is required: a non-empty list of non-empty strings run as argv from the source root",
+        )
+    docs = _string_tuple(table, "docs", "design_review.docs", ())
+    for document in docs:
+        if not _is_safe_relative_config_path(document) or not (root / document).resolve().is_relative_to(
+            root.resolve()
+        ):
+            raise ConfigError(
+                "design_review.docs", f"design_review.docs entries must be paths inside the source root: {document!r}"
+            )
+    if not all(document.lower().endswith((".md", ".markdown")) for document in docs):
+        raise ConfigError("design_review.docs", "design_review.docs entries must be Markdown (.md) paths")
+    if len(set(docs)) != len(docs):
+        raise ConfigError("design_review.docs", "design_review.docs entries must be unique")
+    themes = _string_tuple(table, "themes", "design_review.themes", DEFAULT_THEMES)
+    _variant_identifiers(themes, "design_review.themes")
+    viewports = _viewports(table)
+    directories = [f"{viewport.id}-{theme}" for viewport in viewports for theme in themes]
+    collisions = sorted({directory for directory in directories if directories.count(directory) > 1})
+    if collisions:
+        raise ConfigError(
+            "design_review.viewports",
+            f"design_review variants map to the same <viewport>-<theme> directory: {', '.join(collisions)}",
+        )
+    return DesignReviewSettings(capture=capture, docs=docs, themes=themes, viewports=viewports)
+
+
+def _viewports(table: dict[str, Any]) -> tuple[Viewport, ...]:
+    key = "design_review.viewports"
+    if "viewports" not in table:
+        return DEFAULT_VIEWPORTS
+    value = table["viewports"]
+    if not isinstance(value, list):
+        raise ConfigError(key, f"{key} must be a list of tables with id, width and height")
+    viewports = tuple(_viewport(entry, f"{key}[{index}]") for index, entry in enumerate(value))
+    _variant_identifiers([viewport.id for viewport in viewports], key)
+    return viewports
+
+
+def _viewport(entry: Any, dotted: str) -> Viewport:
+    if not isinstance(entry, dict):
+        raise ConfigError(dotted, f"{dotted} must be a table with id, width and height")
+    for field in entry:
+        if field not in {"id", "width", "height"}:
+            raise ConfigError(f"{dotted}.{field}", f"unknown config key: {dotted}.{field}")
+    for field in ("id", "width", "height"):
+        if field not in entry:
+            raise ConfigError(f"{dotted}.{field}", f"{dotted}.{field} is required")
+    sizes = [_integer(entry, field, f"{dotted}.{field}", 0) for field in ("width", "height")]
+    for field, size in zip(("width", "height"), sizes, strict=True):
+        if size <= 0:
+            raise ConfigError(f"{dotted}.{field}", f"{dotted}.{field} must be a positive integer")
+    return Viewport(_string(entry, "id", f"{dotted}.id", ""), *sizes)
+
+
+def _variant_identifiers(values: list[str] | tuple[str, ...], key: str) -> None:
+    if not values:
+        raise ConfigError(key, f"{key} must not be empty")
+    for value in values:
+        if not _VARIANT_IDENTIFIER.fullmatch(value):
+            raise ConfigError(key, f"{key} identifiers must match [a-z][a-z0-9-]*: {value!r}")
+    if len(set(values)) != len(values):
+        raise ConfigError(key, f"{key} identifiers must be unique")
 
 
 def _provider_settings(adapters: dict[str, Any], provider: str, command: str, **extra: str) -> ProviderSettings:
@@ -897,6 +983,21 @@ def config_help() -> dict[str, Any]:
                 "table": "visual_moments",
                 "use": "Opt in to screenshot evidence for named visual moments in app briefs.",
                 "fields": {"instruction": "optional project-specific screenshot capture instruction string"},
+            },
+            {
+                "table": "design_review",
+                "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has an independent read-only reviewer judge every screenshot against a canned visual rubric and these documents. When configured, the implementation workflow runs the design review loop for briefs that enable the ui surface. Root table only; component-scoped tables are rejected.",
+                "fields": {
+                    "capture": "required non-empty argv list run from the source root without a shell; it must write each variant's images to the directory named in AGENT_FLOW_DESIGN_VARIANTS (JSON objects with id, theme, viewport, width, height and absolute directory) under AGENT_FLOW_SCREENSHOTS_DIR. There is no screenshots setting: the directory is changes/current/design-review/screenshots when embedded and design-review/screenshots under machine-local state in stealth.",
+                    "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, that the reviewer treats as authorities; they need not be registered in canonical_docs, and missing files fail when the review runs",
+                    "themes": 'optional non-empty list of unique ids matching [a-z][a-z0-9-]*; default ["light", "dark"]',
+                    "viewports": "optional non-empty list of {id, width, height} tables with unique ids matching [a-z][a-z0-9-]* and positive integer sizes; default desktop 1440x900 and mobile 390x844",
+                },
+            },
+            {
+                "table": "architecture_review",
+                "use": "Control the web-app architecture standard's design review recommendation for the root and every web-app component; --no-design-review disables it for one invocation.",
+                "fields": {"design_review": "optional boolean, default true; false reports the item not applicable"},
             },
             {
                 "table": "adapters",

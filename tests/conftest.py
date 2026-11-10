@@ -26,7 +26,7 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
     """Hide the surrounding agent host and make both providers resolvable on PATH."""
 
     monkeypatch.delenv("CLAUDECODE", raising=False)
-    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING"):
+    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING", "DESIGN"):
         monkeypatch.delenv(f"AGENT_FLOW_CODEX_{task}_REVIEW", raising=False)
     monkeypatch.setenv(
         "PATH", f"{installed_provider_bin}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"

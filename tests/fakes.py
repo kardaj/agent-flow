@@ -7,10 +7,14 @@ import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, AgentCliResult
+from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
+from agent_flow.design_review import VARIANTS_VARIABLE
 from agent_flow.gate_records import write_gate_record
 
 
@@ -88,6 +92,53 @@ class FakeAgentCli:
             raise AgentCliCommandNotFoundError(invocation.command)
         self.invocations.append(invocation)
         return AgentCliResult(0)
+
+
+class FakeCapture:
+    """Capture adapter that writes one image per declared variant instead of starting the repository's command.
+
+    It models a missing executable, a nonzero exit with output, variants the command leaves empty, and a transcript
+    write failure. Inject it
+    through the root Click context object: `CliRunner().invoke(cli, args, obj=CliAdapters(capture=fake))`.
+    """
+
+    def __init__(
+        self,
+        *,
+        installed: bool = True,
+        returncode: int = 0,
+        empty: set[str] | None = None,
+        lines: list[str] | None = None,
+        log_error: str | None = None,
+    ) -> None:
+        self.installed = installed
+        self.log_error = log_error
+        self.returncode = returncode
+        self.empty = empty or set()
+        self.lines = lines or []
+        self.calls: list[dict[str, Any]] = []
+
+    def capture(
+        self,
+        command: Sequence[str],
+        cwd: Path,
+        environment: Mapping[str, str],
+        *,
+        verbose: bool = False,
+        output_path: Path | None = None,
+    ) -> CaptureResult:
+        if not self.installed:
+            raise CaptureCommandNotFoundError(command[0])
+        self.calls.append({"command": list(command), "cwd": cwd, "environment": dict(environment)})
+        output = CaptureOutput(output_path, verbose)
+        for line in self.lines:
+            output.write(f"{line}\n".encode())
+        if not self.returncode:
+            for variant in json.loads(environment[VARIANTS_VARIABLE]):
+                if variant["id"] not in self.empty:
+                    (Path(variant["directory"]) / "screen.png").write_bytes(b"png")
+        result = output.result(self.returncode)
+        return replace(result, log_error=self.log_error) if self.log_error else result
 
 
 class StructuredReviewProvider:

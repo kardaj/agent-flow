@@ -12,6 +12,19 @@ Keep implementing a brief with no open questions until it is complete. Size, mis
 Capture every visual moment named in the active brief using this exact project instruction: "{{ visual_moments_instruction }}". Inspect each screenshot, then register it with `{{ agent_cli }} artifacts add <path> --kind visual-moment --name <slug>`.
 
 {% endif %}
+{% if design_review_loop %}
+## Design Review Loop
+
+This repository configures `[design_review]` and the active brief enables the `ui` surface, so the design review loop must end before you run the implementation quality gate:
+
+1. Run `{{ agent_cli }} design-review -o <log>` with the log outside the source checkout. It empties agent-flow's screenshots directory, runs the configured capture command to regenerate every variant, then launches the independent read-only design reviewer. Never use `--no-capture` in this loop.
+2. Append a `review` workbook entry titled `Design review iteration <n>` with the reviewer session id, status, findings or `No findings`, and limitations.
+3. Investigate and fix confirmed findings as described under Findings And Bug Reports, then append a `review-resolution` workbook entry mapping each finding to its disposition, action, changed files and verification. Run the design review again.
+4. The loop ends when the review reports `satisfied`. Remaining `pattern` findings do not block it; report them as backlog in the workbook and your final report.
+5. If a review is `incomplete` without a `defect`, `missing state` or `guidance conflict` finding, recapture and review once more. If it is still `incomplete`, record the limitation in the workbook and your final report, then proceed.
+6. When a remaining finding needs a product decision, such as any `guidance conflict`, fix everything else, then stop and ask the user. Do not run the implementation quality gate until the decision is made and the loop has run again.
+
+{% endif %}
 ## Findings And Bug Reports
 
 For findings from the user, a PR review, or the quality gate:

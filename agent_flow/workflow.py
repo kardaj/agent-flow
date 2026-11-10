@@ -80,6 +80,7 @@ PROMPT_NAMES = (
     "alignment-review",
     "testing-review",
     "architecture-review",
+    "design-review",
     "review-docs",
     "configure",
     "init-config",
@@ -230,8 +231,11 @@ def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list
                 skill_dir.rmdir()
 
 
-def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None) -> str:
-    """Render one workflow prompt in memory from package templates."""
+def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None, ad_hoc: bool = False) -> str:
+    """Render one workflow prompt in memory from package templates.
+
+    `ad_hoc` marks an explicit ad hoc objective, which never inherits the active brief's surfaces.
+    """
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
@@ -239,8 +243,13 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
         from agent_flow.practice_review import KINDS, render_review_prompt
 
         return render_review_prompt(KINDS[mode], config)
+    if mode == "design-review":
+        from agent_flow.design_review import render_prompt as render_design_review_prompt
+
+        return render_design_review_prompt(config)
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
+    context["design_review_loop"] = context["design_review_loop"] and not ad_hoc
     if mode == "alignment-review":
         context["alignment_selection"] = ALIGNMENT_REVIEW
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
@@ -1053,7 +1062,12 @@ def practice_review_plan(config: ProjectConfig, prompt_mode: str, agent: str | N
     return _review_plan(config, prompt_mode, agent or "codex")
 
 
-def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> dict[str, Any]:
+def design_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
+    """Resolve the design reviewer before capture; the prompt is rendered once the screenshots exist."""
+    return _review_plan(config, "design-review", agent or "codex", render=False)
+
+
+def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None, *, render: bool = True) -> dict[str, Any]:
     """Resolve the shared read-only provider invocation and canned review prompt."""
 
     provider = agent if agent is not None else config.review.provider
@@ -1067,7 +1081,10 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
-    if prompt_mode in {"alignment-review", "testing-review", "architecture-review"} and provider == "claude":
+    if (
+        prompt_mode in {"alignment-review", "testing-review", "architecture-review", "design-review"}
+        and provider == "claude"
+    ):
         reject_review_arguments(extra_args, provider, {"--json-schema"})
     if resolve_executable(command, config.paths.root) is None:
         raise RuntimeError(f"configured {provider} command not found: {command}")
@@ -1081,7 +1098,7 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None) -> 
             else PROVIDERS[provider].review_args(extra_args, model, effort)
         ),
         "model": model,
-        "prompt": render_prompt(config, prompt_mode, review_provider=provider),
+        "prompt": render_prompt(config, prompt_mode, review_provider=provider) if render else "",
         "reasoning_effort": effort,
     }
 
@@ -1188,6 +1205,7 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),
         "retired_settings": config.retired_settings,
         "visual_moments_instruction": config.visual_moments_instruction,
+        "design_review_loop": config.design_review is not None and "ui" in _active_brief_surfaces(config),
         "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in canonical_groups(config).items()},
         "components": component_rows(config),
         "checklists": checklists(config),
@@ -1195,6 +1213,15 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         "test_review": config.test_review,
         "config": config,
     }
+
+
+def _active_brief_surfaces(config: ProjectConfig) -> list[str]:
+    brief = config.paths.current / "CHANGE.md"
+    try:
+        surfaces = read_brief(brief).frontmatter.get("contact_surfaces", []) if brief.is_file() else []
+    except (OSError, UnicodeError, ValueError):
+        return []
+    return [surface for surface in surfaces if isinstance(surface, str)] if isinstance(surfaces, list) else []
 
 
 def _raise_for_config_validation(result: ValidationResult) -> None:

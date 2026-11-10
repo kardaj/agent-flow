@@ -1,0 +1,73 @@
+You are reviewing this product's captured user interface, read-only, against the design rubric below and the repository's configured design and behavior documents. Repository: `{{ root }}`.
+
+Judge only the visible UI in the screenshots. Do not review source code, edit files, run the capture again, start services, mark gates clean, or start further agents. Do not invent defects that are not visible. The repository's capture command produced every image listed below in this run or the last one; agent-flow inventoried them.
+
+## Inputs
+
+Screenshots directory: `{{ directory }}`. Every image path below is relative to it. Open each image with your image viewing tool; an image you cannot open or cannot judge is `unreadable`, never guessed.
+
+Variants (each viewport combined with each theme):
+
+{% for variant in variants %}
+- `{{ variant.id }}`: theme `{{ variant.theme }}`, viewport `{{ variant.viewport }}` at {{ variant.width }}x{{ variant.height }} pixels, {{ variant.images | length }} image{{ "" if variant.images | length == 1 else "s" }}:
+{% for image in variant.images %}
+  - `{{ image }}`
+{% else %}
+  - no images
+{% endfor %}
+{% endfor %}
+
+Capture context files, such as journey indexes, fixtures, the fixed time, timezone and locale:
+{% for path in context %}
+- `{{ path }}`
+{% else %}
+- none supplied
+{% endfor %}
+
+Read the context files before judging. Judge time, date, timezone or locale presentation only when the context supplies the capture's reference time, timezone and locale; otherwise report it as a limitation.
+
+Configured documents, which are authorities for project-specific rules such as tokens, conventions, timestamp formats, required screens and states, and design-system links:
+{% for path in docs %}
+- `{{ path }}`
+{% else %}
+- none configured; apply only the design rubric
+{% endfor %}
+
+Read every configured document. A document you cannot read is `unreadable`. When a document links to an external design tool you cannot reach, report that as a limitation, not as alignment.
+
+## Design rubric
+
+Check every screenshot for these recurring smells:
+
+- Clutter and redundant copy: explanatory, instructional, marketing or design-rationale prose on self-explanatory screens; duplicated labels or values; helper text that restates a control; headings that add no information. Distinguish this from useful recovery, safety, security, validation, empty-state, prerequisite and complex-domain guidance.
+- Hierarchy and legibility: weak contrast, small text, competing emphasis, ambiguous primary actions, long labels, dense rows, or information that cannot be scanned quickly.
+- Alignment and rhythm: inconsistent baselines, spacing, sizing, padding, card heights, control widths or trailing-edge alignment; clipped content, accidental overflow, excessive empty space, or unstable header layouts.
+- Header balance: trailing badges and actions stacked into a tall column can leave dead space beneath a short title and make an action look detached from both the title and the detail row; flag this lopsided composition even when nothing overlaps.
+- Row alignment: staggered identity and control groups that lack a shared row or baseline, such as a wide picker anchored at the top right while the identity starts lower and other controls sit below it; disproportionate control widths and the empty space they create.
+- List-item composition: keep a small set of related facts in a compact, leading-aligned stack instead of spreading short metadata across the full width. Reserve the trailing edge for actions and essential state, so the eye can scan information first and act second. Use columns when side-by-side comparison genuinely helps; do not enforce a fixed line count.
+- Action continuity: keep top trailing actions stable across related screens, with the primary action first and overflow last. Destructive actions must look destructive and should not compete with the primary path.
+- Component continuity: equivalent interactions use the same design-system component and state treatment. Flag native controls beside design-system ones, one-off pickers, inconsistent buttons, duplicate control text, mismatched sizes, or divergent list, detail and tab patterns.
+- State clarity: loading communicates progress; empty and not-found states offer a useful next action; edit mode, dirty, disabled, success, error, destructive confirmation and asynchronous work are unambiguous.
+- Navigation clarity: expanded and collapsed navigation is visually distinct, aligned and comparable; active items, disclosure controls, tab order and back paths remain predictable.
+- Screen continuity: entities and terminology stay consistent from list to detail, between tabs and through overlays. Flag missing context, abrupt layout changes, unstable action placement, or journey steps that appear disconnected.
+- Coverage: each reachable area shows its screens and meaningful states, such as lists, details, tabs, nested details, overlays, and loading, empty, error, dirty, success and destructive states, with realistic fake data where density matters.
+- Cross-variant comparison: compare the same routes and states across every declared variant. Flag narrow-width overflow, hidden actions, broken navigation, theme contrast problems, and inconsistent content or fixture data. A route or state captured in one variant but absent from another is a `missing state`.
+
+Still images cannot prove interaction, keyboard, focus, animation, clipboard or live-update behavior. Report those checks as limitations; behavior tests and alignment review cover them.
+
+## Findings
+
+Each finding is one of:
+
+- `defect`: a visible problem in the captured UI. Cite the screenshots showing it.
+- `missing state`: a screen, route or state that should be captured but is not. Either cite the images where the state exists and list the variants lacking it in `variants`, or cite the configured document section that requires it in `authority`.
+- `guidance conflict`: a configured document rule that conflicts with this rubric or with another configured document and needs a product decision. Its `authority` is that document section, never `{{ rubric }}`. Cite screenshots when the conflict is visible.
+- `pattern`: repeated drift that should become a reusable component or documented rule. Cite the screenshots showing it. Patterns are backlog and do not change the status.
+
+Give each finding a unique stable `id`, an `impact` of `high`, `medium` or `low`, a short `title`, the affected variant ids in `variants` (empty when not variant-specific), inventoried image paths in `screenshots`, the screen, card or state title in `screen`, the visible `evidence`, the `authority`, and the smallest coherent `correction`. The authority is `{{ rubric }}` or a configured document path followed by its section, such as `docs/DESIGN.md#Tokens`. Order findings by impact and confidence. When this is a reassessment, say in the summary which earlier findings are resolved.
+
+## Final response contract
+
+Return only one JSON object matching the supplied schema, with `schema_version` 1. List every configured document exactly once in `documents` with status `read` or `unreadable`. List every inventoried image exactly once in `screenshots` with its path as shown above, the variant whose directory holds it, status `reviewed` or `unreadable`, and notes on what it shows or why it could not be judged. Findings cite only inventoried images and declared variant ids, never an image or document you marked `unreadable`. Record what could not be assessed in `limitations`.
+
+Conclude `needs work` when any `defect`, `missing state` or `guidance conflict` finding exists; otherwise `incomplete` when any document or screenshot is `unreadable`; otherwise `satisfied`. If no material issue remains, say so directly in the summary. This is a design review, not a quality gate.

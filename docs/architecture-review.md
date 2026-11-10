@@ -16,7 +16,7 @@ agent-flow agent prompt architecture-review --flavor typescript-backend
 
 Flavor selection, root discovery, read-only configuration loading and monorepo behavior match [testing review](testing-review.md): an explicit `--flavor` selects the standard for that invocation, an initialized repository otherwise uses `[project].flavor`, an uninitialized repository must supply the flag, and a component configuration selects every component's standard automatically and rejects `--flavor`. An unsupported flavor fails before launching a provider and lists the supported flavors.
 
-Codex is the default reviewer, using the package-owned `ARCHITECTURE_REVIEW` policy: `gpt-6.1-sol` with `high` reasoning effort. `AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW` replaces its complete selection using `model:effort[:tier]`, independently of the other review tasks, with the same validation as the other [task controls](contact-surfaces.md#installed-review-providers-external_integrations). Explicit `--agent claude` uses the configured `review.claude` selection. No `agent-flow.config` setting is added.
+Codex is the default reviewer, using the package-owned `ARCHITECTURE_REVIEW` policy: `gpt-6.1-sol` with `high` reasoning effort. `AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW` replaces its complete selection using `model:effort[:tier]`, independently of the other review tasks, with the same validation as the other [task controls](contact-surfaces.md#installed-review-providers-external_integrations). Explicit `--agent claude` uses the configured `review.claude` selection. No `agent-flow.config` model setting is added.
 
 ## Standards
 
@@ -27,10 +27,21 @@ The core has twelve items: a framework-free domain; the application layer as a r
 - `python-lib` uses `python-lib-architecture` version 1, with sixteen items. It follows the hexagonal Python CLI template: separate inbound and outbound adapters, presenters as the only output writers, capabilities granted per use case, and public API stability at the package boundary.
 - `python-backend` uses `python-backend-architecture` version 1, with twenty-one items: thin inbound adapters, authentication separate from use-case authorization, no transport exceptions in the core or adapters, one unit of work per inbound call, side effects after commit or through an outbox, thin background tasks, query-free serialization with tested query budgets, whole-API authorization and audit coverage, and mechanically enforced layer contracts. ORM models serving as the domain are recorded as a repository decision rather than a rewrite.
 - `swift-app` uses `swift-app-architecture` version 1, with nineteen items: `@MainActor` view models that solely own screen state, first load distinct from refresh with stale results discarded, Combine-free domain and application code using Swift concurrency and Observation, `MainActor` for UI only, waiting on events instead of polling (a cancellable, single-owner timer driven by an injected clock may schedule remote refresh), documented UIKit bridges, and passive debug fixtures. Existing `ObservableObject` use is a bounded migration backlog.
-- `web-app` uses `web-app-architecture` version 1, with nineteen items: inward dependencies from views to view models to ports and model, view models testable without rendering, user-navigable state in the URL, loading, empty and error states, latest-request-wins, UI primitives confined to the design system, and I/O only in adapters.
+- `web-app` uses `web-app-architecture` version 2, with twenty items: inward dependencies from views to view models to ports and model, view models testable without rendering, user-navigable state in the URL, loading, empty and error states, latest-request-wins, UI primitives confined to the design system, I/O only in adapters, and item 20, which recommends the [design review](design-review.md) loop: runner-independent user journeys driving both behavior tests and deterministic screenshot capture over the same port fakes, reviewed through `[design_review]`.
 - `typescript-backend` uses `typescript-backend-architecture` version 1, with seventeen items. It has no reference repository and is derived from `python-backend`, neutral about runtime and framework: thin inbound handlers, platform resources only through ports, one unit of work per inbound call, schemas at the inbound boundary, and mechanically enforced layer contracts.
 
 The standards are distilled from the owner's reference applications and templates. Those repositories' current violations informed the rules but are not endorsed, and their stacks, helper names and folder layouts are not requirements.
+
+### Design review recommendation
+
+The `web-app` design review item is enabled by default. A repository disables it in `agent-flow.config`, which applies to the root and every `web-app` component:
+
+```toml
+[architecture_review]
+design_review = false
+```
+
+`design_review` is an optional boolean defaulting to `true`; any other value fails configuration loading. Repositories without configuration, or a single invocation, use `--no-design-review` on `architecture-review`, `agent architecture-review`, `agent review architecture` or `agent prompt architecture-review`. When disabled, the prompt instructs the reviewer to mark the item `not applicable` with that reason in every `web-app` area, including monorepo component scopes, and validation rejects reports that mark it otherwise or reference it from findings, documentation or enforcement proposals. Other flavors and the testing review are unaffected.
 
 ## Assessment
 

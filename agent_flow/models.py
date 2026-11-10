@@ -165,6 +165,29 @@ class TestReviewSettings:
 
 
 @dataclass(frozen=True)
+class Viewport:
+    """One design review viewport size in CSS pixels."""
+
+    id: str
+    width: int
+    height: int
+
+
+DEFAULT_THEMES = ("light", "dark")
+DEFAULT_VIEWPORTS = (Viewport("desktop", 1440, 900), Viewport("mobile", 390, 844))
+
+
+@dataclass(frozen=True)
+class DesignReviewSettings:
+    """A repository capture hook, its theme-by-viewport variant matrix and the documents the reviewer applies."""
+
+    capture: tuple[str, ...]
+    docs: tuple[str, ...] = ()
+    themes: tuple[str, ...] = DEFAULT_THEMES
+    viewports: tuple[Viewport, ...] = DEFAULT_VIEWPORTS
+
+
+@dataclass(frozen=True)
 class ComponentConfig:
     """Package context inside one repository workflow, without file ownership."""
 
@@ -196,6 +219,8 @@ class ProjectConfig:
     alignment_review: ReviewerSettings = ReviewerSettings(model=ALIGNMENT_REVIEW.model, effort=ALIGNMENT_REVIEW.effort)
     components: dict[str, ComponentConfig] = field(default_factory=dict)
     configured_flavor: str | None = None
+    design_review: DesignReviewSettings | None = None
+    architecture_design_review: bool = True
 
 
 @dataclass

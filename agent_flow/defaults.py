@@ -25,12 +25,14 @@ ALIGNMENT_REVIEW_ROLES = {
 }
 TESTING_REVIEW = SOL
 ARCHITECTURE_REVIEW = SOL
+DESIGN_REVIEW = SOL
 
 CODEX_TASK_DEFAULTS = {
     "review-brief": ("AGENT_FLOW_CODEX_BRIEF_REVIEW", REVIEW),
     "review": ("AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW", REVIEW),
     "testing-review": ("AGENT_FLOW_CODEX_TESTING_REVIEW", TESTING_REVIEW),
     "architecture-review": ("AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW", ARCHITECTURE_REVIEW),
+    "design-review": ("AGENT_FLOW_CODEX_DESIGN_REVIEW", DESIGN_REVIEW),
 }
 # Codex's documented levels; model support remains the provider's responsibility.
 CODEX_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")

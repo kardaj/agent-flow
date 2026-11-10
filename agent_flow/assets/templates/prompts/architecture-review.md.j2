@@ -30,6 +30,7 @@ Do not edit files, initialize agent-flow, change configuration, refactor code, i
 
 {{ checklist }}
 
+{% include "partials/design-review-recommendation.md.j2" %}
 ## Final response contract
 
 Return only one JSON object matching the supplied schema. Use schema_version 1, flavor `{{ flavor }}` and standard id `{{ standard.id }}`, version {{ standard.version }}. Each uniquely named area lists its responsibilities and dependencies and accounts for all checklist items `1` through `{{ item_count }}` exactly once with evidence or a reason. Findings have unique stable IDs, refer to an inventoried area and checklist items, and include concrete locations, evidence, preservation requirements, corrections and verification. Every needs-work checklist outcome has a gap or guidance-conflict finding. Before returning, check each needs-work outcome against the findings: a matching finding uses the identical area name and lists that item number.

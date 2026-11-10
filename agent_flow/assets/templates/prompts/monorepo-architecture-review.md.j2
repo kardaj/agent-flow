@@ -35,6 +35,7 @@ Nested instruction files retain their directory scope. Apply a nested `AGENTS.md
 {{ standard.checklist }}
 {% endfor %}
 
+{% include "partials/design-review-recommendation.md.j2" %}
 ## Assessment and recommendations
 
 Inventory each layer and boundary area, its responsibilities and dependencies, then account for each applicable rule with evidence, a justified non-applicability outcome, or an explicit unverified outcome. Judge roles and dependency direction, not folder names or labels. A consistent alternative convention, an application role without its own folder, or a recorded decision such as ORM models serving as the domain is not a gap by itself.
