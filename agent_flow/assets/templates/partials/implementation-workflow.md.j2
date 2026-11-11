@@ -50,3 +50,17 @@ Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`
 3. Resolve findings as above, then append a `review-resolution` workbook entry mapping each finding to its disposition, action, changed files, and verification evidence. Review again only when files changed, until the reviewer reports `ready`.
 4. On `ready`, record the gate with `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and confirm `{{ agent_cli }} gate status --gate implementation-review --target <path>` reports it fresh. Saved review output alone does not record the gate.
 5. If the configured reviewer cannot run, report a blocker and do not claim completion or gate freshness.
+
+## External Feedback
+
+Pushed-branch feedback is an external review that feeds the same loop. Unless the user said not to watch:
+
+1. After the implementation gate is fresh and the final report is given, start `{{ agent_cli }} watch` in the background, tell the user it is waiting for their push, and end the turn without polling. The watch exits with one JSON summary when a newly pushed head's checks have finished (`checks_finished`), when new PR comments arrive without a push (`comments`), when the PR is merged or closed, or after six hours (`timed_out`); you are woken when it exits.
+2. When a `checks_finished` or `comments` summary arrives, investigate every check and comment, separating noise from real problems. Record a `review` workbook entry titled `External review <n>` with the watch result and each check's triage decision, and record each comment's disposition in a `pr-comment` entry as Findings And Bug Reports requires, skipping comments already recorded by URL. Report an empty `checks` list on `checks_finished` to the user as no CI having run, never as passing checks. Ad hoc work records this in a separate Markdown file next to its review target, never in the target itself.
+3. Fix confirmed problems through Findings And Bug Reports and the Completion Rule, then watch again. When nothing is actionable, such as all checks green and no new comments, record the triage and watch again without changing code.
+4. Keep watching until the PR is merged or closed. A `merged` or `closed` summary ends the watching, but first record its comments as in step 2, since the watch will not deliver them again. Stop and tell the user on `timed_out`, on a watch failure (report its error), or when the user asks to stop; on a stop request, terminate the running background watch and ignore any summary it already delivered.
+{% if config.paths.mode == "stealth" %}
+5. After a merge of managed work, tell the user the brief is ready to close with `{{ cli }} finish`, then `{{ cli }} close <brief>`, because stealth `finish` completes the execution and leaves the brief `todo`. After a merge of ad hoc work, only report the merge.
+{% else %}
+5. After a merge of managed work, tell the user the brief is ready to close with `{{ cli }} finish`, which archives and closes it. After a merge of ad hoc work, only report the merge.
+{% endif %}

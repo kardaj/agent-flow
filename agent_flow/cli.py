@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import tomllib
 from collections.abc import Callable
@@ -22,6 +23,9 @@ from agent_flow.adapters.agent_cli import (
     resolve_executable,
 )
 from agent_flow.adapters.capture import CaptureAdapter, CaptureCommandNotFoundError, SubprocessCaptureAdapter
+from agent_flow.adapters.clock import Clock, SystemClock
+from agent_flow.adapters.codex_wake import THREAD_VARIABLE, CodexWake, CodexWakeError, SubprocessCodexWake
+from agent_flow.adapters.github import GhGitHubAdapter, GitHubAdapter
 from agent_flow.adapters.structured_review import (
     StructuredReviewAdapter,
     StructuredReviewResult,
@@ -1278,6 +1282,41 @@ def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> N
     _json({"record": str(invalidate_gate(_config(), gate_name, reason, target))})
 
 
+@agent.command("watch")
+def agent_watch() -> None:
+    """Wait for checks on a newly pushed head, new PR comments, or a merge or close, then print one JSON summary."""
+    from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.watch import ERROR_CODE, Watch
+
+    adapters = _adapters()
+    try:
+        config = _config()
+        report = Watch(
+            config.paths,
+            SubprocessGitAdapter(config.paths.root),
+            adapters.github,
+            adapters.clock,
+            lambda message: click.echo(message, err=True),
+        ).run()
+        failed = False
+    except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
+        message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
+        report = {"schema_version": 1, "error": {"code": ERROR_CODE, "message": message}}
+        failed = True
+    summary = json.dumps(report, indent=2, sort_keys=True)
+    thread = os.environ.get(THREAD_VARIABLE)
+    if thread:
+        try:
+            adapters.codex_wake.queue(thread, summary)
+            click.echo(f"Queued the summary to Codex session {thread}", err=True)
+        except CodexWakeError as exc:
+            click.echo(f"Codex wake-up failed: {exc}", err=True)
+    click.echo(summary)
+    if failed:
+        click.echo(f"Error: {report['error']['message']}", err=True)
+        raise click.exceptions.Exit(1)
+
+
 @agent.command("doctor")
 def agent_doctor() -> None:
     """Print JSON setup diagnostics."""
@@ -1450,6 +1489,9 @@ class CliAdapters:
     agent_cli: AgentCliAdapter = field(default_factory=SubprocessAgentCliAdapter)
     structured_review: StructuredReviewAdapter = field(default_factory=SubprocessStructuredReviewAdapter)
     capture: CaptureAdapter = field(default_factory=SubprocessCaptureAdapter)
+    github: GitHubAdapter = field(default_factory=GhGitHubAdapter)
+    clock: Clock = field(default_factory=SystemClock)
+    codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
 
 
 def _adapters() -> CliAdapters:

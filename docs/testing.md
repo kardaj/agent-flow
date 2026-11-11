@@ -4,7 +4,7 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 
 ## Model
 
-- **World**: state agent-flow does not own. That means Git repositories, the stealth work repository, provider CLIs (`codex`, `claude`), `uv`, the process environment, and the clock.
+- **World**: state agent-flow does not own. That means Git repositories, the stealth work repository, provider CLIs (`codex`, `claude`), GitHub through `gh`, `uv`, the process environment, and the clock.
 - **Checkout**: one source checkout and its machine-local state, such as embedded `changes/current/`, stealth bindings, and gate records. Several checkouts may share one world and disagree with it.
 - **Driver**: how a scenario acts. Prefer the installed CLI through subprocess calls from a throwaway project. In-process `CliRunner` is acceptable for argument parsing, output, error paths, and launches through an injected fake adapter, including the prompt the fake receives.
 - **Probe**: how a scenario observes. World probes read what the world accepted, such as work-repository files, provider invocations, and Git state. Checkout probes read what the checkout shows, such as status JSON, local records, and exit codes.

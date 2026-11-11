@@ -2,10 +2,10 @@
 id: 0031-add-design-review-loop
 sequence: 31
 slug: add-design-review-loop
-status: todo
+status: done
 created_at: 2026-11-10T06:14:33+01:00
 started_at: 2026-11-10T08:52:50+01:00
-finished_at:
+finished_at: 2026-11-11T10:44:11+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:

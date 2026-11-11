@@ -90,6 +90,10 @@ Legacy `[review.codex]` and `[alignment_review]` model/effort values are ignored
 
 Routine human-facing Codex review messages omit agent-flow's model and effort announcements. Findings and actionable failures remain visible. Existing machine-readable reviewer metadata retains its schema and records the resolved values where already present; native provider output and saved transcripts remain unfiltered. No additional selection telemetry is emitted.
 
+## External Review (`external_integrations`)
+
+After the implementation gate is fresh, the owner agent runs `agent-flow agent watch` in the background and ends its turn. The watch reads the current branch and its GitHub remote from local Git and, through the installed `gh` CLI, waits for a newly pushed head's checks to settle, new pull request comments, a merge or a close, or a six-hour timeout, then prints one JSON summary; under Codex it also queues the summary to the starting session with `codex queue`. The agent triages checks and comments into the workbook and fixes them through the existing loop, watching again until the pull request is merged or closed. GitHub is the only supported host and nothing is configurable. See [external review](external-review.md).
+
 ## Backend Integration Detail
 
 When material, a `backend_integration` entry links the authoritative API specification and explains which existing data the app user receives, when it changes, and what error they see if the backend fails. Endpoint selection belongs here when it changes the user's result. Header forwarding, serialization, mapping, caching, and test fake design belong in implementation notes only if they guide a material implementation choice.

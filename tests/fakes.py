@@ -7,8 +7,9 @@ import os
 import shlex
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -241,6 +242,10 @@ elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
 elif args == ["remote"]: print("\\n".join(data["remotes"]))
 elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
 elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args[:2] == ["config", "--get"]:
+    value = data.get("config", {}).get(args[2])
+    if value is None: sys.exit(1)
+    print(value)
 elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
     sys.stdout.write("".join(path + "\\0" for path in data.get("files", ["source.txt"])))
 elif args == ["ls-files", "--stage", "-z"]:
@@ -331,3 +336,294 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
             "fake-reviewed",
             **kwargs,
         )
+
+
+GH_SCRIPT = r"""import json, os, pathlib, re, sys
+from urllib.parse import parse_qs, unquote, urlsplit
+state = json.loads(pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).read_text())
+args = sys.argv[1:]
+with open(os.environ["FAKE_GITHUB_STATE"] + ".calls", "a") as calls:
+    calls.write(json.dumps(args) + "\n")
+if state.get("fail"):
+    print(state["fail"], file=sys.stderr)
+    sys.exit(1)
+if args[:1] != ["api"]:
+    print("unexpected gh command: " + repr(args), file=sys.stderr)
+    sys.exit(90)
+selector = args[args.index("--jq") + 1] if "--jq" in args else None
+parts = urlsplit(args[-1])
+query = {key: values[0] for key, values in parse_qs(parts.query).items()}
+path = parts.path
+repos = state["repos"]
+def not_found():
+    print("gh: Not Found (HTTP 404)", file=sys.stderr)
+    sys.exit(1)
+def repo(name):
+    return repos[name] if name in repos else not_found()
+def check_runs(runs):
+    # GitHub's default filter, latest, keeps only the most recent run of each check name.
+    if query.get("filter", "latest") == "all":
+        return runs
+    latest = {}
+    for run in runs:
+        if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
+            latest[run["name"]] = run
+    return [run for run in runs if latest[run["name"]] is run]
+routes = [
+    (r"repos/([^/]+/[^/]+)", lambda m: {"full_name": m[1], **({"parent": {"full_name": repo(m[1])["parent"]}} if repo(m[1]).get("parent") else {})}),
+    (r"repos/([^/]+/[^/]+)/git/ref/heads/(.+)", lambda m: {"object": {"sha": repo(m[1])["refs"][unquote(m[2])]}} if unquote(m[2]) in repo(m[1])["refs"] else not_found()),
+    (r"repos/([^/]+/[^/]+)/pulls", lambda m: [pr for pr in repo(m[1])["pulls"] if pr["head_label"] == query["head"]]),
+    (r"repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs", lambda m: {"check_runs": check_runs(repo(m[1])["check_runs"].get(m[2], []))}),
+    (r"repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/status", lambda m: {"statuses": repo(m[1])["statuses"].get(m[2], [])}),
+    (r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", lambda m: repo(m[1])["comments"].get(m[2], {}).get("comment", [])),
+    (r"repos/([^/]+/[^/]+)/pulls/(\d+)/reviews", lambda m: repo(m[1])["comments"].get(m[2], {}).get("review", [])),
+    (r"repos/([^/]+/[^/]+)/pulls/(\d+)/comments", lambda m: repo(m[1])["comments"].get(m[2], {}).get("review_comment", [])),
+]
+for pattern, respond in routes:
+    match = re.fullmatch(pattern, path)
+    if match:
+        value = respond(match)
+        break
+else:
+    print("unexpected gh endpoint: " + repr(args), file=sys.stderr)
+    sys.exit(90)
+hook = state.get("during")
+if hook and hook["fragment"] in path and hook.get("skip"):
+    hook["skip"] -= 1
+    pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).write_text(json.dumps(state))
+elif hook and hook["fragment"] in path:
+    if "push" in hook:
+        repository, branch, head = hook["push"]
+        repos[repository]["refs"][branch] = head
+    if "check_run" in hook:
+        repository, head, run = hook["check_run"]
+        repos[repository]["check_runs"].setdefault(head, []).append(run)
+    state["during"] = None
+    pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).write_text(json.dumps(state))
+if selector is None:
+    print(json.dumps(value))
+else:
+    items = value if selector == ".[]" else value[re.fullmatch(r"\.(\w+)\[\]", selector)[1]]
+    for item in items:
+        print(json.dumps(item))
+"""
+
+CODEX_SCRIPT = r"""import json, os, pathlib, sys
+with open(os.environ["FAKE_CODEX_CALLS"], "a") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_CODEX_FAIL"):
+    print("codex daemon unavailable", file=sys.stderr)
+    sys.exit(3)
+"""
+
+
+class FakeGitHub:
+    """GitHub as seen through a fake `gh` executable: repositories, refs, pull requests, checks and comments.
+
+    The executable reads the shared state file, so tests drive it in real subprocesses. It models missing
+    branches, late pull requests, late and pending checks, merges, closures, forks and failing requests.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.directory = directory
+        self.state_path = directory / "github.json"
+        self.state: dict[str, Any] = {"fail": None, "repos": {}}
+        gh = directory / "gh"
+        gh.write_text(f"#!{sys.executable}\n{GH_SCRIPT}")
+        gh.chmod(0o755)
+        self.save()
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {"FAKE_GITHUB_STATE": str(self.state_path)}
+
+    def save(self) -> None:
+        self.state_path.write_text(json.dumps(self.state))
+
+    def reload(self) -> None:
+        """The fake `gh` also changes the world, so mutations start from the shared file."""
+        self.state = json.loads(self.state_path.read_text())
+
+    def repository(self, name: str, *, parent: str | None = None) -> None:
+        self.reload()
+        self.state["repos"][name] = {
+            "parent": parent,
+            "refs": {},
+            "pulls": [],
+            "check_runs": {},
+            "statuses": {},
+            "comments": {},
+        }
+        self.save()
+
+    def push(self, repository: str, branch: str, head: str) -> None:
+        self.reload()
+        self.state["repos"][repository]["refs"][branch] = head
+        for pull in self._all_pulls():
+            if pull["head_label"] == f"{repository.split('/')[0]}:{branch}" and pull["state"] == "open":
+                pull["head"]["sha"] = head
+        self.save()
+
+    def open_pull_request(
+        self, repository: str, number: int, head_label: str, *, head: str, updated_at: str = "2026-01-01T00:00:00Z"
+    ) -> str:
+        self.reload()
+        url = f"https://github.com/{repository}/pull/{number}"
+        self.state["repos"][repository]["pulls"].append(
+            {
+                "number": number,
+                "html_url": url,
+                "state": "open",
+                "merged_at": None,
+                "head_label": head_label,
+                "head": {"sha": head},
+                "updated_at": updated_at,
+            }
+        )
+        self.save()
+        return url
+
+    def close_pull_request(self, number: int, *, merged: bool) -> None:
+        self.reload()
+        for pull in self._all_pulls():
+            if pull["number"] == number:
+                pull["state"] = "closed"
+                pull["merged_at"] = "2026-01-01T12:00:00Z" if merged else None
+        self.save()
+
+    def check_run(self, repository: str, head: str, run_id: int, name: str, *, conclusion: str | None = None) -> None:
+        self.reload()
+        runs = self.state["repos"][repository]["check_runs"].setdefault(head, [])
+        runs[:] = [run for run in runs if run["id"] != run_id]
+        runs.append(
+            {
+                "id": run_id,
+                "name": name,
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+                "details_url": f"https://ci.example/{run_id}",
+            }
+        )
+        self.save()
+
+    def status(self, repository: str, head: str, context: str, state: str) -> None:
+        self.reload()
+        statuses = self.state["repos"][repository]["statuses"].setdefault(head, [])
+        statuses[:] = [status for status in statuses if status["context"] != context]
+        statuses.append({"context": context, "state": state, "target_url": f"https://status.example/{context}"})
+        self.save()
+
+    def comment(
+        self,
+        repository: str,
+        number: int,
+        kind: str,
+        author: str,
+        created_at: str,
+        body: str,
+        *,
+        path: str | None = None,
+        line: int | None = None,
+    ) -> str:
+        self.reload()
+        comments = self.state["repos"][repository]["comments"].setdefault(str(number), {}).setdefault(kind, [])
+        url = f"https://github.com/{repository}/pull/{number}#{kind}-{len(comments) + 1}"
+        raw: dict[str, Any] = {"user": {"login": author}, "html_url": url, "body": body}
+        raw["submitted_at" if kind == "review" else "created_at"] = created_at
+        if kind == "review_comment":
+            raw.update({"path": path, "line": line, "original_line": line})
+        comments.append(raw)
+        self.save()
+        return url
+
+    def push_during(self, fragment: str, repository: str, branch: str, head: str, *, skip: int = 0) -> None:
+        """Push `head` while GitHub answers a request whose path contains `fragment`, after `skip` such requests."""
+        self.reload()
+        self.state["during"] = {"fragment": fragment, "skip": skip, "push": [repository, branch, head]}
+        self.save()
+
+    def check_run_during(self, fragment: str, repository: str, head: str, run_id: int, name: str) -> None:
+        """Register a pending check run while GitHub answers the next request whose path contains `fragment`."""
+        self.reload()
+        run = {
+            "id": run_id,
+            "name": name,
+            "status": "in_progress",
+            "conclusion": None,
+            "details_url": f"https://ci.example/{run_id}",
+        }
+        self.state["during"] = {"fragment": fragment, "check_run": [repository, head, run]}
+        self.save()
+
+    def fail(self, message: str) -> None:
+        self.reload()
+        self.state["fail"] = message
+        self.save()
+
+    def calls(self) -> list[list[str]]:
+        path = Path(str(self.state_path) + ".calls")
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def _all_pulls(self) -> list[dict[str, Any]]:
+        return [pull for repository in self.state["repos"].values() for pull in repository["pulls"]]
+
+
+class FakeCodex:
+    """A `codex` executable that records `codex queue` calls and can fail like an unavailable daemon."""
+
+    def __init__(self, directory: Path) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.directory = directory
+        self.calls_path = directory / "codex-calls.jsonl"
+        codex = directory / "codex"
+        codex.write_text(f"#!{sys.executable}\n{CODEX_SCRIPT}")
+        codex.chmod(0o755)
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {"FAKE_CODEX_CALLS": str(self.calls_path)}
+
+    def make_unlaunchable(self) -> None:
+        """The executable exists but cannot be started, like a file without execute permission."""
+        (self.directory / "codex").chmod(0o644)
+
+    def calls(self) -> list[list[str]]:
+        return (
+            [json.loads(line) for line in self.calls_path.read_text().splitlines()] if self.calls_path.exists() else []
+        )
+
+
+class FakeClock:
+    """Simulated time: sleeping advances the clock, possibly oversleeping like a suspended machine, and runs the
+    world events scheduled up to the new time."""
+
+    def __init__(
+        self, start: str = "2026-01-01T00:00:00+00:00", limit_hours: float = 7, oversleep_minutes: float = 0
+    ) -> None:
+        self.start = datetime.fromisoformat(start)
+        self.oversleep = timedelta(minutes=oversleep_minutes)
+        self.current = self.start
+        self.limit = timedelta(hours=limit_hours)
+        self.events: list[tuple[timedelta, Callable[[], None]]] = []
+
+    def now(self) -> datetime:
+        return self.current
+
+    def sleep(self, seconds: float) -> None:
+        self.current += timedelta(seconds=seconds) + self.oversleep
+        if self.current - self.start > self.limit:
+            raise AssertionError("the watch kept polling past the simulated limit")
+        due = [event for event in self.events if event[0] <= self.current - self.start]
+        self.events = [event for event in self.events if event not in due]
+        for _, action in sorted(due, key=lambda event: event[0]):
+            action()
+
+    def at(self, minutes: float, action: Callable[[], None]) -> None:
+        self.events.append((timedelta(minutes=minutes), action))
+
+    def stamp(self, minutes: float = 0) -> str:
+        return (self.start + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+    def elapsed_minutes(self) -> float:
+        return (self.current - self.start).total_seconds() / 60

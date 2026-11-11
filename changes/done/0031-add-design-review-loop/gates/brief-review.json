@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-10T07:45:18+01:00",
+  "review_agent_id": "01a1c430-e341-7a92-9fe1-6c07656dba34",
+  "schema_version": 2,
+  "target": "changes/briefs/0031-add-design-review-loop.md",
+  "target_hash": "8457e2ddad7678932b124f94cc5796c91e5e46ec5eaad5536244580d2af6cce6"
+}

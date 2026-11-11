@@ -78,6 +78,19 @@ class SubprocessGitAdapter:
         remotes = {name: self._workspace_result(["remote", "get-url", name]).stdout.strip() for name in names}
         return CheckoutInfo(root.resolve(), Path(git_dir).resolve(), branch.stdout.strip(), remotes)
 
+    def upstream(self, branch: str) -> tuple[str, str] | None:
+        """Return the branch's configured upstream remote and remote branch name, or None when it has none."""
+        values = []
+        for key in ("remote", "merge"):
+            result = self._run(["config", "--get", f"branch.{branch}.{key}"])
+            if result.returncode == 1:
+                return None
+            if result.returncode:
+                raise GitWorkspaceError(result.stderr.strip() or f"cannot read the upstream of {branch}")
+            values.append(result.stdout.strip())
+        remote, merge = values
+        return remote, merge.removeprefix("refs/heads/")
+
     def workspace_files(self) -> tuple[str, ...]:
         """Ask Git for tracked paths and untracked paths it does not ignore."""
 
