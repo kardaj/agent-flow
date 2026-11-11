@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-11T16:06:14+01:00",
+  "review_agent_id": "01a1cb22-d67e-7550-9638-14caf7b2c1b3",
+  "schema_version": 2,
+  "target": "changes/briefs/0033-component-design-review.md",
+  "target_hash": "402b0160edfb8e26cd0c505c476df358b186f13e8715f51ad17e52e4fc72affc"
+}

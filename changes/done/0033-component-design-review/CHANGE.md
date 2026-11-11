@@ -2,10 +2,10 @@
 id: 0033-component-design-review
 sequence: 33
 slug: component-design-review
-status: todo
+status: done
 created_at: 2026-11-11T14:22:50+01:00
 started_at: 2026-11-11T16:20:34+01:00
-finished_at:
+finished_at: 2026-11-11T17:37:21+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
