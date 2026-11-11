@@ -245,11 +245,11 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
         return render_review_prompt(KINDS[mode], config)
     if mode == "design-review":
         from agent_flow.design_review import render_prompt as render_design_review_prompt
+        from agent_flow.design_review import select_scope
 
-        return render_design_review_prompt(config)
+        return render_design_review_prompt(select_scope(config, None))
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
-    context["design_review_loop"] = context["design_review_loop"] and not ad_hoc
     if mode == "alignment-review":
         context["alignment_selection"] = ALIGNMENT_REVIEW
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
@@ -1205,7 +1205,6 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
         and all(surface in RETIRED_SURFACE_IDS for surface in configured_surfaces),
         "retired_settings": config.retired_settings,
         "visual_moments_instruction": config.visual_moments_instruction,
-        "design_review_loop": config.design_review is not None and "ui" in _active_brief_surfaces(config),
         "canonical_docs": {doc_id: {"paths": list(paths)} for doc_id, paths in canonical_groups(config).items()},
         "components": component_rows(config),
         "checklists": checklists(config),

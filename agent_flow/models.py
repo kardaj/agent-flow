@@ -195,6 +195,7 @@ class ComponentConfig:
     flavor: str
     canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
     test_review: TestReviewSettings | None = None
+    design_review: DesignReviewSettings | None = None
 
 
 @dataclass(frozen=True)

@@ -2,10 +2,10 @@
 id: 0032-watch-external-review-feedback
 sequence: 32
 slug: watch-external-review-feedback
-status: todo
+status: done
 created_at: 2026-11-11T09:04:56+01:00
 started_at: 2026-11-11T10:44:16+01:00
-finished_at:
+finished_at: 2026-11-11T14:22:41+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
@@ -40,7 +40,7 @@ An owner agent, or a user, runs `agent-flow agent watch` from a checkout. It tak
   - `number`: the PR number.
   - `url`: the PR URL.
   - `state`: `open`, `merged` or `closed`.
-- `checks`: on `checks_finished`, one object per check run and commit status on `head`, empty when no check appeared; empty for every other status.
+- `checks`: on `checks_finished`, one object per check run and commit status on `head`, empty when no check appeared; empty for every other status. Each check counts by its latest run: a rerun replaces the earlier run of the same check and is waited for, as a commit status context counts by its latest state.
   - `name`: the check or status context name.
   - `kind`: `check_run` or `status`.
   - `conclusion`: the finished result reported by GitHub.

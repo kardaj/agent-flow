@@ -483,7 +483,8 @@ def agent_status() -> None:
     is_flag=True,
     help="Architecture review only: disable the web-app design review recommendation.",
 )
-def agent_prompt(mode: str, flavor: str | None, no_design_review: bool) -> None:
+@click.option("--component", default=None, help="Design review only: the web-app component to review.")
+def agent_prompt(mode: str, flavor: str | None, no_design_review: bool, component: str | None) -> None:
     """Print one rendered workflow prompt."""
 
     try:
@@ -491,12 +492,16 @@ def agent_prompt(mode: str, flavor: str | None, no_design_review: bool) -> None:
             raise ValueError("--flavor is available only for the testing-review and architecture-review prompts")
         if no_design_review and mode != ARCHITECTURE.command:
             raise ValueError("--no-design-review is available only for the architecture-review prompt")
+        if component is not None and mode != "design-review":
+            raise ValueError("--component is available only for the design-review prompt")
+        if mode == "design-review":
+            scope = design.select_scope(design.design_review_config(discover_root()), component)
+            click.echo(design.render_prompt(scope), nl=False)
+            return
         if mode in KINDS:
             config = review_config(KINDS[mode], discover_root(), flavor)
             if no_design_review:
                 config = replace(config, architecture_design_review=False)
-        elif mode == "design-review":
-            config = design.design_review_config(discover_root())
         else:
             config = _config()
         click.echo(render_prompt(config, mode), nl=False)
@@ -876,6 +881,11 @@ def _design_review_options(verbose_help: str) -> Callable[[Callable[..., None]],
                 is_flag=True,
                 help="Review the screenshots left by the last capture instead of running the capture command.",
             ),
+            click.option(
+                "--component",
+                default=None,
+                help="Review this web-app component's [components.<id>.design_review] scope instead of the root.",
+            ),
         ):
             function = option(function)
         return function
@@ -888,16 +898,20 @@ DESIGN_VERBOSE = "Stream capture output, then the provider transcript, to stderr
 
 @cli.command("design-review")
 @_design_review_options(DESIGN_VERBOSE)
-def design_review_command(no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+def design_review_command(
+    component: str | None, no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool
+) -> None:
     """Capture the UI variants and review every screenshot against the design rubric and configured documents."""
-    _run_design_review(no_capture, review_agent, output, verbose, json_output=False)
+    _run_design_review(component, no_capture, review_agent, output, verbose, json_output=False)
 
 
 @agent.command("design-review")
 @_design_review_options(DESIGN_VERBOSE + " Stdout stays JSON.")
-def agent_design_review(no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool) -> None:
+def agent_design_review(
+    component: str | None, no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool
+) -> None:
     """Capture the UI variants, review every screenshot and return one validated JSON result."""
-    _run_design_review(no_capture, review_agent, output, verbose, json_output=True)
+    _run_design_review(component, no_capture, review_agent, output, verbose, json_output=True)
 
 
 agent_review.add_command(agent_design_review, "design")
@@ -1032,22 +1046,28 @@ def _run_practice_review(
 
 
 def _run_design_review(
-    no_capture: bool, review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool
+    component: str | None,
+    no_capture: bool,
+    review_agent: str | None,
+    output: Path | None,
+    verbose: bool,
+    *,
+    json_output: bool,
 ) -> None:
     try:
         config = design.design_review_config(discover_root())
-        settings = design.settings(config)
-        design.check_documents(config)
+        scope = design.select_scope(config, component)
+        design.check_documents(scope)
         plan = design_review_plan(config, review_agent)
         output_path = _external_transcript(output, config, "design-review")
-        directory = design.screenshots_directory(config.paths)
+        directory = scope.directory
         if output_path is not None and output_path.is_relative_to(directory):
             raise ValueError("design-review transcripts must be outside the screenshots directory")
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
         if not no_capture:
-            _capture(config, settings.capture, verbose=verbose, output_path=output_path)
-        inventory = design.take_inventory(config)
+            _capture(scope, verbose=verbose, output_path=output_path)
+        inventory = design.take_inventory(scope)
         design.require_images(inventory)
         args = list(plan["args"])
         if plan["adapter"] == "claude" and not directory.is_relative_to(config.paths.root):
@@ -1056,27 +1076,28 @@ def _run_design_review(
             adapter=str(plan["adapter"]),
             command=str(plan["command"]),
             args=args,
-            prompt=design.render_prompt(config),
+            prompt=design.render_prompt(scope),
             mode="design-review",
             prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
             cwd=config.paths.root,
             output_path=output_path,
         )
         click.echo(
-            f"Reviewing design: provider={plan['adapter']} images={len(inventory.paths)}"
+            f"Reviewing design ({scope.label}): provider={plan['adapter']} images={len(inventory.paths)}"
             + (f" model={plan['model']} effort={plan['reasoning_effort']}" if plan["adapter"] != "codex" else ""),
             err=True,
         )
         report, reviewer = _validated_review(
             invocation,
             design.REPORT_SCHEMA,
-            lambda value: design.validate_report(value, config, inventory),
+            lambda value: design.validate_report(value, scope, inventory),
             label="design review",
             verbose=verbose,
             append=not no_capture,
         )
-        report["capture"] = design.capture_summary(config, ran=not no_capture)
-        report["variants"] = design.variant_summary(config, inventory)
+        report["component"] = scope.component
+        report["capture"] = design.capture_summary(scope, ran=not no_capture)
+        report["variants"] = design.variant_summary(scope, inventory)
         report["reviewer"] = {
             "provider": plan["adapter"],
             "model": plan["model"],
@@ -1103,11 +1124,12 @@ def _run_design_review(
         raise click.exceptions.Exit(exit_code) from exc
 
 
-def _capture(config: ProjectConfig, command: tuple[str, ...], *, verbose: bool, output_path: Path | None) -> None:
-    directory, environment = design.prepare_capture(config)
-    click.echo(f"Capturing design review variants: {shlex.join(command)} -> {directory}", err=True)
+def _capture(scope: design.Scope, *, verbose: bool, output_path: Path | None) -> None:
+    command = scope.settings.capture
+    directory, environment = design.prepare_capture(scope)
+    click.echo(f"Capturing design review variants ({scope.label}): {shlex.join(command)} -> {directory}", err=True)
     result = _adapters().capture.capture(
-        command, config.paths.root, environment, verbose=verbose, output_path=output_path
+        command, scope.paths.root, environment, verbose=verbose, output_path=output_path
     )
     transcript = f"review transcript failed: {result.log_error}" if result.log_error else None
     if result.returncode:

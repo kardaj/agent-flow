@@ -75,6 +75,27 @@ def variants(settings: DesignReviewSettings) -> list[Variant]:
     return [Variant(viewport, theme) for viewport in settings.viewports for theme in settings.themes]
 
 
+@dataclass(frozen=True)
+class Scope:
+    """One design review: the root table, or one web-app component's table."""
+
+    config: ProjectConfig
+    component: str | None
+    settings: DesignReviewSettings
+
+    @property
+    def paths(self) -> ProjectPaths:
+        return self.config.paths
+
+    @property
+    def directory(self) -> Path:
+        return screenshots_directory(self.paths, self.component)
+
+    @property
+    def label(self) -> str:
+        return "root" if self.component is None else f"component {self.component}"
+
+
 def _storage_base(paths: ProjectPaths) -> Path:
     if paths.mode == "stealth":
         assert paths.local_state is not None
@@ -82,17 +103,23 @@ def _storage_base(paths: ProjectPaths) -> Path:
     return paths.current
 
 
-def screenshots_directory(paths: ProjectPaths) -> Path:
-    """Agent-flow's own directory: the current workflow directory when embedded, machine-local state in stealth."""
-    return _storage_base(paths) / "design-review" / "screenshots"
+def screenshots_directory(paths: ProjectPaths, component: str | None = None) -> Path:
+    """Agent-flow's own directory per scope: the current workflow directory when embedded, machine-local state in
+    stealth, with each component under its own directory."""
+    base = _storage_base(paths) / "design-review"
+    return (base if component is None else base / "components" / component) / "screenshots"
 
 
 def _check_contained(paths: ProjectPaths, directory: Path) -> None:
-    """Refuse a screenshots directory reached through a symbolic link, so cleanup never leaves agent-flow's storage."""
+    """Refuse a screenshots directory reached through a symbolic link, so cleanup never leaves its scope's storage."""
     base = _storage_base(paths)
-    for part in (base / "design-review", directory):
+    part = base / "design-review"
+    for name in directory.relative_to(part).parts:
         if part.is_symlink():
             raise ValueError(f"design review screenshots directory must not be reached through a symbolic link: {part}")
+        part = part / name
+    if part.is_symlink():
+        raise ValueError(f"design review screenshots directory must not be reached through a symbolic link: {part}")
     if not directory.resolve().is_relative_to(base.resolve()):
         raise ValueError(f"design review screenshots directory resolves outside agent-flow storage: {directory}")
 
@@ -103,36 +130,56 @@ def design_review_config(root: Path) -> ProjectConfig:
         raise ValueError(
             f"design-review requires an initialized agent-flow repository; missing configuration: {paths.config}"
         )
-    config = load_config(root)
-    settings(config)
-    return config
+    return load_config(root)
 
 
-def settings(config: ProjectConfig) -> DesignReviewSettings:
-    if config.design_review is None:
-        raise ValueError(
-            "design-review requires a [design_review] table with a capture command in agent-flow.config; "
-            "see `agent-flow agent config help`"
-        )
-    return config.design_review
+def select_scope(config: ProjectConfig, component: str | None) -> Scope:
+    """The root table by default, the only component table when there is no root table, or the named component."""
+    tables = {identifier: value.design_review for identifier, value in config.components.items()}
+    configured = [identifier for identifier, settings in tables.items() if settings is not None]
+    choices = (["root"] if config.design_review is not None else []) + [f"--component {name}" for name in configured]
+    available = f"; available: {', '.join(choices)}" if choices else ""
+    if component is not None:
+        settings = tables.get(component)
+        if component not in tables:
+            raise ValueError(f"design-review --component {component}: no such component{available}")
+        if settings is None:
+            raise ValueError(
+                f"design-review --component {component}: the component has no design_review table{available}"
+            )
+        return Scope(config, component, settings)
+    if config.design_review is not None:
+        return Scope(config, None, config.design_review)
+    if len(configured) == 1:
+        return Scope(config, configured[0], tables[configured[0]])  # type: ignore[arg-type]
+    if configured:
+        raise ValueError(f"design-review needs --component when several components configure design_review{available}")
+    raise ValueError(
+        "design-review requires a [design_review] table, or a [components.<id>.design_review] table for a web-app "
+        "component, with a capture command in agent-flow.config; see `agent-flow agent config help`"
+    )
 
 
-def check_documents(config: ProjectConfig) -> None:
+def _table_name(scope: Scope) -> str:
+    return "design_review" if scope.component is None else f"components.{scope.component}.design_review"
+
+
+def check_documents(scope: Scope) -> None:
     problems = []
-    for document in settings(config).docs:
-        path = config.paths.root / document
+    for document in scope.settings.docs:
+        path = scope.paths.root / document
         if path.is_dir():
             problems.append(f"{document} is a directory")
         elif not path.is_file():
             problems.append(f"{document} does not exist")
     if problems:
-        raise ValueError("design_review.docs must name existing files: " + "; ".join(problems))
+        raise ValueError(f"{_table_name(scope)}.docs must name existing files: " + "; ".join(problems))
 
 
-def take_inventory(config: ProjectConfig) -> Inventory:
-    directory = screenshots_directory(config.paths)
+def take_inventory(scope: Scope) -> Inventory:
+    directory = scope.directory
     images = {}
-    for variant in variants(settings(config)):
+    for variant in variants(scope.settings):
         root = directory / variant.id
         found = root.rglob("*") if root.is_dir() else ()
         images[variant.id] = tuple(
@@ -161,30 +208,33 @@ def require_images(inventory: Inventory) -> None:
         )
 
 
-def prepare_capture(config: ProjectConfig) -> tuple[Path, dict[str, str]]:
-    """Empty the owned screenshots directory, create each variant directory and describe them to the capture command."""
-    directory = screenshots_directory(config.paths)
-    check_write_paths(config.paths, directory)
-    _check_contained(config.paths, directory)
+def prepare_capture(scope: Scope) -> tuple[Path, dict[str, str]]:
+    """Empty the scope's screenshots directory, create each variant directory and describe them to the capture command."""
+    directory = scope.directory
+    check_write_paths(scope.paths, directory)
+    _check_contained(scope.paths, directory)
     if directory.exists():
         shutil.rmtree(directory)
     rows = []
-    for variant in variants(settings(config)):
+    for variant in variants(scope.settings):
         (directory / variant.id).mkdir(parents=True)
         rows.append({**variant.row(), "directory": str(directory / variant.id)})
     return directory, {SCREENSHOTS_VARIABLE: str(directory), VARIANTS_VARIABLE: json.dumps(rows)}
 
 
-def render_prompt(config: ProjectConfig) -> str:
-    review = settings(config)
-    inventory = take_inventory(config)
+def render_prompt(scope: Scope) -> str:
+    inventory = take_inventory(scope)
+    component = scope.config.components[scope.component] if scope.component is not None else None
     return render_template(
         "prompts/design-review.md.j2",
         {
-            "root": config.paths.root,
+            "root": scope.paths.root,
+            "component": None if component is None else {"id": scope.component, "path": component.path},
             "directory": inventory.directory,
-            "docs": review.docs,
-            "variants": [{**variant.row(), "images": inventory.images[variant.id]} for variant in variants(review)],
+            "docs": scope.settings.docs,
+            "variants": [
+                {**variant.row(), "images": inventory.images[variant.id]} for variant in variants(scope.settings)
+            ],
             "context": inventory.context,
             "rubric": RUBRIC_AUTHORITY,
         },
@@ -239,9 +289,9 @@ def document_authority(authority: str, docs: tuple[str, ...]) -> bool:
     return authority_document(authority, docs) is not None
 
 
-def validate_report(report: Any, config: ProjectConfig, inventory: Inventory) -> dict[str, Any]:
+def validate_report(report: Any, scope: Scope, inventory: Inventory) -> dict[str, Any]:
     validate_report_schema(report, REPORT_SCHEMA, label=LABEL)
-    docs = settings(config).docs
+    docs = scope.settings.docs
     declared = set(inventory.images)
     violations: list[str] = []
     documents = [entry["path"] for entry in report["documents"]]
@@ -266,7 +316,7 @@ def validate_report(report: Any, config: ProjectConfig, inventory: Inventory) ->
     _validate_findings(report["findings"], docs, declared, inventory, violations)
     _validate_readable_evidence(report, docs, violations)
     material = any(finding["kind"] in MATERIAL_KINDS for finding in report["findings"])
-    unreadable = any(entry["status"] == "unreadable" for entry in [*report["documents"], *report["screenshots"]])
+    unreadable = any(entry["status"] == "unreadable" for entry in report["documents"])
     expected = "needs work" if material else "incomplete" if unreadable else "satisfied"
     if report["status"] != expected:
         violations.append(f"status is {report['status']!r} but its findings and coverage require {expected!r}")
@@ -301,14 +351,16 @@ def _validate_findings(
 
 
 def _validate_readable_evidence(report: dict[str, Any], docs: tuple[str, ...], violations: list[str]) -> None:
-    """A finding never rests on an image or document the reviewer reported it could not read."""
-    unreadable = {
-        entry["path"] for entry in [*report["documents"], *report["screenshots"]] if entry["status"] == "unreadable"
-    }
+    """An unreadable image is itself a defect to fix; otherwise no finding rests on unreadable evidence."""
+    images = {entry["path"] for entry in report["screenshots"] if entry["status"] == "unreadable"}
+    documents = {entry["path"] for entry in report["documents"] if entry["status"] == "unreadable"}
+    defects = {path for finding in report["findings"] if finding["kind"] == "defect" for path in finding["screenshots"]}
+    for path in sorted(images - defects):
+        violations.append(f"unreadable screenshot {path!r} must be reported as a defect finding citing it")
     for finding in report["findings"]:
-        cited = [path for path in finding["screenshots"] if path in unreadable]
+        cited = [path for path in finding["screenshots"] if path in images and finding["kind"] != "defect"]
         document = authority_document(finding["authority"], docs)
-        if document in unreadable:
+        if document in documents:
             cited.append(document)
         if cited:
             violations.append(f"finding {finding['id']!r} relies on evidence reported unreadable: {', '.join(cited)}")
@@ -340,24 +392,19 @@ def _validate_evidence(
             )
 
 
-def capture_summary(config: ProjectConfig, ran: bool) -> dict[str, Any]:
-    return {
-        "ran": ran,
-        "directory": str(screenshots_directory(config.paths)),
-        "command": list(settings(config).capture),
-    }
+def capture_summary(scope: Scope, ran: bool) -> dict[str, Any]:
+    return {"ran": ran, "directory": str(scope.directory), "command": list(scope.settings.capture)}
 
 
-def variant_summary(config: ProjectConfig, inventory: Inventory) -> list[dict[str, Any]]:
-    return [
-        {**variant.row(), "image_count": len(inventory.images[variant.id])} for variant in variants(settings(config))
-    ]
+def variant_summary(scope: Scope, inventory: Inventory) -> list[dict[str, Any]]:
+    return [{**variant.row(), "image_count": len(inventory.images[variant.id])} for variant in variants(scope.settings)]
 
 
 def human_report(report: dict[str, Any]) -> str:
     capture = report["capture"]
+    scope = "root" if report["component"] is None else f"component {report['component']}"
     lines = [
-        f"Design review: {report['status']}",
+        f"Design review ({scope}): {report['status']}",
         report["summary"],
         (
             f"Capture: ran {' '.join(capture['command'])}"

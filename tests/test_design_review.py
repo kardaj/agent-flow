@@ -15,7 +15,7 @@ from fakes import FakeCapture, StructuredReviewProvider, WorkflowWorkspace
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data
-from agent_flow.design_review import Inventory, validate_report
+from agent_flow.design_review import Inventory, Scope, validate_report
 from agent_flow.models import DesignReviewSettings, ProjectConfig, ProjectPaths, Viewport
 from agent_flow.review_schema import ReportViolations
 
@@ -98,7 +98,7 @@ def design_report(
     ]
     if status is None:
         material = any(finding["kind"] != "pattern" for finding in findings)
-        blocked = any(entry["status"] == "unreadable" for entry in [*documents, *screenshots])
+        blocked = any(entry["status"] == "unreadable" for entry in documents)
         status = "needs work" if material else "incomplete" if blocked else "satisfied"
     return {
         "schema_version": 1,
@@ -232,7 +232,7 @@ def test_design_review_should_capture_every_variant_once_and_review_every_image(
     assert args[args.index("--sandbox") + 1] == "read-only"
     if command[0] == "agent":
         report = json.loads(result.stdout)
-        assert report["status"] == "satisfied"
+        assert report["status"] == "satisfied" and report["component"] is None
         assert report["capture"] == {"ran": True, "directory": str(directory), "command": ["capture-ui", "--all"]}
         assert [(row["id"], row["width"], row["height"], row["image_count"]) for row in report["variants"]] == [
             ("wide-light", 1280, 720, 2),
@@ -242,7 +242,7 @@ def test_design_review_should_capture_every_variant_once_and_review_every_image(
         ]
         assert report["reviewer"]["provider"] == "codex" and report["reviewer"]["repair"] is None
     else:
-        assert result.stdout.startswith("Design review: satisfied")
+        assert result.stdout.startswith("Design review (root): satisfied")
         assert "wide-light 1280x720: 2 images" in result.stdout
         assert "Capture: ran capture-ui --all" in result.stdout
 
@@ -282,13 +282,6 @@ def test_each_capture_starts_empty_and_no_capture_reviews_the_last_capture(desig
     assert len(design.captures()) == 2
     assert reviewed["capture"]["ran"] is False
     assert [row["image_count"] for row in reviewed["variants"]] == [2, 2, 2, 2]
-
-
-def test_rendered_implementation_loop_always_regenerates_screenshots(design: DesignWorld) -> None:
-    brief = design.reviewed_brief("ui change")
-    prompt = design.run("agent", "implement", str(brief)).stdout
-    loop = prompt[prompt.index("## Design Review Loop") : prompt.index("## Findings And Bug Reports")]
-    assert "design-review -o <log>" in loop and "Never use `--no-capture`" in loop
 
 
 @pytest.mark.parametrize("command", [COMMANDS[0], COMMANDS[1]])
@@ -359,7 +352,8 @@ def test_prompt_renders_rubric_documents_variants_and_inventory_without_capture(
 @pytest.mark.parametrize(
     ("findings", "unreadable", "expected"),
     [
-        ([finding()], ("wide-dark/home.png",), "needs work"),
+        ([finding()], ("narrow-light/home.png",), "needs work"),
+        ([finding(screenshots=["wide-dark/home.png"], variants=["wide-dark"])], ("wide-dark/home.png",), "needs work"),
         (
             [
                 finding(
@@ -372,7 +366,6 @@ def test_prompt_renders_rubric_documents_variants_and_inventory_without_capture(
             (),
             "needs work",
         ),
-        ([], ("wide-dark/home.png",), "incomplete"),
         ([], ("docs/BEHAVIORS.md",), "incomplete"),
         ([finding("pattern")], (), "satisfied"),
         ([], (), "satisfied"),
@@ -401,6 +394,7 @@ def test_status_precedence_is_reported(
         lambda report: report.update(status="needs work"),
         lambda report: report["findings"].append(finding("guidance conflict")),
         lambda report: report["findings"].append(finding("missing state", screenshots=[], variants=[])),
+        lambda report: report["screenshots"][0].update(status="unreadable"),
     ],
 )
 def test_invalid_reports_get_one_repair_then_fail(design: DesignWorld, invalid: Any) -> None:
@@ -416,19 +410,15 @@ def test_invalid_reports_get_one_repair_then_fail(design: DesignWorld, invalid: 
     assert design.launches() == 4
 
 
-def settings_config(tmp_path: Path) -> tuple[ProjectConfig, Inventory]:
-    config = ProjectConfig(
-        name="ui",
-        flavor="web-app",
-        paths=ProjectPaths.from_root(tmp_path),
-        design_review=DesignReviewSettings(
-            capture=("capture-ui",),
-            docs=tuple(DOCS),
-            viewports=(Viewport("wide", 1280, 720), Viewport("narrow", 360, 640)),
-        ),
+def settings_config(tmp_path: Path) -> tuple[Scope, Inventory]:
+    settings = DesignReviewSettings(
+        capture=("capture-ui",),
+        docs=tuple(DOCS),
+        viewports=(Viewport("wide", 1280, 720), Viewport("narrow", 360, 640)),
     )
+    config = ProjectConfig(name="ui", flavor="web-app", paths=ProjectPaths.from_root(tmp_path), design_review=settings)
     by_variant = {variant: tuple(path for owner, path in images() if owner == variant) for variant in VARIANTS}
-    return config, Inventory(tmp_path, by_variant, ())
+    return Scope(config, None, settings), Inventory(tmp_path, by_variant, ())
 
 
 @pytest.mark.parametrize(
@@ -507,12 +497,7 @@ def test_invalid_design_review_configuration_names_the_key(tmp_path: Path, table
     assert error.value.key == key
 
 
-def test_component_tables_and_non_boolean_architecture_switch_are_rejected(tmp_path: Path) -> None:
-    (tmp_path / "web").mkdir()
-    component = {"components": {"web": {"path": "web", "flavor": "web-app", "design_review": {"capture": ["x"]}}}}
-    with pytest.raises(ConfigError) as error:
-        config_from_data(tmp_path, component)
-    assert error.value.key == "components.web.design_review"
+def test_non_boolean_architecture_switch_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as error:
         config_from_data(tmp_path, {"architecture_review": {"design_review": "no"}})
     assert error.value.key == "architecture_review.design_review"
@@ -604,51 +589,22 @@ def test_capture_writing_to_its_own_location_fails_with_missing_variants(tmp_pat
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize(("configured", "ui"), [(True, True), (True, False), (False, True)])
-def test_implementation_prompt_includes_the_loop_only_for_configured_ui_briefs(
-    tmp_path: Path, mode: str, configured: bool, ui: bool
-) -> None:
-    design = DesignWorld(tmp_path, mode=mode, config=CONFIG if configured else "")
-    brief = design.reviewed_brief("screen change", ui=ui)
-    before = {str(path.relative_to(design.source)) for path in design.source.rglob("*") if path.is_file()}
+def test_implementation_prompt_has_no_design_review_step(tmp_path: Path, mode: str) -> None:
+    design = DesignWorld(tmp_path, mode=mode)
+    brief = design.reviewed_brief("screen change")
 
     prompt = design.run("agent", "implement", str(brief)).stdout
 
-    assert ("## Design Review Loop" in prompt) == (configured and ui)
-    if configured and ui:
-        loop = prompt[prompt.index("## Design Review Loop") : prompt.index("## Findings And Bug Reports")]
-        assert loop.index("design-review") < prompt.index("## Completion Rule") - prompt.index("## Design Review Loop")
-        for phrase in (
-            "`review` workbook entry",
-            "`review-resolution` workbook entry",
-            "`satisfied`",
-            "`pattern` findings do not block",
-            "still `incomplete`, record the limitation",
-            "stop and ask the user",
-            "Do not run the implementation quality gate",
-        ):
-            assert phrase in loop
-    if mode == "stealth":
-        after = {str(path.relative_to(design.source)) for path in design.source.rglob("*") if path.is_file()}
-        assert after == before
-
-
-def test_ad_hoc_objective_does_not_inherit_the_active_ui_brief_loop(design: DesignWorld) -> None:
-    brief = design.reviewed_brief("ui change")
-    assert "## Design Review Loop" in design.run("agent", "implement", str(brief)).stdout
-
-    prompt = design.run("agent", "implement", "Fix the footer copyright year").stdout
-
-    assert "Mode: ad hoc implementation" in prompt
-    assert "## Design Review Loop" not in prompt
-    assert "## Design Review Loop" in design.run("agent", "implement").stdout
+    assert "## Completion Rule" in prompt
+    assert "Design Review" not in prompt and "design-review" not in prompt
 
 
 @pytest.mark.parametrize(
     ("fields", "unreadable", "valid"),
     [
-        ({}, ("wide-dark/home.png",), True),
-        ({}, ("narrow-light/home.png",), False),
+        ({}, ("narrow-light/home.png",), True),
+        ({}, ("wide-dark/home.png",), False),
+        ({"kind": "pattern"}, ("narrow-light/home.png",), False),
         ({"authority": "docs/DESIGN.md#Tokens"}, ("docs/DESIGN.md",), False),
         ({"authority": "docs/DESIGN.md#Tokens"}, ("docs/BEHAVIORS.md",), True),
     ],
@@ -657,7 +613,7 @@ def test_findings_never_rest_on_unreadable_evidence(
     tmp_path: Path, fields: dict[str, Any], unreadable: tuple[str, ...], valid: bool
 ) -> None:
     config, inventory = settings_config(tmp_path)
-    report = design_report(findings=[finding(**fields)], unreadable=unreadable)
+    report = design_report(findings=[finding(**fields)], unreadable=unreadable, status="needs work")
     if valid:
         assert validate_report(report, config, inventory) is report
     else:
@@ -740,7 +696,8 @@ def test_config_help_and_configure_prompt_document_both_tables(tmp_path: Path, m
     assert set(review["fields"]) == {"capture", "docs", "themes", "viewports"}
     assert "AGENT_FLOW_SCREENSHOTS_DIR" in review["fields"]["capture"]
     assert "AGENT_FLOW_DESIGN_VARIANTS" in review["fields"]["capture"]
-    assert "ui surface" in review["use"] and "component-scoped tables are rejected" in review["use"]
+    assert "not part of the implementation workflow" in review["use"]
+    assert "components.<id>.design_review" in review["use"] and "--component" in review["use"]
     assert set(tables["architecture_review"]["fields"]) == {"design_review"}
     assert "--no-design-review" in tables["architecture_review"]["use"]
 

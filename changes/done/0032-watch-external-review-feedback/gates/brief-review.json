@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-11T10:04:47+01:00",
+  "review_agent_id": "01a1c9d5-d8f5-7ef2-8887-70dd72e2ee86",
+  "schema_version": 2,
+  "target": "changes/briefs/0032-watch-external-review-feedback.md",
+  "target_hash": "e9b2e92bcc360791ec03a9282ee4dfaa792c3f6fe85b024583a0191f8feb20ea"
+}

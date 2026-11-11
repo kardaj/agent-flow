@@ -1,10 +1,14 @@
 You are reviewing this product's captured user interface, read-only, against the design rubric below and the repository's configured design and behavior documents. Repository: `{{ root }}`.
+{% if component %}
+
+Scope: component `{{ component.id }}` at `{{ component.path }}`. The screenshots below show only this component's UI. Judge only this component; do not report on other components or the rest of the repository.
+{% endif %}
 
 Judge only the visible UI in the screenshots. Do not review source code, edit files, run the capture again, start services, mark gates clean, or start further agents. Do not invent defects that are not visible. The repository's capture command produced every image listed below in this run or the last one; agent-flow inventoried them.
 
 ## Inputs
 
-Screenshots directory: `{{ directory }}`. Every image path below is relative to it. Open each image with your image viewing tool; an image you cannot open or cannot judge is `unreadable`, never guessed.
+Screenshots directory: `{{ directory }}`. Every image path below is relative to it. Open each image with your image viewing tool; an image you cannot open or cannot judge is `unreadable`, never guessed, and is itself a `defect` to fix in the capture.
 
 Variants (each viewport combined with each theme):
 
@@ -59,7 +63,7 @@ Still images cannot prove interaction, keyboard, focus, animation, clipboard or 
 
 Each finding is one of:
 
-- `defect`: a visible problem in the captured UI. Cite the screenshots showing it.
+- `defect`: a visible problem in the captured UI. Cite the screenshots showing it. An image you marked `unreadable` is a defect too: cite it, give the failure to open or judge it as the evidence, and correct the capture.
 - `missing state`: a screen, route or state that should be captured but is not. Either cite the images where the state exists and list the variants lacking it in `variants`, or cite the configured document section that requires it in `authority`.
 - `guidance conflict`: a configured document rule that conflicts with this rubric or with another configured document and needs a product decision. Its `authority` is that document section, never `{{ rubric }}`. Cite screenshots when the conflict is visible.
 - `pattern`: repeated drift that should become a reusable component or documented rule. Cite the screenshots showing it. Patterns are backlog and do not change the status.
@@ -68,6 +72,6 @@ Give each finding a unique stable `id`, an `impact` of `high`, `medium` or `low`
 
 ## Final response contract
 
-Return only one JSON object matching the supplied schema, with `schema_version` 1. List every configured document exactly once in `documents` with status `read` or `unreadable`. List every inventoried image exactly once in `screenshots` with its path as shown above, the variant whose directory holds it, status `reviewed` or `unreadable`, and notes on what it shows or why it could not be judged. Findings cite only inventoried images and declared variant ids, never an image or document you marked `unreadable`. Record what could not be assessed in `limitations`.
+Return only one JSON object matching the supplied schema, with `schema_version` 1. List every configured document exactly once in `documents` with status `read` or `unreadable`. List every inventoried image exactly once in `screenshots` with its path as shown above, the variant whose directory holds it, status `reviewed` or `unreadable`, and notes on what it shows or why it could not be judged. Findings cite only inventoried images and declared variant ids. Only the `defect` reporting an unreadable image may cite it, and no finding rests on a document you marked `unreadable`. Record what could not be assessed in `limitations`.
 
-Conclude `needs work` when any `defect`, `missing state` or `guidance conflict` finding exists; otherwise `incomplete` when any document or screenshot is `unreadable`; otherwise `satisfied`. If no material issue remains, say so directly in the summary. This is a design review, not a quality gate.
+Conclude `needs work` when any `defect`, `missing state` or `guidance conflict` finding exists; otherwise `incomplete` when any document is `unreadable`; otherwise `satisfied`. If no material issue remains, say so directly in the summary. This is a design review, not a quality gate.

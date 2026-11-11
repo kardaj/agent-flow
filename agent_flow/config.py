@@ -121,6 +121,7 @@ RETIRED_CONFIG_KEYS: dict[str, str] = {
 _ATX_HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _SETEXT_HEADING_PATTERN = re.compile(r"^\s{0,3}(=+|-+)\s*$")
 _VARIANT_IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*")
+_DIRECTORY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class ConfigError(ValueError):
@@ -285,7 +286,7 @@ def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
         if not identifier.strip() or not isinstance(value, dict):
             raise ConfigError(key, f"{key} must be a named component table")
         for field in value:
-            if field not in {"path", "flavor", "canonical_docs", "test_review"}:
+            if field not in {"path", "flavor", "canonical_docs", "test_review", "design_review"}:
                 _reject_key(f"{key}.{field}", value[field])
         for field in ("path", "flavor"):
             if field not in value:
@@ -299,47 +300,72 @@ def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
         for doc_id, paths in docs.items():
             for document in paths:
                 _source_path(root, document, f"{key}.canonical_docs.{doc_id}.paths", directory=False)
-        result[identifier] = ComponentConfig(path, flavor, docs, _test_review_settings(value, prefix=key + "."))
+        design_review = _component_design_review(root, identifier, value, flavor)
+        result[identifier] = ComponentConfig(
+            path, flavor, docs, _test_review_settings(value, prefix=key + "."), design_review
+        )
     return result
 
 
-def _design_review_settings(root: Path, data: dict[str, Any]) -> DesignReviewSettings | None:
+def _component_design_review(
+    root: Path, identifier: str, value: dict[str, Any], flavor: str
+) -> DesignReviewSettings | None:
+    key = f"components.{identifier}"
+    design_review = _design_review_settings(root, value, prefix=key + ".")
+    if design_review is None:
+        return None
+    if flavor != "web-app":
+        raise ConfigError(
+            f"{key}.design_review",
+            f"{key}.design_review is available only for web-app components; {key}.flavor is {flavor}",
+        )
+    if not _DIRECTORY_NAME.fullmatch(identifier):
+        raise ConfigError(
+            f"{key}.design_review",
+            f"component {identifier!r} names its design review screenshots directory, so a component with "
+            "design_review needs an id matching [A-Za-z0-9][A-Za-z0-9._-]*",
+        )
+    return design_review
+
+
+def _design_review_settings(root: Path, data: dict[str, Any], *, prefix: str = "") -> DesignReviewSettings | None:
     if "design_review" not in data:
         return None
-    table = _table(data, "design_review")
-    capture = _string_tuple(table, "capture", "design_review.capture", ())
+    name = f"{prefix}design_review"
+    table = _table(data, "design_review", name)
+    for key in table:
+        if key not in _TABLE_KEYS["design_review"]:
+            _reject_key(f"{name}.{key}", table[key])
+    capture = _string_tuple(table, "capture", f"{name}.capture", ())
     if not capture or not all(argument.strip() for argument in capture):
         raise ConfigError(
-            "design_review.capture",
-            "design_review.capture is required: a non-empty list of non-empty strings run as argv from the source root",
+            f"{name}.capture",
+            f"{name}.capture is required: a non-empty list of non-empty strings run as argv from the source root",
         )
-    docs = _string_tuple(table, "docs", "design_review.docs", ())
+    docs = _string_tuple(table, "docs", f"{name}.docs", ())
     for document in docs:
         if not _is_safe_relative_config_path(document) or not (root / document).resolve().is_relative_to(
             root.resolve()
         ):
-            raise ConfigError(
-                "design_review.docs", f"design_review.docs entries must be paths inside the source root: {document!r}"
-            )
+            raise ConfigError(f"{name}.docs", f"{name}.docs entries must be paths inside the source root: {document!r}")
     if not all(document.lower().endswith((".md", ".markdown")) for document in docs):
-        raise ConfigError("design_review.docs", "design_review.docs entries must be Markdown (.md) paths")
+        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be Markdown (.md) paths")
     if len(set(docs)) != len(docs):
-        raise ConfigError("design_review.docs", "design_review.docs entries must be unique")
-    themes = _string_tuple(table, "themes", "design_review.themes", DEFAULT_THEMES)
-    _variant_identifiers(themes, "design_review.themes")
-    viewports = _viewports(table)
+        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be unique")
+    themes = _string_tuple(table, "themes", f"{name}.themes", DEFAULT_THEMES)
+    _variant_identifiers(themes, f"{name}.themes")
+    viewports = _viewports(table, f"{name}.viewports")
     directories = [f"{viewport.id}-{theme}" for viewport in viewports for theme in themes]
     collisions = sorted({directory for directory in directories if directories.count(directory) > 1})
     if collisions:
         raise ConfigError(
-            "design_review.viewports",
-            f"design_review variants map to the same <viewport>-<theme> directory: {', '.join(collisions)}",
+            f"{name}.viewports",
+            f"{name} variants map to the same <viewport>-<theme> directory: {', '.join(collisions)}",
         )
     return DesignReviewSettings(capture=capture, docs=docs, themes=themes, viewports=viewports)
 
 
-def _viewports(table: dict[str, Any]) -> tuple[Viewport, ...]:
-    key = "design_review.viewports"
+def _viewports(table: dict[str, Any], key: str) -> tuple[Viewport, ...]:
     if "viewports" not in table:
         return DEFAULT_VIEWPORTS
     value = table["viewports"]
@@ -986,9 +1012,9 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "design_review",
-                "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has an independent read-only reviewer judge every screenshot against a canned visual rubric and these documents. When configured, the implementation workflow runs the design review loop for briefs that enable the ui surface. Root table only; component-scoped tables are rejected.",
+                "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has an independent read-only reviewer judge every screenshot against a canned visual rubric and these documents. It is a standalone loop, not part of the implementation workflow. A web-app component may declare its own components.<id>.design_review table with the same fields, selected with --component <id>; its id must match [A-Za-z0-9][A-Za-z0-9._-]*.",
                 "fields": {
-                    "capture": "required non-empty argv list run from the source root without a shell; it must write each variant's images to the directory named in AGENT_FLOW_DESIGN_VARIANTS (JSON objects with id, theme, viewport, width, height and absolute directory) under AGENT_FLOW_SCREENSHOTS_DIR. There is no screenshots setting: the directory is changes/current/design-review/screenshots when embedded and design-review/screenshots under machine-local state in stealth.",
+                    "capture": "required non-empty argv list run from the source root without a shell, also for component tables, so a component command names its directory; it must write each variant's images to the directory named in AGENT_FLOW_DESIGN_VARIANTS (JSON objects with id, theme, viewport, width, height and absolute directory) under AGENT_FLOW_SCREENSHOTS_DIR. There is no screenshots setting: the directory is changes/current/design-review/screenshots when embedded and design-review/screenshots under machine-local state in stealth, with component scopes under design-review/components/<id>/screenshots.",
                     "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, that the reviewer treats as authorities; they need not be registered in canonical_docs, and missing files fail when the review runs",
                     "themes": 'optional non-empty list of unique ids matching [a-z][a-z0-9-]*; default ["light", "dark"]',
                     "viewports": "optional non-empty list of {id, width, height} tables with unique ids matching [a-z][a-z0-9-]* and positive integer sizes; default desktop 1440x900 and mobile 390x844",
