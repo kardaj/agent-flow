@@ -20,6 +20,9 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Fetch GitHub dependencies over HTTPS
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
       - name: Install dependencies
         run: uv sync --python 3.12
 
