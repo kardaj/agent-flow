@@ -15,8 +15,7 @@ from fakes import FakeCapture, StructuredReviewProvider, WorkflowWorkspace
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data
-from agent_flow.design_review import Inventory, Scope, validate_report
-from agent_flow.models import DesignReviewSettings, ProjectConfig, ProjectPaths, Viewport
+from agent_flow.design_review import Inventory, Lens, validate_report
 from agent_flow.review_schema import ReportViolations
 
 COMMANDS = [("design-review",), ("agent", "design-review"), ("agent", "review", "design")]
@@ -84,8 +83,12 @@ def design_report(
     unreadable: tuple[str, ...] = (),
     status: str | None = None,
     extra: tuple[str, ...] = (),
+    references: list[dict[str, Any]] | None = None,
+    families: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """One lens report as a provider returns it; `families` makes it an alignment report."""
     findings = findings or []
+    references = references or []
     documents = [{"path": path, "status": "unreadable" if path in unreadable else "read"} for path in docs]
     screenshots = [
         {
@@ -98,17 +101,22 @@ def design_report(
     ]
     if status is None:
         material = any(finding["kind"] != "pattern" for finding in findings)
-        blocked = any(entry["status"] == "unreadable" for entry in documents)
+        blocked = any(entry["status"] == "unreadable" for entry in documents) or any(
+            entry["status"] == "inaccessible" for entry in references
+        )
         status = "needs work" if material else "incomplete" if blocked else "satisfied"
-    return {
-        "schema_version": 1,
+    report = {
         "status": status,
         "summary": "The captured screens are consistent across variants.",
         "documents": documents,
         "screenshots": screenshots,
+        "references": references,
         "findings": findings,
         "limitations": ["Keyboard focus cannot be judged from still images."],
     }
+    if families is not None:
+        report["families"] = families
+    return report
 
 
 def finding(kind: str = "defect", **fields: Any) -> dict[str, Any]:
@@ -232,7 +240,8 @@ def test_design_review_should_capture_every_variant_once_and_review_every_image(
     assert args[args.index("--sandbox") + 1] == "read-only"
     if command[0] == "agent":
         report = json.loads(result.stdout)
-        assert report["status"] == "satisfied" and report["component"] is None
+        assert report["schema_version"] == 2 and report["status"] == "satisfied" and report["component"] is None
+        assert report["reviews"]["alignment"] is None and report["reviews"]["taste"]["status"] == "satisfied"
         assert report["capture"] == {"ran": True, "directory": str(directory), "command": ["capture-ui", "--all"]}
         assert [(row["id"], row["width"], row["height"], row["image_count"]) for row in report["variants"]] == [
             ("wide-light", 1280, 720, 2),
@@ -240,9 +249,12 @@ def test_design_review_should_capture_every_variant_once_and_review_every_image(
             ("narrow-light", 360, 640, 2),
             ("narrow-dark", 360, 640, 2),
         ]
-        assert report["reviewer"]["provider"] == "codex" and report["reviewer"]["repair"] is None
+        reviewer = report["reviews"]["taste"]["reviewer"]
+        assert reviewer["provider"] == "codex" and reviewer["repair"] is None
     else:
         assert result.stdout.startswith("Design review (root): satisfied")
+        assert "Taste lens: satisfied" in result.stdout
+        assert "Alignment lens: not configured; only the taste lens ran" in result.stdout
         assert "wide-light 1280x720: 2 images" in result.stdout
         assert "Capture: ran capture-ui --all" in result.stdout
 
@@ -276,7 +288,7 @@ def test_each_capture_starts_empty_and_no_capture_reviews_the_last_capture(desig
     design.provider.complete(design_report())
     second = json.loads(design.run("agent", "design-review").stdout)
     assert "stale.png" not in design.provider.prompt.read_text()
-    assert all("stale" not in entry["path"] for entry in second["screenshots"])
+    assert all("stale" not in entry["path"] for entry in second["reviews"]["taste"]["screenshots"])
 
     reviewed = json.loads(design.run("agent", "design-review", "--no-capture").stdout)
     assert len(design.captures()) == 2
@@ -376,7 +388,7 @@ def test_status_precedence_is_reported(
 ) -> None:
     design.provider.complete(design_report(findings=findings, unreadable=unreadable))
     report = json.loads(design.run("agent", "design-review").stdout)
-    assert report["status"] == expected and report["reviewer"]["repair"] is None
+    assert report["status"] == expected and report["reviews"]["taste"]["reviewer"]["repair"] is None
 
 
 @pytest.mark.parametrize(
@@ -402,7 +414,7 @@ def test_invalid_reports_get_one_repair_then_fail(design: DesignWorld, invalid: 
     invalid(broken)
     design.provider.complete(broken, design_report())
     repaired = json.loads(design.run("agent", "design-review").stdout)
-    assert repaired["reviewer"]["repair"]["violations"] and design.launches() == 2
+    assert repaired["reviews"]["taste"]["reviewer"]["repair"]["violations"] and design.launches() == 2
 
     design.provider.complete(broken, broken)
     result = design.run("agent", "design-review", ok=False)
@@ -410,15 +422,9 @@ def test_invalid_reports_get_one_repair_then_fail(design: DesignWorld, invalid: 
     assert design.launches() == 4
 
 
-def settings_config(tmp_path: Path) -> tuple[Scope, Inventory]:
-    settings = DesignReviewSettings(
-        capture=("capture-ui",),
-        docs=tuple(DOCS),
-        viewports=(Viewport("wide", 1280, 720), Viewport("narrow", 360, 640)),
-    )
-    config = ProjectConfig(name="ui", flavor="web-app", paths=ProjectPaths.from_root(tmp_path), design_review=settings)
+def settings_config(tmp_path: Path) -> tuple[Lens, Inventory]:
     by_variant = {variant: tuple(path for owner, path in images() if owner == variant) for variant in VARIANTS}
-    return Scope(config, None, settings), Inventory(tmp_path, by_variant, ())
+    return Lens("taste", tuple(DOCS)), Inventory(tmp_path, by_variant, ())
 
 
 @pytest.mark.parametrize(
@@ -541,14 +547,20 @@ def test_design_review_task_control(design: DesignWorld, value: str | None, outc
     assert (f'service_tier="{tier}"' in args) == (tier is not None)
 
 
-def test_verbose_streams_and_output_saves_capture_then_transcript(design: DesignWorld, tmp_path: Path) -> None:
+def test_verbose_streams_and_output_saves_capture_then_lens_transcripts(design: DesignWorld, tmp_path: Path) -> None:
     log = tmp_path / "logs" / "design.log"
     result = design.run("agent", "design-review", "--verbose", "-o", str(log))
     report = json.loads(result.stdout)
     assert report["status"] == "satisfied"
     assert result.stderr.index("capture line 0") < result.stderr.index("PRIVATE EXPLORATION")
-    saved = log.read_text()
-    assert saved.index("capture line 29") < saved.index("thread.started")
+    provider_lines = [
+        line for line in result.stderr.splitlines() if "PRIVATE EXPLORATION" in line or "diagnostic" in line
+    ]
+    assert provider_lines and all(line.startswith("[taste] ") for line in provider_lines)
+    assert "capture line 29" in log.read_text() and "thread.started" not in log.read_text()
+    transcript = (tmp_path / "logs" / "design.taste.log").read_text()
+    assert "thread.started" in transcript and "[taste]" not in transcript
+    assert not (tmp_path / "logs" / "design.alignment.log").exists()
 
     quiet = design.run("agent", "design-review")
     assert "capture line" not in quiet.stderr and "PRIVATE EXPLORATION" not in quiet.stderr
@@ -576,7 +588,8 @@ def test_stealth_screenshots_live_in_machine_local_state(tmp_path: Path) -> None
     assert all(Path(row["directory"]).parent == directory for row in call["variants"])
     assert report["capture"]["directory"] == str(directory)
     assert f"Screenshots directory: `{directory}`" in design.provider.prompt.read_text()
-    assert report["screenshots"] and all(entry["status"] == "reviewed" for entry in report["screenshots"])
+    screenshots = report["reviews"]["taste"]["screenshots"]
+    assert screenshots and all(entry["status"] == "reviewed" for entry in screenshots)
     assert {str(path.relative_to(design.source)) for path in design.source.rglob("*") if path.is_file()} == before
 
 
@@ -665,7 +678,8 @@ def test_claude_reviewer_uses_its_selection_and_is_granted_external_screenshots(
     args = design.provider.args.read_text().splitlines()
     directory = report["capture"]["directory"]
     granted = [args[index + 1] for index, value in enumerate(args) if value == "--add-dir"]
-    assert report["reviewer"]["provider"] == "claude" and report["reviewer"]["model"] == "test-claude"
+    reviewer = report["reviews"]["taste"]["reviewer"]
+    assert reviewer["provider"] == "claude" and reviewer["model"] == "test-claude"
     assert args[args.index("--model") + 1] == "test-claude"
     assert args[args.index("--permission-mode") + 1] == "plan"
     assert (directory in granted) == (mode == "stealth")
@@ -693,7 +707,8 @@ def test_config_help_and_configure_prompt_document_both_tables(tmp_path: Path, m
     design = DesignWorld(tmp_path, mode=mode)
     tables = {entry["table"]: entry for entry in design.world.json("agent", "config", "help")["extension_points"]}
     review = tables["design_review"]
-    assert set(review["fields"]) == {"capture", "docs", "themes", "viewports"}
+    assert set(review["fields"]) == {"capture", "docs", "themes", "viewports", "taste", "alignment"}
+    assert "alignment lens" in review["use"] and "inaccessible" in review["fields"]["alignment"]
     assert "AGENT_FLOW_SCREENSHOTS_DIR" in review["fields"]["capture"]
     assert "AGENT_FLOW_DESIGN_VARIANTS" in review["fields"]["capture"]
     assert "not part of the implementation workflow" in review["use"]

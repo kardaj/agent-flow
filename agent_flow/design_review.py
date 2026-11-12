@@ -1,12 +1,17 @@
-"""Whole-UI design review: a repository capture hook, a theme-by-viewport variant matrix and a canned visual rubric.
+"""Whole-UI design review: a repository capture hook, a theme-by-viewport variant matrix and two canned lenses.
 
 The repository decides how screenshots are produced; agent-flow owns where they go, which variants must exist, the
-inventory the reviewer must account for, and the report contract.
+inventory each reviewer must account for, and the report contract. The taste lens judges the UI against the canned
+design rubric; the alignment lens, enabled by design-system documents, compares it with the design system those
+documents describe and link. Both lenses review the same frozen inventory, and the aggregate is satisfied only when
+both are.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,13 +32,21 @@ from agent_flow.storage import check_write_paths, resolve_paths
 from agent_flow.templates import render_template
 
 ERROR_CODE = "design_review_failed"
-LABEL = "design review report"
+SCHEMA_VERSION = 2
+TASTE = "taste"
+ALIGNMENT = "alignment"
+LENSES = (TASTE, ALIGNMENT)
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 CONTEXT_SUFFIXES = (".md", ".json")
 MATERIAL_KINDS = ("defect", "missing state", "guidance conflict")
 RUBRIC_AUTHORITY = "design rubric"
+VERDICTS = ("aligned", "drift", "unreferenced", "unassessed")
 SCREENSHOTS_VARIABLE = "AGENT_FLOW_SCREENSHOTS_DIR"
 VARIANTS_VARIABLE = "AGENT_FLOW_DESIGN_VARIANTS"
+_URL = r"https?://(?:[^\s<>()]|\([^\s<>()]*\))+"
+EXACT_LINKS = (re.compile(r"\]\(\s*<?(" + _URL + r")>?"), re.compile(r"<(https?://[^\s<>]+)>"))
+BARE_LINK = re.compile(r"https?://(?:[^\s<>()\[\]\"'`]|\([^\s<>()\[\]\"'`]*\))+")
+BARE_TRAILING = ".,;:!?*_~"
 
 
 @dataclass(frozen=True)
@@ -71,6 +84,19 @@ class Inventory:
         return tuple(path for paths in self.images.values() for path in paths)
 
 
+@dataclass(frozen=True)
+class Lens:
+    """One reviewer's view of a scope: its documents and the external links they contain."""
+
+    name: str
+    docs: tuple[str, ...]
+    links: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        return f"design review {self.name} lens report"
+
+
 def variants(settings: DesignReviewSettings) -> list[Variant]:
     return [Variant(viewport, theme) for viewport in settings.viewports for theme in settings.themes]
 
@@ -94,6 +120,10 @@ class Scope:
     @property
     def label(self) -> str:
         return "root" if self.component is None else f"component {self.component}"
+
+    @property
+    def table(self) -> str:
+        return "design_review" if self.component is None else f"components.{self.component}.design_review"
 
 
 def _storage_base(paths: ProjectPaths) -> Path:
@@ -160,20 +190,59 @@ def select_scope(config: ProjectConfig, component: str | None) -> Scope:
     )
 
 
-def _table_name(scope: Scope) -> str:
-    return "design_review" if scope.component is None else f"components.{scope.component}.design_review"
+def require_lens(scope: Scope, lens: str) -> None:
+    if lens not in scope.settings.lenses:
+        raise ValueError(
+            f"the {lens} lens needs a [{scope.table}.{lens}] table with docs describing the design system "
+            f"({scope.label})"
+        )
 
 
 def check_documents(scope: Scope) -> None:
-    problems = []
-    for document in scope.settings.docs:
-        path = scope.paths.root / document
-        if path.is_dir():
-            problems.append(f"{document} is a directory")
-        elif not path.is_file():
-            problems.append(f"{document} does not exist")
-    if problems:
-        raise ValueError(f"{_table_name(scope)}.docs must name existing files: " + "; ".join(problems))
+    settings = scope.settings
+    buckets = (
+        ("docs", settings.docs),
+        ("taste.docs", settings.taste_docs),
+        ("alignment.docs", settings.alignment_docs),
+    )
+    for key, documents in buckets:
+        problems = []
+        for document in documents:
+            path = scope.paths.root / document
+            if path.is_dir():
+                problems.append(f"{document} is a directory")
+            elif not path.is_file():
+                problems.append(f"{document} does not exist")
+        if problems:
+            raise ValueError(f"{scope.table}.{key} must name existing files: " + "; ".join(problems))
+
+
+def document_links(root: Path, documents: tuple[str, ...]) -> tuple[str, ...]:
+    """Every distinct http(s) link written in the documents, in order of appearance.
+
+    Markdown link destinations and `<...>` autolinks are taken exactly; a bare URL drops trailing punctuation, as
+    GitHub's autolink extension does, so prose and emphasis around it are not part of the link.
+    """
+    links: dict[str, None] = {}
+    for document in documents:
+        path = root / document
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        found = [
+            (match.start(1), match.end(1), match.group(1))
+            for pattern in EXACT_LINKS
+            for match in pattern.finditer(text)
+        ]
+        for match in BARE_LINK.finditer(text):
+            if not any(start <= match.start() < end for start, end, _ in found):
+                found.append((match.start(), match.end(), match.group().rstrip(BARE_TRAILING)))
+        for _, _, url in sorted(found):
+            links.setdefault(url, None)
+    return tuple(links)
+
+
+def lens(scope: Scope, name: str) -> Lens:
+    docs = scope.settings.lens_docs(name)
+    return Lens(name, docs, document_links(scope.paths.root, docs))
 
 
 def take_inventory(scope: Scope) -> Inventory:
@@ -208,6 +277,26 @@ def require_images(inventory: Inventory) -> None:
         )
 
 
+def fingerprint(inventory: Inventory) -> dict[str, str]:
+    """A digest of every inventoried image and context file, so both lenses provably judged the same files."""
+    digests = {}
+    for path in (*inventory.paths, *inventory.context):
+        file = inventory.directory / path
+        digests[path] = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else "missing"
+    return digests
+
+
+def require_unchanged(scope: Scope, before: dict[str, str]) -> None:
+    """Fail when any image or context file was changed, added or removed since `before` was taken."""
+    after = fingerprint(take_inventory(scope))
+    changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+    if changed:
+        raise ValueError(
+            "design review inventory changed while the reviewers ran, so the lenses may have judged different "
+            f"files: {', '.join(changed)}"
+        )
+
+
 def prepare_capture(scope: Scope) -> tuple[Path, dict[str, str]]:
     """Empty the scope's screenshots directory, create each variant directory and describe them to the capture command."""
     directory = scope.directory
@@ -222,16 +311,21 @@ def prepare_capture(scope: Scope) -> tuple[Path, dict[str, str]]:
     return directory, {SCREENSHOTS_VARIABLE: str(directory), VARIANTS_VARIABLE: json.dumps(rows)}
 
 
-def render_prompt(scope: Scope) -> str:
-    inventory = take_inventory(scope)
+def render_prompt(scope: Scope, name: str = TASTE, inventory: Inventory | None = None) -> str:
+    """Render one lens's prompt for `inventory`, or for the scope's current screenshots when none is given."""
+    require_lens(scope, name)
+    inventory = inventory if inventory is not None else take_inventory(scope)
+    view = lens(scope, name)
     component = scope.config.components[scope.component] if scope.component is not None else None
     return render_template(
         "prompts/design-review.md.j2",
         {
+            "lens": name,
             "root": scope.paths.root,
             "component": None if component is None else {"id": scope.component, "path": component.path},
             "directory": inventory.directory,
-            "docs": scope.settings.docs,
+            "docs": view.docs,
+            "links": view.links,
             "variants": [
                 {**variant.row(), "images": inventory.images[variant.id]} for variant in variants(scope.settings)
             ],
@@ -241,30 +335,38 @@ def render_prompt(scope: Scope) -> str:
     )
 
 
-REPORT_SCHEMA = object_schema(
-    schema_version={"type": "integer", "enum": [1]},
-    status=enum_schema("satisfied", "needs work", "incomplete"),
-    summary=TEXT,
-    documents=array_schema(object_schema(path=TEXT, status=enum_schema("read", "unreadable"))),
-    screenshots=array_schema(
-        object_schema(path=TEXT, variant=TEXT, status=enum_schema("reviewed", "unreadable"), notes=TEXT)
-    ),
-    findings=array_schema(
-        object_schema(
-            id=TEXT,
-            kind=enum_schema("defect", "missing state", "guidance conflict", "pattern"),
-            impact=enum_schema("high", "medium", "low"),
-            title=TEXT,
-            variants=TEXTS,
-            screenshots=TEXTS,
-            screen=TEXT,
-            evidence=TEXT,
-            authority=TEXT,
-            correction=TEXT,
-        )
-    ),
-    limitations=TEXTS,
+FINDING_SCHEMA = object_schema(
+    id=TEXT,
+    kind=enum_schema("defect", "missing state", "guidance conflict", "pattern"),
+    impact=enum_schema("high", "medium", "low"),
+    title=TEXT,
+    variants=TEXTS,
+    screenshots=TEXTS,
+    screen=TEXT,
+    evidence=TEXT,
+    authority=TEXT,
+    correction=TEXT,
 )
+REFERENCE_SCHEMA = object_schema(url=TEXT, status=enum_schema("opened", "inaccessible"), notes=TEXT)
+FAMILY_SCHEMA = object_schema(family=TEXT, verdict=enum_schema(*VERDICTS), screenshots=TEXTS, sources=TEXTS, notes=TEXT)
+
+
+def report_schema(name: str) -> dict[str, Any]:
+    """The report one lens returns; the wrapper adds scope, capture, variant and reviewer metadata."""
+    fields: dict[str, Any] = {
+        "status": enum_schema("satisfied", "needs work", "incomplete"),
+        "summary": TEXT,
+        "documents": array_schema(object_schema(path=TEXT, status=enum_schema("read", "unreadable"))),
+        "screenshots": array_schema(
+            object_schema(path=TEXT, variant=TEXT, status=enum_schema("reviewed", "unreadable"), notes=TEXT)
+        ),
+        "references": array_schema(REFERENCE_SCHEMA),
+        "findings": array_schema(FINDING_SCHEMA),
+        "limitations": TEXTS,
+    }
+    if name == ALIGNMENT:
+        fields["families"] = array_schema(FAMILY_SCHEMA)
+    return object_schema(**fields)
 
 
 SECTION_SEPARATORS = "#:>§,;( \t`"
@@ -289,10 +391,33 @@ def document_authority(authority: str, docs: tuple[str, ...]) -> bool:
     return authority_document(authority, docs) is not None
 
 
-def validate_report(report: Any, scope: Scope, inventory: Inventory) -> dict[str, Any]:
-    validate_report_schema(report, REPORT_SCHEMA, label=LABEL)
-    docs = scope.settings.docs
-    declared = set(inventory.images)
+@dataclass(frozen=True)
+class _Evidence:
+    """What a lens report says it could and could not read."""
+
+    lens: Lens
+    inventory: Inventory
+    opened: frozenset[str]
+    inaccessible: frozenset[str]
+    unreadable_documents: frozenset[str]
+
+    def source(self, value: str) -> str | None:
+        """Classify a cited authority or family source: rubric, document, reference, inaccessible, or invalid."""
+        text = value.strip()
+        if self.lens.name == TASTE and text == RUBRIC_AUTHORITY:
+            return "rubric"
+        if document_authority(value, self.lens.docs):
+            return "document"
+        if text in self.opened:
+            return "reference"
+        if text in self.inaccessible:
+            return "inaccessible"
+        return None
+
+
+def validate_report(report: Any, lens: Lens, inventory: Inventory) -> dict[str, Any]:
+    validate_report_schema(report, report_schema(lens.name), label=lens.label)
+    docs = lens.docs
     violations: list[str] = []
     documents = [entry["path"] for entry in report["documents"]]
     if sorted(documents) != sorted(docs):
@@ -313,75 +438,113 @@ def validate_report(report: Any, scope: Scope, inventory: Inventory) -> dict[str
             violations.append(f"screenshot {entry['path']!r} belongs to variant {variant!r}, not {entry['variant']!r}")
         if not entry["notes"].strip():
             violations.append(f"screenshot {entry['path']!r} requires notes on what it shows or why it is unreadable")
-    _validate_findings(report["findings"], docs, declared, inventory, violations)
-    _validate_readable_evidence(report, docs, violations)
-    material = any(finding["kind"] in MATERIAL_KINDS for finding in report["findings"])
-    unreadable = any(entry["status"] == "unreadable" for entry in report["documents"])
-    expected = "needs work" if material else "incomplete" if unreadable else "satisfied"
+    evidence = _Evidence(
+        lens,
+        inventory,
+        frozenset(entry["url"] for entry in report["references"] if entry["status"] == "opened"),
+        frozenset(entry["url"] for entry in report["references"] if entry["status"] == "inaccessible"),
+        frozenset(entry["path"] for entry in report["documents"] if entry["status"] == "unreadable"),
+    )
+    _validate_references(report["references"], lens, violations)
+    _validate_findings(report["findings"], evidence, violations)
+    _validate_readable_evidence(report, evidence, violations)
+    if lens.name == ALIGNMENT:
+        _validate_families(report["families"], report["findings"], evidence, violations)
+    expected = lens_status(report)
     if report["status"] != expected:
         violations.append(f"status is {report['status']!r} but its findings and coverage require {expected!r}")
     if not report["summary"].strip():
         violations.append("summary must not be empty")
     if violations:
-        raise ReportViolations(LABEL, violations)
+        raise ReportViolations(lens.label, violations)
     return report
 
 
-def _validate_findings(
-    findings: list[dict[str, Any]],
-    docs: tuple[str, ...],
-    declared: set[str],
-    inventory: Inventory,
-    violations: list[str],
-) -> None:
+def lens_status(report: dict[str, Any]) -> str:
+    """Material findings first, then anything the reviewer could not read or open."""
+    if any(finding["kind"] in MATERIAL_KINDS for finding in report["findings"]):
+        return "needs work"
+    unreadable = any(entry["status"] == "unreadable" for entry in report["documents"])
+    inaccessible = any(entry["status"] == "inaccessible" for entry in report["references"])
+    return "incomplete" if unreadable or inaccessible else "satisfied"
+
+
+def aggregate_status(statuses: list[str]) -> str:
+    if "needs work" in statuses:
+        return "needs work"
+    return "incomplete" if "incomplete" in statuses else "satisfied"
+
+
+def _validate_references(references: list[dict[str, Any]], lens: Lens, violations: list[str]) -> None:
+    urls = [entry["url"] for entry in references]
+    repeated = sorted({url for url in urls if urls.count(url) > 1})
+    if repeated:
+        violations.append(f"references must list each external source once: repeated {', '.join(repeated)}")
+    for entry in references:
+        if entry["url"] not in lens.links:
+            violations.append(
+                f"reference {entry['url']!r} is not a link in this lens's configured documents; cite a source exactly "
+                "as a configured document links it"
+            )
+        if not entry["notes"].strip():
+            violations.append(f"reference {entry['url']!r} requires notes on what it showed or why it could not open")
+
+
+def _validate_findings(findings: list[dict[str, Any]], evidence: _Evidence, violations: list[str]) -> None:
     identifiers = [finding["id"] for finding in findings]
     if len(set(identifiers)) != len(identifiers) or any(not value.strip() for value in identifiers):
         violations.append(f"findings require unique nonempty IDs: {identifiers}")
+    declared = set(evidence.inventory.images)
     for finding in findings:
         label = f"finding {finding['id']!r}"
         unknown_variants = [variant for variant in finding["variants"] if variant not in declared]
-        unknown_images = [path for path in finding["screenshots"] if inventory.variant_of(path) is None]
+        unknown_images = [path for path in finding["screenshots"] if evidence.inventory.variant_of(path) is None]
         if unknown_variants:
             violations.append(f"{label} cites undeclared variants: {', '.join(unknown_variants)}")
         if unknown_images:
             violations.append(f"{label} cites images outside the inventory: {', '.join(unknown_images)}")
         if any(not finding[field].strip() for field in ("title", "evidence", "correction")):
             violations.append(f"{label} requires a title, evidence and a correction")
-        _validate_evidence(finding, label, docs, inventory, violations)
+        _validate_evidence(finding, label, evidence, violations)
 
 
-def _validate_readable_evidence(report: dict[str, Any], docs: tuple[str, ...], violations: list[str]) -> None:
-    """An unreadable image is itself a defect to fix; otherwise no finding rests on unreadable evidence."""
+def _validate_readable_evidence(report: dict[str, Any], evidence: _Evidence, violations: list[str]) -> None:
+    """An unreadable image is itself a defect to fix; otherwise no finding rests on unreadable or inaccessible
+    evidence."""
     images = {entry["path"] for entry in report["screenshots"] if entry["status"] == "unreadable"}
-    documents = {entry["path"] for entry in report["documents"] if entry["status"] == "unreadable"}
     defects = {path for finding in report["findings"] if finding["kind"] == "defect" for path in finding["screenshots"]}
     for path in sorted(images - defects):
         violations.append(f"unreadable screenshot {path!r} must be reported as a defect finding citing it")
     for finding in report["findings"]:
         cited = [path for path in finding["screenshots"] if path in images and finding["kind"] != "defect"]
-        document = authority_document(finding["authority"], docs)
-        if document in documents:
+        document = authority_document(finding["authority"], evidence.lens.docs)
+        if document in evidence.unreadable_documents:
             cited.append(document)
+        if evidence.source(finding["authority"]) == "inaccessible":
+            cited.append(finding["authority"].strip())
         if cited:
-            violations.append(f"finding {finding['id']!r} relies on evidence reported unreadable: {', '.join(cited)}")
+            violations.append(
+                f"finding {finding['id']!r} relies on evidence reported unreadable or inaccessible: {', '.join(cited)}"
+            )
 
 
-def _validate_evidence(
-    finding: dict[str, Any], label: str, docs: tuple[str, ...], inventory: Inventory, violations: list[str]
-) -> None:
+def _validate_evidence(finding: dict[str, Any], label: str, evidence: _Evidence, violations: list[str]) -> None:
     """Each finding kind has its own evidence rule; no capture manifest exists to infer missing states from."""
-    from_document = document_authority(finding["authority"], docs)
-    if finding["authority"].strip() != RUBRIC_AUTHORITY and not from_document:
+    source = evidence.source(finding["authority"])
+    if source is None:
+        allowed = f"{RUBRIC_AUTHORITY!r}, " if evidence.lens.name == TASTE else ""
         violations.append(
-            f"{label} authority must be {RUBRIC_AUTHORITY!r} or a configured document path with its section"
+            f"{label} authority must be {allowed}a configured document path with its section, or an opened "
+            "reference URL"
         )
+    from_document = source == "document"
     kind = finding["kind"]
     if kind in {"defect", "pattern"} and not finding["screenshots"]:
         violations.append(f"{label}: a {kind} must cite the inventoried screenshots showing it")
     if kind == "guidance conflict" and not from_document:
         violations.append(f"{label}: a guidance conflict needs a configured document section as its authority")
     if kind == "missing state":
-        present = {inventory.variant_of(path) for path in finding["screenshots"]}
+        present = {evidence.inventory.variant_of(path) for path in finding["screenshots"]}
         counterpart = (
             bool(finding["screenshots"]) and bool(finding["variants"]) and not present.intersection(finding["variants"])
         )
@@ -392,12 +555,71 @@ def _validate_evidence(
             )
 
 
+def _validate_families(
+    families: list[dict[str, Any]], findings: list[dict[str, Any]], evidence: _Evidence, violations: list[str]
+) -> None:
+    """Every family appears once; drift is backed by a defect; only an unassessed family cites an inaccessible
+    reference."""
+    names = [family["family"].strip() for family in families]
+    if any(not name for name in names) or len(set(names)) != len(names):
+        violations.append(f"families must each appear exactly once with a nonempty name: {names}")
+    defects = [set(finding["screenshots"]) for finding in findings if finding["kind"] == "defect"]
+    for family in families:
+        label = f"family {family['family']!r}"
+        screenshots = family["screenshots"]
+        if not screenshots:
+            violations.append(f"{label} must cite the inventoried screenshots it compared")
+        unknown = [path for path in screenshots if evidence.inventory.variant_of(path) is None]
+        if unknown:
+            violations.append(f"{label} cites images outside the inventory: {', '.join(unknown)}")
+        if not family["notes"].strip():
+            violations.append(f"{label} requires notes on what was compared")
+        if family["verdict"] == "drift" and not any(cited & set(screenshots) for cited in defects):
+            violations.append(f"{label} drifts and must be backed by a defect finding citing its screenshots")
+        _validate_family_sources(family, label, evidence, violations)
+
+
+def _validate_family_sources(family: dict[str, Any], label: str, evidence: _Evidence, violations: list[str]) -> None:
+    verdict = family["verdict"]
+    kinds = [evidence.source(source) for source in family["sources"]]
+    invalid = [source for source, kind in zip(family["sources"], kinds, strict=True) if kind in {None, "rubric"}]
+    if invalid:
+        violations.append(
+            f"{label} sources must be configured document sections or listed reference URLs: {', '.join(invalid)}"
+        )
+    if verdict in {"aligned", "drift"} and not {"document", "reference"}.intersection(kinds):
+        violations.append(f"{label} is {verdict} and must cite an opened reference or a configured document section")
+    if verdict == "unassessed" and "inaccessible" not in kinds:
+        violations.append(f"{label} is unassessed and must cite the inaccessible reference it depends on")
+    if verdict != "unassessed" and "inaccessible" in kinds:
+        violations.append(f"{label} cites an inaccessible reference; only an unassessed family may cite one")
+
+
 def capture_summary(scope: Scope, ran: bool) -> dict[str, Any]:
     return {"ran": ran, "directory": str(scope.directory), "command": list(scope.settings.capture)}
 
 
 def variant_summary(scope: Scope, inventory: Inventory) -> list[dict[str, Any]]:
     return [{**variant.row(), "image_count": len(inventory.images[variant.id])} for variant in variants(scope.settings)]
+
+
+def combined_report(
+    scope: Scope, inventory: Inventory, *, ran: bool, reviews: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """The schema-2 report: wrapper-owned scope, capture and variants plus one report per lens and the aggregate."""
+    statuses = [review["status"] for review in reviews.values()]
+    summary = "; ".join(f"{name}: {review['status']}" for name, review in reviews.items())
+    if ALIGNMENT not in reviews:
+        summary += "; alignment: not configured"
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "status": aggregate_status(statuses),
+        "summary": summary,
+        "component": scope.component,
+        "capture": capture_summary(scope, ran),
+        "variants": variant_summary(scope, inventory),
+        "reviews": {TASTE: reviews[TASTE], ALIGNMENT: reviews.get(ALIGNMENT)},
+    }
 
 
 def human_report(report: dict[str, Any]) -> str:
@@ -418,9 +640,22 @@ def human_report(report: dict[str, Any]) -> str:
             for variant in report["variants"]
         ),
     ]
-    if report["findings"]:
+    for name in LENSES:
+        review = report["reviews"][name]
+        lines.append("")
+        if review is None:
+            lines.append(f"{name.capitalize()} lens: not configured; only the taste lens ran")
+            continue
+        lines.extend([f"{name.capitalize()} lens: {review['status']}", review["summary"]])
+        lines.extend(_lens_lines(review))
+    return "\n".join(lines)
+
+
+def _lens_lines(review: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if review["findings"]:
         lines.extend(["", "Findings:"])
-    for finding in report["findings"]:
+    for finding in review["findings"]:
         scope = f"; {', '.join(finding['variants'])}" if finding["variants"] else ""
         lines.append(f"- [{finding['impact']}] {finding['id']}: {finding['title']} ({finding['kind']}{scope})")
         if finding["screen"].strip():
@@ -429,13 +664,25 @@ def human_report(report: dict[str, Any]) -> str:
         lines.append(f"  Evidence: {finding['evidence']}{evidence}")
         lines.append(f"  Authority: {finding['authority']}")
         lines.append(f"  Correction: {finding['correction']}")
+    if review.get("families"):
+        lines.extend(["", "Families:"])
+        lines.extend(
+            f"- {family['family']}: {family['verdict']}"
+            + (f" ({', '.join(family['sources'])})" if family["sources"] else "")
+            for family in review["families"]
+        )
+    inaccessible = [
+        f"{entry['url']}: {entry['notes']}" for entry in review["references"] if entry["status"] == "inaccessible"
+    ]
+    if inaccessible:
+        lines.extend(["", "Inaccessible references:", *(f"- {value}" for value in inaccessible)])
     unreadable = [
         f"{entry['path']}: {entry.get('notes', 'unreadable')}"
-        for entry in [*report["documents"], *report["screenshots"]]
+        for entry in [*review["documents"], *review["screenshots"]]
         if entry["status"] == "unreadable"
     ]
     if unreadable:
         lines.extend(["", "Unreadable:", *(f"- {value}" for value in unreadable)])
-    if report["limitations"]:
-        lines.extend(["", "Limitations:", *(f"- {value}" for value in report["limitations"])])
-    return "\n".join(lines)
+    if review["limitations"]:
+        lines.extend(["", "Limitations:", *(f"- {value}" for value in review["limitations"])])
+    return lines

@@ -36,9 +36,16 @@ TranscriptOpener = Callable[[Path, bool], BinaryIO]
 
 class StructuredReviewAdapter(Protocol):
     def review(
-        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False, append: bool = False
+        self,
+        invocation: AgentCliInvocation,
+        schema: dict[str, Any],
+        *,
+        verbose: bool = False,
+        append: bool = False,
+        prefix: str | None = None,
     ) -> StructuredReviewResult:
-        """Run a reviewer and return only its final structured result; `append` extends an existing transcript."""
+        """Run a reviewer and return only its final structured result; `append` extends an existing transcript and
+        `prefix` labels each verbose stderr line, so concurrent reviewers stay distinguishable."""
 
 
 class ReviewEvents:
@@ -114,7 +121,13 @@ class SubprocessStructuredReviewAdapter:
         self._log_opener = log_opener or _open_review_log
 
     def review(
-        self, invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool = False, append: bool = False
+        self,
+        invocation: AgentCliInvocation,
+        schema: dict[str, Any],
+        *,
+        verbose: bool = False,
+        append: bool = False,
+        prefix: str | None = None,
     ) -> StructuredReviewResult:
         if resolve_executable(invocation.command, invocation.cwd) is None:
             raise AgentCliCommandNotFoundError(invocation.command)
@@ -123,7 +136,7 @@ class SubprocessStructuredReviewAdapter:
             args = [*invocation.args, *structured_output_args(invocation.adapter, schema, Path(directory))]
             invocation = replace(invocation, args=args)
             log = self._log_opener(invocation.output_path, append) if invocation.output_path is not None else None
-            sink = _Transcript(log, verbose)
+            sink = _Transcript(log, verbose, prefix)
             try:
                 return self._run(invocation, sink, environment)
             finally:
@@ -145,7 +158,7 @@ class SubprocessStructuredReviewAdapter:
                 def drain_stderr() -> None:
                     assert process.stderr is not None
                     while chunk := os.read(process.stderr.fileno(), 65536):
-                        sink.write(chunk)
+                        sink.write(chunk, stream="stderr")
 
                 stderr_thread = threading.Thread(target=drain_stderr)
                 stderr_thread.start()
@@ -163,23 +176,39 @@ class SubprocessStructuredReviewAdapter:
                 stderr_thread.join()
                 returncode = process.wait()
         except FileNotFoundError as exc:
-            raise AgentCliCommandNotFoundError(invocation.command) from exc
+            error = AgentCliCommandNotFoundError(invocation.command)
+            sink.write(f"{error}: {exc}\n".encode(), stream="stderr")
+            raise error from exc
         sink.close()
         return events.result(returncode, sink.error)
 
 
 class _Transcript:
-    def __init__(self, log: BinaryIO | None, verbose: bool) -> None:
+    """The complete transcript goes to the log unchanged; verbose output goes to stderr, line by line with a prefix
+    when one is given."""
+
+    def __init__(self, log: BinaryIO | None, verbose: bool, prefix: str | None = None) -> None:
         self.log = log
         self.verbose = verbose
+        self.prefix = prefix.encode() if prefix else b""
+        self.pending: dict[str, bytes] = {}
         self.error: str | None = None
         self.lock = threading.Lock()
 
-    def write(self, chunk: bytes) -> None:
+    def _echo(self, chunk: bytes, stream: str) -> None:
+        if not self.prefix:
+            sys.stderr.buffer.write(chunk)
+        else:
+            *lines, rest = (self.pending.get(stream, b"") + chunk).split(b"\n")
+            self.pending[stream] = rest
+            if lines:
+                sys.stderr.buffer.write(b"".join(self.prefix + line + b"\n" for line in lines))
+        sys.stderr.buffer.flush()
+
+    def write(self, chunk: bytes, stream: str = "stdout") -> None:
         with self.lock:
             if self.verbose:
-                sys.stderr.buffer.write(chunk)
-                sys.stderr.buffer.flush()
+                self._echo(chunk, stream)
             if self.log is not None and self.error is None:
                 try:
                     if self.log.write(chunk) != len(chunk):
@@ -190,6 +219,12 @@ class _Transcript:
 
     def close(self) -> None:
         with self.lock:
+            if self.verbose and self.prefix:
+                for stream in sorted(self.pending):
+                    if self.pending[stream]:
+                        sys.stderr.buffer.write(self.prefix + self.pending[stream] + b"\n")
+                sys.stderr.buffer.flush()
+                self.pending.clear()
             if self.log is not None:
                 try:
                     self.log.close()

@@ -179,12 +179,31 @@ DEFAULT_VIEWPORTS = (Viewport("desktop", 1440, 900), Viewport("mobile", 390, 844
 
 @dataclass(frozen=True)
 class DesignReviewSettings:
-    """A repository capture hook, its theme-by-viewport variant matrix and the documents the reviewer applies."""
+    """A repository capture hook, its theme-by-viewport variant matrix and the documents each lens applies.
+
+    `docs` are shared by both lenses; `taste_docs` add local taste rules; non-empty `alignment_docs` describe the
+    design system and enable the alignment lens.
+    """
 
     capture: tuple[str, ...]
     docs: tuple[str, ...] = ()
     themes: tuple[str, ...] = DEFAULT_THEMES
     viewports: tuple[Viewport, ...] = DEFAULT_VIEWPORTS
+    taste_docs: tuple[str, ...] = ()
+    alignment_docs: tuple[str, ...] = ()
+
+    @property
+    def lenses(self) -> tuple[str, ...]:
+        return ("taste", "alignment") if self.alignment_docs else ("taste",)
+
+    def lens_docs(self, lens: str) -> tuple[str, ...]:
+        """Shared documents followed by the lens's own, each path once."""
+        bucket = self.taste_docs if lens == "taste" else self.alignment_docs
+        return tuple(dict.fromkeys((*self.docs, *bucket)))
+
+    @property
+    def all_docs(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*self.docs, *self.taste_docs, *self.alignment_docs)))
 
 
 @dataclass(frozen=True)

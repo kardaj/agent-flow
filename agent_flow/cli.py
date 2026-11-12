@@ -7,6 +7,7 @@ import os
 import shlex
 import tomllib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -484,7 +485,15 @@ def agent_status() -> None:
     help="Architecture review only: disable the web-app design review recommendation.",
 )
 @click.option("--component", default=None, help="Design review only: the web-app component to review.")
-def agent_prompt(mode: str, flavor: str | None, no_design_review: bool, component: str | None) -> None:
+@click.option(
+    "--lens",
+    type=click.Choice(list(design.LENSES)),
+    default=None,
+    help="Design review only: the lens whose prompt to render; default taste.",
+)
+def agent_prompt(
+    mode: str, flavor: str | None, no_design_review: bool, component: str | None, lens: str | None
+) -> None:
     """Print one rendered workflow prompt."""
 
     try:
@@ -494,9 +503,11 @@ def agent_prompt(mode: str, flavor: str | None, no_design_review: bool, componen
             raise ValueError("--no-design-review is available only for the architecture-review prompt")
         if component is not None and mode != "design-review":
             raise ValueError("--component is available only for the design-review prompt")
+        if lens is not None and mode != "design-review":
+            raise ValueError("--lens is available only for the design-review prompt")
         if mode == "design-review":
             scope = design.select_scope(design.design_review_config(discover_root()), component)
-            click.echo(design.render_prompt(scope), nl=False)
+            click.echo(design.render_prompt(scope, lens or design.TASTE), nl=False)
             return
         if mode in KINDS:
             config = review_config(KINDS[mode], discover_root(), flavor)
@@ -873,7 +884,10 @@ def _design_review_options(verbose_help: str) -> Callable[[Callable[..., None]],
                 "--output",
                 type=click.Path(path_type=Path),
                 default=None,
-                help="Save capture output and the provider transcript outside the repository.",
+                help=(
+                    "Save capture output to this path and each lens transcript beside it as <stem>.taste<suffix> "
+                    "and <stem>.alignment<suffix>, outside the repository."
+                ),
             ),
             click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None),
             click.option(
@@ -893,7 +907,9 @@ def _design_review_options(verbose_help: str) -> Callable[[Callable[..., None]],
     return decorate
 
 
-DESIGN_VERBOSE = "Stream capture output, then the provider transcript, to stderr."
+DESIGN_VERBOSE = (
+    "Stream capture output, then both lens transcripts with [taste] or [alignment] line prefixes, to stderr."
+)
 
 
 @cli.command("design-review")
@@ -945,16 +961,23 @@ def _validated_review(
     label: str,
     verbose: bool,
     append: bool = False,
+    adapter: StructuredReviewAdapter | None = None,
+    prefix: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run a structured review, allowing one repair turn when only the delivered report breaks its contract."""
+    """Run a structured review, allowing one repair turn when only the delivered report breaks its contract.
 
-    result = _structured_review(invocation, schema, verbose=verbose, append=append)
+    Pass `adapter` when running off the main thread, where the Click context that carries injected adapters is
+    unavailable; `prefix` labels this reviewer's stderr lines.
+    """
+
+    adapter = adapter or _adapters().structured_review
+    result = _structured_review(invocation, schema, verbose=verbose, append=append, adapter=adapter, prefix=prefix)
     try:
         return validate(result.report), {"session_id": result.session_id, "repair": None}
     except ReportViolations as exc:
         violations = exc.violations
     count = f"{len(violations)} contract violation{'s' if len(violations) != 1 else ''}"
-    click.echo(f"Review report has {count}; requesting one repair.", err=True)
+    click.echo(f"{prefix or ''}Review report has {count}; requesting one repair.", err=True)
     prompt = render_template(
         "prompts/report-repair.md.j2",
         {
@@ -966,7 +989,9 @@ def _validated_review(
         },
     )
     try:
-        repaired = _structured_review(replace(invocation, prompt=prompt), schema, verbose=verbose, append=True)
+        repaired = _structured_review(
+            replace(invocation, prompt=prompt), schema, verbose=verbose, append=True, adapter=adapter, prefix=prefix
+        )
         repair = {"session_id": repaired.session_id, "violations": violations}
         return validate(repaired.report), {"session_id": result.session_id, "repair": repair}
     except ReviewRunError as exc:
@@ -976,9 +1001,16 @@ def _validated_review(
 
 
 def _structured_review(
-    invocation: AgentCliInvocation, schema: dict[str, Any], *, verbose: bool, append: bool = False
+    invocation: AgentCliInvocation,
+    schema: dict[str, Any],
+    *,
+    verbose: bool,
+    append: bool = False,
+    adapter: StructuredReviewAdapter | None = None,
+    prefix: str | None = None,
 ) -> StructuredReviewResult:
-    result = _adapters().structured_review.review(invocation, schema, verbose=verbose, append=append)
+    reviewer = adapter or _adapters().structured_review
+    result = reviewer.review(invocation, schema, verbose=verbose, append=append, prefix=prefix)
     if result.error:
         raise ReviewRunError(result.error, result.returncode or 1)
     if result.log_error:
@@ -1060,50 +1092,54 @@ def _run_design_review(
         design.check_documents(scope)
         plan = design_review_plan(config, review_agent)
         output_path = _external_transcript(output, config, "design-review")
+        transcripts = {
+            name: _external_transcript(_lens_transcript(output_path, name), config, "design-review")
+            for name in scope.settings.lenses
+        }
         directory = scope.directory
-        if output_path is not None and output_path.is_relative_to(directory):
-            raise ValueError("design-review transcripts must be outside the screenshots directory")
+        for path in (output_path, *transcripts.values()):
+            if path is not None and path.is_relative_to(directory):
+                raise ValueError("design-review transcripts must be outside the screenshots directory")
         if output_path is not None:
             click.echo(f"Review transcript: {output_path}", err=True)
         if not no_capture:
             _capture(scope, verbose=verbose, output_path=output_path)
         inventory = design.take_inventory(scope)
         design.require_images(inventory)
+        before = design.fingerprint(inventory)
         args = list(plan["args"])
         if plan["adapter"] == "claude" and not directory.is_relative_to(config.paths.root):
             args.extend(["--add-dir", str(directory)])
-        invocation = AgentCliInvocation(
-            adapter=str(plan["adapter"]),
-            command=str(plan["command"]),
-            args=args,
-            prompt=design.render_prompt(scope),
-            mode="design-review",
-            prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
-            cwd=config.paths.root,
-            output_path=output_path,
-        )
+        lenses = [design.lens(scope, name) for name in scope.settings.lenses]
+        invocations = {
+            view.name: AgentCliInvocation(
+                adapter=str(plan["adapter"]),
+                command=str(plan["command"]),
+                args=list(args),
+                prompt=design.render_prompt(scope, view.name, inventory),
+                mode="design-review",
+                prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
+                cwd=config.paths.root,
+                output_path=transcripts[view.name],
+            )
+            for view in lenses
+        }
         click.echo(
-            f"Reviewing design ({scope.label}): provider={plan['adapter']} images={len(inventory.paths)}"
+            f"Reviewing design ({scope.label}): provider={plan['adapter']} images={len(inventory.paths)} "
+            f"lenses={','.join(view.name for view in lenses)}"
             + (f" model={plan['model']} effort={plan['reasoning_effort']}" if plan["adapter"] != "codex" else ""),
             err=True,
         )
-        report, reviewer = _validated_review(
-            invocation,
-            design.REPORT_SCHEMA,
-            lambda value: design.validate_report(value, scope, inventory),
-            label="design review",
-            verbose=verbose,
-            append=not no_capture,
-        )
-        report["component"] = scope.component
-        report["capture"] = design.capture_summary(scope, ran=not no_capture)
-        report["variants"] = design.variant_summary(scope, inventory)
-        report["reviewer"] = {
-            "provider": plan["adapter"],
-            "model": plan["model"],
-            "effort": plan["reasoning_effort"],
-            **reviewer,
-        }
+        reviews = _run_lenses(lenses, invocations, inventory, verbose=verbose)
+        design.require_unchanged(scope, before)
+        for review in reviews.values():
+            review["reviewer"] = {
+                "provider": plan["adapter"],
+                "model": plan["model"],
+                "effort": plan["reasoning_effort"],
+                **review["reviewer"],
+            }
+        report = design.combined_report(scope, inventory, ran=not no_capture, reviews=reviews)
         if json_output:
             _json(report)
         else:
@@ -1122,6 +1158,55 @@ def _run_design_review(
             _json({"schema_version": 1, "error": {"code": design.ERROR_CODE, "message": message}})
         click.echo(f"Error: {message}", err=True)
         raise click.exceptions.Exit(exit_code) from exc
+
+
+LENS_FAILURES = (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError)
+
+
+def _lens_transcript(output_path: Path | None, lens: str) -> Path | None:
+    """Each lens transcript sits beside the capture transcript, so concurrent reviewers never interleave."""
+    return None if output_path is None else output_path.with_name(f"{output_path.stem}.{lens}{output_path.suffix}")
+
+
+def _run_lenses(
+    lenses: list[design.Lens],
+    invocations: dict[str, AgentCliInvocation],
+    inventory: design.Inventory,
+    *,
+    verbose: bool,
+) -> dict[str, dict[str, Any]]:
+    """Run every lens concurrently on the same inventory; any lens failure fails the review, naming that lens."""
+    adapter = _adapters().structured_review
+
+    def review(view: design.Lens) -> dict[str, Any]:
+        report, reviewer = _validated_review(
+            invocations[view.name],
+            design.report_schema(view.name),
+            lambda value: design.validate_report(value, view, inventory),
+            label=f"design review {view.name} lens",
+            verbose=verbose,
+            adapter=adapter,
+            prefix=f"[{view.name}] ",
+        )
+        return {**report, "reviewer": reviewer}
+
+    with ThreadPoolExecutor(max_workers=len(lenses)) as pool:
+        futures = {view.name: pool.submit(review, view) for view in lenses}
+    reviews: dict[str, dict[str, Any]] = {}
+    failures: list[tuple[str, BaseException]] = []
+    for name, future in futures.items():
+        error = future.exception()
+        if error is not None and not isinstance(error, LENS_FAILURES):
+            raise error
+        if error is None:
+            reviews[name] = future.result()
+        else:
+            failures.append((name, error))
+    if failures:
+        message = "; ".join(f"design review {name} lens failed: {error}" for name, error in failures)
+        codes = [error.returncode for _, error in failures if isinstance(error, ReviewRunError)]
+        raise ReviewRunError(message, codes[0] if codes else 1)
+    return reviews
 
 
 def _capture(scope: design.Scope, *, verbose: bool, output_path: Path | None) -> None:

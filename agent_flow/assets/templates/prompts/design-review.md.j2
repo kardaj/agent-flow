@@ -1,4 +1,10 @@
-You are reviewing this product's captured user interface, read-only, against the design rubric below and the repository's configured design and behavior documents. Repository: `{{ root }}`.
+{% if lens == "alignment" %}
+You are the design-system alignment lens of this product's design review. Compare the captured user interface, read-only, with the design system described by the configured documents below and the sources they link. Repository: `{{ root }}`. An independent reviewer judges general design taste separately; report only design-system alignment.
+{% else %}
+You are the taste lens of this product's design review. Judge the captured user interface, read-only, against the design rubric below and the repository's configured design and behavior documents. Repository: `{{ root }}`. When the repository describes a design system, an independent reviewer judges alignment with it separately.
+{% endif %}
+
+Lens: `{{ lens }}`
 {% if component %}
 
 Scope: component `{{ component.id }}` at `{{ component.path }}`. The screenshots below show only this component's UI. Judge only this component; do not report on other components or the rest of the repository.
@@ -30,15 +36,50 @@ Capture context files, such as journey indexes, fixtures, the fixed time, timezo
 
 Read the context files before judging. Judge time, date, timezone or locale presentation only when the context supplies the capture's reference time, timezone and locale; otherwise report it as a limitation.
 
-Configured documents, which are authorities for project-specific rules such as tokens, conventions, timestamp formats, required screens and states, and design-system links:
+{% if lens == "alignment" %}
+Configured documents, which describe the design system: where it lives, which themes it covers directly and how other themes translate, its component families, and the repository's local components and deliberate deviations. Shared documents describe the product's screens, states and conventions:
+{% else %}
+Configured documents, which are authorities for project-specific rules such as tokens, conventions, timestamp formats, required screens and states, and local taste rules:
+{% endif %}
 {% for path in docs %}
 - `{{ path }}`
 {% else %}
 - none configured; apply only the design rubric
 {% endfor %}
 
-Read every configured document. A document you cannot read is `unreadable`. When a document links to an external design tool you cannot reach, report that as a limitation, not as alignment.
+Read every configured document. A document you cannot read is `unreadable`.
 
+## External references
+
+Links written in the configured documents:
+{% for url in links %}
+- `{{ url }}`
+{% else %}
+- none
+{% endfor %}
+
+When a configured document links an external source as an authority you need for this review, such as a design library, open it with your own tools. List every external source you needed in `references`, once each, with its `url` exactly as written above, `status` `opened` or `inaccessible`, and `notes` on what it showed or why it could not be opened. Put node, page or component detail within that source in notes, evidence and {{ "family entries" if lens == "alignment" else "findings" }}, never in `url`. If you cannot open a source you need, mark it `inaccessible`, give the failure in its notes, and stop judging whatever depends on it; never guess its content. No finding may rest on an inaccessible reference. An inaccessible reference makes this report `incomplete` unless a material finding makes it `needs work`; the user then makes the source accessible.
+
+{% if lens == "alignment" %}
+## Alignment rubric
+
+- Identify each component family visible in the screenshots, such as buttons and actions; menus, selects and popovers; tables, lists and cards; fields and forms; navigation and tabs; feedback and overlays; and any family the documents name. Compare each with its closest design-system reference and the relevant state or variant, not merely with another screen of this product.
+- Compare anatomy, hierarchy, density, sizing, typography, radius, border and shadow weight, spacing, icon treatment and state emphasis. Compare equivalent routes and states at the same viewport, and distinguish a deliberate responsive adaptation from a mismatch.
+- Apply the documents' theme rules. Compare the themes the design system covers directly with it directly. Judge every other theme as a semantic translation that preserves anatomy, hierarchy, density, sizing and emphasis, without demanding equal colors and without inventing references the design system does not have.
+- A local component or deviation that a document declares is intentional: judge it against its documented rule.
+- A component with no design-system equivalent is judged against the design system's visual language. Its absence from the design system is never a finding by itself.
+
+Still images cannot prove interaction, keyboard, focus, animation or hit-target behavior unless the captured state makes it visible. Report those checks as limitations.
+
+## Families
+
+List each component family you saw exactly once in `families`, with `family`, `verdict`, the inventoried `screenshots` you compared, its `sources` and `notes` on what you compared. A source is a configured document path followed by its section, such as `docs/DESIGN.md#Buttons`, or a `url` from your `references`. Verdicts:
+
+- `aligned`: matches its design-system reference, a declared local component or deviation, or, with no direct equivalent, the design system's visual language. Cite at least one opened reference or document section. No finding.
+- `drift`: visibly departs from its reference, or clashes with the design system's visual language. Cite at least one opened reference or document section, and back it with a `defect` finding citing the family's screenshots.
+- `unreferenced`: no design-system equivalent and no visible clash. Listed for visibility; `sources` may be empty. No finding.
+- `unassessed`: depends on a reference you could not open. Cite that inaccessible reference URL in `sources`. No finding. Only an `unassessed` family may cite an inaccessible reference.
+{% else %}
 ## Design rubric
 
 Check every screenshot for these recurring smells:
@@ -58,6 +99,7 @@ Check every screenshot for these recurring smells:
 - Cross-variant comparison: compare the same routes and states across every declared variant. Flag narrow-width overflow, hidden actions, broken navigation, theme contrast problems, and inconsistent content or fixture data. A route or state captured in one variant but absent from another is a `missing state`.
 
 Still images cannot prove interaction, keyboard, focus, animation, clipboard or live-update behavior. Report those checks as limitations; behavior tests and alignment review cover them.
+{% endif %}
 
 ## Findings
 
@@ -65,13 +107,13 @@ Each finding is one of:
 
 - `defect`: a visible problem in the captured UI. Cite the screenshots showing it. An image you marked `unreadable` is a defect too: cite it, give the failure to open or judge it as the evidence, and correct the capture.
 - `missing state`: a screen, route or state that should be captured but is not. Either cite the images where the state exists and list the variants lacking it in `variants`, or cite the configured document section that requires it in `authority`.
-- `guidance conflict`: a configured document rule that conflicts with this rubric or with another configured document and needs a product decision. Its `authority` is that document section, never `{{ rubric }}`. Cite screenshots when the conflict is visible.
+- `guidance conflict`: a configured document rule that conflicts with {{ "another configured document or a linked source" if lens == "alignment" else "this rubric or with another configured document" }} and needs a product decision. Its `authority` is that document section{{ "" if lens == "alignment" else ", never `" ~ rubric ~ "`" }}. Cite screenshots when the conflict is visible.
 - `pattern`: repeated drift that should become a reusable component or documented rule. Cite the screenshots showing it. Patterns are backlog and do not change the status.
 
-Give each finding a unique stable `id`, an `impact` of `high`, `medium` or `low`, a short `title`, the affected variant ids in `variants` (empty when not variant-specific), inventoried image paths in `screenshots`, the screen, card or state title in `screen`, the visible `evidence`, the `authority`, and the smallest coherent `correction`. The authority is `{{ rubric }}` or a configured document path followed by its section, such as `docs/DESIGN.md#Tokens`. Order findings by impact and confidence. When this is a reassessment, say in the summary which earlier findings are resolved.
+Give each finding a unique stable `id`, an `impact` of `high`, `medium` or `low`, a short `title`, the affected variant ids in `variants` (empty when not variant-specific), inventoried image paths in `screenshots`, the screen, card or state title in `screen`, the visible `evidence`, the `authority`, and the smallest coherent `correction`. The authority is {% if lens != "alignment" %}`{{ rubric }}`, {% endif %}a configured document path followed by its section, such as `docs/DESIGN.md#Tokens`, or the `url` of a reference you opened. Order findings by impact and confidence. When this is a reassessment, say in the summary which earlier findings are resolved.
 
 ## Final response contract
 
-Return only one JSON object matching the supplied schema, with `schema_version` 1. List every configured document exactly once in `documents` with status `read` or `unreadable`. List every inventoried image exactly once in `screenshots` with its path as shown above, the variant whose directory holds it, status `reviewed` or `unreadable`, and notes on what it shows or why it could not be judged. Findings cite only inventoried images and declared variant ids. Only the `defect` reporting an unreadable image may cite it, and no finding rests on a document you marked `unreadable`. Record what could not be assessed in `limitations`.
+Return only one JSON object matching the supplied schema. List every configured document exactly once in `documents` with status `read` or `unreadable`. List every inventoried image exactly once in `screenshots` with its path as shown above, the variant whose directory holds it, status `reviewed` or `unreadable`, and notes on what it shows or why it could not be judged. List every external source you needed in `references`{{ ", and every component family you saw in `families`" if lens == "alignment" else "" }}. Findings cite only inventoried images and declared variant ids. Only the `defect` reporting an unreadable image may cite it, and no finding rests on a document you marked `unreadable` or a reference you marked `inaccessible`. Record what could not be assessed in `limitations`.
 
-Conclude `needs work` when any `defect`, `missing state` or `guidance conflict` finding exists; otherwise `incomplete` when any document is `unreadable`; otherwise `satisfied`. If no material issue remains, say so directly in the summary. This is a design review, not a quality gate.
+Conclude `needs work` when any `defect`, `missing state` or `guidance conflict` finding exists; otherwise `incomplete` when any document is `unreadable` or any reference is `inaccessible`; otherwise `satisfied`. If no material issue remains, say so directly in the summary. This is a design review, not a quality gate.

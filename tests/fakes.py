@@ -145,7 +145,11 @@ class FakeCapture:
 class StructuredReviewProvider:
     """Replay native provider events and record actual CLI arguments outside the project.
 
-    Launch `n` replays `events-n.jsonl` when present and the final completion otherwise.
+    Launch `n` replays `events-n.jsonl` when present and the final completion otherwise. A design review prompt names
+    its lens; launch `k` of a lens replays `events-<lens>-<k>.jsonl` (see `complete_lens`) when present, records its
+    prompt and arguments in `prompt-<lens>` and `args-<lens>`, exits with `exit-status-<lens>` when present, and runs
+    `during-<lens>` (a shell script) before replaying. With `barrier` present, each lens waits for every lens listed in
+    it to start, proving the lenses run concurrently, and exits 97 if one never does.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -164,14 +168,40 @@ class StructuredReviewProvider:
                 f"printf '%s\\n' launch >> {shlex.quote(str(self.calls))}\n"
                 f"launch=$(wc -l < {shlex.quote(str(self.calls))} | tr -d ' ')\n"
                 f"pwd > {shlex.quote(str(self.cwd))}\n"
-                f"printf '%s\\n' \"$@\" > {shlex.quote(str(self.args))}\n"
+                f"printf '%s\\n' \"$@\" > {shlex.quote(str(directory))}/args.$$\n"
+                f"cp {shlex.quote(str(directory))}/args.$$ {shlex.quote(str(self.args))}\n"
                 'while [ "$#" -gt 1 ]; do shift; done\n'
-                f'if [ "$1" = "-" ]; then cat > {shlex.quote(str(self.prompt))}; '
-                f'else printf "%s" "$1" > {shlex.quote(str(self.prompt))}; fi\n'
-                f'events={shlex.quote(str(directory))}/events-"$launch".jsonl\n'
-                f'if [ -f "$events" ]; then cat "$events"; else cat {shlex.quote(str(self.events))}; fi\n'
+                f"tmp={shlex.quote(str(directory))}/prompt.$$\n"
+                'if [ "$1" = "-" ]; then cat > "$tmp"; else printf "%s" "$1" > "$tmp"; fi\n'
+                f'cp "$tmp" {shlex.quote(str(self.prompt))}\n'
+                "lens=$(sed -n 's/^Lens: `\\([a-z]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
+                f"dir={shlex.quote(str(directory))}\n"
+                'events="$dir/events-$launch.jsonl"\n'
+                f'[ -f "$events" ] || events={shlex.quote(str(self.events))}\n'
+                f"status_file={shlex.quote(str(self.exit_status))}\n"
+                'if [ -n "$lens" ]; then\n'
+                '  mv "$tmp" "$dir/prompt-$lens"\n'
+                '  cp "$dir/args.$$" "$dir/args-$lens"\n'
+                '  printf "%s\\n" launch >> "$dir/calls-$lens"\n'
+                '  count=$(wc -l < "$dir/calls-$lens" | tr -d " ")\n'
+                '  [ -f "$dir/events-$lens-$count.jsonl" ] && events="$dir/events-$lens-$count.jsonl"\n'
+                '  [ -f "$dir/exit-status-$lens" ] && status_file="$dir/exit-status-$lens"\n'
+                '  : > "$dir/started-$lens"\n'
+                '  if [ -f "$dir/barrier" ]; then\n'
+                '    for other in $(cat "$dir/barrier"); do\n'
+                "      waited=0\n"
+                '      while [ ! -f "$dir/started-$other" ] && [ "$waited" -lt 200 ]; do sleep 0.05; waited=$((waited + 1)); done\n'
+                '      [ -f "$dir/started-$other" ] || exit 97\n'
+                "    done\n"
+                "  fi\n"
+                '  [ -f "$dir/during-$lens" ] && sh "$dir/during-$lens"\n'
+                "else\n"
+                '  rm -f "$tmp"\n'
+                "fi\n"
+                'rm -f "$dir/args.$$"\n'
+                'cat "$events"\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
-                f'exit "$(cat {shlex.quote(str(self.exit_status))})"\n'
+                'exit "$(cat "$status_file")"\n'
             )
             executable.chmod(0o755)
 
@@ -186,6 +216,32 @@ class StructuredReviewProvider:
             (self.directory / f"events-{launch}.jsonl").write_text(lines)
             self.events.write_text(lines)
         self.exit_status.write_text(str(returncode))
+
+    def complete_lens(self, lens: str, *reports: Any, provider: str = "codex", returncode: int | None = None) -> None:
+        """Serve `reports` to the next launches of one design review lens, repeating the last one; a `returncode`
+        makes that lens exit with it. Launch `n` reports session `test-<lens>-session-<n>`."""
+
+        for stale in self.directory.glob(f"events-{lens}-*.jsonl"):
+            stale.unlink()
+        first = self.lens_launches(lens) + 1
+        for launch, report in enumerate(reports, start=first):
+            session = f"test-{lens}-session-{launch}"
+            lines = "".join(json.dumps(event) + "\n" for event in self._events(report, provider, session))
+            (self.directory / f"events-{lens}-{launch}.jsonl").write_text(lines)
+        last = first + len(reports) - 1
+        for repeat in range(last + 1, last + 4):
+            (self.directory / f"events-{lens}-{repeat}.jsonl").write_text(
+                (self.directory / f"events-{lens}-{last}.jsonl").read_text()
+            )
+        exit_status = self.directory / f"exit-status-{lens}"
+        if returncode is None:
+            exit_status.unlink(missing_ok=True)
+        else:
+            exit_status.write_text(str(returncode))
+
+    def lens_launches(self, lens: str) -> int:
+        calls = self.directory / f"calls-{lens}"
+        return len(calls.read_text().splitlines()) if calls.exists() else 0
 
     @staticmethod
     def _events(report: Any, provider: str, session: str) -> list[dict[str, Any]]:

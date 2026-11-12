@@ -82,7 +82,9 @@ _TABLE_KEYS: dict[str, tuple[str, ...]] = {
     "git": ("enabled", "branch_prefix", "create_branch_on_start"),
     "test_review": ("checklist_path", "checklist_section"),
     "visual_moments": ("instruction",),
-    "design_review": ("capture", "docs", "themes", "viewports"),
+    "design_review": ("capture", "docs", "themes", "viewports", "taste", "alignment"),
+    "design_review.taste": ("docs",),
+    "design_review.alignment": ("docs",),
     "architecture_review": ("design_review",),
 }
 
@@ -342,16 +344,14 @@ def _design_review_settings(root: Path, data: dict[str, Any], *, prefix: str = "
             f"{name}.capture",
             f"{name}.capture is required: a non-empty list of non-empty strings run as argv from the source root",
         )
-    docs = _string_tuple(table, "docs", f"{name}.docs", ())
-    for document in docs:
-        if not _is_safe_relative_config_path(document) or not (root / document).resolve().is_relative_to(
-            root.resolve()
-        ):
-            raise ConfigError(f"{name}.docs", f"{name}.docs entries must be paths inside the source root: {document!r}")
-    if not all(document.lower().endswith((".md", ".markdown")) for document in docs):
-        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be Markdown (.md) paths")
-    if len(set(docs)) != len(docs):
-        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be unique")
+    docs = _design_documents(root, table, name)
+    taste_docs = _design_lens_documents(root, table, name, "taste")
+    alignment_docs = _design_lens_documents(root, table, name, "alignment")
+    if "alignment" in table and not alignment_docs:
+        raise ConfigError(
+            f"{name}.alignment.docs",
+            f"{name}.alignment.docs must list the design-system documents that enable the alignment lens",
+        )
     themes = _string_tuple(table, "themes", f"{name}.themes", DEFAULT_THEMES)
     _variant_identifiers(themes, f"{name}.themes")
     viewports = _viewports(table, f"{name}.viewports")
@@ -362,7 +362,40 @@ def _design_review_settings(root: Path, data: dict[str, Any], *, prefix: str = "
             f"{name}.viewports",
             f"{name} variants map to the same <viewport>-<theme> directory: {', '.join(collisions)}",
         )
-    return DesignReviewSettings(capture=capture, docs=docs, themes=themes, viewports=viewports)
+    return DesignReviewSettings(
+        capture=capture,
+        docs=docs,
+        themes=themes,
+        viewports=viewports,
+        taste_docs=taste_docs,
+        alignment_docs=alignment_docs,
+    )
+
+
+def _design_documents(root: Path, table: dict[str, Any], name: str) -> tuple[str, ...]:
+    docs = _string_tuple(table, "docs", f"{name}.docs", ())
+    for document in docs:
+        if not _is_safe_relative_config_path(document) or not (root / document).resolve().is_relative_to(
+            root.resolve()
+        ):
+            raise ConfigError(f"{name}.docs", f"{name}.docs entries must be paths inside the source root: {document!r}")
+    if not all(document.lower().endswith((".md", ".markdown")) for document in docs):
+        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be Markdown (.md) paths")
+    if len(set(docs)) != len(docs):
+        raise ConfigError(f"{name}.docs", f"{name}.docs entries must be unique")
+    return docs
+
+
+def _design_lens_documents(root: Path, table: dict[str, Any], name: str, lens: str) -> tuple[str, ...]:
+    """A lens subtable accepts only `docs`, validated like the shared documents."""
+    if lens not in table:
+        return ()
+    dotted = f"{name}.{lens}"
+    subtable = _table(table, lens, dotted)
+    for key in subtable:
+        if key != "docs":
+            _reject_key(f"{dotted}.{key}", subtable[key])
+    return _design_documents(root, subtable, dotted)
 
 
 def _viewports(table: dict[str, Any], key: str) -> tuple[Viewport, ...]:
@@ -1012,10 +1045,12 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "design_review",
-                "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has an independent read-only reviewer judge every screenshot against a canned visual rubric and these documents. It is a standalone loop, not part of the implementation workflow. A web-app component may declare its own components.<id>.design_review table with the same fields, selected with --component <id>; its id must match [A-Za-z0-9][A-Za-z0-9._-]*.",
+                "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has independent read-only reviewers judge every screenshot in parallel: a taste lens against a canned visual rubric, and, when alignment docs are configured, a design-system alignment lens against the design system those docs describe and link. The report is satisfied only when every lens is. It is a standalone loop, not part of the implementation workflow. A web-app component may declare its own components.<id>.design_review table with the same fields, selected with --component <id>; its id must match [A-Za-z0-9][A-Za-z0-9._-]*.",
                 "fields": {
                     "capture": "required non-empty argv list run from the source root without a shell, also for component tables, so a component command names its directory; it must write each variant's images to the directory named in AGENT_FLOW_DESIGN_VARIANTS (JSON objects with id, theme, viewport, width, height and absolute directory) under AGENT_FLOW_SCREENSHOTS_DIR. There is no screenshots setting: the directory is changes/current/design-review/screenshots when embedded and design-review/screenshots under machine-local state in stealth, with component scopes under design-review/components/<id>/screenshots.",
-                    "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, that the reviewer treats as authorities; they need not be registered in canonical_docs, and missing files fail when the review runs",
+                    "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, shared by both lenses as authorities; they need not be registered in canonical_docs, and missing files fail when the review runs",
+                    "taste": "optional table with only docs: source-relative Markdown paths of local taste rules given only to the taste lens",
+                    "alignment": "optional table with only a non-empty docs list: source-relative Markdown paths describing the design system (links such as a Figma library, which themes it covers directly and how others translate, component families, local components and deliberate deviations), given only to the alignment lens and enabling it; reviewers open linked sources with their own tools, and a needed but inaccessible source makes that lens incomplete",
                     "themes": 'optional non-empty list of unique ids matching [a-z][a-z0-9-]*; default ["light", "dark"]',
                     "viewports": "optional non-empty list of {id, width, height} tables with unique ids matching [a-z][a-z0-9-]* and positive integer sizes; default desktop 1440x900 and mobile 390x844",
                 },

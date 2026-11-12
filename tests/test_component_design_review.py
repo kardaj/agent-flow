@@ -76,6 +76,7 @@ def test_a_component_review_captures_and_judges_only_that_component(tmp_path: Pa
     if command[0] == "agent":
         report = json.loads(result.stdout)
         assert (report["component"], report["status"]) == ("web", "satisfied")
+        assert report["reviews"]["alignment"] is None
         assert report["capture"]["directory"] == str(directory)
     else:
         assert result.stdout.startswith("Design review (component web): satisfied")
@@ -176,7 +177,7 @@ def test_no_capture_reviews_only_the_components_existing_screenshots(tmp_path: P
 
     assert len(design.captures()) == 1
     assert report["capture"]["ran"] is False and [row["image_count"] for row in report["variants"]] == [2]
-    assert {entry["variant"] for entry in report["screenshots"]} == {"wide-light"}
+    assert {entry["variant"] for entry in report["reviews"]["taste"]["screenshots"]} == {"wide-light"}
 
 
 def test_stealth_component_screenshots_live_in_machine_local_state(tmp_path: Path) -> None:
@@ -215,8 +216,9 @@ def test_unreadable_images_are_defects_and_missing_states_keep_their_kind(tmp_pa
 
     report = json.loads(design.run("agent", "design-review", "--component", "web").stdout)
 
-    assert report["status"] == "needs work" and report["reviewer"]["repair"] is None
-    assert [item["kind"] for item in report["findings"]] == ["defect", "missing state"]
+    taste = report["reviews"]["taste"]
+    assert report["status"] == "needs work" and taste["reviewer"]["repair"] is None
+    assert [item["kind"] for item in taste["findings"]] == ["defect", "missing state"]
 
     silent = design_report(
         ["wide-light"], docs=["web/DESIGN.md"], unreadable=("wide-light/home.png",), status="satisfied"
