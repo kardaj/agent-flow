@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-12T16:37:40+01:00",
+  "review_agent_id": "01a1d065-fd5f-74e2-aebc-4cc3f22b2911",
+  "schema_version": 2,
+  "target": "changes/briefs/0034-two-lens-design-review-with-design-system-alignment.md",
+  "target_hash": "f0b31ad94daba2d565c91e324853d4ffb45e5e7fb87cf5a99336778f8017c6e9"
+}

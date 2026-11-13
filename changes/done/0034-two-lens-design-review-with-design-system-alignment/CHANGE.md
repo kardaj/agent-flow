@@ -2,10 +2,10 @@
 id: 0034-two-lens-design-review-with-design-system-alignment
 sequence: 34
 slug: two-lens-design-review-with-design-system-alignment
-status: todo
+status: done
 created_at: 2026-11-12T16:08:58+01:00
 started_at: 2026-11-12T16:45:33+01:00
-finished_at:
+finished_at: 2026-11-13T08:50:02+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
