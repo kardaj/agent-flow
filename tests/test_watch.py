@@ -95,12 +95,15 @@ class WatchWorld:
             self.world.env.update(saved)
 
     def path_without(self, *tools: str) -> str:
-        """A PATH holding the fake git, agent-flow and system tools, plus only the fake tools not named."""
+        """A PATH holding the fake git and agent-flow, plus only the fake tools not named.
+
+        System directories stay out: a CI runner may install a real `gh` there.
+        """
         only_git = self.world.base / "only-git"
         only_git.mkdir(exist_ok=True)
         if not (only_git / "git").exists():
             (only_git / "git").symlink_to(self.world.base / "bin" / "git")
-        directories = [str(only_git), str(Path(sys.executable).parent), "/usr/bin", "/bin"]
+        directories = [str(only_git), str(Path(sys.executable).parent)]
         if "gh" not in tools:
             directories.insert(0, str(self.github.directory))
         if "codex" not in tools:
