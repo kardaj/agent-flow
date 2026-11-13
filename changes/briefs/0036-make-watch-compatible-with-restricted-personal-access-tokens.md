@@ -4,9 +4,9 @@ sequence: 36
 slug: make-watch-compatible-with-restricted-personal-access-tokens
 status: todo
 created_at: 2026-11-13T11:13:38+01:00
-started_at:
+started_at: 2026-11-13T12:06:46+01:00
 finished_at:
-branch:
+branch: main
 project_flavor: python-lib
 contact_surfaces:
   - public_api

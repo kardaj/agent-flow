@@ -6,18 +6,18 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from agent_flow.adapters.clock import Clock
 from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter
-from agent_flow.adapters.github import Check, Comment, GitHubAdapter, GitHubError, PullRequest
+from agent_flow.adapters.github import Check, CheckSnapshot, Comment, GitHubAdapter, GitHubError, PullRequest
 from agent_flow.models import ProjectPaths
 from agent_flow.storage import digest, normalize_remote
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 ERROR_CODE = "watch_failed"
 POLL_SECONDS = 60
 SETTLE = timedelta(minutes=2)
@@ -53,9 +53,10 @@ class _Tracking:
     head: str | None = None
     head_found_at: datetime | None = None
     pull_request_found_at: datetime | None = None
-    checks_seen: set[str] = field(default_factory=set)
-    last_new_check_at: datetime | None = None
-    pending_reported: int | None = None
+    snapshots: list[CheckSnapshot] | None = None
+    last_check_change_at: datetime | None = None
+    counts_reported: dict[str, tuple[int, int]] = field(default_factory=dict)
+    details_unavailable: set[str] = field(default_factory=set)
     comments_seen: set[str] = field(default_factory=set)
     last_new_comment_at: datetime | None = None
     waiting_for: str = ""
@@ -177,6 +178,20 @@ def _check_row(check: Check) -> dict[str, Any]:
     return {"name": check.name, "kind": check.kind, "conclusion": check.conclusion, "url": check.url}
 
 
+def _snapshot_row(snapshot: CheckSnapshot, details_available: bool) -> dict[str, Any]:
+    return {
+        "repository": snapshot.repository,
+        "state": snapshot.state,
+        "total": snapshot.total,
+        "pending": snapshot.pending,
+        "failed": snapshot.failed,
+        "check_runs": snapshot.check_runs,
+        "commit_statuses": snapshot.commit_statuses,
+        "details_available": details_available,
+        "url": f"https://github.com/{snapshot.repository}/commit/{snapshot.commit}/checks",
+    }
+
+
 class Watch:
     """One blocking watch: poll the current branch until something is worth an agent's attention."""
 
@@ -280,44 +295,57 @@ class Watch:
     ) -> dict[str, Any] | None:
         if head != tracking.head:
             tracking.head, tracking.head_found_at = head, now
-            tracking.checks_seen, tracking.last_new_check_at, tracking.pending_reported = set(), None, None
+            tracking.snapshots, tracking.last_check_change_at, tracking.counts_reported = None, None, {}
             self.progress(f"Found new head {head}")
         if request is None and not tracking.default_branch:
             self._waiting(tracking, f"Waiting for a pull request for {tracking.target.remote_branch}")
             return None
-        checks = self._checks(tracking, request, head)
-        polled = {check.key for check in checks}
-        new = polled - tracking.checks_seen
-        if new:
-            tracking.checks_seen |= new
-            tracking.last_new_check_at = now
-        pending = sum(not check.finished for check in checks)
-        if pending != tracking.pending_reported:
-            tracking.pending_reported = pending
-            self.progress(f"Checks on {head[:12]}: {len(checks)} known, {pending} pending")
+        snapshots = self._snapshots(tracking, request, head)
+        self._observe_checks(tracking, snapshots, now)
         assert tracking.head_found_at is not None
         settle_start = max(tracking.head_found_at, tracking.pull_request_found_at or tracking.head_found_at)
-        quiet = tracking.last_new_check_at is None or now - tracking.last_new_check_at >= SETTLE
-        if pending or now - settle_start < SETTLE or not quiet:
+        assert tracking.last_check_change_at is not None
+        quiet = now - tracking.last_check_change_at >= SETTLE
+        if any(snapshot.pending for snapshot in snapshots) or now - settle_start < SETTLE or not quiet:
             return None
         since = tracking.previous.get("cursor")
         cursor = self.clock.now()
         comments = [] if request is None else comments_since(self.github.comments(request, since), since)
-        checks = self._checks(tracking, request, head)
-        if {check.key for check in checks} != polled or any(not check.finished for check in checks):
+        checks: list[Check] = []
+        summary: list[dict[str, Any]] = []
+        for snapshot in snapshots:
+            details = self.github.checks(snapshot.repository, head)
+            checks.extend(details.checks)
+            summary.append(_snapshot_row(snapshot, details.available))
+            if not details.available and snapshot.repository not in tracking.details_unavailable:
+                tracking.details_unavailable.add(snapshot.repository)
+                self.progress(
+                    f"Named check details unavailable for {snapshot.repository}: permission denied; using aggregates"
+                )
+        final = self._snapshots(tracking, request, head)
+        if self._observe_checks(tracking, final, self.clock.now()):
             return None
         if self.github.branch_head(tracking.target.repository, tracking.target.remote_branch) != head:
             return None
-        return self._finish("checks_finished", tracking, started, head, request, checks, comments, cursor)
+        return self._finish("checks_finished", tracking, started, head, request, checks, comments, cursor, summary)
 
-    def _checks(self, tracking: _Tracking, request: PullRequest | None, head: str) -> list[Check]:
-        """Checks on `head` in the branch's repository and, for a fork pull request, in the parent."""
+    def _snapshots(self, tracking: _Tracking, request: PullRequest | None, head: str) -> list[CheckSnapshot]:
+        """Aggregate checks in the branch's repository and, for a fork PR, in the parent."""
         repositories = dict.fromkeys([tracking.target.repository, *([request.repository] if request else [])])
-        return [
-            replace(check, key=f"{repository}:{check.key}")
-            for repository in repositories
-            for check in self.github.checks(repository, head)
-        ]
+        return [self.github.check_snapshot(repository, head) for repository in repositories]
+
+    def _observe_checks(self, tracking: _Tracking, snapshots: list[CheckSnapshot], now: datetime) -> bool:
+        changed = snapshots != tracking.snapshots
+        if changed:
+            tracking.snapshots, tracking.last_check_change_at = snapshots, now
+        for snapshot in snapshots:
+            counts = snapshot.total, snapshot.pending
+            if tracking.counts_reported.get(snapshot.repository) != counts:
+                tracking.counts_reported[snapshot.repository] = counts
+                self.progress(
+                    f"Checks on {snapshot.commit[:12]}: {snapshot.total} known, {snapshot.pending} pending ({snapshot.repository})"
+                )
+        return changed
 
     def _new_comments(
         self, tracking: _Tracking, now: datetime, started: datetime, head: str, request: PullRequest
@@ -351,14 +379,16 @@ class Watch:
         checks: list[Check],
         comments: list[Comment],
         cursor: datetime,
+        check_summary: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         summary = self._summary(status, tracking, started, head, request)
         summary["checks"] = [_check_row(check) for check in checks]
+        summary["check_summary"] = check_summary
         summary["comments"] = [_comment_row(comment) for comment in comments]
         _save_previous(
             state_file(self.paths, tracking.target.branch),
             {
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": 1,
                 "branch": tracking.target.branch,
                 "head": head,
                 "cursor": _iso(cursor),
@@ -383,6 +413,7 @@ class Watch:
             if request is None
             else {"number": request.number, "url": request.url, "state": request.state},
             "checks": [],
+            "check_summary": None,
             "comments": [],
             "since": tracking.previous.get("cursor"),
             "started_at": _iso(started),

@@ -405,11 +405,13 @@ state = json.loads(pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).read_text())
 args = sys.argv[1:]
 with open(os.environ["FAKE_GITHUB_STATE"] + ".calls", "a") as calls:
     calls.write(json.dumps(args) + "\n")
+with open(os.environ["FAKE_GITHUB_STATE"] + ".routes", "a") as routes:
+    routes.write(json.dumps(os.environ.get("GH_REPO")) + "\n")
 if args[:1] != ["api"]:
     print("unexpected gh command: " + repr(args), file=sys.stderr)
     sys.exit(90)
 selector = args[args.index("--jq") + 1] if "--jq" in args else None
-parts = urlsplit(args[-1])
+parts = urlsplit("graphql" if "graphql" in args else args[-1])
 query = {key: values[0] for key, values in parse_qs(parts.query).items()}
 path = parts.path
 if state.get("fail") and state.get("fail_endpoint") in (None, path):
@@ -430,7 +432,34 @@ def check_runs(runs):
         if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
             latest[run["name"]] = run
     return [run for run in runs if latest[run["name"]] is run]
+def aggregate():
+    fields = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
+    name, head = fields["owner"] + "/" + fields["name"], fields["commit"]
+    if os.environ.get("GH_REPO") != name or "nodes" in fields["query"]:
+        print("wrong GraphQL route or privileged node query", file=sys.stderr)
+        sys.exit(90)
+    source = repo(name)
+    if head in source.get("aggregate_responses", {}):
+        return source["aggregate_responses"][head]
+    runs, statuses = {}, {}
+    for run in check_runs(source["check_runs"].get(head, [])):
+        state = (run["conclusion"] or run["status"]).upper()
+        runs[state] = runs.get(state, 0) + 1
+    for status in source["statuses"].get(head, []):
+        state = status["state"].upper()
+        statuses[state] = statuses.get(state, 0) + 1
+    overall = "PENDING" if any(s in runs for s in ("IN_PROGRESS", "PENDING", "QUEUED", "WAITING")) or any(s in statuses for s in ("PENDING", "EXPECTED")) else "SUCCESS"
+    if any(s in runs for s in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE")) or any(s in statuses for s in ("FAILURE", "ERROR")):
+        overall = "FAILURE"
+    contexts = {
+        "totalCount": sum(runs.values()) + sum(statuses.values()),
+        "checkRunCount": sum(runs.values()), "statusContextCount": sum(statuses.values()),
+        "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
+        "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
+    }
+    return {"data": {"repository": {"object": {"oid": head, "statusCheckRollup": {"state": overall, "contexts": contexts}}}}}
 routes = [
+    (r"graphql", lambda m: aggregate()),
     (r"repos/([^/]+/[^/]+)", lambda m: {"full_name": m[1], "default_branch": repo(m[1])["default_branch"], **({"parent": {"full_name": repo(m[1])["parent"]}} if repo(m[1]).get("parent") else {})}),
     (r"repos/([^/]+/[^/]+)/git/ref/heads/(.+)", lambda m: {"object": {"sha": repo(m[1])["refs"][unquote(m[2])]}} if unquote(m[2]) in repo(m[1])["refs"] else not_found()),
     (r"repos/([^/]+/[^/]+)/pulls", lambda m: [pr for pr in repo(m[1])["pulls"] if pr["head_label"] == query["head"]]),
@@ -465,6 +494,8 @@ if selector is None:
     print(json.dumps(value))
 else:
     items = value if selector == ".[]" else value[re.fullmatch(r"\.(\w+)\[\]", selector)[1]]
+    if "--paginate" not in args:
+        items = items[:100]
     for item in items:
         print(json.dumps(item))
 """
@@ -629,6 +660,89 @@ class FakeGitHub:
         self.reload()
         self.state["fail"], self.state["fail_endpoint"] = message, endpoint
         self.save()
+
+    def aggregate_response(self, repository: str, head: str, response: dict[str, Any]) -> None:
+        """A hosted response condition, including malformed or partially inaccessible GraphQL data."""
+        self.reload()
+        self.state["repos"][repository].setdefault("aggregate_responses", {})[head] = response
+        self.save()
+
+    def aggregate(
+        self,
+        repository: str,
+        head: str,
+        *,
+        runs: dict[str, int] | None = None,
+        statuses: dict[str, int] | None = None,
+        state: str = "SUCCESS",
+        null_rollup: bool = False,
+    ) -> None:
+        """Aggregate scope may include historical attempts not present in latest-only details."""
+        runs, statuses = runs or {}, statuses or {}
+        contexts = {
+            "totalCount": sum(runs.values()) + sum(statuses.values()),
+            "checkRunCount": sum(runs.values()),
+            "statusContextCount": sum(statuses.values()),
+            "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
+            "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
+        }
+        self.aggregate_response(
+            repository,
+            head,
+            {
+                "data": {
+                    "repository": {
+                        "object": {
+                            "oid": head,
+                            "statusCheckRollup": None if null_rollup else {"state": state, "contexts": contexts},
+                        }
+                    }
+                }
+            },
+        )
+
+    def deny_check_details(self, repository: str, head: str) -> None:
+        """The PAT can read aggregates but cannot list individual check runs."""
+        self.fail(
+            "gh: Resource not accessible by personal access token (HTTP 403)",
+            endpoint=f"repos/{repository}/commits/{head}/check-runs",
+        )
+
+    def invalid_aggregate(self, repository: str, head: str, condition: str) -> None:
+        """Corrupt one part of an otherwise valid hosted response."""
+        self.aggregate(repository, head, runs={"SUCCESS": 1})
+        self.reload()
+        response = self.state["repos"][repository]["aggregate_responses"][head]
+        commit = response["data"]["repository"]["object"]
+        contexts = commit["statusCheckRollup"]["contexts"]
+        mutations = {
+            "missing_commit": (response["data"]["repository"], "object", None),
+            "missing_repository": (response["data"], "repository", None),
+            "errors": (response, "errors", [{"message": "test-partial access denied"}]),
+            "wrong_commit": (commit, "oid", "0" * 40),
+            "total": (contexts, "totalCount", 2),
+            "negative": (contexts["checkRunCountsByState"][0], "count", -1),
+            "boolean": (contexts, "totalCount", True),
+            "unknown_state": (contexts["checkRunCountsByState"][0], "state", "TEST_UNKNOWN"),
+            "duplicate": (contexts, "checkRunCountsByState", contexts["checkRunCountsByState"] * 2),
+            "null_counts": (contexts, "checkRunCountsByState", None),
+            "rollup_state": (commit["statusCheckRollup"], "state", "TEST_UNKNOWN"),
+        }
+        target, key, value = mutations[condition]
+        target[key] = value
+        self.save()
+
+    def invalid_check_details(
+        self, repository: str, head: str, *, field: str = "status", value: Any = "test-unknown"
+    ) -> None:
+        self.reload()
+        row = {"id": 1, "name": "tests", "status": "completed", "conclusion": "success", field: value}
+        self.state["repos"][repository]["check_runs"][head] = [row]
+        self.save()
+
+    def routed_repositories(self) -> list[str | None]:
+        path = Path(str(self.state_path) + ".routes")
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def calls(self) -> list[list[str]]:
         path = Path(str(self.state_path) + ".calls")

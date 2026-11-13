@@ -1393,7 +1393,7 @@ def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> N
 def agent_watch() -> None:
     """Wait for checks on a newly pushed head, new PR comments, or a merge or close, then print one JSON summary."""
     from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.watch import ERROR_CODE, Watch
+    from agent_flow.watch import ERROR_CODE, SCHEMA_VERSION, Watch
 
     adapters = _adapters()
     try:
@@ -1408,7 +1408,7 @@ def agent_watch() -> None:
         failed = False
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
         message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
-        report = {"schema_version": 1, "error": {"code": ERROR_CODE, "message": message}}
+        report = {"schema_version": SCHEMA_VERSION, "error": {"code": ERROR_CODE, "message": message}}
         failed = True
     summary = json.dumps(report, indent=2, sort_keys=True)
     thread = os.environ.get(THREAD_VARIABLE)

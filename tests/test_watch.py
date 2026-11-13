@@ -138,7 +138,7 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
 
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout) == {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "checks_finished",
         "repository": REPO,
         "remote": "origin",
@@ -148,6 +148,19 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
         "checks": [
             {"name": "tests", "kind": "check_run", "conclusion": "failure", "url": "https://ci.example/1"},
             {"name": "lint", "kind": "status", "conclusion": "success", "url": "https://status.example/lint"},
+        ],
+        "check_summary": [
+            {
+                "repository": REPO,
+                "state": "FAILURE",
+                "total": 2,
+                "pending": 0,
+                "failed": 1,
+                "check_runs": {"FAILURE": 1},
+                "commit_statuses": {"SUCCESS": 1},
+                "details_available": True,
+                "url": f"https://github.com/{REPO}/commit/{H1}/checks",
+            }
         ],
         "comments": [
             {
@@ -176,7 +189,7 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
         ],
         "since": None,
         "started_at": clock.stamp(0),
-        "finished_at": clock.stamp(3),
+        "finished_at": clock.stamp(5),
     }
     assert "Watching example/project branch feature (remote origin)" in result.stderr
     assert f"Found pull request {url}" in result.stderr
@@ -297,7 +310,7 @@ def test_a_late_pull_request_restarts_the_settle_window_and_its_checks_are_waite
     report = world.report(clock)
 
     assert [check["name"] for check in report["checks"]] == ["pr-ci"]
-    assert report["finished_at"] == clock.stamp(13)
+    assert report["finished_at"] == clock.stamp(14)
 
 
 def test_a_head_without_checks_reports_an_empty_list_two_minutes_after_head_and_pull_request(
@@ -325,7 +338,7 @@ def test_a_check_registering_after_another_finished_is_waited_for(world: WatchWo
         ("fast", "success"),
         ("slow", "failure"),
     ]
-    assert report["finished_at"] == clock.stamp(4)
+    assert report["finished_at"] == clock.stamp(5)
 
 
 def test_a_second_push_while_checks_are_pending_reports_only_the_newest_head(world: WatchWorld) -> None:
@@ -361,7 +374,7 @@ def test_a_check_registering_while_the_report_is_collected_is_waited_for(world: 
         ("fast", "success"),
         ("late", "failure"),
     ]
-    assert report["finished_at"] == clock.stamp(5)
+    assert report["finished_at"] == clock.stamp(6)
 
 
 def test_a_rerun_replaces_the_earlier_run_of_its_check_and_is_waited_for(world: WatchWorld) -> None:
@@ -376,7 +389,7 @@ def test_a_rerun_replaces_the_earlier_run_of_its_check_and_is_waited_for(world: 
     assert [(check["name"], check["conclusion"], check["url"]) for check in report["checks"]] == [
         ("tests", "success", "https://ci.example/2")
     ]
-    assert report["finished_at"] == clock.stamp(6)
+    assert report["finished_at"] == clock.stamp(8)
 
 
 def test_a_push_while_the_report_is_collected_is_not_reported_as_the_superseded_head(world: WatchWorld) -> None:
@@ -394,7 +407,7 @@ def test_a_push_while_the_final_checks_are_read_is_not_reported_as_the_supersede
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
     clock = FakeClock()
-    clock.at(2, lambda: world.github.push_during("/check-runs", REPO, "feature", H2, skip=1))
+    clock.at(2, lambda: world.github.push_during("graphql", REPO, "feature", H2, skip=1))
 
     report = world.report(clock)
 
@@ -498,7 +511,7 @@ def test_checks_running_in_the_fork_are_waited_for_beside_those_of_the_parent(wo
         ("fork-ci", "failure"),
         ("upstream-ci", "success"),
     ]
-    assert report["finished_at"] == clock.stamp(10)
+    assert report["finished_at"] == clock.stamp(12)
 
 
 def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request(world: WatchWorld) -> None:
@@ -512,7 +525,7 @@ def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request
 
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout) == {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "checks_finished",
         "repository": REPO,
         "remote": "origin",
@@ -520,10 +533,23 @@ def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request
         "head": H1,
         "pull_request": None,
         "checks": [{"name": "tests", "kind": "check_run", "conclusion": "failure", "url": "https://ci.example/1"}],
+        "check_summary": [
+            {
+                "repository": REPO,
+                "state": "FAILURE",
+                "total": 1,
+                "pending": 0,
+                "failed": 1,
+                "check_runs": {"FAILURE": 1},
+                "commit_statuses": {},
+                "details_available": True,
+                "url": f"https://github.com/{REPO}/commit/{H1}/checks",
+            }
+        ],
         "comments": [],
         "since": None,
         "started_at": clock.stamp(0),
-        "finished_at": clock.stamp(3),
+        "finished_at": clock.stamp(5),
     }
     assert "Watching example/project branch main (remote origin); default branch, no pull request needed" in (
         result.stderr
@@ -535,9 +561,9 @@ def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request
         "schema_version": 1,
         "branch": "main",
         "head": H1,
-        "cursor": clock.stamp(3),
+        "cursor": clock.stamp(5),
         "status": "checks_finished",
-        "reported_at": clock.stamp(3),
+        "reported_at": clock.stamp(5),
     }
 
     later = FakeClock(start="2026-01-01T01:00:00+00:00")
@@ -551,7 +577,7 @@ def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request
 
     report = json.loads(second.stdout)
     assert (report["status"], report["head"], report["pull_request"]) == ("checks_finished", H2, None)
-    assert (report["since"], report["finished_at"]) == (clock.stamp(3), later.stamp(7))
+    assert (report["since"], report["finished_at"]) == (clock.stamp(5), later.stamp(7))
     assert f"Found new head {H1}" not in second.stderr
 
 
@@ -581,7 +607,7 @@ def test_a_default_branch_renamed_during_the_watch_keeps_the_value_read_when_fol
     report = world.report(clock)
 
     assert (report["status"], report["head"], report["pull_request"]) == ("checks_finished", H1, None)
-    assert report["finished_at"] == clock.stamp(3)
+    assert report["finished_at"] == clock.stamp(5)
     assert [call[-1] for call in world.github.calls()].count(f"repos/{REPO}") == 1
 
 
@@ -606,7 +632,7 @@ def test_a_default_branch_reports_only_the_newest_head_and_waits_for_its_late_ch
         ("fast", "success"),
         ("slow", "failure"),
     ]
-    assert report["finished_at"] == clock.stamp(4)
+    assert report["finished_at"] == clock.stamp(6)
 
 
 @pytest.mark.parametrize(("merged", "status"), [(True, "merged"), (False, "closed")])
@@ -710,7 +736,7 @@ def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_sessi
 @pytest.mark.parametrize(
     ("status", "failing", "progress"),
     [
-        ([], f"repos/{REPO}/commits/{H1}/check-runs", f"Found new head {H1}"),
+        ([], "graphql", f"Found new head {H1}"),
         (["?? notes.txt"], f"repos/{REPO}/pulls", f"Waiting for a push: local work is not in {H1}"),
     ],
     ids=["adopted-checks-read-without-a-pull-request", "dirty-tree-waits-for-a-push"],
@@ -898,6 +924,276 @@ def test_other_remotes_are_not_github(url: str) -> None:
     assert github_repository(url) is None
 
 
+@pytest.mark.parametrize("default_branch", [False, True])
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancelled"])
+def test_restricted_tokens_report_aggregate_results_and_queue_the_same_summary(
+    world: WatchWorld, default_branch: bool, outcome: str
+) -> None:
+    if default_branch:
+        world.checkout_branch("main")
+        world.push(REPO, "main", H1)
+    else:
+        world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests", conclusion=outcome)
+    world.github.deny_check_details(REPO, H1)
+    clock = FakeClock()
+
+    result = world.watch(clock, CODEX_THREAD_ID="test-thread", GH_REPO="wrong/repository")
+
+    assert result.exit_code == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["schema_version"] == 2
+    assert (report["status"], report["head"], report["checks"]) == ("checks_finished", H1, [])
+    assert (report["pull_request"] is None) == default_branch
+    assert report["check_summary"] == [
+        {
+            "repository": REPO,
+            "state": "SUCCESS" if outcome == "success" else "FAILURE",
+            "total": 1,
+            "pending": 0,
+            "failed": 0 if outcome == "success" else 1,
+            "check_runs": {outcome.upper(): 1},
+            "commit_statuses": {},
+            "details_available": False,
+            "url": f"https://github.com/{REPO}/commit/{H1}/checks",
+        }
+    ]
+    assert report["finished_at"] == clock.stamp(2)
+    assert "Named check details unavailable" in result.stderr
+    assert "permission denied; using aggregates" in result.stderr
+    assert json.loads(world.codex.calls()[0][4]) == report
+    assert set(world.github.routed_repositories()) == {REPO}
+    [saved] = (Path(world.paths["current"]) / "watch").glob("*.json")
+    assert json.loads(saved.read_text())["head"] == H1
+    assert json.loads(saved.read_text())["schema_version"] == 1
+
+
+def test_a_failure_does_not_finish_while_other_aggregate_work_is_pending(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.deny_check_details(REPO, H1)
+    world.github.aggregate(REPO, H1, runs={"FAILURE": 1, "WAITING": 1}, state="FAILURE")
+    clock = FakeClock()
+    clock.at(3, lambda: world.github.aggregate(REPO, H1, runs={"FAILURE": 1, "SUCCESS": 1}, state="FAILURE"))
+
+    result = world.watch(clock)
+
+    assert result.exit_code == 0
+    report = json.loads(result.stdout)
+    assert (report["status"], report["finished_at"]) == ("checks_finished", clock.stamp(5))
+    assert (report["check_summary"][0]["failed"], report["check_summary"][0]["pending"]) == (1, 0)
+    assert "2 known, 1 pending" in result.stderr
+
+
+@pytest.mark.parametrize("null_rollup", [False, True])
+def test_zero_aggregate_counts_explicitly_report_no_ci_even_when_details_are_denied(
+    world: WatchWorld, null_rollup: bool
+) -> None:
+    world.pushed_pull_request()
+    world.github.aggregate(REPO, H1, null_rollup=null_rollup)
+    world.github.deny_check_details(REPO, H1)
+
+    report = world.report(FakeClock())
+
+    [summary] = report["check_summary"]
+    assert (summary["total"], summary["pending"], summary["failed"]) == (0, 0, 0)
+    assert summary["state"] == (None if null_rollup else "SUCCESS")
+    assert summary["check_runs"] == summary["commit_statuses"] == {}
+    assert summary["details_available"] is False
+    assert report["checks"] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "state", "failed"),
+    [
+        ("runs", state, 1)
+        for state in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE")
+    ]
+    + [("runs", state, 0) for state in ("SUCCESS", "NEUTRAL", "SKIPPED", "COMPLETED")]
+    + [("statuses", state, int(state != "SUCCESS")) for state in ("SUCCESS", "FAILURE", "ERROR")],
+)
+def test_terminal_provider_states_preserve_counts_and_exit_zero(
+    world: WatchWorld, source: str, state: str, failed: int
+) -> None:
+    world.pushed_pull_request()
+    world.github.aggregate(REPO, H1, **{source: {state: 1}}, state="FAILURE" if failed else "SUCCESS")
+
+    result = world.watch(FakeClock())
+
+    assert result.exit_code == 0
+    report = json.loads(result.stdout)
+    assert report["status"] == "checks_finished"
+    [summary] = report["check_summary"]
+    assert (summary["total"], summary["pending"], summary["failed"]) == (1, 0, failed)
+    assert summary["check_runs" if source == "runs" else "commit_statuses"] == {state: 1}
+
+
+@pytest.mark.parametrize(
+    ("source", "state"),
+    [("runs", state) for state in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING")]
+    + [("statuses", state) for state in ("PENDING", "EXPECTED")],
+)
+def test_pending_provider_states_wait_for_a_terminal_snapshot_and_two_quiet_minutes(
+    world: WatchWorld, source: str, state: str
+) -> None:
+    world.pushed_pull_request()
+    world.github.aggregate(REPO, H1, **{source: {state: 1}}, state="PENDING")
+    clock = FakeClock()
+    clock.at(3, lambda: world.github.aggregate(REPO, H1, **{source: {"SUCCESS": 1}}))
+
+    report = world.report(clock)
+
+    assert (report["status"], report["finished_at"]) == ("checks_finished", clock.stamp(5))
+    assert report["check_summary"][0]["pending"] == 0
+
+
+def test_latest_details_can_be_complete_when_aggregate_counts_include_superseded_attempts(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests", conclusion="failure")
+    world.github.check_run(REPO, H1, 2, "tests", conclusion="success")
+    world.github.aggregate(REPO, H1, runs={"FAILURE": 1, "SUCCESS": 1})
+
+    report = world.report(FakeClock())
+
+    assert report["checks"] == [
+        {"name": "tests", "kind": "check_run", "conclusion": "success", "url": "https://ci.example/2"}
+    ]
+    assert report["check_summary"][0]["total"] == 2
+    assert report["check_summary"][0]["failed"] == 1
+    assert report["check_summary"][0]["details_available"] is True
+    assert report["finished_at"] == FakeClock().stamp(2)
+
+
+def test_an_unobservable_replacement_does_not_restart_aggregate_settling(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
+    clock = FakeClock()
+    clock.at(1, lambda: world.github.check_run(REPO, H1, 2, "tests", conclusion="success"))
+
+    report = world.report(clock)
+
+    assert report["finished_at"] == clock.stamp(2)
+    assert report["checks"][0]["url"] == "https://ci.example/2"
+
+
+def test_a_fork_preserves_per_repository_counts_and_mixed_detail_permissions(world: WatchWorld) -> None:
+    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
+    world.world.save()
+    world.github.repository("me/project", parent=REPO)
+    world.push("me/project", "feature", H1)
+    world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
+    world.github.check_run("me/project", H1, 1, "tests", conclusion="success")
+    world.github.check_run(REPO, H1, 1, "tests", conclusion="failure")
+    world.github.deny_check_details(REPO, H1)
+
+    report = world.report(FakeClock())
+
+    assert [
+        (row["repository"], row["total"], row["failed"], row["details_available"]) for row in report["check_summary"]
+    ] == [
+        ("me/project", 1, 0, True),
+        (REPO, 1, 1, False),
+    ]
+    assert report["checks"] == [
+        {"name": "tests", "kind": "check_run", "conclusion": "success", "url": "https://ci.example/1"}
+    ]
+    assert set(world.github.routed_repositories()) == {"me/project", REPO}
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "missing_commit",
+        "missing_repository",
+        "errors",
+        "wrong_commit",
+        "total",
+        "negative",
+        "boolean",
+        "unknown_state",
+        "duplicate",
+        "null_counts",
+        "rollup_state",
+    ],
+)
+def test_invalid_required_aggregates_fail_the_installed_cli_without_saving_a_report(
+    world: WatchWorld, condition: str
+) -> None:
+    world.pushed_pull_request()
+    world.github.invalid_aggregate(REPO, H1, condition)
+
+    result = world.run("agent", "watch", ok=False)
+
+    report = json.loads(result.stdout)
+    assert report["schema_version"] == 2
+    assert report["error"]["code"] == "watch_failed"
+    assert "invalid/incomplete GitHub check summary" in report["error"]["message"]
+    assert not (Path(world.paths["current"]) / "watch").exists()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "gh: Bad credentials (HTTP 401)",
+        "gh: API rate limit exceeded (HTTP 403)",
+        "gh: Secondary rate limit (HTTP 403)",
+        "gh: Not Found (HTTP 404)",
+        "gh: Forbidden (HTTP 403)",
+        "gh: Bad gateway (HTTP 502)",
+    ],
+)
+def test_optional_detail_errors_other_than_identified_permission_denial_fail_visibly(
+    world: WatchWorld, message: str
+) -> None:
+    world.pushed_pull_request()
+    world.github.fail(message, endpoint=f"repos/{REPO}/commits/{H1}/check-runs")
+
+    result = world.watch(FakeClock())
+
+    assert result.exit_code != 0
+    assert json.loads(result.stdout)["error"]["code"] == "watch_failed"
+    assert message in result.stdout
+    assert not (Path(world.paths["current"]) / "watch").exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("status", "test-unknown"), ("status", []), ("name", None), ("id", True), ("details_url", 3)]
+)
+def test_malformed_optional_details_fail_instead_of_becoming_unavailable(
+    world: WatchWorld, field: str, value: Any
+) -> None:
+    world.pushed_pull_request()
+    world.github.invalid_check_details(REPO, H1, field=field, value=value)
+    world.github.aggregate(REPO, H1, runs={"SUCCESS": 1})
+
+    result = world.watch(FakeClock())
+
+    assert result.exit_code != 0
+    assert "invalid GitHub check-run details" in json.loads(result.stdout)["error"]["message"]
+
+
+def test_optional_latest_details_include_every_page(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    for index in range(101):
+        world.github.check_run(REPO, H1, index, f"tests-{index}", conclusion="success")
+
+    report = world.report(FakeClock())
+
+    assert len(report["checks"]) == 101
+    assert report["checks"][-1]["name"] == "tests-100"
+    assert report["check_summary"][0]["total"] == 101
+    assert report["check_summary"][0]["details_available"] is True
+
+
+def test_a_required_aggregate_permission_denial_cannot_degrade_to_no_checks(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.fail("gh: Resource not accessible by personal access token (HTTP 403)", endpoint="graphql")
+
+    result = world.run("agent", "watch", ok=False)
+
+    assert json.loads(result.stdout)["error"]["code"] == "watch_failed"
+    assert not (Path(world.paths["current"]) / "watch").exists()
+
+
 EXTERNAL_FEEDBACK = [
     "## External Feedback",
     " watch` in the background",
@@ -907,6 +1203,11 @@ EXTERNAL_FEEDBACK = [
     "`pr-comment` entry",
     "skipping comments already recorded by URL",
     "never as passing checks",
+    "Schema-2 `check_summary`",
+    "An empty `checks` list alone does not mean no CI ran or passed",
+    "When details are unavailable, report that limitation",
+    "missing details do not establish that nothing is actionable or that triage is complete",
+    "latest-only rows",
     "separate Markdown file next to its review target",
     "When nothing is actionable",
     "watch again without changing code",
