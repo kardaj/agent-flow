@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-12T23:04:49+01:00",
+  "review_agent_id": "01a1d1c8-fb42-79d1-8e41-0fd264ef0828",
+  "schema_version": 2,
+  "target": "changes/briefs/0035-watch-the-default-branch-without-waiting-for-a-pull-request.md",
+  "target_hash": "c74846cd0ced3c08e6e64ae06a66efd02dd73d3bc496253f271f82bb89f5a571"
+}

@@ -2,10 +2,10 @@
 id: 0035-watch-the-default-branch-without-waiting-for-a-pull-request
 sequence: 35
 slug: watch-the-default-branch-without-waiting-for-a-pull-request
-status: todo
+status: done
 created_at: 2026-11-12T22:32:18+01:00
 started_at: 2026-11-13T08:50:06+01:00
-finished_at:
+finished_at: 2026-11-13T11:13:00+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
@@ -98,6 +98,7 @@ Brief 0032 specified the watch around pull requests: `docs/external-review.md` r
 - The user decided that the first-head rule applies to every branch with no previous report, decided once when the watch starts following the branch, with a clean tree meaning no tracked changes and no untracked files Git does not ignore (2026-11-12).
 - The user decided that on the default branch a `checks_finished` summary without a pull request and with nothing actionable ends the external feedback loop, and that a fix is followed by a new watch waiting for its push (2026-11-12).
 - The user approved the stderr progress lines and the non-goals above (2026-11-12).
+- The user decided that watch outcomes that need waiting are tested in-process with a simulated clock injected through `CliAdapters`, and that immediate outcomes and failures run through the installed CLI, as in brief 0032 and `docs/testing.md` (2026-11-13).
 - Risk: a checkout with stray untracked files keeps a first watch waiting for the next push even when the work is already pushed; the waiting line names the reason and `timed_out` still bounds the wait.
 
 ## High-Level Implementation Notes
@@ -116,7 +117,7 @@ Brief 0032 specified the watch around pull requests: `docs/external-review.md` r
 - A first watch on any branch adopts the current remote head only when local `HEAD` equals it and the tree is clean, and otherwise waits for the next push.
 - The summary schema is unchanged; new GitHub and Git read failures surface as `watch_failed`.
 - Stderr shows the default-branch, waiting-for-push and pending-check lines.
-- `docs/external-review.md`, `docs/contact-surfaces.md`, `docs/prompt-workflow-philosophy.md` and the implementation prompt describe the default-branch outcome, the first-head rule and the loop ending for summaries without a pull request; installed CLI tests cover the scenarios above.
+- `docs/external-review.md`, `docs/contact-surfaces.md`, `docs/prompt-workflow-philosophy.md` and the implementation prompt describe the default-branch outcome, the first-head rule and the loop ending for summaries without a pull request; tests cover the scenarios above, with outcomes that need waiting run in-process through `CliAdapters` with a simulated clock and every other system a real subprocess, and immediate outcomes and failures run through the installed CLI.
 
 ## Review Checklist
 
