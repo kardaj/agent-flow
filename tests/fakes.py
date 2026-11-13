@@ -290,6 +290,9 @@ if root is None:
     sys.exit(128)
 data = state[str(root)]
 args = sys.argv[1:]
+if " ".join(args) in data.get("fail", {}):
+    print(data["fail"][" ".join(args)], file=sys.stderr)
+    sys.exit(128)
 if args == ["rev-parse", "--show-toplevel"]: print(root)
 elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
 elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
@@ -298,6 +301,8 @@ elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
 elif args == ["remote"]: print("\\n".join(data["remotes"]))
 elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
 elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
+    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", [])))
 elif args[:2] == ["config", "--get"]:
     value = data.get("config", {}).get(args[2])
     if value is None: sys.exit(1)
@@ -400,9 +405,6 @@ state = json.loads(pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).read_text())
 args = sys.argv[1:]
 with open(os.environ["FAKE_GITHUB_STATE"] + ".calls", "a") as calls:
     calls.write(json.dumps(args) + "\n")
-if state.get("fail"):
-    print(state["fail"], file=sys.stderr)
-    sys.exit(1)
 if args[:1] != ["api"]:
     print("unexpected gh command: " + repr(args), file=sys.stderr)
     sys.exit(90)
@@ -410,6 +412,9 @@ selector = args[args.index("--jq") + 1] if "--jq" in args else None
 parts = urlsplit(args[-1])
 query = {key: values[0] for key, values in parse_qs(parts.query).items()}
 path = parts.path
+if state.get("fail") and state.get("fail_endpoint") in (None, path):
+    print(state["fail"], file=sys.stderr)
+    sys.exit(1)
 repos = state["repos"]
 def not_found():
     print("gh: Not Found (HTTP 404)", file=sys.stderr)
@@ -426,7 +431,7 @@ def check_runs(runs):
             latest[run["name"]] = run
     return [run for run in runs if latest[run["name"]] is run]
 routes = [
-    (r"repos/([^/]+/[^/]+)", lambda m: {"full_name": m[1], **({"parent": {"full_name": repo(m[1])["parent"]}} if repo(m[1]).get("parent") else {})}),
+    (r"repos/([^/]+/[^/]+)", lambda m: {"full_name": m[1], "default_branch": repo(m[1])["default_branch"], **({"parent": {"full_name": repo(m[1])["parent"]}} if repo(m[1]).get("parent") else {})}),
     (r"repos/([^/]+/[^/]+)/git/ref/heads/(.+)", lambda m: {"object": {"sha": repo(m[1])["refs"][unquote(m[2])]}} if unquote(m[2]) in repo(m[1])["refs"] else not_found()),
     (r"repos/([^/]+/[^/]+)/pulls", lambda m: [pr for pr in repo(m[1])["pulls"] if pr["head_label"] == query["head"]]),
     (r"repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs", lambda m: {"check_runs": check_runs(repo(m[1])["check_runs"].get(m[2], []))}),
@@ -501,16 +506,23 @@ class FakeGitHub:
         """The fake `gh` also changes the world, so mutations start from the shared file."""
         self.state = json.loads(self.state_path.read_text())
 
-    def repository(self, name: str, *, parent: str | None = None) -> None:
+    def repository(self, name: str, *, parent: str | None = None, default_branch: str = "main") -> None:
         self.reload()
         self.state["repos"][name] = {
             "parent": parent,
+            "default_branch": default_branch,
             "refs": {},
             "pulls": [],
             "check_runs": {},
             "statuses": {},
             "comments": {},
         }
+        self.save()
+
+    def set_default_branch(self, repository: str, branch: str | None) -> None:
+        """Rename the default branch; None makes GitHub answer with a null default branch."""
+        self.reload()
+        self.state["repos"][repository]["default_branch"] = branch
         self.save()
 
     def push(self, repository: str, branch: str, head: str) -> None:
@@ -612,9 +624,10 @@ class FakeGitHub:
         self.state["during"] = {"fragment": fragment, "check_run": [repository, head, run]}
         self.save()
 
-    def fail(self, message: str) -> None:
+    def fail(self, message: str, *, endpoint: str | None = None) -> None:
+        """Fail every request, or only requests for `endpoint`, such as `repos/owner/name`."""
         self.reload()
-        self.state["fail"] = message
+        self.state["fail"], self.state["fail_endpoint"] = message, endpoint
         self.save()
 
     def calls(self) -> list[list[str]]:

@@ -1,4 +1,4 @@
-"""Wait for external review feedback on the current branch's GitHub pull request."""
+"""Wait for external review feedback on the current branch: its GitHub pull request, or the default branch's checks."""
 
 from __future__ import annotations
 
@@ -47,6 +47,9 @@ class _Tracking:
     target: Target
     previous: dict[str, Any]
     repositories: list[str]
+    default_branch: bool = False
+    baseline: str | None = None
+    """With no previous report, a remote head that does not hold the local work; only a different head is new."""
     head: str | None = None
     head_found_at: datetime | None = None
     pull_request_found_at: datetime | None = None
@@ -210,13 +213,37 @@ class Watch:
 
     def _follow(self, target: Target, *, switched: bool) -> _Tracking:
         verb = "Switched to" if switched else "Watching"
-        self.progress(f"{verb} {target.repository} branch {target.remote_branch} (remote {target.remote})")
         try:
-            parent = self.github.parent(target.repository)
+            repository = self.github.repository(target.repository)
+            default_branch = target.remote_branch == repository.default_branch
+            note = "; default branch, no pull request needed" if default_branch else ""
+            self.progress(f"{verb} {target.repository} branch {target.remote_branch} (remote {target.remote}){note}")
+            previous = _load_previous(state_file(self.paths, target.branch), target.branch)
+            tracking = _Tracking(
+                target,
+                previous,
+                [target.repository, *([repository.parent] if repository.parent else [])],
+                default_branch,
+            )
+            if "head" not in previous:
+                tracking.baseline = self._baseline(target)
         except GitHubError as exc:
             raise WatchError(str(exc)) from exc
-        previous = _load_previous(state_file(self.paths, target.branch), target.branch)
-        return _Tracking(target, previous, [target.repository, *([parent] if parent else [])])
+        return tracking
+
+    def _baseline(self, target: Target) -> str | None:
+        """The current remote head when it does not hold the local work: local HEAD differs or the tree is dirty."""
+        remote = self.github.branch_head(target.repository, target.remote_branch)
+        if remote is None:
+            return None
+        try:
+            adopted = self.git.head() == remote and not self.git.has_changes()
+        except GitWorkspaceError as exc:
+            raise WatchError(str(exc)) from exc
+        if adopted:
+            return None
+        self.progress(f"Waiting for a push: local work is not in {remote}")
+        return remote
 
     def _poll(self, tracking: _Tracking, now: datetime, started: datetime) -> dict[str, Any] | None:
         target = tracking.target
@@ -240,7 +267,7 @@ class Watch:
             if head is None:
                 self._waiting(tracking, f"Waiting for branch {target.remote_branch} on {target.repository}")
                 return None
-            if head != tracking.previous.get("head"):
+            if head != tracking.previous.get("head", tracking.baseline):
                 return self._new_head(tracking, now, started, head, request)
             if request is not None and tracking.previous.get("cursor"):
                 return self._new_comments(tracking, now, started, head, request)
@@ -255,7 +282,7 @@ class Watch:
             tracking.head, tracking.head_found_at = head, now
             tracking.checks_seen, tracking.last_new_check_at, tracking.pending_reported = set(), None, None
             self.progress(f"Found new head {head}")
-        if request is None:
+        if request is None and not tracking.default_branch:
             self._waiting(tracking, f"Waiting for a pull request for {tracking.target.remote_branch}")
             return None
         checks = self._checks(tracking, request, head)
@@ -268,14 +295,14 @@ class Watch:
         if pending != tracking.pending_reported:
             tracking.pending_reported = pending
             self.progress(f"Checks on {head[:12]}: {len(checks)} known, {pending} pending")
-        assert tracking.head_found_at is not None and tracking.pull_request_found_at is not None
-        settle_start = max(tracking.head_found_at, tracking.pull_request_found_at)
+        assert tracking.head_found_at is not None
+        settle_start = max(tracking.head_found_at, tracking.pull_request_found_at or tracking.head_found_at)
         quiet = tracking.last_new_check_at is None or now - tracking.last_new_check_at >= SETTLE
         if pending or now - settle_start < SETTLE or not quiet:
             return None
         since = tracking.previous.get("cursor")
         cursor = self.clock.now()
-        comments = comments_since(self.github.comments(request, since), since)
+        comments = [] if request is None else comments_since(self.github.comments(request, since), since)
         checks = self._checks(tracking, request, head)
         if {check.key for check in checks} != polled or any(not check.finished for check in checks):
             return None
@@ -283,9 +310,9 @@ class Watch:
             return None
         return self._finish("checks_finished", tracking, started, head, request, checks, comments, cursor)
 
-    def _checks(self, tracking: _Tracking, request: PullRequest, head: str) -> list[Check]:
+    def _checks(self, tracking: _Tracking, request: PullRequest | None, head: str) -> list[Check]:
         """Checks on `head` in the branch's repository and, for a fork pull request, in the parent."""
-        repositories = dict.fromkeys([tracking.target.repository, request.repository])
+        repositories = dict.fromkeys([tracking.target.repository, *([request.repository] if request else [])])
         return [
             replace(check, key=f"{repository}:{check.key}")
             for repository in repositories
@@ -320,7 +347,7 @@ class Watch:
         tracking: _Tracking,
         started: datetime,
         head: str,
-        request: PullRequest,
+        request: PullRequest | None,
         checks: list[Check],
         comments: list[Comment],
         cursor: datetime,

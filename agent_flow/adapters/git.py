@@ -121,15 +121,29 @@ class SubprocessGitAdapter:
                 gitlinks[path] = commit
         return gitlinks
 
+    def head(self) -> str:
+        """Return the commit checked out at HEAD."""
+
+        commit = self._workspace_result(["rev-parse", "--verify", "HEAD"]).stdout.removesuffix("\n")
+        _validate_object_id(commit, str(self.root))
+        return commit
+
+    def has_changes(self) -> bool:
+        """Whether tracked files differ from HEAD or untracked files Git does not ignore exist."""
+
+        return bool(
+            self._workspace_result(
+                ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]
+            ).stdout
+        )
+
     def workspace_head(self) -> str:
         """Require a real checkout rooted here before inspecting its HEAD."""
 
         top = self._workspace_result(["rev-parse", "--show-toplevel"]).stdout.removesuffix("\n")
         if not top or not Path(top).is_absolute() or Path(top).resolve() != self.root.resolve():
             raise GitWorkspaceError(f"{self.root}: gitlink is not its own checkout root")
-        commit = self._workspace_result(["rev-parse", "--verify", "HEAD"]).stdout.removesuffix("\n")
-        _validate_object_id(commit, str(self.root))
-        return commit
+        return self.head()
 
     def _workspace_entries(self, args: list[str]) -> tuple[str, ...]:
         output = self._workspace_result(args).stdout

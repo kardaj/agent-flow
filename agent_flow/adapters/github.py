@@ -11,6 +11,13 @@ from urllib.parse import quote
 
 
 @dataclass(frozen=True)
+class Repository:
+    parent: str | None
+    """The parent `owner/name` when the repository is a fork."""
+    default_branch: str
+
+
+@dataclass(frozen=True)
 class PullRequest:
     number: int
     url: str
@@ -51,8 +58,8 @@ class GitHubError(RuntimeError):
 
 
 class GitHubAdapter(Protocol):
-    def parent(self, repository: str) -> str | None:
-        """Return the parent `owner/name` when the repository is a fork."""
+    def repository(self, repository: str) -> Repository:
+        """Return the repository's fork parent and default branch."""
 
     def branch_head(self, repository: str, branch: str) -> str | None:
         """Return the branch's head commit, or None when the branch does not exist."""
@@ -76,9 +83,13 @@ class GhGitHubAdapter:
     def __init__(self, runner: GhRunner | None = None) -> None:
         self._runner = runner or _run_gh
 
-    def parent(self, repository: str) -> str | None:
-        parent = self._object(f"repos/{repository}").get("parent")
-        return str(parent["full_name"]) if isinstance(parent, dict) else None
+    def repository(self, repository: str) -> Repository:
+        endpoint = f"repos/{repository}"
+        raw = self._object(endpoint)
+        parent, default_branch = raw.get("parent"), raw.get("default_branch")
+        if not isinstance(default_branch, str) or not default_branch:
+            raise GitHubError(f"unexpected GitHub response for {endpoint}: no default branch")
+        return Repository(str(parent["full_name"]) if isinstance(parent, dict) else None, default_branch)
 
     def branch_head(self, repository: str, branch: str) -> str | None:
         try:

@@ -1,4 +1,4 @@
-"""External review watch: the current branch's GitHub pull request seen through fake `gh`, `git` and `codex` processes.
+"""External review watch: the current branch on GitHub seen through fake `gh`, `git` and `codex` processes.
 
 Waiting behavior runs in-process with a simulated clock injected through `CliAdapters`; immediate outcomes and
 failures also run through the installed CLI.
@@ -55,9 +55,15 @@ class WatchWorld:
         )
         self.world.save()
 
+    def push(self, repository: str, branch: str, head: str) -> None:
+        """The user pushes their local work: the remote branch and local `HEAD` are both `head`."""
+        self.github.push(repository, branch, head)
+        self.checkout["head"] = head
+        self.world.save()
+
     def pushed_pull_request(self, head: str = H1, number: int = 7, branch: str = "feature") -> str:
         """The branch is on GitHub with an open pull request."""
-        self.github.push(REPO, branch, head)
+        self.push(REPO, branch, head)
         return self.github.open_pull_request(REPO, number, f"example:{branch}", head=head)
 
     def watch(self, clock: FakeClock, **environment: str) -> Result:
@@ -187,7 +193,7 @@ def test_a_reported_head_is_not_reported_again_and_the_next_head_carries_only_la
 
     second_clock = FakeClock(start="2026-01-01T01:00:00+00:00")
     world.github.comment(REPO, 7, "comment", "bob", second_clock.stamp(-10), "After the first report.")
-    world.github.push(REPO, "feature", H2)
+    world.push(REPO, "feature", H2)
     world.github.check_run(REPO, H2, 2, "tests", conclusion="success")
     second = world.report(second_clock)
 
@@ -235,7 +241,7 @@ def test_a_comment_collected_at_the_cursor_is_delivered_again_by_the_next_watch(
 
 
 def test_branch_switch_follows_the_new_branch_and_its_own_previous_report(world: WatchWorld) -> None:
-    world.github.push(REPO, "feature", H1)
+    world.push(REPO, "feature", H1)
     world.pushed_pull_request(head=H2, number=8, branch="other")
     world.github.check_run(REPO, H2, 2, "build", conclusion="success")
     clock = FakeClock()
@@ -279,7 +285,7 @@ def test_a_branch_never_pushed_is_waited_for_until_it_appears(world: WatchWorld)
 
 
 def test_a_late_pull_request_restarts_the_settle_window_and_its_checks_are_waited_for(world: WatchWorld) -> None:
-    world.github.push(REPO, "feature", H1)
+    world.push(REPO, "feature", H1)
     clock = FakeClock()
     clock.at(10, lambda: world.github.open_pull_request(REPO, 7, "example:feature", head=H1))
     clock.at(11, lambda: world.github.check_run(REPO, H1, 1, "pr-ci"))
@@ -294,7 +300,7 @@ def test_a_late_pull_request_restarts_the_settle_window_and_its_checks_are_waite
 def test_a_head_without_checks_reports_an_empty_list_two_minutes_after_head_and_pull_request(
     world: WatchWorld,
 ) -> None:
-    world.github.push(REPO, "feature", H1)
+    world.push(REPO, "feature", H1)
     clock = FakeClock()
     clock.at(10, lambda: world.github.open_pull_request(REPO, 7, "example:feature", head=H1))
 
@@ -325,7 +331,7 @@ def test_a_second_push_while_checks_are_pending_reports_only_the_newest_head(wor
     clock = FakeClock()
 
     def push_again() -> None:
-        world.github.push(REPO, "feature", H2)
+        world.push(REPO, "feature", H2)
         world.github.check_run(REPO, H2, 2, "tests", conclusion="success")
 
     clock.at(1, push_again)
@@ -434,14 +440,20 @@ def test_a_comment_arriving_just_before_a_merge_is_carried_by_the_merge_summary(
     assert [comment["body"] for comment in report["comments"]] == ["One last nit."]
 
 
-def test_timeout_reports_and_records_nothing(world: WatchWorld) -> None:
-    world.github.push(REPO, "feature", H1)
+def test_a_feature_branch_without_a_pull_request_waits_for_one_until_timeout_and_records_nothing(
+    world: WatchWorld,
+) -> None:
+    world.push(REPO, "feature", H1)
+    world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
     clock = FakeClock(oversleep_minutes=29)
 
-    report = world.report(clock)
+    result = world.watch(clock)
 
+    report = json.loads(result.stdout)
     assert (report["status"], report["head"], report["pull_request"]) == ("timed_out", None, None)
     assert report["finished_at"] == clock.stamp(360)
+    assert "Waiting for a pull request for feature" in result.stderr
+    assert "default branch" not in result.stderr
     world.github.open_pull_request(REPO, 7, "example:feature", head=H1)
     later = world.report(FakeClock(start="2026-01-01T08:00:00+00:00"))
     assert (later["status"], later["head"], later["since"]) == ("checks_finished", H1, None)
@@ -453,7 +465,7 @@ def test_a_fork_pull_request_against_the_parent_is_found_and_preferred_over_a_cl
     world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
     world.world.save()
     world.github.repository("me/project", parent=REPO)
-    world.github.push("me/project", "feature", H1)
+    world.push("me/project", "feature", H1)
     world.github.open_pull_request("me/project", 3, "me:feature", head=H1, updated_at="2026-06-01T00:00:00Z")
     world.github.close_pull_request(3, merged=False)
     url = world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
@@ -470,7 +482,7 @@ def test_checks_running_in_the_fork_are_waited_for_beside_those_of_the_parent(wo
     world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
     world.world.save()
     world.github.repository("me/project", parent=REPO)
-    world.github.push("me/project", "feature", H1)
+    world.push("me/project", "feature", H1)
     world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
     world.github.check_run(REPO, H1, 1, "upstream-ci", conclusion="success")
     world.github.check_run("me/project", H1, 1, "fork-ci")
@@ -486,6 +498,198 @@ def test_checks_running_in_the_fork_are_waited_for_beside_those_of_the_parent(wo
     assert report["finished_at"] == clock.stamp(10)
 
 
+def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request(world: WatchWorld) -> None:
+    world.checkout_branch("main")
+    world.push(REPO, "main", H1)
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    clock.at(3, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="failure"))
+
+    result = world.watch(clock)
+
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "schema_version": 1,
+        "status": "checks_finished",
+        "repository": REPO,
+        "remote": "origin",
+        "branch": "main",
+        "head": H1,
+        "pull_request": None,
+        "checks": [{"name": "tests", "kind": "check_run", "conclusion": "failure", "url": "https://ci.example/1"}],
+        "comments": [],
+        "since": None,
+        "started_at": clock.stamp(0),
+        "finished_at": clock.stamp(3),
+    }
+    assert "Watching example/project branch main (remote origin); default branch, no pull request needed" in (
+        result.stderr
+    )
+    assert f"Checks on {H1[:12]}: 1 known, 1 pending" in result.stderr
+    assert "Waiting for a pull request" not in result.stderr
+    [saved] = (world.source / "changes" / "current" / "watch").glob("*.json")
+    assert json.loads(saved.read_text()) == {
+        "schema_version": 1,
+        "branch": "main",
+        "head": H1,
+        "cursor": clock.stamp(3),
+        "status": "checks_finished",
+        "reported_at": clock.stamp(3),
+    }
+
+    later = FakeClock(start="2026-01-01T01:00:00+00:00")
+
+    def push_fix() -> None:
+        world.push(REPO, "main", H2)
+        world.github.check_run(REPO, H2, 2, "tests", conclusion="success")
+
+    later.at(5, push_fix)
+    second = world.watch(later)
+
+    report = json.loads(second.stdout)
+    assert (report["status"], report["head"], report["pull_request"]) == ("checks_finished", H2, None)
+    assert (report["since"], report["finished_at"]) == (clock.stamp(3), later.stamp(7))
+    assert f"Found new head {H1}" not in second.stderr
+
+
+def test_a_default_branch_head_without_checks_reports_an_empty_list_after_two_quiet_minutes(
+    world: WatchWorld,
+) -> None:
+    world.checkout_branch("main")
+    world.push(REPO, "main", H1)
+    clock = FakeClock()
+
+    report = world.report(clock)
+
+    assert (report["status"], report["head"], report["pull_request"]) == ("checks_finished", H1, None)
+    assert (report["checks"], report["comments"], report["finished_at"]) == ([], [], clock.stamp(2))
+
+
+def test_a_default_branch_renamed_during_the_watch_keeps_the_value_read_when_following_the_branch(
+    world: WatchWorld,
+) -> None:
+    world.checkout_branch("main")
+    world.push(REPO, "main", H1)
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    clock.at(1, lambda: world.github.set_default_branch(REPO, "trunk"))
+    clock.at(3, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="success"))
+
+    report = world.report(clock)
+
+    assert (report["status"], report["head"], report["pull_request"]) == ("checks_finished", H1, None)
+    assert report["finished_at"] == clock.stamp(3)
+    assert [call[-1] for call in world.github.calls()].count(f"repos/{REPO}") == 1
+
+
+def test_a_default_branch_reports_only_the_newest_head_and_waits_for_its_late_check(world: WatchWorld) -> None:
+    world.checkout_branch("main")
+    world.push(REPO, "main", H1)
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+
+    def push_again() -> None:
+        world.push(REPO, "main", H2)
+        world.github.check_run(REPO, H2, 2, "fast", conclusion="success")
+
+    clock.at(1, push_again)
+    clock.at(2, lambda: world.github.check_run(REPO, H2, 3, "slow"))
+    clock.at(4, lambda: world.github.check_run(REPO, H2, 3, "slow", conclusion="failure"))
+
+    report = world.report(clock)
+
+    assert (report["head"], report["pull_request"]) == (H2, None)
+    assert [(check["name"], check["conclusion"]) for check in report["checks"]] == [
+        ("fast", "success"),
+        ("slow", "failure"),
+    ]
+    assert report["finished_at"] == clock.stamp(4)
+
+
+@pytest.mark.parametrize(("merged", "status"), [(True, "merged"), (False, "closed")])
+def test_a_default_branch_proposed_by_a_fork_behaves_as_a_pull_request_branch(
+    world: WatchWorld, merged: bool, status: str
+) -> None:
+    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
+    world.checkout_branch("main")
+    world.github.repository("me/project", parent=REPO)
+    world.push("me/project", "main", H1)
+    url = world.github.open_pull_request(REPO, 9, "me:main", head=H1)
+    world.github.check_run(REPO, H1, 1, "upstream-ci", conclusion="success")
+    world.github.comment(REPO, 9, "comment", "alice", FakeClock().stamp(0), "Thanks.")
+
+    first = world.report(FakeClock())
+    world.github.close_pull_request(9, merged=merged)
+    second = world.report(FakeClock(start="2026-01-01T01:00:00+00:00"))
+
+    assert (first["status"], first["pull_request"]) == ("checks_finished", {"number": 9, "url": url, "state": "open"})
+    assert [check["name"] for check in first["checks"]] == ["upstream-ci"]
+    assert [comment["url"] for comment in first["comments"]] == [f"{url}#comment-1"]
+    assert (second["status"], second["pull_request"]["state"]) == (status, status)
+
+
+@pytest.mark.parametrize(
+    "local",
+    [
+        {"status": [" M source.txt"]},
+        {"status": ["A  staged.txt"]},
+        {"status": ["?? notes.txt"]},
+        {"head": "a" * 40},
+    ],
+    ids=["unstaged", "staged", "untracked", "local-head"],
+)
+def test_a_first_watch_waits_for_a_push_when_the_remote_head_lacks_the_local_work(
+    world: WatchWorld, local: dict[str, Any]
+) -> None:
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
+    world.checkout.update(local)
+    world.world.save()
+    clock = FakeClock()
+
+    def clean_without_pushing() -> None:
+        world.checkout.update(head=H1, status=[])
+        world.world.save()
+
+    def push() -> None:
+        world.push(REPO, "feature", H2)
+        world.github.check_run(REPO, H2, 2, "tests", conclusion="success")
+
+    clock.at(1, clean_without_pushing)
+    clock.at(3, push)
+
+    result = world.watch(clock)
+
+    report = json.loads(result.stdout)
+    assert (report["status"], report["head"], report["finished_at"]) == ("checks_finished", H2, clock.stamp(5))
+    assert result.stderr.count(f"Waiting for a push: local work is not in {H1}") == 1
+    assert f"Found new head {H1}" not in result.stderr
+
+
+def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_report(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests")
+    world.github.push(REPO, "other", H2)
+    world.github.open_pull_request(REPO, 8, "example:other", head=H2)
+    world.github.check_run(REPO, H2, 2, "build", conclusion="success")
+    clock = FakeClock()
+
+    def push_other() -> None:
+        world.push(REPO, "other", H3)
+        world.github.check_run(REPO, H3, 3, "build", conclusion="success")
+
+    clock.at(1, lambda: world.checkout_branch("other"))
+    clock.at(4, push_other)
+
+    result = world.watch(clock)
+
+    report = json.loads(result.stdout)
+    assert (report["branch"], report["head"], report["finished_at"]) == ("other", H3, clock.stamp(6))
+    switched = result.stderr.index("Switched to example/project branch other (remote origin)")
+    assert result.stderr.index(f"Waiting for a push: local work is not in {H2}") > switched
+    assert "Waiting for a push" not in result.stderr[:switched]
+
+
 def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_session(world: WatchWorld) -> None:
     world.pushed_pull_request()
     world.github.close_pull_request(7, merged=True)
@@ -498,6 +702,34 @@ def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_sessi
         ["queue", "--thread", "thread-1", "--message", result.stdout.removesuffix("\n"), "--resume"]
     ]
     assert "Queued the summary to Codex session thread-1" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("status", "failing", "progress"),
+    [
+        ([], f"repos/{REPO}/commits/{H1}/check-runs", f"Found new head {H1}"),
+        (["?? notes.txt"], f"repos/{REPO}/pulls", f"Waiting for a push: local work is not in {H1}"),
+    ],
+    ids=["adopted-checks-read-without-a-pull-request", "dirty-tree-waits-for-a-push"],
+)
+def test_installed_cli_applies_the_first_head_rule_on_the_default_branch(
+    world: WatchWorld, status: list[str], failing: str, progress: str
+) -> None:
+    """The first poll ends the run with a failure on one endpoint, so no real time passes."""
+    world.checkout_branch("main")
+    world.push(REPO, "main", H1)
+    world.checkout["status"] = status
+    world.world.save()
+    world.github.fail("HTTP 502: Bad gateway", endpoint=failing)
+
+    result = world.run("agent", "watch", ok=False)
+
+    assert json.loads(result.stdout)["error"]["code"] == "watch_failed"
+    assert "Watching example/project branch main (remote origin); default branch, no pull request needed" in (
+        result.stderr
+    )
+    assert progress in result.stderr
+    assert "Waiting for a pull request" not in result.stderr
 
 
 def test_codex_is_not_called_without_a_codex_session(world: WatchWorld) -> None:
@@ -554,6 +786,30 @@ def test_a_failed_codex_wake_up_is_reported_without_losing_the_summary(world: Wa
             "remote origin is not a GitHub repository",
         ),
         (lambda world: world.github.fail("HTTP 401: Bad credentials"), "Bad credentials"),
+        (
+            lambda world: world.github.fail("HTTP 403: API rate limit exceeded", endpoint=f"repos/{REPO}"),
+            "API rate limit exceeded",
+        ),
+        (
+            lambda world: world.github.set_default_branch(REPO, None),
+            f"unexpected GitHub response for repos/{REPO}: no default branch",
+        ),
+        (
+            lambda world: (
+                world.pushed_pull_request(),
+                world.checkout.update(fail={"rev-parse --verify HEAD": "fatal: bad object HEAD"}),
+            ),
+            "fatal: bad object HEAD",
+        ),
+        (
+            lambda world: (
+                world.pushed_pull_request(),
+                world.checkout.update(
+                    fail={"--no-optional-locks status --porcelain -z --untracked-files=normal": "fatal: index corrupt"}
+                ),
+            ),
+            "fatal: index corrupt",
+        ),
         (
             lambda world: (
                 world.pushed_pull_request(),
@@ -651,7 +907,12 @@ EXTERNAL_FEEDBACK = [
     "separate Markdown file next to its review target",
     "When nothing is actionable",
     "watch again without changing code",
-    "Keep watching until the PR is merged or closed",
+    "The watch waits for the push of your local work",
+    "on the default branch without a PR it carries `pull_request: null`",
+    "the new watch waits for the fix to be pushed",
+    "when the summary has a PR, watch again",
+    "With a PR, keep watching until the PR is merged or closed",
+    "A `checks_finished` summary with `pull_request: null` and nothing actionable ends the watching",
     "A `merged` or `closed` summary ends the watching, but first record its comments as in step 2",
     "on `timed_out`, on a watch failure",
     "terminate the running background watch",
