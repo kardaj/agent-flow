@@ -27,7 +27,7 @@ OVERLAYS = {
 
 
 def standard(flavor: str) -> dict[str, Any]:
-    return {"id": f"{flavor}-architecture", "version": 2 if flavor == "web-app" else 1}
+    return {"id": f"{flavor}-architecture", "version": {"web-app": 3, "typescript-backend": 2}.get(flavor, 1)}
 
 
 def enforcement(items: list[Any]) -> dict[str, Any]:
@@ -178,6 +178,11 @@ def test_architecture_prompt_should_compose_the_shared_core_with_only_its_flavor
     assert "2. **Treat the application layer as a required role, not a required folder.**" in prompt
     assert "without a `Port` suffix" in prompt
     assert "12. **Run the boundary rules automatically.**" in prompt
+    assert "## Shared Server World" not in prompt
+    assert "fake-server" not in prompt
+    assert "shared in-memory" not in prompt
+    if flavor == "web-app":
+        assert "over the same port fakes the behavior tests use" in prompt
     heading, last_item = OVERLAYS[flavor]
     assert heading in prompt and last_item in prompt
     assert all(other[0] not in prompt for key, other in OVERLAYS.items() if key != flavor)
@@ -200,7 +205,7 @@ def test_architecture_prompt_should_render_in_stealth_mode_without_changing_any_
     assert result.returncode == 0, result.stderr
     assert snapshot(world.base) == before
     assert f"Repository: `{world.source}`" in result.stdout
-    assert f"{flavor}-architecture v1" in result.stdout
+    assert f"{flavor}-architecture v{standard(flavor)['version']}" in result.stdout
     assert OVERLAYS[flavor][0] in result.stdout and OVERLAYS[flavor][1] in result.stdout
     assert result.stdout.count("## Hexagonal Core") == 1
 
@@ -451,7 +456,7 @@ def test_explicit_claude_should_use_its_configured_selection(
 # Composite monorepo reports: sdk (swift-lib) has no architecture standard, server (typescript-backend) has one,
 # cli (python-cli) has none.
 
-SERVER = {"id": "typescript-backend-architecture", "version": 1}
+SERVER = {"id": "typescript-backend-architecture", "version": 2}
 
 
 def area(name: str, document: str, item: str = "Scenarios") -> dict[str, Any]:
@@ -491,7 +496,7 @@ def composite() -> dict[str, Any]:
     server["standards"] = [SERVER]
     server["areas"][0]["checklist"].extend(
         {
-            "source": "standard:typescript-backend-architecture@1",
+            "source": "standard:typescript-backend-architecture@2",
             "item": str(number),
             "status": "satisfied",
             "evidence": "Reviewed server handlers and adapters.",
@@ -500,7 +505,7 @@ def composite() -> dict[str, Any]:
     )
     server["enforcement"] = [
         {
-            **enforcement([{"source": "standard:typescript-backend-architecture@1", "item": "17"}]),
+            **enforcement([{"source": "standard:typescript-backend-architecture@2", "item": "17"}]),
             "tool": "ESLint import restriction",
             "targets": ["server/src/domain"],
         }
@@ -574,7 +579,7 @@ def test_monorepo_should_return_a_composite_report_with_scoped_enforcement(
 
     prompt = fake.prompt.read_text()
     assert "whole monorepo" in prompt
-    assert "typescript-backend-architecture version 1 (typescript-backend)" in prompt
+    assert "typescript-backend-architecture version 2 (typescript-backend)" in prompt
     assert "Checks that span components belong to `shared`." in prompt
     assert '"server": ["server-TESTING.md"]' in prompt
     assert "-testing version" not in prompt
@@ -605,7 +610,7 @@ def unresolved_finding(report: dict[str, Any]) -> None:
         {
             **gap(),
             "area": "server core",
-            "checklist_items": [{"source": "standard:typescript-backend-architecture@1", "item": "18"}],
+            "checklist_items": [{"source": "standard:typescript-backend-architecture@2", "item": "18"}],
         }
     ]
     server["status"] = report["status"] = "needs work"
@@ -613,7 +618,7 @@ def unresolved_finding(report: dict[str, Any]) -> None:
 
 def misplaced_enforcement(report: dict[str, Any]) -> None:
     report["shared"]["enforcement"][0]["checklist_items"] = [
-        {"source": "standard:typescript-backend-architecture@1", "item": "17"}
+        {"source": "standard:typescript-backend-architecture@2", "item": "17"}
     ]
 
 
@@ -622,7 +627,7 @@ def misplaced_enforcement(report: dict[str, Any]) -> None:
     [
         unresolved_finding,
         lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
-            checklist_items=[{"source": "standard:typescript-backend-architecture@1", "item": "18"}]
+            checklist_items=[{"source": "standard:typescript-backend-architecture@2", "item": "18"}]
         ),
         lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
             checklist_items=[{"source": "document:unknown.md", "item": "Scenarios"}]
@@ -687,7 +692,7 @@ def without_design_review(report: dict[str, Any]) -> dict[str, Any]:
 def test_web_app_prompt_should_recommend_design_review_unless_disabled(repository: Path) -> None:
     enabled = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app")
     assert enabled.returncode == 0, enabled.stderr
-    assert "web-app-architecture v2" in enabled.stdout and ENABLED in enabled.stdout
+    assert "web-app-architecture v3" in enabled.stdout and ENABLED in enabled.stdout
     assert "same port fakes those tests use" in enabled.stdout and DISABLED not in enabled.stdout
 
     flagged = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app", "--no-design-review")
@@ -750,7 +755,7 @@ def test_disabled_design_review_accepts_a_not_applicable_item(
     assert enabled.returncode == 0, enabled.stderr
 
 
-WEB = {"id": "web-app-architecture", "version": 2}
+WEB = {"id": "web-app-architecture", "version": 3}
 
 
 def web_monorepo_report(item20: str) -> dict[str, Any]:
@@ -762,7 +767,7 @@ def web_monorepo_report(item20: str) -> dict[str, Any]:
                 "dependencies": ["Ports only."],
                 "checklist": [
                     {
-                        "source": "standard:web-app-architecture@2",
+                        "source": "standard:web-app-architecture@3",
                         "item": str(number),
                         "status": item20 if number == 20 else "satisfied",
                         "evidence": "Reviewed views, view models and adapters.",

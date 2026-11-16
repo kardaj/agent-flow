@@ -2,6 +2,8 @@
 
 A test reads as a short product scenario: a minimal world built through product events, one action through a public interface, and an observable result. The rules apply on any runtime (Node, Bun, Deno, or a Workers-style platform), any framework, and any test runner.
 
+{% include "standards/partials/shared-server-world.md.j2" %}
+
 ## Test Scenario Quality Checklist
 
 1. **Tests are living documentation.** Name scenarios after the behavior they demonstrate. A reader should understand the service's contract without reading its implementation.
@@ -9,7 +11,11 @@ A test reads as a short product scenario: a minimal world built through product 
 
 2. **Keep scenarios short.** Aim for 7–15 lines of meaningful setup, action, and assertions. Split different behaviors into separate scenarios. Extract plumbing when it obscures the story; clarity takes precedence over length. A repository may set a hard cap.
 
+{% if shared_server_world %}
+3. **Reuse the shared harness.** The harness owns application composition with injected bindings (database, key-value and object storage, queues, secrets, clock), per-suite or per-test isolation, awaited or synchronously drained background work, and cleanup. When a compatible web component shares this repository, expose the in-memory server composition and world builder for both server tests and web journeys instead of creating another backend implementation. Scenarios never reach live dependencies and initialize only what they need.
+{% else %}
 3. **Reuse the shared harness.** The harness owns application composition with injected bindings (database, key-value and object storage, queues, secrets, clock), per-suite or per-test isolation, awaited or synchronously drained background work, and cleanup. Scenarios never reach live dependencies and initialize only what they need.
+{% endif %}
 
 4. **Build worlds through product events.** The world builder is an event-driven façade: its methods mirror how the product reaches a state, return the resulting entity, and own timestamps and side effects. Do not insert rows with hand-written SQL, reach into query-builder or ORM internals, or write platform bindings directly in scenarios or helpers to stand in for product events. When a state is unreachable, add a product-like event to the builder.
 
@@ -39,7 +45,11 @@ The repository's testing guide binds this checklist to local mechanisms and reco
 
 - Framework conventions: runner, assertion style, parameterization form, and test layout.
 - The harness, client factories, binding fakes or emulators, and how to obtain authenticated clients.
+{% if shared_server_world %}
+- The world-builder API, the single approved setup path per entity, and how compatible web components reuse the server composition without sharing scenario state.
+{% else %}
 - The world-builder API and the single approved setup path per entity.
+{% endif %}
 - Approved exceptions to items 6 and 7, each with its reason.
 - Locations of the API contract, authorization matrix, access-type definitions, performance helpers, and infrastructure suites.
 - Legacy suites.

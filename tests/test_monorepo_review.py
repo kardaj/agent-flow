@@ -44,7 +44,7 @@ def scope(areas: list[dict[str, Any]], *, flavor: str | None = None) -> dict[str
     }
 
 
-TYPESCRIPT_BACKEND = {"id": "typescript-backend-testing", "version": 1}
+TYPESCRIPT_BACKEND = {"id": "typescript-backend-testing", "version": 2}
 
 
 def standard_scope(identifier: str, standard: dict[str, Any], size: int) -> dict[str, Any]:
@@ -167,6 +167,71 @@ def test_testing_review_should_reject_single_flavor_overrides_before_provider_la
         result = world.run(*command, "--flavor", "python-lib", ok=False)
         assert "all component declarations" in result.stderr
     assert not fake.calls.exists()
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("review", ["testing-review", "architecture-review"])
+@pytest.mark.parametrize(
+    "flavors,root_flavor,shared_server",
+    [
+        (("web-app", "typescript-backend", "python-cli"), "python-lib", True),
+        (("typescript-backend", "web-app"), "python-lib", True),
+        (("web-app",), "typescript-backend", False),
+        (("typescript-backend",), "web-app", False),
+        (("web-app", "python-backend"), "python-lib", False),
+        (("swift-app", "typescript-backend"), "python-lib", False),
+        ((), "web-app", False),
+        ((), "typescript-backend", False),
+    ],
+    ids=[
+        "web-server-cli",
+        "reversed-pair",
+        "web-only",
+        "server-only",
+        "python-server",
+        "swift-client",
+        "standalone-web",
+        "standalone-server",
+    ],
+)
+def test_practice_prompts_should_select_shared_server_guidance_from_declared_components(
+    tmp_path: Path, mode: str, review: str, flavors: tuple[str, ...], root_flavor: str, shared_server: bool
+) -> None:
+    world, config = monorepo(tmp_path, mode)
+    data = tomlkit.parse(config.read_text())
+    data["project"]["flavor"] = root_flavor
+    data["components"] = {
+        name: {"path": path, "flavor": flavor}
+        for (name, path), flavor in zip(
+            (("portal", "."), ("worker", "server"), ("terminal", "cli")), flavors, strict=False
+        )
+    }
+    config.write_text(tomlkit.dumps(data))
+    before = {str(path): path.read_bytes() for path in world.base.rglob("*") if path.is_file()}
+
+    prompt = world.run("agent", "prompt", review).stdout
+
+    assert ("## Shared Server World" in prompt) is shared_server
+    if shared_server:
+        assert "one reusable in-memory fake-server composition" in prompt
+        assert "Every client, including the server's own tests" in prompt
+        assert "Server contract tests exercise the real request handlers" in prompt
+        assert "CLI tests invoke the real CLI entry point and production client" in prompt
+        assert "Share builder code, never mutable worlds" in prompt
+        assert "they do not establish that every web component uses every server" in prompt
+        if review == "architecture-review":
+            assert "That composition satisfies core item 9 for web backend ports" in prompt
+            assert "same controlled world those tests use" in prompt
+    else:
+        assert "fake-server" not in prompt
+        assert "shared server" not in prompt.lower()
+        assert "shared in-memory" not in prompt
+        if "web-app" in flavors or (not flavors and root_flavor == "web-app"):
+            if review == "architecture-review":
+                assert "same port fakes those tests use" in prompt
+            else:
+                assert "create them through shared fake-adapter seed helpers" in prompt
+    assert {str(path): path.read_bytes() for path in world.base.rglob("*") if path.is_file()} == before
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -476,7 +541,7 @@ def test_alignment_should_protect_component_authority_aliases_before_launch(tmp_
         ("python-lib", {"id": "python-lib-testing", "version": 2}, 11),
         ("python-backend", {"id": "python-backend-testing", "version": 1}, 14),
         ("swift-app", {"id": "swift-app-testing", "version": 1}, 16),
-        ("web-app", {"id": "web-app-testing", "version": 1}, 16),
+        ("web-app", {"id": "web-app-testing", "version": 2}, 16),
         ("typescript-backend", TYPESCRIPT_BACKEND, 14),
     ],
 )

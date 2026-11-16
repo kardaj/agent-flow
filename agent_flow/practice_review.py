@@ -70,8 +70,8 @@ TESTING = PracticeKind(
         "python-lib": {"id": "python-lib-testing", "version": 2},
         "python-backend": {"id": "python-backend-testing", "version": 1},
         "swift-app": {"id": "swift-app-testing", "version": 1},
-        "web-app": {"id": "web-app-testing", "version": 1},
-        "typescript-backend": {"id": "typescript-backend-testing", "version": 1},
+        "web-app": {"id": "web-app-testing", "version": 2},
+        "typescript-backend": {"id": "typescript-backend-testing", "version": 2},
     },
     sizes={"python-lib": 11, "python-backend": 14, "swift-app": 16, "web-app": 16, "typescript-backend": 14},
     area_field="public_entry_points",
@@ -81,7 +81,10 @@ TESTING = PracticeKind(
 ARCHITECTURE = PracticeKind(
     name="architecture",
     standards={
-        flavor: {"id": f"{flavor}-architecture", "version": 2 if flavor == "web-app" else 1}
+        flavor: {
+            "id": f"{flavor}-architecture",
+            "version": {"web-app": 3, "typescript-backend": 2}.get(flavor, 1),
+        }
         for flavor in ("python-lib", "python-backend", "swift-app", "web-app", "typescript-backend")
     },
     sizes={"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17},
@@ -100,6 +103,7 @@ def disabled_items(kind: PracticeKind, config: ProjectConfig) -> dict[str, str]:
 
 
 def recommendation_context(kind: PracticeKind, config: ProjectConfig, flavors: list[str]) -> dict[str, Any]:
+    """Select guidance from the declared component layout and review switches."""
     items = {flavor: item for flavor, item in kind.design_review_items.items() if flavor in flavors}
     return {
         "design_review_items": [
@@ -107,6 +111,8 @@ def recommendation_context(kind: PracticeKind, config: ProjectConfig, flavors: l
             for flavor, item in items.items()
         ],
         "design_review_enabled": config.architecture_design_review,
+        "shared_server_world": {"web-app", "typescript-backend"}
+        <= {component.flavor for component in config.components.values()},
     }
 
 
@@ -243,6 +249,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
     registered = registered_documents(config.canonical_docs)
     checklist = [config.test_review.checklist_path] if kind.test_checklists and config.test_review else []
     guidance = list(dict.fromkeys([config.paths.display(config.paths.agents_md), *registered, *checklist]))
+    recommendations = recommendation_context(kind, config, [config.flavor])
     return render_template(
         f"prompts/{kind.command}.md.j2",
         {
@@ -252,8 +259,8 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             "item_count": kind.sizes[config.flavor],
             "guidance": guidance,
             "registered": registered,
-            "checklist": render_template(f"standards/{kind.standards[config.flavor]['id']}.md.j2", {}),
-            **recommendation_context(kind, config, [config.flavor]),
+            "checklist": render_template(f"standards/{kind.standards[config.flavor]['id']}.md.j2", recommendations),
+            **recommendations,
         },
     )
 

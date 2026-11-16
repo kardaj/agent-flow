@@ -17,8 +17,8 @@ STANDARDS = {
     "python-lib": ({"id": "python-lib-testing", "version": 2}, 11),
     "python-backend": ({"id": "python-backend-testing", "version": 1}, 14),
     "swift-app": ({"id": "swift-app-testing", "version": 1}, 16),
-    "web-app": ({"id": "web-app-testing", "version": 1}, 16),
-    "typescript-backend": ({"id": "typescript-backend-testing", "version": 1}, 14),
+    "web-app": ({"id": "web-app-testing", "version": 2}, 16),
+    "typescript-backend": ({"id": "typescript-backend-testing", "version": 2}, 14),
 }
 
 
@@ -223,6 +223,9 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
     assert f"{standard['id']} v{standard['version']}" in result.stdout
     assert f"Apply all {size} numbered checklist items" in result.stdout
     assert f"checklist items `1` through `{size}` exactly once" in result.stdout
+    assert "## Shared Server World" not in result.stdout
+    assert "fake-server" not in result.stdout
+    assert "shared server" not in result.stdout.lower()
     if flavor == "python-lib":
         assert "test_<component>[_should_<behavior>][_when_<condition>]" in result.stdout
         assert "11. **Cover variations" in result.stdout
@@ -303,16 +306,16 @@ def test_apps_should_review_with_explicit_or_configured_flavor_without_changing_
 
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
-    assert f"{flavor}-testing v1" in provider.prompt.read_text()
+    assert f"{flavor}-testing v{STANDARDS[flavor][0]['version']}" in provider.prompt.read_text()
     assert "--sandbox\nread-only\n" in provider.args.read_text()
     if command[0] == "agent":
         report = json.loads(result.stdout)
         assert report["flavor"] == flavor
-        assert report["standard"] == {"id": f"{flavor}-testing", "version": 1}
+        assert report["standard"] == STANDARDS[flavor][0]
         assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 17)]
     else:
         assert "Testing: satisfied" in result.stdout
-        assert f"{flavor}-testing v1" in result.stdout
+        assert f"{flavor}-testing v{STANDARDS[flavor][0]['version']}" in result.stdout
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -331,16 +334,16 @@ def test_typescript_backend_should_review_against_its_standard_without_changing_
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     prompt = provider.prompt.read_text()
-    assert "typescript-backend-testing v1" in prompt
+    assert "typescript-backend-testing v2" in prompt
     assert "Apply all 14 numbered checklist items" in prompt
     assert "python-backend-testing" not in prompt
     if command[0] == "agent":
         report = json.loads(result.stdout)
-        assert report["standard"] == {"id": "typescript-backend-testing", "version": 1}
+        assert report["standard"] == {"id": "typescript-backend-testing", "version": 2}
         assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 15)]
     else:
         assert "Testing: satisfied" in result.stdout
-        assert "typescript-backend-testing v1" in result.stdout
+        assert "typescript-backend-testing v2" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -348,7 +351,7 @@ def test_typescript_backend_should_review_against_its_standard_without_changing_
     [
         lambda report: report["areas"][0]["checklist"].pop(),
         lambda report: report.update(standard={"id": "python-backend-testing", "version": 1}),
-        lambda report: report.update(standard={"id": "typescript-backend-testing", "version": 2}),
+        lambda report: report.update(standard={"id": "typescript-backend-testing", "version": 1}),
     ],
     ids=["missing item", "python-backend id", "wrong version"],
 )

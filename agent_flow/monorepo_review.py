@@ -157,6 +157,7 @@ def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             component.flavor for component in config.components.values() if component.flavor in kind.standards
         )
     )
+    recommendations = recommendation_context(kind, config, flavors)
     return render_template(
         f"prompts/monorepo-{kind.command}.md.j2",
         {
@@ -174,11 +175,11 @@ def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
                 {
                     **kind.standards[flavor],
                     "flavor": flavor,
-                    "checklist": render_template(f"standards/{kind.standards[flavor]['id']}.md.j2", {}),
+                    "checklist": render_template(f"standards/{kind.standards[flavor]['id']}.md.j2", recommendations),
                 }
                 for flavor in flavors
             ],
-            **recommendation_context(kind, config, flavors),
+            **recommendations,
         },
     )
 

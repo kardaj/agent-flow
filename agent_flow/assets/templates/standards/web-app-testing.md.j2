@@ -2,6 +2,8 @@
 
 A test reads as a short user scenario: a minimal outside world, a rendered application or feature, realistic interaction, and an observable result. Keep application decisions real and replace external effects at their boundaries.
 
+{% include "standards/partials/shared-server-world.md.j2" %}
+
 ## Test Scenario Quality Checklist
 
 1. **Tests are living documentation.** Name the feature, user-visible condition or action, and expected outcome. Prefer BDD-style `describe("<Feature>")`, `describe("when <condition>")`, and `it("should <behavior>")`, or the runner's equivalent. Names describe user behavior rather than hook calls or internal state changes; follow existing framework conventions without requiring a runner migration.
@@ -10,13 +12,21 @@ A test reads as a short user scenario: a minimal outside world, a rendered appli
 
 3. **Reuse the shared application harness.** Centralize real application composition, routing, providers, browser substitutes, rendering, and cleanup. Inject external adapters through production seams while keeping views, view models, hooks, state transitions, and validation real. Scenarios should not reassemble dependency graphs or mock child components and application internals to manufacture the result.
 
+{% if shared_server_world %}
+4. **Seed a minimal, coherent outside world.** Prefer the shared server world builder under the conditions above; otherwise create backend records and existing sessions through shared fake-adapter seed helpers. Helpers may fill routine defaults and resolve related entities by reference, failing clearly for missing references. Keep asserted values, permissions, and important relationships explicit. Reach application-created state through supported user actions; do not inject hook state, mutate view-model caches, or install impossible relationships. Malformed or legacy inputs belong in scenarios explicitly testing those conditions.
+{% else %}
 4. **Seed a minimal, coherent outside world.** Backend records and existing sessions are external starting facts; create them through shared fake-adapter seed helpers. Helpers may fill routine defaults and resolve related entities by reference, failing clearly for missing references. Keep asserted values, permissions, and important relationships explicit. Reach application-created state through supported user actions; do not inject hook state, mutate view-model caches, or install impossible relationships. Malformed or legacy inputs belong in scenarios explicitly testing those conditions.
+{% endif %}
 
 5. **Keep scenarios isolated.** Each scenario owns fresh adapter state, DOM roots, router history, storage, subscriptions, timers, and outstanding work. Cleanup unmounts the application, restores replaced browser/transport globals, releases held requests, and disposes owned resources even on failure. Tests pass alone and in any order under supported parallel execution; deliberate reload and session-persistence scenarios preserve only the state their contract requires.
 
 6. **Exercise behavior through rendered public interfaces.** Drive interactions with the framework's realistic user-event tools: typing, clicking, selecting, tabbing, submitting, and dismissing. Query by accessible role, name, and label, scoped to the relevant region; use stable identifiers when semantics cannot disambiguate. Avoid calling handlers, hooks, or view-model actions directly in user scenarios. Focused model, adapter, or infrastructure tests need their own distinct contract and must not stand in for missing rendered integration coverage.
 
+{% if shared_server_world %}
+7. **Use thin stateful fakes at external boundaries.** For a shared first-party server, place fakes at the server's external boundaries and keep web-to-server behavior real through the controlled transport. Otherwise model HTTP/backend services through small purpose-specific interfaces. Sessions, storage, navigation handoffs, clipboard, downloads, clocks, and other browser capabilities also need controlled boundaries. Fakes preserve the relevant data relationships, authorization states, errors, and accepted mutations without duplicating application policy. Share safe parsing and validation with production where practical. Encode newly discovered external failures in the fake before fixing the regression; do not scatter per-test method replacement or mock internal modules when a reusable boundary control can express the condition.
+{% else %}
 7. **Use thin stateful fakes at external boundaries.** Model HTTP/backend services, sessions, storage, navigation handoffs, clipboard, downloads, clocks, and other browser capabilities through small purpose-specific interfaces. Fakes preserve the relevant data relationships, authorization states, errors, and accepted mutations without duplicating application policy. Share safe parsing and validation with production where practical. Encode newly discovered external failures in the fake before fixing the regression; do not scatter per-test method replacement or mock internal modules when a reusable boundary control can express the condition.
+{% endif %}
 
 8. **Assert the behavioral contract.** Check visible content, accessible state, enabled actions, errors, navigation, and what the external world accepted or preserved. Mutations should be observable in the resulting UI and fake state where both matter; a recorded call alone does not prove the UI updated. Failure assertions preserve drafts, unrelated data, and a usable recovery path. Avoid snapshots, CSS classes, implementation call counts, and private state as the sole proof; exact transport details belong in adapter contracts.
 
@@ -38,6 +48,10 @@ A test reads as a short user scenario: a minimal outside world, a rendered appli
 
 ## Repository Guide
 
+{% if shared_server_world %}
+Bind this checklist to the repository's existing framework and test runner, app harness, shared server composition and world builder where applicable, seed helpers, fake controls, routing/session setup, transport tests, DOM environment, and cleanup APIs. Record suite ownership, supported browser/viewport checks, verification commands, visual/accessibility evidence, and approved narrow exceptions with reasons. Reuse existing documentation and distinguish proposed helpers from implemented capabilities.
+{% else %}
 Bind this checklist to the repository's existing framework and test runner, app harness, seed helpers, fake controls, routing/session setup, transport tests, DOM environment, and cleanup APIs. Record suite ownership, supported browser/viewport checks, verification commands, visual/accessibility evidence, and approved narrow exceptions with reasons. Reuse existing documentation and distinguish proposed helpers from implemented capabilities.
+{% endif %}
 
 Report material guidance conflicts rather than silently replacing repository contracts. The standard does not require React, Bun, Happy DOM, Playwright, a particular architecture's class names, or another application's harness APIs.
