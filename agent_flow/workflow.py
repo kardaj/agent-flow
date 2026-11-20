@@ -82,6 +82,8 @@ PROMPT_NAMES = (
     "architecture-review",
     "design-review",
     "review-docs",
+    "behaviors",
+    "review-behaviors",
     "configure",
     "init-config",
 )
@@ -239,6 +241,15 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
+    if mode == "review-behaviors":
+        return render_template("prompts/review-behaviors.md.j2", {})
+    if mode == "behaviors":
+        from agent_flow.behaviors import record_directory
+
+        return render_template(
+            "prompts/behaviors.md.j2",
+            {"agent_cli": agent_command(config.paths), "record_directory": record_directory(config.paths)},
+        )
     if mode in {"testing-review", "architecture-review"}:
         from agent_flow.practice_review import KINDS, render_review_prompt
 

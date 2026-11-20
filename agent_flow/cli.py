@@ -15,7 +15,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
-from agent_flow.adapters import PROVIDERS
+from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
     AgentCliCommandNotFoundError,
@@ -33,9 +33,12 @@ from agent_flow.adapters.structured_review import (
     SubprocessStructuredReviewAdapter,
 )
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
+from agent_flow.behaviors import review_behaviors
+from agent_flow.behaviors import review_status as behavior_review_status
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.components import authority_paths, component_rows
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
+from agent_flow.defaults import BEHAVIORS_AUTHOR, LUNA
 from agent_flow.executions import BriefReviewRequiredError
 from agent_flow.flavors import FLAVOR_SURFACES, RETIRED_SURFACE_IDS
 from agent_flow.models import GateName, ProjectConfig, ValidationMessage
@@ -276,6 +279,22 @@ def new_command(slug: str) -> None:
     except (ConfigError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(str(path))
+
+
+@cli.command()
+@click.argument("request", required=False)
+def behaviors(request: str | None) -> None:
+    """Open a behavior documentation loop with a Codex author."""
+
+    config = _config()
+    _prepare_launch_workspace(config, "behaviors")
+    plan = launch_plan(config, provider="codex")
+    if not _confirm_agent_launch(plan, "behaviors", config.paths.root):
+        return
+    plan["args"].extend(
+        ["--model", BEHAVIORS_AUTHOR.model, "-c", f"model_reasoning_effort={json.dumps(BEHAVIORS_AUTHOR.effort)}"]
+    )
+    _run_owner_agent(config, "behaviors", plan, None, request, True, None)
 
 
 @cli.command()
@@ -531,6 +550,14 @@ def agent_clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
     _echo_session_prompt(config, "clarify", brief_path, objective)
 
 
+@agent.command("behaviors")
+@click.argument("request", required=False)
+def agent_behaviors(request: str | None) -> None:
+    """Print the behavior documentation workflow for this session."""
+
+    _echo_session_prompt(_config(), "behaviors", None, request)
+
+
 @agent.command("implement")
 @click.argument("brief_or_objective", required=False)
 @click.option("--archive-current", is_flag=True, help="Preserve conflicting current work unfinished when authorized.")
@@ -770,6 +797,54 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
     """Review implementation in the project workspace."""
 
     _run_review(GateName.IMPLEMENTATION_REVIEW.value, target, review_agent, output)
+
+
+@agent_review.command("behaviors")
+@click.option(
+    "--author-report", type=click.Path(path_type=Path, dir_okay=False), help="Sol's source verification report."
+)
+@click.option("--follow-up", metavar="REVIEW_ID", help="Recheck the blocking findings from this review.")
+@click.option("--blind-after", metavar="REVIEW_ID", help="Independently review the draft from a passing follow-up.")
+@click.option(
+    "--status", "status_only", is_flag=True, help="Show the latest recorded review and its current freshness."
+)
+def agent_review_behaviors(
+    author_report: Path | None, follow_up: str | None, blind_after: str | None, status_only: bool
+) -> None:
+    """Review a frozen behavior reference with the canned Luna reviewer."""
+
+    config = _config()
+    try:
+        if status_only:
+            if author_report is not None or follow_up is not None or blind_after is not None:
+                raise ValueError("--status takes no review inputs")
+            _json(behavior_review_status(config.paths))
+            return
+        if blind_after is not None and (author_report is not None or follow_up is not None):
+            raise ValueError("--blind-after uses the prior follow-up as its only review input")
+        command = resolve_executable(config.adapters.codex.command, config.paths.root)
+        if command is None:
+            raise AgentCliCommandNotFoundError(config.adapters.codex.command)
+        invocation = AgentCliInvocation(
+            adapter="codex",
+            command=command,
+            args=codex_review_args(["--skip-git-repo-check"], LUNA.model, LUNA.effort),
+            prompt=render_prompt(config, "review-behaviors"),
+            mode="review-behaviors",
+            prompt_via_stdin=True,
+        )
+        _json(
+            review_behaviors(
+                config.paths,
+                invocation,
+                _adapters().structured_review,
+                author_report=author_report,
+                follow_up=follow_up,
+                blind_after=blind_after,
+            )
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @cli.command("alignment-review")
