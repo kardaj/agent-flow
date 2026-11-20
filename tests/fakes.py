@@ -198,6 +198,7 @@ class StructuredReviewProvider:
                 "else\n"
                 '  rm -f "$tmp"\n'
                 "fi\n"
+                'if [ -f "$dir/during" ]; then sh "$dir/during" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
                 'cat "$events"\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"

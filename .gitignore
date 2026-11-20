@@ -29,3 +29,4 @@ venv/
 # agent-flow
 changes/current/
 changes/briefs/.gates/
+experiments/
