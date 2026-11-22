@@ -16,7 +16,7 @@ agent-flow agent prompt architecture-review --flavor typescript-backend
 
 Flavor selection, root discovery, read-only configuration loading and monorepo behavior match [testing review](testing-review.md): an explicit `--flavor` selects the standard for that invocation, an initialized repository otherwise uses `[project].flavor`, an uninitialized repository must supply the flag, and a component configuration selects every component's standard automatically and rejects `--flavor`. An unsupported flavor fails before launching a provider and lists the supported flavors.
 
-Codex is the default reviewer, using the package-owned `ARCHITECTURE_REVIEW` policy: `gpt-6.1-sol` with `high` reasoning effort. `AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW` replaces its complete selection using `model:effort[:tier]`, independently of the other review tasks, with the same validation as the other [task controls](contact-surfaces.md#installed-review-providers-external_integrations). Explicit `--agent claude` uses the configured `review.claude` selection. No `agent-flow.config` model setting is added.
+Codex is the default reviewer, using the package-owned `ARCHITECTURE_REVIEW` policy: `gpt-6.2-sol` with `high` reasoning effort. `AGENT_FLOW_CODEX_ARCHITECTURE_REVIEW` replaces its complete selection using `model:effort[:tier]`, independently of the other review tasks, with the same validation as the other [task controls](contact-surfaces.md#installed-review-providers-external_integrations). Explicit `--agent claude` uses the configured `review.claude` selection. No `agent-flow.config` model setting is added.
 
 ## Standards
 

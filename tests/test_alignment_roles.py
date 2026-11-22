@@ -37,8 +37,8 @@ def test_rendered_alignment_assigns_parallel_fresh_roles_and_reconciles_child_co
 
     prompt = world.run("agent", "prompt", "alignment-review").stdout
 
-    assert "Documentation reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
-    assert "Repository-alignment reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
+    assert "Documentation reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
+    assert "Repository-alignment reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
     assert "start separate documentation and repository-alignment children before waiting for either" in prompt
     assert 'fork_turns="none"' in prompt
     assert "Children must not delegate further" in prompt

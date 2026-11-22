@@ -121,7 +121,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     args = provider.args.read_text().splitlines()
-    assert args[args.index("--model") + 1] == "gpt-6.1-sol"
+    assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
     assert args[args.index("--sandbox") + 1] == "read-only"
     assert "--output-schema" in args and "--ephemeral" in args
@@ -133,7 +133,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
         assert report["standard"] == {"id": "python-lib-testing", "version": 2}
         assert report["reviewer"] == {
             "provider": "codex",
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.2-sol",
             "effort": "high",
             "session_id": "test-review-session",
             "repair": None,
@@ -191,7 +191,7 @@ def test_configured_flavor_can_be_overridden_without_changing_config_or_review_p
     result = invoke(repository, "agent", "testing-review", *override)
 
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.1-sol"
+    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.2-sol"
     assert snapshot(repository) == before
     assert "docs/missing.md" in provider.prompt.read_text()
 
@@ -603,7 +603,7 @@ def test_registered_stealth_assessment_leaves_source_and_workflow_state_unchange
 
     result = world.run("agent", "testing-review")
 
-    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.1-sol"
+    assert json.loads(result.stdout)["reviewer"]["model"] == "gpt-6.2-sol"
     assert snapshot(world.base) == before
     assert provider.cwd.read_text().strip() == str(world.source)
 

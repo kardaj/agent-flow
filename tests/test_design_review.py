@@ -235,7 +235,7 @@ def test_design_review_should_capture_every_variant_once_and_review_every_image(
     assert "ignored.png" not in prompt and "notes.txt" not in prompt
     assert "1280x720" in prompt and "360x640" in prompt
     args = design.provider.args.read_text().splitlines()
-    assert args[args.index("--model") + 1] == "gpt-6.1-sol"
+    assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
     assert args[args.index("--sandbox") + 1] == "read-only"
     if command[0] == "agent":
@@ -524,7 +524,7 @@ def test_invalid_configuration_fails_the_command_with_the_key(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("value", "outcome"),
     [
-        (None, ("gpt-6.1-sol", "high", None)),
+        (None, ("gpt-6.2-sol", "high", None)),
         ("gpt-6-astra:medium:fast", ("gpt-6-astra", "medium", "fast")),
         ("", None),
         ("gpt-6-astra", None),

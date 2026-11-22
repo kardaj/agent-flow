@@ -135,7 +135,7 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     args = provider.args.read_text().splitlines()
-    assert args[args.index("--model") + 1] == "gpt-6.1-sol"
+    assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
     assert args[args.index("--sandbox") + 1] == "read-only"
     prompt = provider.prompt.read_text()
@@ -148,7 +148,7 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
         assert report["enforcement"] == [enforcement(["1", "12"])]
         assert report["reviewer"] == {
             "provider": "codex",
-            "model": "gpt-6.1-sol",
+            "model": "gpt-6.2-sol",
             "effort": "high",
             "session_id": "test-review-session",
             "repair": None,

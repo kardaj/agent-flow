@@ -152,7 +152,7 @@ def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_sta
 
         result_report = json.loads(result.stdout)
         assert {key: value for key, value in result_report.items() if key != "reviewer"} == report
-        assert result_report["reviewer"]["model"] == "gpt-6.1-sol"
+        assert result_report["reviewer"]["model"] == "gpt-6.2-sol"
     else:
         assert "Testing: incomplete" in result.stdout
         assert "Shared areas: wire flow" in result.stdout

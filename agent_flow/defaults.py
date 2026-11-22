@@ -14,7 +14,7 @@ class ModelDefaults:
 
 
 LUNA = ModelDefaults(model="gpt-6-luna", effort="xhigh")
-SOL = ModelDefaults(model="gpt-6.1-sol", effort="high")
+SOL = ModelDefaults(model="gpt-6.2-sol", effort="high")
 BEHAVIORS_AUTHOR = ModelDefaults(model="gpt-6.2-sol", effort="high")
 
 REVIEW = LUNA

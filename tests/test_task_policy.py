@@ -85,9 +85,9 @@ def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restor
     before = (root / "agent-flow.config").read_bytes()
     other_tasks = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "invalid-other-task" for other in TASKS if other != task}
     default_model, default_effort = (
-        ("gpt-6.1-sol", "high") if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} else ("gpt-6-luna", "xhigh")
+        ("gpt-6.2-sol", "high") if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} else ("gpt-6-luna", "xhigh")
     )
-    selection = OVERRIDES.get(task, "gpt-6.1-sol:high").split(":")
+    selection = OVERRIDES.get(task, "gpt-6.2-sol:high").split(":")
     values = (
         (None, "", "not:a:valid:value", "gpt-6-astra:high:fast", None)
         if task == "ALIGNMENT"
@@ -160,7 +160,7 @@ def test_provider_rejection_propagates_once_without_selection_fallback(
     )
     assert result.returncode == 29
     if task == "ALIGNMENT":
-        assert_selection(provider, "gpt-6.1-sol", "high", None)
+        assert_selection(provider, "gpt-6.2-sol", "high", None)
     else:
         assert_selection(provider, "unknown-model", "high", "unknown-tier")
     assert provider.calls.read_text().splitlines() == ["launch"]

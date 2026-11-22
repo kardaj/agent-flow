@@ -444,7 +444,7 @@ def test_minimal_config_loads_every_default(tmp_path: Path) -> None:
     assert config.workflow == WorkflowSettings()
     assert config.adapters == AdapterSettings()
     assert config.review == ReviewSettings()
-    assert config.alignment_review.model == "gpt-6.1-sol"
+    assert config.alignment_review.model == "gpt-6.2-sol"
     assert config.alignment_review.effort == "high"
     assert config.instructions == InstructionSettings()
     assert config.integration == IntegrationSettings()
@@ -2240,7 +2240,7 @@ def test_agent_validate_config_accepts_test_review_file_and_section(tmp_path: Pa
 def test_alignment_review_config_validates_through_disposable_project_cli(tmp_path: Path) -> None:
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     cli_path = Path("agent-flow")
-    assert load_config(tmp_path).alignment_review.model == "gpt-6.1-sol"
+    assert load_config(tmp_path).alignment_review.model == "gpt-6.2-sol"
     assert load_config(tmp_path).alignment_review.effort == "high"
 
     intended = tmp_path / "alignment.config"

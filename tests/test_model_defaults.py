@@ -108,13 +108,13 @@ def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_p
     world.run("init", "--mode", mode, "--no-agent")
     help_data = world.json("agent", "config", "help")["codex_review_policy"]
     assert {item["variable"] for item in help_data["tasks"].values()} == set(TASK_VARIABLES)
-    assert help_data["tasks"]["testing-review"]["default"] == "gpt-6.1-sol:high"
-    assert help_data["tasks"]["architecture-review"]["default"] == "gpt-6.1-sol:high"
-    assert help_data["tasks"]["design-review"]["default"] == "gpt-6.1-sol:high"
-    assert help_data["alignment"]["coordinator"] == "gpt-6.1-sol:high"
+    assert help_data["tasks"]["testing-review"]["default"] == "gpt-6.2-sol:high"
+    assert help_data["tasks"]["architecture-review"]["default"] == "gpt-6.2-sol:high"
+    assert help_data["tasks"]["design-review"]["default"] == "gpt-6.2-sol:high"
+    assert help_data["alignment"]["coordinator"] == "gpt-6.2-sol:high"
     assert help_data["alignment"]["roles"] == {
-        "documentation": "gpt-6.1-sol:high",
-        "repository": "gpt-6.1-sol:high",
+        "documentation": "gpt-6.2-sol:high",
+        "repository": "gpt-6.2-sol:high",
         "checklist": "gpt-6-luna:high",
     }
     assert all(
@@ -124,7 +124,7 @@ def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_p
         prompt = world.run("agent", "prompt", prompt_mode).stdout
         for variable in TASK_VARIABLES:
             assert variable in prompt
-        assert "gpt-6-luna:xhigh" in prompt and "gpt-6.1-sol:high" in prompt
+        assert "gpt-6-luna:xhigh" in prompt and "gpt-6.2-sol:high" in prompt
         assert "gpt-6-luna:high" in prompt
         assert "There is no alignment model/effort environment override" in prompt
         assert "variable is ignored" in help_data["alignment"]["policy"]

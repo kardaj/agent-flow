@@ -344,13 +344,13 @@ def test_alignment_review_covers_repository_without_active_change(
             "--sandbox",
             "read-only",
             "--model",
-            "gpt-6.1-sol",
+            "gpt-6.2-sol",
             "-c",
             'model_reasoning_effort="high"',
             "-c",
             "agents.enabled=true",
             "-c",
-            'agents.default_subagent_model="gpt-6.1-sol"',
+            'agents.default_subagent_model="gpt-6.2-sol"',
             "-c",
             'agents.default_subagent_reasoning_effort="high"',
         ]
@@ -366,8 +366,8 @@ def test_alignment_review_covers_repository_without_active_change(
     assert "docs/policy.md" in prompt and "docs/unavailable.md" in prompt
     assert "Review: alignment-review" in prompt
     assert "Gate:" not in prompt
-    assert "Documentation reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
-    assert "Repository-alignment reviewer: model `gpt-6.1-sol`, reasoning effort `high`" in prompt
+    assert "Documentation reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
+    assert "Repository-alignment reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
     assert "Do not edit files" in prompt
     assert "Always launch one dedicated read-only documentation coherence sub-agent" in prompt
     assert not (root / "changes" / "current" / "CHANGE.md").exists()
@@ -822,9 +822,9 @@ def test_alignment_ignores_former_override_and_keeps_quality_gate_policy_separat
     write_config_text(root / "agent-flow.config", data)
     assert invoke(root, "alignment-review", AGENT_FLOW_CODEX_ALIGNMENT_REVIEW="gpt-6-astra:high").returncode == 0
     alignment_args = (root / "provider-args").read_text().splitlines()
-    assert "gpt-6.1-sol" in alignment_args
+    assert "gpt-6.2-sol" in alignment_args
     assert 'model_reasoning_effort="high"' in alignment_args
-    assert 'agents.default_subagent_model="gpt-6.1-sol"' in alignment_args
+    assert 'agents.default_subagent_model="gpt-6.2-sol"' in alignment_args
     assert 'agents.default_subagent_reasoning_effort="high"' in alignment_args
     assert invoke(root, "agent", "review", "implementation").returncode == 0
     gate_args = (root / "provider-args").read_text().splitlines()
