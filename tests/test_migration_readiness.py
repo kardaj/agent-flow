@@ -355,6 +355,12 @@ def test_embedded_gate_reports_unreadable_fingerprinted_file(tmp_path: Path) -> 
     _json_cli(tmp_path, *mark, git_bin=git_bin)
     source.chmod(0)
     try:
+        try:
+            source.open("rb").close()
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this runner reads files despite mode 0, so the file cannot be made unreadable")
         status = _json_cli(tmp_path, "agent", "gate", "status", "--gate", "implementation-review", git_bin=git_bin)
         assert status["reason"] == "workspace_unfingerprintable"
         assert "source.txt" in status["detail"]

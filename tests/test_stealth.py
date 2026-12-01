@@ -55,7 +55,7 @@ def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode
 def test_brief_validation_rejects_oversized_names_in_stored_briefs_and_current_snapshots(workspace, mode, current):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief("seed")
+    brief = w.reviewed_brief("seed")
     if current:
         w.run("implement", brief.stem)
         brief = Path(w.json("agent", "current")["brief_path"])
@@ -98,23 +98,21 @@ def test_discovery_and_registration_leave_no_source_trace(workspace):
 def test_clones_protocols_and_branches_share_briefs_but_not_executions(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
+    brief = w.reviewed_brief()
     content = brief.read_bytes()
-    first = w.json("implement", brief.stem)["current"]
+    first = w.implement_and_read_current(brief.stem)
     other = w.base / "second"
     w.add_checkout(other, "https://user:secret@github.com/example/project.git")
     assert w.json("agent", "current", cwd=other) == {}
-    second = w.json("implement", brief.stem, cwd=other)["current"]
+    second = w.implement_and_read_current(brief.stem, cwd=other)
     assert first["execution"]["id"] != second["execution"]["id"]
     assert brief.read_bytes() == content
     assert "secret" not in json.dumps(w.json("agent", "discover", cwd=other))
-    w.checkouts[str(w.source)]["branch"] = "feature"
-    w.save()
+    w.switch_branch("feature")
     assert w.json("agent", "current") == {}
-    third = w.json("implement", brief.stem)["current"]
+    third = w.implement_and_read_current(brief.stem)
     assert third["execution"]["id"] != first["execution"]["id"]
-    w.checkouts[str(w.source)]["branch"] = "main"
-    w.save()
+    w.switch_branch("main")
     assert w.json("agent", "current")["execution"]["id"] == first["execution"]["id"]
     w.run("implement", brief.stem)
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
@@ -123,8 +121,8 @@ def test_clones_protocols_and_branches_share_briefs_but_not_executions(workspace
 def test_attempt_completion_is_separate_from_closing_the_brief(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     w.run("finish", ok=False)
     w.mark("implementation-review", Path(active["brief_path"]))
     assert w.json("finish")["status"] == "completed"
@@ -138,8 +136,8 @@ def test_attempt_completion_is_separate_from_closing_the_brief(workspace):
 def test_ad_hoc_review_does_not_complete_the_managed_attempt(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     objective = w.base / "objective.md"
     objective.write_text("# Unrelated ad hoc objective\n")
     w.mark("implementation-review", objective)
@@ -155,8 +153,8 @@ def test_ad_hoc_review_does_not_complete_the_managed_attempt(workspace):
 def test_revision_adoption_and_head_changes_invalidate_gates(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
     brief.write_text(brief.read_text() + "\nNew requirement.\n")
@@ -169,8 +167,7 @@ def test_revision_adoption_and_head_changes_invalidate_gates(workspace):
     assert not w.json("agent", "current")["brief_changed"]
     w.run("finish", ok=False)
     w.mark("implementation-review", target)
-    w.checkouts[str(w.source)]["head"] = "b" * 40
-    w.save()
+    w.set_head("b" * 40)
     w.run("finish", ok=False)
 
 
@@ -179,21 +176,18 @@ def test_forks_aliases_and_remote_ambiguity(workspace):
     w.init()
     fork = w.base / "fork"
     w.add_checkout(fork, "git@github.com:someone/fork.git")
-    w.checkouts[str(fork)]["remotes"]["upstream"] = "git@github.com:example/project.git"
-    w.save()
+    w.set_remotes(
+        {"origin": "git@github.com:someone/fork.git", "upstream": "git@github.com:example/project.git"}, checkout=fork
+    )
     assert not w.json("agent", "discover", cwd=fork)["configured"]
     w.run("remote-alias", "ssh://git@github-alias/example/project.git")
-    w.checkouts[str(fork)]["remotes"] = {"origin": "git@github-alias:example/project.git"}
-    w.save()
+    w.set_remotes({"origin": "git@github-alias:example/project.git"}, checkout=fork)
     assert w.json("agent", "discover", cwd=fork)["configured"]
-    w.checkouts[str(fork)]["remotes"] = {"origin": "git@github.com:someone/fork.git"}
-    w.save()
+    w.set_remotes({"origin": "git@github.com:someone/fork.git"}, checkout=fork)
     w.run("init", "--mode", "stealth", "--no-agent", cwd=fork)
-    w.checkouts[str(fork)]["remotes"] = {
-        "one": "git@github.com:example/project.git",
-        "two": "git@github.com:someone/fork.git",
-    }
-    w.save()
+    w.set_remotes(
+        {"one": "git@github.com:example/project.git", "two": "git@github.com:someone/fork.git"}, checkout=fork
+    )
     assert "multiple configured remotes" in w.run("agent", "discover", cwd=fork, ok=False).stderr
 
 
@@ -268,7 +262,7 @@ def test_implement_activates_and_reuses_reviewed_brief_without_git_mutations(wor
     config = tomlkit.parse(config_path.read_text())
     config["git"] = {"enabled": True, "create_branch_on_start": True, "branch_prefix": "never-create/"}
     config_path.write_text(tomlkit.dumps(config))
-    brief = w.brief()
+    brief = w.reviewed_brief()
     assert "branch:\n" in brief.read_text()
     w.run("implement", brief.stem)
     active = w.json("agent", "current")
@@ -294,7 +288,7 @@ def test_implement_activates_and_reuses_reviewed_brief_without_git_mutations(wor
     assert workbook.read_bytes() == before
     assert {path: path.read_bytes() for path in preserved} == preserved
     assert w.json("agent", "gate", "status", "--gate", "implementation-review")["state"] == "QUALITY_GATE_FRESH"
-    other = w.brief("other")
+    other = w.reviewed_brief("other")
     result = w.run("implement", other.stem, input_text="n\n")
     assert "another change is active" in result.stdout
     assert w.json("agent", "current") == active
@@ -342,7 +336,7 @@ def test_unreviewed_implementation_gives_a_working_clarify_command(workspace, mo
 def test_implement_sequence_activates_reviewed_brief_and_reuses_current(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief("implement-google-services-cli")
+    brief = w.reviewed_brief("implement-google-services-cli")
     w.run("implement", "0001")
     active = w.json("agent", "current")
     assert active["id"] == brief.stem
@@ -358,7 +352,7 @@ def test_implement_sequence_activates_reviewed_brief_and_reuses_current(workspac
 def test_wrong_work_home_reports_missing_sequence_without_ad_hoc_launch(workspace, reference):
     w = workspace
     w.init()
-    brief = w.brief("implement-google-services-cli")
+    brief = w.reviewed_brief("implement-google-services-cli")
     before = brief.read_bytes()
     w.env["AGENT_FLOW_HOME"] = str(w.base / "unregistered-work")
     assert w.json("agent", "discover")["configured"] is False
@@ -375,7 +369,7 @@ def test_wrong_work_home_reports_missing_sequence_without_ad_hoc_launch(workspac
 def test_ambiguous_sequence_fails_without_selecting_or_launching(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief("first")
+    brief = w.reviewed_brief("first")
     duplicate = brief.with_name("0001-other.md")
     duplicate.write_text(brief.read_text().replace("0001-first", "0001-other"))
     result = w.run("implement", "0001", ok=False)
@@ -404,7 +398,7 @@ def test_sequence_resolves_archived_brief_and_rejects_queued_collision(workspace
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
     paths = w.json("agent", "paths")
-    brief = w.brief("first")
+    brief = w.reviewed_brief("first")
     archived = Path(paths["done"]) / (brief.stem + ("/CHANGE.md" if archived_directory else ".md"))
     archived.parent.mkdir(parents=True, exist_ok=True)
     archived.write_bytes(brief.read_bytes())
@@ -421,7 +415,7 @@ def test_sequence_resolves_archived_brief_and_rejects_queued_collision(workspace
 def test_sequence_resolves_current_brief_without_queued_source(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief("first")
+    brief = w.reviewed_brief("first")
     w.run("implement", brief.stem)
     brief.unlink()
     assert w.json("agent", "validate", "brief", "0001")["ok"] is True
@@ -440,7 +434,7 @@ def test_sequence_resolves_current_brief_without_queued_source(workspace, mode):
 def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief("first")
+    brief = w.reviewed_brief("first")
     w.run("implement", brief.stem)
     paths = w.json("agent", "paths")
     original = brief.read_text()
@@ -485,7 +479,7 @@ def test_ordinary_markdown_request_launches_ad_hoc_without_brief_review(workspac
 def test_markdown_request_preserves_existing_active_brief(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief()
+    brief = w.reviewed_brief()
     w.run("implement", brief.stem)
     paths = w.json("agent", "paths")
     current = w.json("agent", "current")
@@ -540,7 +534,7 @@ def test_declining_implementation_does_not_activate_a_reviewed_brief(workspace, 
     config = tomlkit.parse(config_path.read_text())
     config.setdefault("workflow", {})["start_launches_agent"] = False
     config_path.write_text(tomlkit.dumps(config))
-    brief = w.brief()
+    brief = w.reviewed_brief()
     before = brief.read_bytes()
     w.run("implement", brief.stem, input_text="n\n")
     assert w.json("agent", "current") == {}
@@ -553,7 +547,7 @@ def test_declining_implementation_does_not_activate_a_reviewed_brief(workspace, 
 def test_implementation_rejects_ineligible_briefs_before_activation(workspace, mode, condition):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    brief = w.brief()
+    brief = w.reviewed_brief()
     text = brief.read_text()
     if condition == "stale-review":
         text += "\nChanged requirement.\n"
@@ -591,7 +585,7 @@ def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brie
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
     paths = w.json("agent", "paths")
-    previous = w.brief("previous")
+    previous = w.reviewed_brief("previous")
     w.run("implement", previous.stem)
     active = w.json("agent", "current")
     snapshot = Path(active["brief_path"])
@@ -600,7 +594,7 @@ def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brie
     w.run("agent", "artifacts", "add", str(evidence), "--kind", "note", "--name", "evidence")
     preserved = {p.relative_to(snapshot.parent): p.read_bytes() for p in snapshot.parent.rglob("*") if p.is_file()}
     canonical_before = previous.read_bytes()
-    next_brief = w.brief("next")
+    next_brief = w.reviewed_brief("next")
     command = ("agent", "implement") if agent_session else ("implement",)
 
     result = w.run(*command, next_brief.stem, "--archive-current", input_text="")
@@ -634,12 +628,12 @@ def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brie
 def test_replacing_current_work_requires_archive_confirmation(workspace, mode, answer):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    previous = w.brief("previous")
+    previous = w.reviewed_brief("previous")
     w.run("implement", previous.stem)
     active = w.json("agent", "current")
     snapshot = Path(active["brief_path"])
     before = snapshot.read_bytes()
-    next_brief = w.brief("next")
+    next_brief = w.reviewed_brief("next")
 
     result = w.run("implement", next_brief.stem, input_text=answer)
 
@@ -653,7 +647,7 @@ def test_replacing_current_work_requires_archive_confirmation(workspace, mode, a
 def test_invalid_replacement_preserves_current_work_even_with_overrides(workspace, mode):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    previous = w.brief("previous")
+    previous = w.reviewed_brief("previous")
     w.run("implement", previous.stem)
     active = w.json("agent", "current")
     brief = Path(w.run("new", "invalid").stdout.strip())
@@ -669,7 +663,7 @@ def test_invalid_replacement_preserves_current_work_even_with_overrides(workspac
 def test_unreviewed_replacement_requires_clarify_before_archiving_current_work(workspace, mode, explicit_archive):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
-    previous = w.brief("previous")
+    previous = w.reviewed_brief("previous")
     w.run("implement", previous.stem)
     active = w.json("agent", "current")
     snapshot = Path(active["brief_path"])
@@ -688,17 +682,15 @@ def test_unreviewed_replacement_requires_clarify_before_archiving_current_work(w
 def test_pause_abandon_detached_selection_and_rebind(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    attempt = w.json("implement", brief.stem)["current"]["execution"]["id"]
+    brief = w.reviewed_brief()
+    attempt = w.implement_and_read_current(brief.stem)["execution"]["id"]
     w.run("agent", "execution", "update", "pause")
     w.run("implement", ok=False)
     w.run("agent", "execution", "update", "resume")
-    w.checkouts[str(w.source)]["branch"] = ""
-    w.save()
+    w.switch_branch("")
     w.run("implement", brief.stem, ok=False)
     assert w.json("--execution", attempt, "agent", "current")["execution"]["id"] == attempt
-    w.checkouts[str(w.source)]["branch"] = "renamed"
-    w.save()
+    w.switch_branch("renamed")
     w.run("agent", "--execution", attempt, "execution", "update", "rebind")
     assert w.json("agent", "current")["execution"]["branch"] == "renamed"
     w.run("agent", "execution", "update", "abandon")
@@ -729,7 +721,7 @@ def test_external_config_repair_help_and_review_targets(workspace):
     paths = w.init()
     help_data = w.json("agent", "config", "help")
     assert paths["config"] in str(help_data["safe_update_flow"])
-    brief = w.brief()
+    brief = w.reviewed_brief()
     w.run("agent", "review", "brief", "--target", str(brief))
     invocation = json.loads((w.base / "provider.json").read_text())
     assert invocation["cwd"] == str(w.source)
@@ -746,8 +738,8 @@ def test_external_config_repair_help_and_review_targets(workspace):
 def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
     w = workspace
     paths = w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
     config_path = Path(paths["config"])
@@ -782,8 +774,10 @@ def test_home_init_preserves_provider_settings_comments_and_unknown_keys(workspa
 def test_environment_only_user_settings_allow_default_home_discovery(workspace):
     w = workspace
     del w.env["AGENT_FLOW_HOME"]
+    w.env["HOME"] = str(w.base / "test-user-home")
     Path(w.env["AGENT_FLOW_USER_CONFIG"]).write_text('[adapters.codex.env]\nCODEX_HOME = "/my/codex"\n')
     assert w.json("agent", "discover")["configured"] is False
+    assert Path(w.init()["config"]).is_relative_to(w.base / "test-user-home/.local/share/agent-flow/work")
 
 
 def test_home_init_rejects_malformed_settings_before_writing(workspace):
@@ -812,8 +806,8 @@ def test_home_init_rejects_in_checkout_destination_before_writing(workspace, sym
 def test_retired_templates_leave_gates_fresh_and_branch_changes_stale_them(workspace):
     w = workspace
     paths = w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
 
@@ -828,8 +822,7 @@ def test_retired_templates_leave_gates_fresh_and_branch_changes_stale_them(works
     assert "Additional implementation requirement." not in w.run("agent", "prompt", "implement").stdout
     assert template.read_text() == "Additional implementation requirement.\n"
     w.mark("implementation-review", target)
-    w.checkouts[str(w.source)]["branch"] = "renamed"
-    w.save()
+    w.switch_branch("renamed")
     assert gate()["state"] == "QUALITY_GATE_REQUIRED"
     attempt = active["execution"]["id"]
     assert gate("--execution", attempt)["state"] == "QUALITY_GATE_REQUIRED"
@@ -840,8 +833,8 @@ def test_retired_templates_leave_gates_fresh_and_branch_changes_stale_them(works
 def test_execution_records_are_portable_while_bindings_gates_and_locks_are_local(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     paths = w.json("agent", "paths")
     record = w.mark("implementation-review", Path(active["brief_path"]))
     assert Path(record["record"]).is_relative_to(w.state)
@@ -888,11 +881,10 @@ def test_init_rejects_explicit_config_before_writing_embedded_files(workspace, e
 def test_explicit_execution_requires_rebind_before_work_on_another_branch(workspace, action):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     attempt = active["execution"]["id"]
-    w.checkouts[str(w.source)]["branch"] = "other"
-    w.save()
+    w.switch_branch("other")
     # A review on the new branch is not a substitute for transferring the binding.
     w.json(
         "--execution",
@@ -921,7 +913,7 @@ def test_explicit_execution_requires_rebind_before_work_on_another_branch(worksp
 def test_storage_subdirectory_symlinks_cannot_redirect_writes_into_checkout(workspace, subdirectory):
     w = workspace
     paths = w.init()
-    brief = w.brief() if subdirectory in {"executions", "checkouts"} else None
+    brief = w.reviewed_brief() if subdirectory in {"executions", "checkouts"} else None
     if subdirectory == "brief-gates":
         brief = Path(w.run("new", "redirected").stdout.strip())
     discovery = w.json("agent", "discover")["storage"]
@@ -952,8 +944,8 @@ def test_storage_subdirectory_symlinks_cannot_redirect_writes_into_checkout(work
 def test_symlinked_gate_file_cannot_overwrite_source_file(workspace):
     w = workspace
     w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     gates = Path(w.json("agent", "paths")["gates"])
     source = w.source / "source.txt"
     (gates / "implementation-review.json").symlink_to(source)
@@ -1014,8 +1006,8 @@ def test_repair_prompt_uses_explicit_config_path_for_user_owned_surfaces(workspa
 def test_agent_storage_options_and_emitted_commands_keep_allowlisted_prefix(workspace):
     w = workspace
     paths = w.init()
-    brief = w.brief()
-    active = w.json("implement", brief.stem)["current"]
+    brief = w.reviewed_brief()
+    active = w.implement_and_read_current(brief.stem)
     selection = [
         "--mode",
         "stealth",
@@ -1050,7 +1042,7 @@ def test_agent_implement_activates_reviewed_brief_and_prints_workflow_without_la
     result = w.run("agent", "implement", unreviewed.stem, ok=False)
     assert "fresh ready brief quality gate" in result.stderr
     assert w.json("agent", "current") == {}
-    brief = w.brief()
+    brief = w.reviewed_brief()
     prompt = w.run("agent", "implement", brief.stem).stdout
     active = w.json("agent", "current")
     assert active["id"] == brief.stem

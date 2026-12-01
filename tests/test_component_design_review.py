@@ -50,9 +50,19 @@ def monorepo(tmp_path: Path, config: str, mode: str = "embedded") -> DesignWorld
     return design
 
 
-def scope_files(design: DesignWorld, directory: str) -> list[str]:
+def scope_files(directory: str) -> dict[str, bytes]:
     root = Path(directory)
-    return sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+def mark_scope(directory: str) -> dict[str, bytes]:
+    """Give every captured file in a scope distinct bytes, so a later capture that overwrites one shows up."""
+
+    root = Path(directory)
+    for path in root.rglob("*"):
+        if path.is_file():
+            path.write_bytes(f"kept {path.relative_to(root)}".encode())
+    return scope_files(directory)
 
 
 @pytest.mark.parametrize("command", [("agent", "design-review"), ("agent", "review", "design"), ("design-review",)])
@@ -60,7 +70,7 @@ def test_a_component_review_captures_and_judges_only_that_component(tmp_path: Pa
     design = monorepo(tmp_path, WEB + ADMIN + LIB)
     design.provider.complete(ADMIN_REPORT)
     admin = json.loads(design.run("agent", "design-review", "--component", "admin").stdout)
-    admin_files = scope_files(design, admin["capture"]["directory"])
+    admin_files = mark_scope(admin["capture"]["directory"])
     design.provider.complete(WEB_REPORT)
 
     result = design.run(*command, "--component", "web")
@@ -69,7 +79,15 @@ def test_a_component_review_captures_and_judges_only_that_component(tmp_path: Pa
     directory = Path(design.paths["current"]) / "design-review" / "components" / "web" / "screenshots"
     assert (call["argv"], Path(call["cwd"]), call["screenshots"]) == (["web"], design.source, str(directory))
     assert [variant["id"] for variant in call["variants"]] == ["wide-light"]
-    assert scope_files(design, admin["capture"]["directory"]) == admin_files
+    assert sorted(admin_files) == [
+        "JOURNEYS.md",
+        "capture.json",
+        "narrow-light/home.png",
+        "narrow-light/nested/detail.webp",
+        "narrow-light/notes.txt",
+        "stray/ignored.png",
+    ]
+    assert scope_files(admin["capture"]["directory"]) == admin_files
     prompt = design.provider.prompt.read_text()
     assert "Scope: component `web` at `web`" in prompt and "`web/DESIGN.md`" in prompt
     assert "narrow-light" not in prompt
@@ -86,17 +104,18 @@ def test_root_and_component_scopes_never_touch_each_others_screenshots(tmp_path:
     design = monorepo(tmp_path, CONFIG + WEB)
     design.provider.complete(design_report())
     root = json.loads(design.run("agent", "design-review").stdout)
-    root_files = scope_files(design, root["capture"]["directory"])
+    root_files = mark_scope(root["capture"]["directory"])
     design.provider.complete(WEB_REPORT)
 
     web = json.loads(design.run("agent", "design-review", "--component", "web").stdout)
-    web_files = scope_files(design, web["capture"]["directory"])
+    root_after_web = scope_files(root["capture"]["directory"])
+    web_files = mark_scope(web["capture"]["directory"])
     design.provider.complete(design_report())
     again = json.loads(design.run("agent", "design-review").stdout)
 
     assert (root["component"], web["component"], again["component"]) == (None, "web", None)
-    assert scope_files(design, root["capture"]["directory"]) == root_files
-    assert scope_files(design, web["capture"]["directory"]) == web_files
+    assert root_after_web == root_files
+    assert scope_files(web["capture"]["directory"]) == web_files
 
 
 def test_without_a_root_table_the_only_component_table_is_selected(tmp_path: Path) -> None:

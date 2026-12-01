@@ -90,8 +90,7 @@ def change_workspace(p: GateProject, change: str, link: Path, active: Path) -> N
     elif change == "brief":
         active.write_text("changed brief\n")
     elif change == "head":
-        p.checkouts[str(p.source)]["head"] = "b" * 40
-        p.save()
+        p.set_head("b" * 40)
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -186,7 +185,7 @@ def test_changed_stealth_brief_does_not_hide_invalid_record_diagnostics(
     tmp_path: Path, gate: str, corruption: str
 ) -> None:
     p = GateProject(tmp_path, "stealth")
-    brief = p.brief("test-changed-brief")
+    brief = p.reviewed_brief("test-changed-brief")
     p.run("agent", "implement", str(brief))
     paths = p.json("agent", "paths")
     adopted = Path(paths["current"]) / "CHANGE.md"
@@ -325,7 +324,7 @@ def test_partial_migration_warns_without_blocking_usable_legacy_reviews_or_libra
     assert bad.read_bytes() == b"{broken"
     assert p.gate()["state"] == "QUALITY_GATE_FRESH"
     p.run("agent", "sync")
-    brief = p.brief("test-unrelated")
+    brief = p.reviewed_brief("test-unrelated")
     assert (
         p.json("agent", "gate", "status", "--gate", "brief-review", "--target", str(brief))["state"]
         == "QUALITY_GATE_FRESH"
@@ -534,7 +533,7 @@ def test_looping_gate_paths_warn_without_blocking_other_records_or_sync_maintena
 
 def test_sync_preserves_an_escaping_queued_gate_instead_of_relocating_it(tmp_path: Path) -> None:
     p = GateProject(tmp_path)
-    brief = p.brief("test-queued")
+    brief = p.reviewed_brief("test-queued")
     queued = p.source / "changes/briefs/.gates" / f"{brief.stem}.json"
     outside = tmp_path / "outside.json"
     outside.write_bytes(queued.read_bytes())
@@ -560,7 +559,7 @@ def test_installed_configuration_prompts_explain_best_effort_sync_and_preview(tm
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
 def test_read_only_brief_validation_and_review_preserve_legacy_record_bytes(tmp_path: Path, mode: str) -> None:
     p = GateProject(tmp_path, mode)
-    brief = p.brief("test-read-only-review")
+    brief = p.reviewed_brief("test-read-only-review")
     record_path = Path(p.mark("brief-review", brief)["record"])
     old_bytes = json_bytes(legacy(json.loads(record_path.read_bytes())))
     record_path.write_bytes(old_bytes)
@@ -609,8 +608,7 @@ def test_stealth_metadata_changes_stale_legacy_and_new_evidence_equally(tmp_path
         document["surfaces"]["enabled"] = ["public_api"]
         config.write_text(tomlkit.dumps(document))
     else:
-        p.checkouts[str(p.source)]["branch"] = "test-other-branch"
-        p.save()
+        p.switch_branch("test-other-branch")
         p.record = Path(p.json("agent", "paths")["gates"]) / "implementation-review.json"
         p.record.parent.mkdir(parents=True)
     outcomes = []
@@ -727,7 +725,7 @@ def test_stealth_sync_reaches_all_local_stores_and_preserves_portable_and_other_
 
 def test_real_stealth_sync_preserves_execution_selection_ownership_and_lifecycle(tmp_path: Path) -> None:
     p = GateProject(tmp_path, "stealth")
-    brief = p.brief("test-active")
+    brief = p.reviewed_brief("test-active")
     p.run("agent", "implement", str(brief))
     selected = p.json("agent", "current")
     paths = p.json("agent", "paths")
@@ -752,7 +750,7 @@ def test_real_completed_and_abandoned_stealth_attempts_keep_statuses_and_review_
     expected_statuses = {}
     originals = {}
     for status in ("completed", "abandoned", "active"):
-        brief = p.brief(f"test-{status}")
+        brief = p.reviewed_brief(f"test-{status}")
         p.run("agent", "implement", str(brief))
         paths = p.json("agent", "paths")
         adopted = Path(paths["current"]) / "CHANGE.md"

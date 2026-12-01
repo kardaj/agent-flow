@@ -40,3 +40,6 @@ Apply each item to every new or edited test scenario.
 |---|---|---|
 | Scenario suite | Every workflow scenario, every change | Exists (`tests/`) |
 | Provider CLI check | The real `codex` and `claude` still list the flags agent-flow passes for owner launches, reviews, structured output and commit subjects; the `codex queue` wake-up is not covered (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
+| Release artifact check | The sdist builds a wheel that, installed outside the source tree, serves the packaged manifest and prompts; dependency metadata is not resolved (`tests/test_release_artifact.py`) | Every change; skips with a stated reason when `uv` or its offline cache is unavailable |
+| Real submodule check | A real local submodule's gitlink and checkout drive gate freshness, and ignored files do not (`tests/test_gate_submodules.py`) | Every change |
+| gh adapter contract | `GhGitHubAdapter` requests every pull-request state across all pages of the routed repository (`tests/test_github_adapter.py`) | Every change; no network or credentials |

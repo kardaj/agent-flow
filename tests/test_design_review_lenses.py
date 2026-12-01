@@ -87,7 +87,7 @@ def test_both_lenses_run_concurrently_on_one_capture_with_their_own_documents_an
     tmp_path: Path, mode: str
 ) -> None:
     design = lens_world(tmp_path, mode=mode)
-    (design.provider.directory / "barrier").write_text("taste alignment\n")
+    design.provider.await_lenses("taste", "alignment")
 
     report = json.loads(design.run("agent", "design-review").stdout)
 
@@ -362,12 +362,13 @@ def test_a_provider_that_cannot_start_fails_naming_each_lens_and_keeps_both_tran
 @pytest.mark.parametrize("added", ["notes.md", "wide-dark/extra.png"])
 def test_a_file_added_during_review_fails_and_both_lenses_saw_one_inventory(lenses: DesignWorld, added: str) -> None:
     path = screenshots_directory(lenses) / added
-    (lenses.provider.directory / "during-taste").write_text(f"printf added > '{path}'\n")
+    lenses.provider.change_during_lens("taste", path, "added")
 
     result = lenses.run("agent", "design-review", ok=False)
 
     message = json.loads(result.stdout)["error"]["message"]
     assert "inventory changed while the reviewers ran" in message and added in message
+    assert path.read_text() == "added"
     taste = (lenses.provider.directory / "prompt-taste").read_text()
     alignment = (lenses.provider.directory / "prompt-alignment").read_text()
     inventory = [
@@ -379,22 +380,24 @@ def test_a_file_added_during_review_fails_and_both_lenses_saw_one_inventory(lens
 @pytest.mark.parametrize("target", ["wide-light/home.png", "capture.json"])
 def test_an_inventory_change_during_review_fails_naming_the_file(lenses: DesignWorld, target: str) -> None:
     path = screenshots_directory(lenses) / target
-    (lenses.provider.directory / "during-alignment").write_text(f"printf changed > '{path}'\n")
+    lenses.provider.change_during_lens("alignment", path, "changed")
 
     result = lenses.run("agent", "design-review", ok=False)
 
     message = json.loads(result.stdout)["error"]["message"]
     assert "inventory changed while the reviewers ran" in message and target in message
+    assert path.read_text() == "changed"
 
 
 def test_no_capture_still_checks_the_inventory(lenses: DesignWorld) -> None:
     lenses.run("agent", "design-review")
     path = screenshots_directory(lenses) / "wide-dark" / "home.png"
-    (lenses.provider.directory / "during-taste").write_text(f"printf changed > '{path}'\n")
+    lenses.provider.change_during_lens("taste", path, "changed")
 
     result = lenses.run("agent", "design-review", "--no-capture", ok=False)
 
     assert "wide-dark/home.png" in json.loads(result.stdout)["error"]["message"]
+    assert path.read_text() == "changed"
 
 
 def test_verbose_prefixes_each_lens_and_stdout_stays_json(lenses: DesignWorld) -> None:

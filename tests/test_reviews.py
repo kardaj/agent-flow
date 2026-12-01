@@ -1271,14 +1271,31 @@ class FailingWriter:
         self.file.close()
 cli.cli(obj=cli.CliAdapters(agent_cli=SubprocessAgentCliAdapter(log_opener=FailingWriter)))
 """)
-    result = subprocess.run(
-        [sys.executable, str(driver), "agent", "review", "implementation", "--agent", provider, "-o", "partial.log"],
-        cwd=root,
-        env={**os.environ, "REVIEW_LARGE_OUTPUT": "1", "REVIEW_EXIT": str(exit_code)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(driver),
+                "agent",
+                "review",
+                "implementation",
+                "--agent",
+                provider,
+                "-o",
+                "partial.log",
+            ],
+            cwd=root,
+            env={**os.environ, "REVIEW_LARGE_OUTPUT": "1", "REVIEW_EXIT": str(exit_code)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"{provider} review stalled after the log writer failed: provider output was not "
+            f"drained to completion (large-output drainage scenario, provider exit {exit_code})"
+        )
     assert result.returncode == (exit_code or 1)
     assert "fake disk full" in result.stderr
     assert "session-id: review-123" in result.stdout

@@ -147,9 +147,8 @@ class StructuredReviewProvider:
 
     Launch `n` replays `events-n.jsonl` when present and the final completion otherwise. A design review prompt names
     its lens; launch `k` of a lens replays `events-<lens>-<k>.jsonl` (see `complete_lens`) when present, records its
-    prompt and arguments in `prompt-<lens>` and `args-<lens>`, exits with `exit-status-<lens>` when present, and runs
-    `during-<lens>` (a shell script) before replaying. With `barrier` present, each lens waits for every lens listed in
-    it to start, proving the lenses run concurrently, and exits 97 if one never does.
+    prompt and arguments in `prompt-<lens>` and `args-<lens>`, and exits with `exit-status-<lens>` when present.
+    `await_lenses` makes lenses wait for each other to start, and `change_during_lens` edits a file while a lens runs.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -194,7 +193,7 @@ class StructuredReviewProvider:
                 '      [ -f "$dir/started-$other" ] || exit 97\n'
                 "    done\n"
                 "  fi\n"
-                '  [ -f "$dir/during-$lens" ] && sh "$dir/during-$lens"\n'
+                '  [ -f "$dir/change-$lens" ] && cp "$dir/change-$lens" "$(cat "$dir/change-path-$lens")"\n'
                 "else\n"
                 '  rm -f "$tmp"\n'
                 "fi\n"
@@ -239,6 +238,18 @@ class StructuredReviewProvider:
             exit_status.unlink(missing_ok=True)
         else:
             exit_status.write_text(str(returncode))
+
+    def await_lenses(self, *lenses: str) -> None:
+        """Make every lens launch wait until each of `lenses` has started, proving they run concurrently; a launch
+        whose peer never starts within ten seconds exits 97."""
+
+        (self.directory / "barrier").write_text(" ".join(lenses) + "\n")
+
+    def change_during_lens(self, lens: str, path: Path, contents: str) -> None:
+        """Make each launch of `lens` write `contents` to `path` before replaying its report."""
+
+        (self.directory / f"change-path-{lens}").write_text(str(path))
+        (self.directory / f"change-{lens}").write_text(contents)
 
     def lens_launches(self, lens: str) -> int:
         calls = self.directory / f"calls-{lens}"
@@ -355,6 +366,24 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
     def save(self):
         self.git_state.write_text(json.dumps(self.checkouts))
 
+    def switch_branch(self, branch: str, *, checkout: Path | None = None, config: dict[str, str] | None = None):
+        """Check out `branch` (empty for a detached HEAD); `config` replaces the checkout's Git config when given."""
+        state = self.checkouts[str(checkout or self.source)]
+        state["branch"] = branch
+        if config is not None:
+            state["config"] = config
+        self.save()
+
+    def set_head(self, head: str, *, checkout: Path | None = None):
+        """Move the checkout's `HEAD` to commit `head`."""
+        self.checkouts[str(checkout or self.source)]["head"] = head
+        self.save()
+
+    def set_remotes(self, remotes: dict[str, str], *, checkout: Path | None = None):
+        """Replace the checkout's configured remotes."""
+        self.checkouts[str(checkout or self.source)]["remotes"] = remotes
+        self.save()
+
     def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
         result = subprocess.run(
             ["agent-flow", *args],
@@ -371,16 +400,19 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
         return result
 
     def json(self, *args: str, **kwargs):
-        if args[0] == "implement":
-            self.run(*args, **kwargs)
-            return {"current": self.json("agent", "current", **kwargs)}
         return json.loads(self.run(*args, **kwargs).stdout)
+
+    def implement_and_read_current(self, slug: str, **kwargs):
+        """Activate the brief with `implement`, then return `agent current`."""
+        self.run("implement", slug, **kwargs)
+        return self.json("agent", "current", **kwargs)
 
     def init(self):
         self.run("init", "--mode", "stealth", "--no-agent")
         return self.json("agent", "paths")
 
-    def brief(self, slug="example"):
+    def reviewed_brief(self, slug="example"):
+        """Create a brief with `new` and mark its brief review clean."""
         path = Path(self.run("new", slug).stdout.strip())
         self.mark("brief-review", path)
         return path

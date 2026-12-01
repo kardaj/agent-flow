@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FakeAgentCli
+from fakes import FakeAgentCli, WorkflowWorkspace
 from pytest import MonkeyPatch
 
 from agent_flow import __version__
@@ -26,6 +26,7 @@ from agent_flow.api_surface import validate_api_surface
 from agent_flow.brief import read_brief, validate_brief
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data, default_config, load_config
+from agent_flow.executions import BriefReviewRequiredError
 from agent_flow.flavors import SURFACE_CATALOG, default_surfaces_for_flavor
 from agent_flow.models import (
     AdapterSettings,
@@ -900,29 +901,41 @@ def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contr
     assert "- `public_api`: Public API" in review_prompt
 
 
-def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+def installed_prompts(tmp_path: Path, storage: str, flavor: str, *modes: str) -> tuple[str, list[str]]:
+    """Initialize a disposable project in `storage` mode; return its agent command prefix and the served prompts."""
 
-    clarify_prompt = rendered_prompt(tmp_path, "clarify")
-    implement_prompt = rendered_prompt(tmp_path, "implement")
+    world = WorkflowWorkspace(tmp_path)
+    world.run("init", "--mode", storage, "--flavor", flavor, "--no-agent")
+    agent_cli = "agent-flow agent"
+    if storage == "stealth":
+        config = world.json("agent", "paths")["config"]
+        agent_cli = f"agent-flow agent --mode stealth --home {world.home} --config {config}"
+    return agent_cli, [world.run("agent", "prompt", mode).stdout for mode in modes]
 
-    assert "canned review-brief prompt (`agent-flow agent prompt review-brief`)" in clarify_prompt
-    assert "agent-flow agent review brief --target <brief> -o <log>" in clarify_prompt
+
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path, storage: str) -> None:
+    agent_cli, (clarify_prompt, implement_prompt) = installed_prompts(
+        tmp_path, storage, "python-lib", "clarify", "implement"
+    )
+
+    assert f"canned review-brief prompt (`{agent_cli} prompt review-brief`)" in clarify_prompt
+    assert f"{agent_cli} review brief --target <brief> -o <log>" in clarify_prompt
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
-    assert "agent gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
+    assert f"{agent_cli} gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
     assert "report a blocker instead of claiming `Clarification Complete`" in clarify_prompt
     assert (
-        "run the independent brief reviewer even if `agent-flow agent gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
+        f"run the independent brief reviewer even if `{agent_cli} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
         in clarify_prompt
     )
 
-    assert "canned implementation review prompt (`agent-flow agent prompt review`)" in implement_prompt
-    assert "agent-flow agent review implementation --target <path> -o <log>" in implement_prompt
-    assert "agent-flow agent gate status --gate implementation-review --target <path>" in implement_prompt
+    assert f"canned implementation review prompt (`{agent_cli} prompt review`)" in implement_prompt
+    assert f"{agent_cli} review implementation --target <path> -o <log>" in implement_prompt
+    assert f"{agent_cli} gate status --gate implementation-review --target <path>" in implement_prompt
     assert "holding the original request verbatim" in implement_prompt
     assert "Do not replace or activate a managed brief" in implement_prompt
     assert (
-        "agent-flow agent gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
+        f"{agent_cli} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>"
         in implement_prompt
     )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
@@ -931,10 +944,9 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "Review again only when files changed, until the reviewer reports `ready`" in implement_prompt
 
 
-def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-
-    clarify_prompt = rendered_prompt(tmp_path, "clarify")
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path, storage: str) -> None:
+    _, (clarify_prompt,) = installed_prompts(tmp_path, storage, "python-lib", "clarify")
 
     assert "Material ambiguity is the user's to resolve" in clarify_prompt
     assert (
@@ -943,11 +955,11 @@ def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tm
     )
 
 
-def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_path: Path) -> None:
-    Project.init(tmp_path, name="Example", flavor="python-backend", update_agents_md=False)
-
-    clarify_prompt = rendered_prompt(tmp_path, "clarify")
-    review_prompt = rendered_prompt(tmp_path, "review-brief")
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_path: Path, storage: str) -> None:
+    agent_cli, (clarify_prompt, review_prompt) = installed_prompts(
+        tmp_path, storage, "python-backend", "clarify", "review-brief"
+    )
 
     assert "Start `Desired Behavior` with BLUF plain-English sentences" in clarify_prompt
     assert "Put the few material implementation choices in `High-Level Implementation Notes`" in clarify_prompt
@@ -959,7 +971,7 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
         assert "`tests`:" not in prompt
 
     assert "`api`: write `### api` as the strict bullet grammar checked by" in clarify_prompt
-    assert "`api`: `### api` must pass `agent-flow agent validate brief`" in review_prompt
+    assert f"`api`: `### api` must pass `{agent_cli} validate brief`" in review_prompt
     assert "`Desired Behavior` should open with BLUF plain-English sentences" in review_prompt
     assert "Flag entries with no such person" in review_prompt
 
@@ -1226,7 +1238,7 @@ def test_new_change_allocates_sequence_and_validates(tmp_path: Path) -> None:
     assert second.id == "0002-improve-errors"
     assert "## Critical Contact Surfaces" in first_text
     assert "## Current Behavior" not in first_text
-    assert validate_brief(project.config, first.path).ok
+    assert project.validate_brief(first.id).ok
 
 
 @pytest.mark.parametrize(
@@ -1298,7 +1310,7 @@ def test_validate_brief_accepts_structured_contact_surfaces_through_installed_cl
     brief = project.new_change("Add backend contract")
     _write_structured_backend_contract(brief.path)
 
-    direct_result = validate_brief(project.config, brief.path)
+    library_result = project.validate_brief(brief.id)
     cli_result = subprocess.run(
         ["agent-flow", "agent", "validate", "brief", str(brief.path)],
         cwd=tmp_path,
@@ -1308,7 +1320,7 @@ def test_validate_brief_accepts_structured_contact_surfaces_through_installed_cl
     )
     cli_data = json.loads(cli_result.stdout)
 
-    assert direct_result.ok
+    assert library_result.ok
     assert cli_data["ok"] is True
     assert not [error for error in cli_data["errors"] if str(error["code"]).startswith("structured_surface_")]
 
@@ -1339,7 +1351,7 @@ def test_validate_brief_accepts_unstructured_backend_integration_through_install
     brief = project.new_change("Consume backend filters")
     _declare_backend_integration_surface(brief.path, backend_payload)
 
-    direct_result = validate_brief(project.config, brief.path)
+    library_result = project.validate_brief(brief.id)
     cli_result = subprocess.run(
         ["agent-flow", "agent", "validate", "brief", str(brief.path)],
         cwd=tmp_path,
@@ -1349,7 +1361,7 @@ def test_validate_brief_accepts_unstructured_backend_integration_through_install
     )
     cli_data = json.loads(cli_result.stdout)
 
-    assert direct_result.ok
+    assert library_result.ok
     assert cli_data["ok"] is True
     assert not [error for error in cli_data["errors"] if str(error["code"]).startswith("structured_surface_")]
 
@@ -1445,13 +1457,21 @@ def test_validate_brief_accepts_legacy_current_behavior_but_requires_contact_sur
     )
 
 
-def test_activation_requires_fresh_brief_gate(tmp_path: Path) -> None:
+def test_activation_without_fresh_brief_review_is_rejected_and_preserves_state(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
+    brief_before = brief.path.read_bytes()
+    current_dir = tmp_path / "changes" / "current"
+    current_before = {path: path.read_bytes() for path in current_dir.rglob("*") if path.is_file()}
 
-    result = gate_status(project.config, GateName.BRIEF_REVIEW.value, brief.path)
+    with pytest.raises(BriefReviewRequiredError, match="fresh ready brief quality gate is required"):
+        project.implement(brief.id)
 
-    assert result["state"] == "QUALITY_GATE_REQUIRED"
+    assert gate_status(project.config, GateName.BRIEF_REVIEW.value, brief.path)["state"] == "QUALITY_GATE_REQUIRED"
+    assert brief.path.read_bytes() == brief_before
+    assert {path: path.read_bytes() for path in current_dir.rglob("*") if path.is_file()} == current_before
+    assert not (current_dir / "CHANGE.md").exists()
+    assert project.status()["current"] is None
 
 
 def test_queued_brief_gate_records_are_per_brief(tmp_path: Path) -> None:
@@ -1487,6 +1507,7 @@ def test_activation_prepares_current_after_gate(tmp_path: Path) -> None:
     source = read_brief(brief.path)
 
     assert current_change["id"] == brief.id
+    assert project.status()["current"]["id"] == brief.id
     assert (tmp_path / "changes" / "current" / "CHANGE.md").exists()
     assert (tmp_path / "changes" / "current" / "WORKBOOK.md").exists()
     assert source.frontmatter["started_at"]

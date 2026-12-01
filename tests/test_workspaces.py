@@ -362,7 +362,39 @@ def test_add_promotes_reference_without_losing_edits_and_clones_members(workspac
     assert git(library.parent / "infra", "branch", "--show-current") == "main"
 
 
-def test_workspace_publish_preflights_every_member_and_retries_partial_commits(
+def remote_branches(remote: Path) -> dict[str, str]:
+    """Every branch the origin accepted, mapped to its commit."""
+    refs = git(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
+    return dict(line.split(" ", 1) for line in refs.splitlines())
+
+
+def test_workspace_publish_refuses_unpublishable_member_before_staging_any_member(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    for member in (library, api):
+        (member / "tracked").write_text(member.name)
+    origins = {member: remote_branches(workspace_root.parent / f"{member.name}.git") for member in (library, api)}
+    heads = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
+
+    def assert_untouched() -> None:
+        for member in (library, api):
+            assert git(member, "rev-parse", "HEAD") == heads[member]
+            assert git(member, "diff", "--cached") == ""
+            assert remote_branches(workspace_root.parent / f"{member.name}.git") == origins[member]
+
+    git(api, "branch", "--set-upstream-to", "origin/develop")
+    result = flow(library, "commit-and-publish", "--force", ok=False)
+    assert "example/api" in result.stderr and "differently named upstream" in result.stderr
+    assert_untouched()
+    git(api, "branch", "--unset-upstream")
+    git(api, "remote", "add", "backup", str(workspace_root.parent / "api.git"))
+    for flags in ((), ("--force",)):
+        ambiguous = flow(library, "commit-and-publish", *flags, ok=False)
+        assert "example/api" in ambiguous.stderr and "usable configured remote" in ambiguous.stderr
+        assert_untouched()
+
+
+def test_workspace_publish_waits_for_every_commit_then_pushes_the_surviving_local_commit(
     workspace_root: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -370,34 +402,26 @@ def test_workspace_publish_preflights_every_member_and_retries_partial_commits(
     library, api, infra = (root / member for member in ("library", "api", "infra"))
     for member in (library, api, infra):
         (member / "tracked").write_text(member.name)
-    git(api, "branch", "--set-upstream-to", "origin/develop")
-    result = flow(library, "commit-and-publish", "--force", ok=False)
-    assert "example/api" in result.stderr and "differently named upstream" in result.stderr
-    assert all(git(member, "diff", "--cached") == "" for member in (library, api))
-    git(api, "branch", "--unset-upstream")
-    git(api, "remote", "add", "backup", str(workspace_root.parent / "api.git"))
-    heads = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
-    for flags in ((), ("--force",)):
-        ambiguous = flow(library, "commit-and-publish", *flags, ok=False)
-        assert "example/api" in ambiguous.stderr and "usable configured remote" in ambiguous.stderr
-        for member in (library, api):
-            assert git(member, "rev-parse", "HEAD") == heads[member]
-            assert git(member, "diff", "--cached") == ""
-    git(api, "remote", "remove", "backup")
+    origins = {member: remote_branches(workspace_root.parent / f"{member.name}.git") for member in (library, api)}
     monkeypatch.setenv("TEST_SUBJECT_FAILURE", "api")
     result = flow(root, "commit-and-publish", ok=False)
     assert "library: committed Update library" in result.stdout
     assert "api: commit failed" in result.stdout
     assert "infra: reference member has local changes, skipped" in result.stdout
-    assert git(library, "show", "HEAD:tracked") == "library"
-    for remote in ("library", "api"):
-        assert "feature/feature-work" not in git(workspace_root.parent / f"{remote}.git", "branch")
+    surviving = git(library, "rev-parse", "HEAD")
+    assert git(library, "show", f"{surviving}:tracked") == "library"
+    for member in (library, api):
+        assert remote_branches(workspace_root.parent / f"{member.name}.git") == origins[member]
     monkeypatch.delenv("TEST_SUBJECT_FAILURE")
     result = flow(root, "commit-and-publish")
     assert "library: nothing to commit" in result.stdout
-    for member in ("library", "api"):
-        assert git(workspace_root.parent / f"{member}.git", "show", "refs/heads/feature/feature-work:tracked") == member
+    assert git(library, "rev-parse", "HEAD") == surviving
+    assert git(workspace_root.parent / "library.git", "rev-parse", "refs/heads/feature/feature-work") == surviving
+    api_head = git(api, "rev-parse", "HEAD")
+    assert git(workspace_root.parent / "api.git", "rev-parse", "refs/heads/feature/feature-work") == api_head
+    assert git(api, "show", f"{api_head}:tracked") == "api"
     assert git(infra, "show", "HEAD:tracked") == "initial"
+    assert (infra / "tracked").read_text() == "infra"
 
 
 @pytest.mark.parametrize("command", ["commit", "commit-and-publish"])
@@ -1118,15 +1142,21 @@ def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspac
     hook.chmod(0o755)
     for member in ("library", "api"):
         (root / member / "tracked").write_text(member)
+    library_origin = remote_branches(workspace_root.parent / "library.git")
     outcome = flow(root, "commit-and-publish", ok=False)
     assert "library: committed Update library; push failed" in outcome.stdout
     assert "api: committed Update api; pushed" in outcome.stdout
-    assert git(root / "library", "show", "HEAD:tracked") == "library"
-    assert "feature/feature-work" not in git(workspace_root.parent / "library.git", "branch")
-    assert git(workspace_root.parent / "api.git", "show", "refs/heads/feature/feature-work:tracked") == "api"
+    surviving = git(root / "library", "rev-parse", "HEAD")
+    assert git(root / "library", "show", f"{surviving}:tracked") == "library"
+    assert remote_branches(workspace_root.parent / "library.git") == library_origin
+    api_head = git(root / "api", "rev-parse", "HEAD")
+    assert git(workspace_root.parent / "api.git", "rev-parse", "refs/heads/feature/feature-work") == api_head
+    assert git(root / "api", "show", f"{api_head}:tracked") == "api"
     hook.unlink()
     flow(root, "commit-and-publish")
-    assert git(workspace_root.parent / "library.git", "show", "refs/heads/feature/feature-work:tracked") == "library"
+    assert git(root / "library", "rev-parse", "HEAD") == surviving
+    assert git(workspace_root.parent / "library.git", "rev-parse", "refs/heads/feature/feature-work") == surviving
+    assert git(workspace_root.parent / "api.git", "rev-parse", "refs/heads/feature/feature-work") == api_head
 
 
 def test_delete_finds_stash_and_commits_on_another_local_branch(workspace_root: Path) -> None:

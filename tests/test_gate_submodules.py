@@ -304,3 +304,65 @@ def test_regular_staged_files_retain_fingerprinting(project: SubmoduleProject) -
     project.cli(*MARK)
     source.write_text("changed\n")
     assert project.cli(*STATUS)["workspace_changes"]["changed"] == ["source.txt"]
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def commit_all(root: Path, message: str) -> None:
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "--no-gpg-sign", "-m", message)
+
+
+@pytest.fixture
+def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep real Git away from the host's configuration and identity."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    git(tmp_path, "config", "--global", "user.name", "Test")
+    git(tmp_path, "config", "--global", "user.email", "test@example.com")
+    git(tmp_path, "config", "--global", "init.defaultBranch", "main")
+
+
+def test_real_submodule_checkout_and_gitlink_drive_gate_freshness(tmp_path: Path, isolated_git: None) -> None:
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    git(upstream, "init", "--quiet")
+    (upstream / ".gitignore").write_text("*.log\n")
+    (upstream / "source.txt").write_text("original\n")
+    commit_all(upstream, "Initial dependency")
+    root = tmp_path / "project"
+    root.mkdir()
+    git(root, "init", "--quiet")
+    git(root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(upstream), "dependency")
+    Project.init(root, name="Example", flavor="python-lib", update_agents_md=False)
+    (root / "changes/current/objective.md").write_text("Review submodule changes.\n")
+    dependency = root / "dependency"
+
+    def gate(*args: str) -> dict:
+        result = subprocess.run(["agent-flow", *args], cwd=root, text=True, capture_output=True, check=False)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    gate(*MARK)
+    assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
+    (dependency / "build.log").write_text("build output\n")
+    assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
+    (dependency / "source.txt").write_text("changed\n")
+    status = gate(*STATUS)
+    assert status["reason"] == "workspace_changed"
+    assert status["workspace_changes"] == {"added": [], "changed": ["dependency"], "removed": []}
+
+    (dependency / "source.txt").write_text("original\n")
+    assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
+
+    git(dependency, "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "Move checkout HEAD only")
+    assert git(root, "diff", "--name-only") == "dependency\n"
+    assert gate(*STATUS)["workspace_changes"]["changed"] == ["dependency"]
+    gate(*MARK)
+    git(root, "add", "dependency")
+    assert git(root, "diff", "--cached", "--name-only", "--", "dependency") == "dependency\n"
+    status = gate(*STATUS)
+    assert status["reason"] == "workspace_changed"
+    assert status["workspace_changes"]["changed"] == ["dependency"]

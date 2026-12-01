@@ -49,17 +49,19 @@ class WatchWorld:
 
     def checkout_branch(self, branch: str, *, upstream: str | None = "origin") -> None:
         """Switch the local checkout, tracking the same branch name on `upstream` when given."""
-        self.checkout["branch"] = branch
-        self.checkout["config"] = (
-            {f"branch.{branch}.remote": upstream, f"branch.{branch}.merge": f"refs/heads/{branch}"} if upstream else {}
+        self.world.switch_branch(
+            branch,
+            config=(
+                {f"branch.{branch}.remote": upstream, f"branch.{branch}.merge": f"refs/heads/{branch}"}
+                if upstream
+                else {}
+            ),
         )
-        self.world.save()
 
     def push(self, repository: str, branch: str, head: str) -> None:
         """The user pushes their local work: the remote branch and local `HEAD` are both `head`."""
         self.github.push(repository, branch, head)
-        self.checkout["head"] = head
-        self.world.save()
+        self.world.set_head(head)
 
     def pushed_pull_request(self, head: str = H1, number: int = 7, branch: str = "feature") -> str:
         """The branch is on GitHub with an open pull request."""
@@ -478,8 +480,7 @@ def test_a_feature_branch_without_a_pull_request_waits_for_one_until_timeout_and
 def test_a_fork_pull_request_against_the_parent_is_found_and_preferred_over_a_closed_one(
     world: WatchWorld,
 ) -> None:
-    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
-    world.world.save()
+    world.world.set_remotes({"origin": "https://github.com/me/project.git"})
     world.github.repository("me/project", parent=REPO)
     world.push("me/project", "feature", H1)
     world.github.open_pull_request("me/project", 3, "me:feature", head=H1, updated_at="2026-06-01T00:00:00Z")
@@ -495,8 +496,7 @@ def test_a_fork_pull_request_against_the_parent_is_found_and_preferred_over_a_cl
 
 
 def test_checks_running_in_the_fork_are_waited_for_beside_those_of_the_parent(world: WatchWorld) -> None:
-    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
-    world.world.save()
+    world.world.set_remotes({"origin": "https://github.com/me/project.git"})
     world.github.repository("me/project", parent=REPO)
     world.push("me/project", "feature", H1)
     world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
@@ -639,7 +639,7 @@ def test_a_default_branch_reports_only_the_newest_head_and_waits_for_its_late_ch
 def test_a_default_branch_proposed_by_a_fork_behaves_as_a_pull_request_branch(
     world: WatchWorld, merged: bool, status: str
 ) -> None:
-    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
+    world.world.set_remotes({"origin": "https://github.com/me/project.git"})
     world.checkout_branch("main")
     world.github.repository("me/project", parent=REPO)
     world.push("me/project", "main", H1)
@@ -869,8 +869,7 @@ def test_watch_failures_exit_nonzero_with_watch_failed(world: WatchWorld, setup:
 
 
 def test_a_non_github_remote_error_does_not_reveal_remote_credentials(world: WatchWorld) -> None:
-    world.checkout.update(remotes={"origin": "https://deploy:s3cr3t-token@gitlab.com/example/project.git"})
-    world.world.save()
+    world.world.set_remotes({"origin": "https://deploy:s3cr3t-token@gitlab.com/example/project.git"})
 
     result = world.run("agent", "watch", ok=False, CODEX_THREAD_ID="thread-1")
 
@@ -1126,8 +1125,7 @@ def test_an_unobservable_replacement_does_not_restart_aggregate_settling(world: 
 
 
 def test_a_fork_preserves_per_repository_counts_and_mixed_detail_permissions(world: WatchWorld) -> None:
-    world.checkout["remotes"] = {"origin": "https://github.com/me/project.git"}
-    world.world.save()
+    world.world.set_remotes({"origin": "https://github.com/me/project.git"})
     world.github.repository("me/project", parent=REPO)
     world.push("me/project", "feature", H1)
     world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
