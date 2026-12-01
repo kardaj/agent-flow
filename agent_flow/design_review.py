@@ -156,6 +156,10 @@ def _check_contained(paths: ProjectPaths, directory: Path) -> None:
 
 def design_review_config(root: Path) -> ProjectConfig:
     paths = resolve_paths(root)
+    if paths.workspace_id:
+        raise ValueError(
+            "design-review is repository-scoped; enter a member and select --mode embedded or --mode stealth"
+        )
     if not paths.config.is_file():
         raise ValueError(
             f"design-review requires an initialized agent-flow repository; missing configuration: {paths.config}"

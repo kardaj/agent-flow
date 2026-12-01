@@ -1,6 +1,6 @@
 # Repository workflows with component context
 
-A nonempty `[components]` table adds package context to one repository-wide workflow. Briefs, current work, workbooks, executions, provider policies and quality gates remain repository-wide. An absent or empty table retains single-project behavior. Component roots provide context rather than exclusive file ownership; a package at `.` can coexist with nested packages. Impact comes from the request, documentation and code, including shared files and consequences outside initially named components. Agent-flow does not maintain a dependency graph, file-ownership map or build orchestrator.
+A nonempty `[components]` table adds package context to one repository-wide workflow. Briefs, current work, workbooks, executions, provider policies and quality gates remain repository-wide. An absent or empty table retains single-project behavior. Component roots provide context rather than exclusive file ownership; a package at `.` can coexist with nested packages. Impact comes from the request, documentation and code, including shared files and consequences outside initially named components. Component configuration has no dependency graph, file-ownership map or build orchestrator. The [workspace catalog](workspaces.md) holds declared relationships between repositories.
 
 ## Configuration
 

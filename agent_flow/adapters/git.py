@@ -71,25 +71,143 @@ class SubprocessGitAdapter:
         git_dir = self._workspace_result(["rev-parse", "--absolute-git-dir"]).stdout.strip()
         if not Path(git_dir).is_absolute():
             raise GitWorkspaceError("invalid Git directory")
-        branch = self._run(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        if branch.returncode not in {0, 1}:
-            raise GitWorkspaceError("cannot inspect current branch")
         names = self._workspace_result(["remote"]).stdout.splitlines()
         remotes = {name: self._workspace_result(["remote", "get-url", name]).stdout.strip() for name in names}
-        return CheckoutInfo(root.resolve(), Path(git_dir).resolve(), branch.stdout.strip(), remotes)
+        return CheckoutInfo(root.resolve(), Path(git_dir).resolve(), self.current_branch(), remotes)
+
+    def current_branch(self) -> str:
+        """Return the literal branch name, even if a tag has the same short name."""
+        branch = self._run(["symbolic-ref", "--quiet", "HEAD"])
+        if branch.returncode == 1:
+            return ""
+        if branch.returncode or not branch.stdout.startswith("refs/heads/"):
+            raise GitWorkspaceError(f"{self.root}: cannot inspect current branch")
+        return branch.stdout.removeprefix("refs/heads/").removesuffix("\n")
 
     def upstream(self, branch: str) -> tuple[str, str] | None:
         """Return the branch's configured upstream remote and remote branch name, or None when it has none."""
-        values = []
-        for key in ("remote", "merge"):
-            result = self._run(["config", "--get", f"branch.{branch}.{key}"])
-            if result.returncode == 1:
-                return None
-            if result.returncode:
-                raise GitWorkspaceError(result.stderr.strip() or f"cannot read the upstream of {branch}")
-            values.append(result.stdout.strip())
-        remote, merge = values
-        return remote, merge.removeprefix("refs/heads/")
+        remote = self.branch_remote(branch)
+        merge = self._config_value(f"branch.{branch}.merge")
+        return (remote, merge.removeprefix("refs/heads/")) if remote is not None and merge is not None else None
+
+    def branch_remote(self, branch: str) -> str | None:
+        return self._config_value(f"branch.{branch}.remote")
+
+    def remote_url(self, remote: str) -> str | None:
+        """Return the stored fetch URL before Git applies URL rewrites."""
+        return self._config_value(f"remote.{remote}.url")
+
+    def check_ordinary_push(self, checkout: CheckoutInfo) -> None:
+        """Check the selected default remote before running Git's ordinary push."""
+        branch = checkout.branch
+        remote = (
+            self._config_value(f"branch.{branch}.pushRemote")
+            or self._config_value("remote.pushDefault")
+            or self.branch_remote(branch)
+            or (next(iter(checkout.remotes)) if len(checkout.remotes) == 1 else "origin")
+        )
+        mirror = self._config_value(f"remote.{remote}.mirror", "--type=bool")
+        refspecs = self._push_refspecs(remote)
+        if mirror == "true" or any(spec.startswith("+") or (spec.startswith(":") and spec != ":") for spec in refspecs):
+            raise ValueError(f"{self.root}: push to {remote!r} is configured to force or delete remote refs")
+        recurse = self._config_value("push.recurseSubmodules")
+        if recurse is None and self._config_value("submodule.recurse", "--type=bool") == "true":
+            recurse = "on-demand"
+        if recurse in {"on-demand", "only"}:
+            raise ValueError(f"{self.root}: push to {remote!r} would push submodules through separate push settings")
+
+    def _push_refspecs(self, remote: str) -> list[str]:
+        key = f"remote.{remote}.push"
+        result = self._run(["config", "--null", "--get-all", key])
+        if result.returncode not in {0, 1}:
+            raise GitWorkspaceError(result.stderr.strip() or f"cannot read Git configuration {key}")
+        configured = result.stdout.split("\0")[:-1]
+        if self.remote_url(remote) is not None or not remote or Path(remote).name != remote or remote in {".", ".."}:
+            return configured
+        # Git can also load Push lines from a legacy file for a named remote.
+        path = self._workspace_result(["rev-parse", "--git-path", f"remotes/{remote}"]).stdout.removesuffix("\n")
+        try:
+            legacy = (self.root / path).read_text(errors="surrogateescape").splitlines()
+        except FileNotFoundError:
+            return configured
+        return configured + [line.removeprefix("Push:").strip() for line in legacy if line.startswith("Push:")]
+
+    def _config_value(self, key: str, *options: str) -> str | None:
+        result = self._run(["config", *options, "--get", key])
+        if result.returncode == 1:
+            return None
+        if result.returncode:
+            raise GitWorkspaceError(result.stderr.strip() or f"cannot read Git configuration {key}")
+        return result.stdout.removesuffix("\n")
+
+    def ref(self, name: str) -> str | None:
+        result = self._run(["rev-parse", "--verify", "--quiet", "--end-of-options", name])
+        if result.returncode == 1:
+            return None
+        if result.returncode:
+            raise GitWorkspaceError(f"{self.root}: {result.stderr.strip() or f'cannot inspect {name}'}")
+        commit = result.stdout.removesuffix("\n")
+        _validate_object_id(commit, name)
+        return commit
+
+    def staged_diff(self, *options: str) -> str:
+        return self._workspace_result(["diff", "--cached", "--no-ext-diff", "--no-textconv", *options]).stdout
+
+    def remote_branch_exists(self, remote: str, branch: str) -> bool:
+        """Check a remote without fetching or updating tracking refs."""
+        result = self._run(["ls-remote", "--exit-code", "--heads", "--", remote, f"refs/heads/{branch}"])
+        if result.returncode not in {0, 2}:
+            raise GitWorkspaceError(f"{self.root}: {result.stderr.strip() or 'cannot inspect remote branch'}")
+        return result.returncode == 0
+
+    def branch_tip(self, branch: str) -> str | None:
+        return self.ref(f"refs/heads/{branch}")
+
+    def beyond_trunk(self, branch: str, trunk: str) -> bool:
+        tip = self.branch_tip(branch)
+        base = self.ref(f"refs/remotes/origin/{trunk}")
+        if tip is None or base is None:
+            raise GitWorkspaceError(f"{self.root}: cannot compare branch {branch!r} with remote trunk {trunk!r}")
+        return bool(self._workspace_result(["rev-list", "--max-count=1", f"{base}..{tip}"]).stdout)
+
+    def has_unpushed(self, branch: str, remote: str) -> bool:
+        """Compare a branch tip to this clone's last known destination."""
+        tip = self.branch_tip(branch)
+        if tip is None:
+            return False
+        destination = self.ref(f"refs/remotes/{remote}/{branch}")
+        if destination is None:
+            # A fresh workspace branch at the remote trunk has nothing to publish.
+            return bool(
+                self._workspace_result(["rev-list", "--max-count=1", tip, "--not", f"--remotes={remote}"]).stdout
+            )
+        return bool(self._workspace_result(["rev-list", "--max-count=1", f"{destination}..{tip}"]).stdout)
+
+    def local_work(self) -> tuple[list[str], bool]:
+        findings = []
+        if self.has_changes():
+            findings.append("uncommitted or untracked changes")
+        if self.ref("refs/stash") is not None:
+            findings.append("stash")
+        branches = self._workspace_result(["for-each-ref", "--format=%(refname)", "refs/heads"]).stdout.splitlines()
+        if (
+            not self.current_branch()
+            and self.ref("HEAD") is not None
+            and self._workspace_result(["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"]).stdout
+        ):
+            findings.append("HEAD has commits absent from remote-tracking branches")
+        for ref in branches:
+            if self._workspace_result(["rev-list", "--max-count=1", ref, "--not", "--remotes"]).stdout:
+                findings.append(
+                    f"local branch {ref.removeprefix('refs/heads/')} has commits absent from remote-tracking branches"
+                )
+        ignored = self._workspace_result(
+            ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]
+        ).stdout
+        return findings, bool(ignored)
+
+    def latest_commit_time(self) -> float:
+        return float(self._workspace_result(["log", "-1", "--all", "--format=%ct"]).stdout or 0)
 
     def workspace_files(self) -> tuple[str, ...]:
         """Ask Git for tracked paths and untracked paths it does not ignore."""

@@ -1,0 +1,208 @@
+"""Read-only, user-owned catalog of GitHub repositories."""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
+from agent_flow.storage import normalize_remote
+
+NAME = re.compile(r"(?!(?:\.|\.\.|\.git)$)[A-Za-z0-9._-]+", re.IGNORECASE | re.ASCII)
+
+
+@dataclass(frozen=True)
+class Repository:
+    key: str
+    trunk: str
+    protected: tuple[str, ...]
+    depends_on: tuple[str, ...]
+    deploys: tuple[str, ...]
+
+    @property
+    def name(self) -> str:
+        return self.key.split("/")[1]
+
+    @property
+    def url(self) -> str:
+        return f"ssh://git@github.com/{self.key}.git"
+
+    def protection(self, branch: str) -> str | None:
+        if branch == self.trunk:
+            return f"catalog trunk {self.trunk!r}"
+        for pattern in self.protected:
+            expression = "".join({"*": ".*", "?": "."}.get(character, re.escape(character)) for character in pattern)
+            if re.fullmatch(expression, branch):
+                return f"protected pattern {pattern!r}"
+        return None
+
+
+@dataclass(frozen=True)
+class Catalog:
+    path: Path
+    repositories: dict[str, Repository]
+
+    def edges(self) -> list[tuple[str, str, str]]:
+        return [
+            (repo.key, relation, target)
+            for repo in self.repositories.values()
+            for relation in ("depends_on", "deploys")
+            for target in getattr(repo, relation)
+        ]
+
+    def neighbours(self, keys: set[str]) -> list[str]:
+        return sorted(
+            {target for source, _, target in self.edges() if source in keys}
+            | {source for source, _, target in self.edges() if target in keys}
+        )
+
+    def match(self, git: SubprocessGitAdapter, checkout: CheckoutInfo) -> Repository | None:
+        names = ["origin"] if "origin" in checkout.remotes else list(checkout.remotes)
+        matches = {}
+        for name in names:
+            url = git.remote_url(name)
+            if url is None:
+                continue
+            try:
+                identity = normalize_remote(url)
+            except ValueError:
+                continue
+            if identity.startswith("github.com/"):
+                key = identity.removeprefix("github.com/")
+                if key in self.repositories:
+                    matches[key] = self.repositories[key]
+        if len(matches) > 1:
+            raise ValueError(f"{self.path}: multiple catalog repositories match this checkout")
+        return next(iter(matches.values()), None)
+
+
+def catalog_path() -> Path:
+    return (
+        Path(os.environ.get("AGENT_FLOW_REPOS_CONFIG", Path.home() / ".config/agent-flow/repos.toml"))
+        .expanduser()
+        .resolve()
+    )
+
+
+def require_catalog() -> Catalog:
+    catalog = load_catalog(required=True)
+    assert catalog is not None
+    return catalog
+
+
+def load_catalog(*, required: bool = False) -> Catalog | None:
+    path = catalog_path()
+    try:
+        with path.open("rb") as stream:
+            data = tomllib.load(stream)
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"repository catalog is missing: {path}")
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read repository catalog {path}: {exc}") from exc
+    return _parse_catalog(path, data)
+
+
+def _error(path: Path, key: str, message: str) -> ValueError:
+    return ValueError(f"{path}: {key}: {message}")
+
+
+def _table(path: Path, name: str, value: object, allowed: set[str] | None = None) -> dict:
+    if not isinstance(value, dict):
+        raise _error(path, name, "expected a table")
+    if allowed is not None:
+        for key in value:
+            if key not in allowed:
+                raise _error(path, f"{name}.{key}" if name else key, "unknown key")
+    return value
+
+
+def _trunk(path: Path, name: str, value: object) -> str:
+    if not isinstance(value, str) or not valid_branch(value):
+        raise _error(path, f"{name}.trunk", "expected a valid Git branch name")
+    return value
+
+
+def valid_branch(branch: str) -> bool:
+    return bool(
+        branch
+        and branch != "HEAD"
+        and not branch.startswith("-")
+        and not branch.endswith(".")
+        and ".." not in branch
+        and "@{" not in branch
+        and not re.search(r"[\x00-\x20\x7f~^:?*\[\\]", branch)
+        and all(part and not part.startswith(".") and not part.endswith(".lock") for part in branch.split("/"))
+    )
+
+
+def _strings(path: Path, key: str, value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        raise _error(path, key, "expected an array of nonempty strings")
+    return tuple(value)
+
+
+def _parse_catalog(path: Path, data: dict) -> Catalog:
+    _table(path, "", data, {"schema_version", "orgs", "repos"})
+    schema = data.get("schema_version")
+    if type(schema) is not int or schema != 1:
+        raise _error(path, "schema_version", "expected integer 1")
+    defaults = {}
+    for owner, value in _table(path, "orgs", data.get("orgs", {})).items():
+        name = f"orgs.{owner}"
+        if NAME.fullmatch(owner) is None:
+            raise _error(path, name, "invalid owner")
+        org = _table(path, name, value, {"trunk", "protected"})
+        defaults[owner] = (
+            _trunk(path, name, org.get("trunk")),
+            _strings(path, f"{name}.protected", org.get("protected", [])),
+        )
+    repositories = {}
+    for key, value in _table(path, "repos", data.get("repos", {})).items():
+        name = f"repos.{key}"
+        parts = key.split("/")
+        if len(parts) != 2 or not all(NAME.fullmatch(part) for part in parts):
+            raise _error(path, name, "expected a GitHub owner/name")
+        if parts[0] not in defaults:
+            raise _error(path, name, f"missing orgs.{parts[0]}")
+        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys"})
+        trunk, protected = defaults[parts[0]]
+        repositories[key] = Repository(
+            key,
+            _trunk(path, name, repo.get("trunk", trunk)),
+            _strings(path, f"{name}.protected", repo["protected"]) if "protected" in repo else protected,
+            _strings(path, f"{name}.depends_on", repo.get("depends_on", [])),
+            _strings(path, f"{name}.deploys", repo.get("deploys", [])),
+        )
+    catalog = Catalog(path, repositories)
+    _validate_edges(catalog)
+    return catalog
+
+
+def _validate_edges(catalog: Catalog) -> None:
+    outgoing: dict[str, list[tuple[str, str]]] = {key: [] for key in catalog.repositories}
+    for source, relation, target in catalog.edges():
+        key = f"repos.{source}.{relation}"
+        if target == source or target not in outgoing:
+            raise _error(catalog.path, key, f"invalid edge to {target!r}")
+        outgoing[source].append((key, target))
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(source: str) -> None:
+        visiting.add(source)
+        for key, target in outgoing[source]:
+            if target in visiting:
+                raise _error(catalog.path, key, f"cycle through {target!r}")
+            if target not in visited:
+                visit(target)
+        visiting.remove(source)
+        visited.add(source)
+
+    for source in outgoing:
+        if source not in visited:
+            visit(source)

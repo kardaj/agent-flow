@@ -142,6 +142,10 @@ def load_config(root: Path) -> ProjectConfig:
     from agent_flow.storage import resolve_paths
 
     paths = resolve_paths(root)
+    if paths.workspace_id:
+        from agent_flow.workspace_context import load_workspace_config
+
+        return load_workspace_config(paths)
     config_path = paths.config
     data = tomllib.loads(config_path.read_text()) if config_path.exists() else {}
     config = config_from_data(paths.root, data)
@@ -273,10 +277,16 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     return config
 
 
-def _source_path(root: Path, value: str, key: str, *, directory: bool) -> None:
+def validate_source_containment(root: Path, value: str, key: str) -> Path:
+    """Check that a configured project-relative path stays within the checkout."""
     selected = root / value
     if not _is_safe_relative_config_path(value) or not selected.resolve().is_relative_to(root.resolve()):
         raise ConfigError(key, f"{key} must resolve inside the source checkout: {value!r}")
+    return selected
+
+
+def _source_path(root: Path, value: str, key: str, *, directory: bool) -> None:
+    selected = validate_source_containment(root, value, key)
     if not (selected.is_dir() if directory else selected.is_file()):
         raise ConfigError(key, f"{key} does not name an existing {'directory' if directory else 'file'}: {value!r}")
 

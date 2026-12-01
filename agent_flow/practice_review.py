@@ -213,6 +213,10 @@ def review_schema(kind: PracticeKind, flavor: str | ProjectConfig) -> dict[str, 
 def review_config(kind: PracticeKind, root: Path, flavor: str | None = None) -> ProjectConfig:
     """Resolve review settings without initializing or repairing the repository."""
     paths = resolve_paths(root)
+    if paths.workspace_id:
+        raise ValueError(
+            f"{kind.command} is repository-scoped; enter a member and select --mode embedded or --mode stealth"
+        )
     if paths.config.exists():
         config = load_config(root)
     elif paths.mode == "stealth" or OPTIONS.get().config is not None:

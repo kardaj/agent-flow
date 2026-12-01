@@ -11,13 +11,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from agent_flow.adapters.git import SubprocessGitAdapter
-from agent_flow.models import ProjectPaths
+from agent_flow.models import ProjectConfig, ProjectPaths
 from agent_flow.user_settings import load_user_settings, user_settings
+
+if TYPE_CHECKING:
+    from agent_flow.workspace_records import Workspace
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,7 @@ class StorageOptions:
     config: Path | None = None
     mode: str | None = None
     execution: str | None = None
+    workspace: str | None = None
 
 
 DEFAULT_OPTIONS = StorageOptions()
@@ -84,7 +88,7 @@ def outside_checkout(root: Path, *paths: Path) -> None:
 
 def check_write_paths(paths: ProjectPaths, *destinations: Path) -> None:
     """Validate actual write targets, including existing symlinked leaf files."""
-    if paths.mode == "stealth":
+    if paths.external:
         outside_checkout(paths.root, *destinations)
 
 
@@ -176,9 +180,36 @@ def local_lock(path: Path) -> Iterator[None]:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+@contextmanager
+def workflow_lock(config: ProjectConfig, purpose: str) -> Iterator[None]:
+    """Keep local workspace lifecycle and workflow writes in the same lock."""
+    if not config.paths.external:
+        yield
+        return
+    workspace = config.workspace
+    state = config.paths.local_state
+    assert state is not None
+    with local_lock(workspace.record.lock if workspace else state / f"{purpose}.lock"):
+        if workspace:
+            from agent_flow.workspace_records import workspace_record
+
+            assert config.paths.work_home is not None
+            current = workspace_record(workspace.record.id, config.paths.work_home)
+            if current != workspace.record or not current.directory or not current.directory.is_dir():
+                raise ValueError(f"{workspace.record.id}: workspace changed while resolving the command; retry")
+        yield
+
+
 def resolve_paths(root: Path) -> ProjectPaths:
     root = root.resolve()
     options = OPTIONS.get()
+    if options.workspace is not None and (options.mode is not None or options.config is not None):
+        raise ValueError("--workspace cannot be combined with --mode or --config")
+    if options.mode is None and options.config is None:
+        from agent_flow.workspace_records import select_workspace
+
+        if workspace := select_workspace(root, options.workspace):
+            return _workspace_paths(workspace)
     local = root / "agent-flow.config"
     explicit = options.config.expanduser().resolve() if options.config else None
     if options.mode != "stealth" and (local.exists() or options.mode == "embedded") and explicit is None:
@@ -250,6 +281,54 @@ def resolve_paths(root: Path) -> ProjectPaths:
         project_store=directory,
         local_state=state,
         binding=binding,
+    )
+
+
+def _workspace_paths(workspace: Workspace) -> ProjectPaths:
+    root = workspace.directory
+    assert root is not None
+    store, state = workspace.store, workspace.state
+    outside_checkout(root, store, state, *(store / name for name in ("briefs", "executions", "done")))
+    checkout_id = digest(str(root))
+    context = state / "checkouts" / checkout_id / digest(workspace.branch)
+    binding = context / "binding.json"
+    explicit = OPTIONS.get().execution
+    execution_id = explicit or (read_json(binding).get("execution_id", "") if binding.exists() else "")
+    current = _execution_directory(
+        store, state, context, execution_id, checkout_id, workspace.branch, explicit=bool(explicit)
+    )
+    gates = state / "executions" / execution_id / "gates" if execution_id else context / "gates"
+    outside_checkout(
+        root,
+        binding,
+        current,
+        gates,
+        current / "CHANGE.md",
+        current / "execution.json",
+        current / "WORKBOOK.md",
+        current / "artifacts.json",
+        current / "artifacts",
+    )
+    return ProjectPaths(
+        root=root,
+        agent_flow_dir=store,
+        config=workspace.record,
+        briefs=store / "briefs",
+        current=current,
+        done=store / "done",
+        agents_md=root / "AGENTS.md",
+        gate_dir=gates,
+        artifacts_registry=current / "artifacts.json",
+        mode="workspace",
+        project_id=workspace.id,
+        branch=workspace.branch,
+        checkout_id=checkout_id,
+        execution_id=execution_id,
+        work_home=work_home(),
+        project_store=store,
+        local_state=state,
+        binding=binding,
+        workspace_id=workspace.id,
     )
 
 
@@ -327,7 +406,10 @@ def add_remote_alias(paths: ProjectPaths, remote: str) -> str:
 def cli_command(paths: ProjectPaths) -> str:
     if paths.mode == "embedded":
         return "agent-flow"
-    args = ["agent-flow", "--mode", "stealth", "--home", str(paths.work_home), "--config", str(paths.config)]
+    if paths.workspace_id:
+        args = ["agent-flow", "--workspace", paths.workspace_id, "--home", str(paths.work_home)]
+    else:
+        args = ["agent-flow", "--mode", "stealth", "--home", str(paths.work_home), "--config", str(paths.config)]
     if OPTIONS.get().execution:
         args += ["--execution", paths.execution_id]
     return shlex.join(args)
@@ -340,7 +422,7 @@ def agent_command(paths: ProjectPaths) -> str:
 
 
 def explain(paths: ProjectPaths) -> dict:
-    return {
+    result = {
         key: str(getattr(paths, key) or "")
         for key in (
             "mode",
@@ -355,3 +437,10 @@ def explain(paths: ProjectPaths) -> dict:
             "execution_id",
         )
     }
+    if paths.workspace_id:
+        from agent_flow.catalog import catalog_path
+
+        result.update(
+            workspace_id=paths.workspace_id, workspace_root=str(paths.root.parent), catalog=str(catalog_path())
+        )
+    return result

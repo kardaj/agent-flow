@@ -56,12 +56,30 @@ ALIGNMENT_SCHEMA = _object(
 )
 
 
+def workspace_alignment_limitations(config: ProjectConfig) -> list[str]:
+    if config.workspace is None:
+        return []
+    limitations = [
+        f"{item.member.repository}: member has no agent-flow configuration."
+        for item in config.workspace.members
+        if item.config is None
+    ]
+    if not any(canonical_groups(config).values()):
+        limitations.append("Workspace has no configured canonical documents.")
+    return limitations
+
+
 def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, Any]:
     """Validate our schema subset and reject contradictory completion claims."""
 
     validate_report_schema(report, ALIGNMENT_SCHEMA, label="alignment report")
     documents = {path for paths in canonical_groups(config).values() for path in paths}
     violations = _coverage_violations(report, config, documents)
+    violations.extend(
+        f"alignment report must disclose this limitation: {limitation}"
+        for limitation in workspace_alignment_limitations(config)
+        if limitation not in report["limitations"]
+    )
     coherence = report["documentation_coherence"]
     checklist = report["test_checklist"]
     if report["status"] == "needs work" and not report["findings"]:
@@ -94,7 +112,7 @@ def validate_alignment_report(report: Any, config: ProjectConfig) -> dict[str, A
             )
         )
     )
-    if config.components:
+    if config.components or config.workspace:
         incomplete = bool(incomplete)
         for scope in checklists(config):
             areas = [area for area in checklist["areas"] if area["area"].startswith(checklist_area_prefix(scope))]
@@ -132,7 +150,7 @@ def _coverage_violations(report: dict[str, Any], config: ProjectConfig, document
             f" expected {sorted(documents)}, got {coherence}"
         )
     checklist = report["test_checklist"]
-    if config.components:
+    if config.components or config.workspace:
         prefixes = [checklist_area_prefix(scope) for scope in checklists(config)]
         for area in checklist["areas"]:
             if not any(area["area"].startswith(prefix) for prefix in prefixes):

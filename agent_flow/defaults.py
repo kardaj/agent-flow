@@ -18,6 +18,7 @@ SOL = ModelDefaults(model="gpt-6.2-sol", effort="high")
 BEHAVIORS_AUTHOR = ModelDefaults(model="gpt-6.2-sol", effort="high")
 
 REVIEW = LUNA
+COMMIT_SUBJECT = ModelDefaults(model=LUNA.model, effort="low")
 ALIGNMENT_REVIEW = SOL
 ALIGNMENT_REVIEW_ROLES = {
     "documentation": SOL,

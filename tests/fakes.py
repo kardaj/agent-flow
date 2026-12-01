@@ -296,9 +296,9 @@ if " ".join(args) in data.get("fail", {}):
     sys.exit(128)
 if args == ["rev-parse", "--show-toplevel"]: print(root)
 elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
-elif args == ["symbolic-ref", "--quiet", "--short", "HEAD"]:
+elif args == ["symbolic-ref", "--quiet", "HEAD"]:
     if not data["branch"]: sys.exit(1)
-    print(data["branch"])
+    print("refs/heads/" + data["branch"])
 elif args == ["remote"]: print("\\n".join(data["remotes"]))
 elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
 elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
@@ -489,6 +489,9 @@ elif hook and hook["fragment"] in path:
     if "check_run" in hook:
         repository, head, run = hook["check_run"]
         repos[repository]["check_runs"].setdefault(head, []).append(run)
+    if "write" in hook:
+        destination, text = hook["write"]
+        pathlib.Path(destination).write_text(text)
     state["during"] = None
     pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).write_text(json.dumps(state))
 if selector is None:
@@ -592,6 +595,14 @@ class FakeGitHub:
                 pull["merged_at"] = "2026-01-01T12:00:00Z" if merged else None
         self.save()
 
+    def set_pull_request_merge_marker(self, number: int, marker: Any) -> None:
+        """Return a supplied merge marker without changing the saved pull request state."""
+        self.reload()
+        for pull in self._all_pulls():
+            if pull["number"] == number:
+                pull["merged_at"] = marker
+        self.save()
+
     def check_run(self, repository: str, head: str, run_id: int, name: str, *, conclusion: str | None = None) -> None:
         self.reload()
         runs = self.state["repos"][repository]["check_runs"].setdefault(head, [])
@@ -660,6 +671,12 @@ class FakeGitHub:
         """Fail every request, or only requests for `endpoint`, such as `repos/owner/name`."""
         self.reload()
         self.state["fail"], self.state["fail_endpoint"] = message, endpoint
+        self.save()
+
+    def write_during(self, fragment: str, destination: Path, text: str) -> None:
+        """Create a local edit while GitHub answers a matching request."""
+        self.reload()
+        self.state["during"] = {"fragment": fragment, "write": [str(destination), text]}
         self.save()
 
     def aggregate_response(self, repository: str, head: str, response: dict[str, Any]) -> None:

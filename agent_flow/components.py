@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,22 @@ from agent_flow.models import ProjectConfig, TestReviewSettings
 
 def canonical_groups(config: ProjectConfig) -> dict[str, tuple[str, ...]]:
     """Keep document IDs scoped, including when authors reuse local IDs."""
+    if config.workspace:
+        groups = {}
+        for item in config.workspace.members:
+            if item.config is None:
+                continue
+            for key, paths in canonical_groups(item.config).items():
+                groups[json.dumps(["member", item.member.name, key])] = tuple(
+                    (Path(item.member.name) / path).as_posix() for path in paths
+                )
+        groups.update(
+            {
+                json.dumps(["checklist", scope]): (settings.checklist_path,)
+                for scope, settings in checklists(config).items()
+            }
+        )
+        return groups
     if not config.components:
         return config.canonical_docs
     groups = {json.dumps(["repository", key]): paths for key, paths in config.canonical_docs.items()}
@@ -33,6 +49,15 @@ def checklist_area_prefix(scope: str) -> str:
 
 def checklists(config: ProjectConfig) -> dict[str, TestReviewSettings]:
     """Return all configured checklists with unambiguous scope identities."""
+    if config.workspace:
+        return {
+            f"member:{item.member.name}:{scope}": replace(
+                settings, checklist_path=(Path(item.member.name) / settings.checklist_path).as_posix()
+            )
+            for item in config.workspace.members
+            if item.config is not None
+            for scope, settings in checklists(item.config).items()
+        }
     result = {"repository": config.test_review} if config.test_review else {}
     result.update(
         {

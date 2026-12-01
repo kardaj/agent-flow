@@ -6,6 +6,9 @@ Run `{{ agent_cli }} validate brief <path>` for mechanical validation, then judg
 - missing acceptance criteria or missing or weak behavioral test scenarios;
 - open questions hidden as assumptions or implementation notes;
 - implementation notes that over-constrain the solution without clarifying behavior.
+{% if config.workspace %}
+- incomplete member scope or a landing order that leaves cross-repository contracts unverified during rollout.
+{% endif %}
 {% if visual_moments_instruction and visual_moments_instruction.strip() %}
 - scenarios needing visual inspection that lack unique `Visual moments:` slugs saying what each screenshot must show. The capture instruction is "{{ visual_moments_instruction }}".
 {% endif %}

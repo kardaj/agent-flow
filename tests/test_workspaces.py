@@ -1,0 +1,1193 @@
+"""Workspace and operator commands through the installed entry point."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from fakes import FakeClock, FakeGitHub, StructuredReviewProvider
+
+from agent_flow.cli import CliAdapters, cli
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(["agent-flow", *args], cwd=root, capture_output=True, text=True)
+    assert (result.returncode == 0) == ok, (result.args, result.stdout, result.stderr)
+    return result
+
+
+@pytest.fixture
+def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    catalog = tmp_path / "repos.toml"
+    monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
+    monkeypatch.setenv("TEST_OPERATOR_DIRECTORY", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for kind in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{kind}_NAME", "Test Operator")
+        monkeypatch.setenv(f"GIT_{kind}_EMAIL", "test-operator@example.invalid")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    codex = bin_dir / "codex"
+    codex.write_text(
+        """#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output-last-message" ]; then
+    response="$2"
+    shift
+  fi
+  shift
+done
+cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
+if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
+  printf 'Error: test provider unavailable\n' >&2
+  exit 2
+fi
+if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
+  printf 'changed during generation\n' > tracked
+  git add tracked
+fi
+if [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
+  printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
+else
+  printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
+fi
+printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
+"""
+    )
+    codex.chmod(0o755)
+    return catalog
+
+
+def create_origin(base: Path, name: str, trunk: str = "main") -> Path:
+    remote = base / f"{name}.git"
+    git(base, "init", "--bare", "--initial-branch", trunk, str(remote))
+    seed = base / f"seed-{name}"
+    git(base, "clone", str(remote), str(seed))
+    (seed / "tracked").write_text("initial\n")
+    git(seed, "add", ".")
+    git(seed, "commit", "-m", "Seed repository")
+    git(seed, "push", "-u", "origin", trunk)
+    git(base, "config", "--global", f"url.{remote}.insteadOf", f"ssh://git@github.com/example/{name}.git")
+    return remote
+
+
+@pytest.fixture
+def repo(operator: Path) -> Path:
+    origin = create_origin(operator.parent, "library")
+    root = origin.parent / "library"
+    git(origin.parent, "clone", "ssh://git@github.com/example/library.git", str(root))
+    return root
+
+
+def write_catalog(path: Path, repos: str = '[repos."example/library"]\n') -> None:
+    path.write_text('schema_version = 1\n[orgs.example]\ntrunk = "main"\nprotected = ["release/*"]\n' + repos)
+
+
+def test_unlisted_commit_and_publish_uses_git_settings(repo: Path, operator: Path) -> None:
+    (repo / "tracked").write_text("staged")
+    (repo / "extra").write_text("untracked")
+    git(repo, "add", "tracked")
+    flow(repo, "commit")
+    assert git(repo, "show", "HEAD:tracked") == "staged"
+    assert git(repo, "status", "--short") == "?? extra"
+    write_catalog(operator, '[repos."example/other"]\n')
+    git(repo, "switch", "-c", "feature/new")
+    flow(repo, "commit-and-publish", "--force")
+    assert git(repo, "rev-parse", "@{upstream}") == git(repo, "rev-parse", "HEAD")
+    assert git(repo.parent / "library.git", "show", "refs/heads/feature/new:extra") == "untracked"
+    assert "No changes to commit" in flow(repo, "commit", ok=False).stderr
+
+
+@pytest.mark.parametrize("configured_push", ["force", "delete", "mirror"])
+def test_unlisted_publish_refuses_git_configuration_that_overwrites_or_deletes_refs(
+    repo: Path,
+    configured_push: str,
+) -> None:
+    seed = repo.parent / "seed-library"
+    remote = repo.parent / "library.git"
+    (seed / "tracked").write_text("remote work")
+    git(seed, "commit", "-am", "Work on remote")
+    git(seed, "push")
+    git(seed, "push", "origin", "HEAD:refs/heads/keep")
+    before = git(remote, "show-ref")
+    original = git(repo, "rev-parse", "HEAD")
+    if configured_push == "mirror":
+        git(repo, "config", "remote.origin.mirror", "true")
+    else:
+        refspec = "+refs/heads/main:refs/heads/main" if configured_push == "force" else ":refs/heads/keep"
+        git(repo, "config", "remote.origin.push", refspec)
+    (repo / "tracked").write_text("local work")
+
+    result = flow(repo, "commit-and-publish", "--force", ok=False)
+
+    assert "origin" in result.stderr and "force or delete" in result.stderr
+    assert git(remote, "show-ref") == before
+    assert git(repo, "rev-parse", "HEAD") == original
+    assert git(repo, "diff", "--cached") == ""
+
+
+def test_unlisted_publish_honors_the_selected_remotes_safe_refspec(repo: Path) -> None:
+    base = repo.parent
+    origin = base / "library.git"
+    publication = create_origin(base, "publication")
+    git(repo, "remote", "add", "publication", str(publication))
+    git(repo, "config", "branch.main.pushRemote", "publication")
+    git(repo, "config", "remote.origin.push", "+refs/heads/main:refs/heads/main")
+    git(repo, "config", "remote.publication.push", "refs/heads/main:refs/heads/published")
+    (repo / "tracked").write_text("publish this")
+    before = git(origin, "show-ref")
+
+    flow(repo, "commit-and-publish")
+
+    assert git(origin, "show-ref") == before
+    assert git(publication, "show", "refs/heads/published:tracked") == "publish this"
+
+
+@pytest.mark.parametrize("branch", ["main", "release/8.4", "release/8.4/hotfix"])
+def test_protected_commit_refuses_before_staging(repo: Path, operator: Path, branch: str) -> None:
+    write_catalog(operator)
+    if branch != "main":
+        git(repo, "switch", "-c", branch)
+    (repo / "tracked").write_text("edit")
+    original = git(repo, "rev-parse", "HEAD")
+    for command in ("commit", "commit-and-publish"):
+        assert f"branch {branch!r} is protected" in flow(repo, command, ok=False).stderr
+        assert git(repo, "diff", "--cached") == ""
+        assert git(repo, "rev-parse", "HEAD") == original
+    flow(repo, "commit-and-publish", "--force")
+    assert git(repo.parent / "library.git", "show", f"refs/heads/{branch}:tracked") == "edit"
+
+
+@pytest.mark.parametrize("branch", ["Release/8.4", "release", "releases/8.4"])
+def test_branch_patterns_match_the_whole_name_case_sensitively(repo: Path, operator: Path, branch: str) -> None:
+    write_catalog(operator)
+    git(repo, "switch", "-c", branch)
+    (repo / "tracked").write_text("edit")
+    flow(repo, "commit")
+    assert git(repo, "show", "HEAD:tracked") == "edit"
+
+
+def test_listed_publish_validates_its_named_destination(repo: Path, operator: Path) -> None:
+    write_catalog(operator)
+    git(repo, "switch", "-c", "topic", "--track", "origin/main")
+    (repo / "tracked").write_text("edit")
+    assert "differently named upstream" in flow(repo, "commit-and-publish", "--force", ok=False).stderr
+    git(repo, "branch", "--unset-upstream")
+    git(repo, "remote", "add", "second", "https://github.com/example/library")
+    assert "usable configured remote" in flow(repo, "commit-and-publish", "--force", ok=False).stderr
+    assert git(repo, "diff", "--cached") == ""
+    git(repo, "config", "branch.topic.remote", "origin")
+    git(repo, "config", "remote.origin.push", "refs/heads/topic:refs/heads/main")
+    flow(repo, "commit-and-publish")
+    remote = repo.parent / "library.git"
+    assert git(remote, "show", "refs/heads/main:tracked") == "initial"
+    assert git(remote, "show", "refs/heads/topic:tracked") == "edit"
+    assert git(repo, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/topic"
+
+
+def test_invalid_catalog_prevents_staging(repo: Path, operator: Path) -> None:
+    operator.write_text("schema_version = true\n")
+    (repo / "tracked").write_text("edit")
+    for command in ("commit", "commit-and-publish"):
+        assert f"{operator}: schema_version" in flow(repo, command, ok=False).stderr
+        assert git(repo, "diff", "--cached") == ""
+
+
+def test_invalid_subject_retries_and_changed_index_blocks_commit(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (repo / "tracked").write_text("edit")
+    head = git(repo, "rev-parse", "HEAD")
+    monkeypatch.setenv("TEST_SUBJECT_RESPONSE", '{"subject":"one\\ntwo"}')
+    assert "after 4 attempts" in flow(repo, "commit", ok=False).stderr
+    assert (repo.parent / "test-attempts").read_text().splitlines() == ["attempt"] * 4
+    assert git(repo, "rev-parse", "HEAD") == head
+    monkeypatch.delenv("TEST_SUBJECT_RESPONSE")
+    monkeypatch.setenv("TEST_MUTATE_STAGE", "1")
+    assert "staged changes changed" in flow(repo, "commit", ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == head
+
+
+@pytest.fixture
+def workspace_root(operator: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = operator.parent / "clones"
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(root))
+    for member, trunk in (("library", "main"), ("api", "develop"), ("infra", "main")):
+        create_origin(operator.parent, member, trunk)
+    write_catalog(
+        operator,
+        '[repos."example/library"]\n[repos."example/api"]\ntrunk = "develop"\n'
+        'depends_on = ["example/library"]\n[repos."example/infra"]\ndeploys = ["example/api"]\n',
+    )
+    return root
+
+
+def create_workspace(root: Path, name: str = "feature-work", *, agent: bool = False) -> dict:
+    args = ("agent",) if agent else ()
+    result = flow(
+        root.parent,
+        *args,
+        "workspace",
+        "create",
+        name,
+        "--repo",
+        "example/library",
+        "--repo",
+        "example/api",
+        "--reference",
+        "example/infra",
+    )
+    return json.loads(result.stdout)
+
+
+def test_workspace_creation_records_roles_and_uses_each_remote_trunk(workspace_root: Path) -> None:
+    creation = create_workspace(workspace_root, agent=True)
+    root = workspace_root / "feature-work"
+    assert creation["path"] == str(root)
+    assert creation["branch"] == "feature/feature-work"
+    for name, branch, trunk in (
+        ("library", "feature/feature-work", "main"),
+        ("api", "feature/feature-work", "develop"),
+        ("infra", "main", "main"),
+    ):
+        clone = root / name
+        assert git(clone, "branch", "--show-current") == branch
+        assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", f"origin/{trunk}")
+        assert {file.name for file in clone.iterdir()} == {".git", "tracked"}
+    store = workspace_root.parent / "personal-work" / "workspaces" / root.name
+    assert json.loads((store / "workspace.json").read_text())["members"] == [
+        {"repository": "example/library", "role": "changed"},
+        {"repository": "example/api", "role": "changed"},
+        {"repository": "example/infra", "role": "reference"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("catalog_value", "location"),
+    [
+        ("schema_version = 2", "schema_version"),
+        ("schema_version = 1\nextra = []", "extra"),
+        ('schema_version = 1\n[orgs.example]\ntrunk = ""', "orgs.example.trunk"),
+        ('schema_version = 1\n[orgs.example]\ntrunk = "main"\nprotected = [""]', "orgs.example.protected"),
+        ('schema_version = 1\n[repos."example/library"]', "repos.example/library"),
+        (
+            'schema_version = 1\n[orgs.example]\ntrunk = "main"\n[repos."example/library"]\ndeploys = "other"',
+            "repos.example/library.deploys",
+        ),
+        (
+            'schema_version = 1\n[orgs.example]\ntrunk = "main"\n[repos."example/library"]\ndepends_on = ["example/ghost"]',
+            "repos.example/library.depends_on",
+        ),
+        (
+            'schema_version = 1\n[orgs.example]\ntrunk = "main"\n[repos."example/library"]\ndepends_on = ["example/library"]',
+            "repos.example/library.depends_on",
+        ),
+        (
+            'schema_version = 1\n[orgs.example]\ntrunk = "main"\n[repos."example/library"]\ndepends_on = ["example/api"]\n[repos."example/api"]\ndeploys = ["example/library"]',
+            "repos.example/api.deploys",
+        ),
+    ],
+)
+def test_invalid_catalog_refuses_workspace_creation_before_writes(
+    operator: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    catalog_value: str,
+    location: str,
+) -> None:
+    operator.write_text(catalog_value)
+    clone_root = operator.parent / "clones"
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(clone_root))
+    result = flow(operator.parent, "agent", "workspace", "create", "work", "--repo", "example/library", ok=False)
+    assert f"{operator}: {location}" in result.stderr
+    assert not clone_root.exists()
+    assert not (operator.parent / "personal-work").exists()
+
+
+def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    # Keep the second remote URL valid but make its catalog trunk unavailable.
+    catalog = parent / "repos.toml"
+    original = catalog.read_text()
+    catalog.write_text(original.replace('trunk = "develop"', 'trunk = "absent"'))
+    args = ("workspace", "create", "rollback", "--repo", "example/library", "--repo", "example/api")
+    assert "absent" in flow(parent, *args, ok=False).stderr
+    assert not (workspace_root / "rollback").exists()
+    assert not (parent / "personal-work" / "workspaces" / "rollback").exists()
+    catalog.write_text(original)
+    git(parent / "api.git", "branch", "feature/rollback", "develop")
+    assert "already exists on the remote" in flow(parent, *args, ok=False).stderr
+    assert not (workspace_root / "rollback").exists()
+
+
+def test_add_promotes_reference_without_losing_edits_and_clones_members(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    flow(parent, "workspace", "create", "work", "--reference", "example/library")
+    library = workspace_root / "work" / "library"
+    (library / "tracked").write_text("keep this")
+    flow(
+        parent,
+        "agent",
+        "workspace",
+        "add",
+        "work",
+        "--repo",
+        "example/library",
+        "--repo",
+        "example/api",
+        "--reference",
+        "example/infra",
+    )
+    assert git(library, "branch", "--show-current") == "feature/work"
+    assert (library / "tracked").read_text() == "keep this"
+    assert git(library.parent / "api", "branch", "--show-current") == "feature/work"
+    assert git(library.parent / "infra", "branch", "--show-current") == "main"
+
+
+def test_workspace_publish_preflights_every_member_and_retries_partial_commits(
+    workspace_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api, infra = (root / member for member in ("library", "api", "infra"))
+    for member in (library, api, infra):
+        (member / "tracked").write_text(member.name)
+    git(api, "branch", "--set-upstream-to", "origin/develop")
+    result = flow(library, "commit-and-publish", "--force", ok=False)
+    assert "example/api" in result.stderr and "differently named upstream" in result.stderr
+    assert all(git(member, "diff", "--cached") == "" for member in (library, api))
+    git(api, "branch", "--unset-upstream")
+    git(api, "remote", "add", "backup", str(workspace_root.parent / "api.git"))
+    heads = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
+    for flags in ((), ("--force",)):
+        ambiguous = flow(library, "commit-and-publish", *flags, ok=False)
+        assert "example/api" in ambiguous.stderr and "usable configured remote" in ambiguous.stderr
+        for member in (library, api):
+            assert git(member, "rev-parse", "HEAD") == heads[member]
+            assert git(member, "diff", "--cached") == ""
+    git(api, "remote", "remove", "backup")
+    monkeypatch.setenv("TEST_SUBJECT_FAILURE", "api")
+    result = flow(root, "commit-and-publish", ok=False)
+    assert "library: committed Update library" in result.stdout
+    assert "api: commit failed" in result.stdout
+    assert "infra: reference member has local changes, skipped" in result.stdout
+    assert git(library, "show", "HEAD:tracked") == "library"
+    for remote in ("library", "api"):
+        assert "feature/feature-work" not in git(workspace_root.parent / f"{remote}.git", "branch")
+    monkeypatch.delenv("TEST_SUBJECT_FAILURE")
+    result = flow(root, "commit-and-publish")
+    assert "library: nothing to commit" in result.stdout
+    for member in ("library", "api"):
+        assert git(workspace_root.parent / f"{member}.git", "show", "refs/heads/feature/feature-work:tracked") == member
+    assert git(infra, "show", "HEAD:tracked") == "initial"
+
+
+@pytest.mark.parametrize("command", ["commit", "commit-and-publish"])
+def test_workspace_commit_preflight_is_all_or_nothing(
+    workspace_root: Path,
+    command: str,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    (library / "tracked").write_text("library")
+    (api / "tracked").write_text("api")
+    catalog = workspace_root.parent / "repos.toml"
+    original = catalog.read_text()
+    before = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
+
+    def expect_refusal(reason: str, *flags: str) -> None:
+        failure = flow(root, command, *flags, ok=False)
+        assert reason in failure.stderr and ("example/api" in failure.stderr or str(api) in failure.stderr)
+        for member in (library, api):
+            assert git(member, "rev-parse", "HEAD") == before[member]
+            assert git(member, "diff", "--cached") == ""
+
+    protected = original.replace('trunk = "develop"', 'trunk = "develop"\nprotected = ["feature/*"]')
+    catalog.write_text(protected)
+    expect_refusal("protected pattern")
+    git(api, "switch", "-c", "different")
+    for flags in ((), ("--force",)):
+        expect_refusal("differs from workspace branch", *flags)
+    git(api, "switch", "--detach")
+    for flags in ((), ("--force",)):
+        expect_refusal("detached HEAD", *flags)
+    git(api, "switch", "feature/feature-work")
+    catalog.write_text(original.split('[repos."example/api"]')[0])
+    for flags in ((), ("--force",)):
+        expect_refusal("absent from", *flags)
+    catalog.write_text(protected.split('[repos."example/infra"]')[0])
+    flow(root, command, "--force")
+    assert git(library, "show", "HEAD:tracked") == "library"
+    assert git(api, "show", "HEAD:tracked") == "api"
+    if command == "commit-and-publish":
+        for member, trunk in ((library, "main"), (api, "develop")):
+            remote = workspace_root.parent / f"{member.name}.git"
+            assert git(remote, "rev-parse", "refs/heads/feature/feature-work") == git(member, "rev-parse", "HEAD")
+            assert git(remote, "rev-parse", f"refs/heads/{trunk}") == before[member]
+
+
+def test_list_and_delete_keep_local_work_and_portable_records(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    parent = workspace_root.parent
+    infra = root / "infra"
+    (infra / "untracked").write_text("keep")
+    (infra / ".git" / "info" / "exclude").write_text("ignored\n")
+    (infra / "ignored").write_text("optional")
+    report = json.loads(flow(parent, "workspace", "list", "--json").stdout)
+    assert report["schema_version"] == 1
+    [row] = report["workspaces"]
+    assert row["path"] == str(root) and row["last_activity"]
+    assert row["deletion"] == {"status": "unsafe", "reasons": ["infra: uncommitted or untracked changes"]}
+    assert row["members"][2] == {
+        "name": "infra",
+        "repository": "example/infra",
+        "role": "reference",
+        "path": str(infra),
+        "findings": ["uncommitted or untracked changes"],
+    }
+    assert "infra" in flow(parent, "workspace", "delete", root.name, ok=False).stderr
+    assert (infra / "untracked").is_file()
+    deletion = json.loads(flow(parent, "workspace", "delete", root.name, "--force").stdout)
+    assert deletion["members_with_ignored_files"] == 1
+    assert not root.exists()
+    [row] = json.loads(flow(parent, "workspace", "list", "--all", "--json").stdout)["workspaces"]
+    assert row["path"] is None and row["last_activity"] is None and row["deletion"] is None
+    assert all(member["path"] is None for member in row["members"])
+
+
+def draft_workspace_brief(root: Path) -> Path:
+    flow(root / "library", "agent", "clarify", "Test workspace contract")
+    paths = json.loads(flow(root, "agent", "paths").stdout)
+    [brief] = Path(paths["briefs"]).glob("*.md")
+    return brief
+
+
+def add_member_contracts(brief: Path, order: str = "1. library: release first\n2. api: then deploy") -> None:
+    brief.write_text(
+        brief.read_text().replace(
+            "## Landing Order",
+            "### library\n\nLibrary change.\n\n### api\n\nAPI change.\n\n## Landing Order\n\n" + order,
+        )
+    )
+
+
+def mark_ready(root: Path, gate: str, target: Path) -> None:
+    flow(
+        root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", "test-review"
+    )
+
+
+def implementation_gate(root: Path, target: Path) -> dict:
+    return json.loads(
+        flow(root, "agent", "gate", "status", "--gate", "implementation-review", "--target", str(target)).stdout
+    )
+
+
+def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guidance(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api, infra = (root / member for member in ("library", "api", "infra"))
+    parent = workspace_root.parent
+    create_origin(parent, "notes")
+    catalog = parent / "repos.toml"
+    with catalog.open("a") as stream:
+        stream.write('[repos."example/notes"]\n')
+    flow(parent, "agent", "workspace", "add", root.name, "--reference", "example/notes")
+    (infra / "AGENTS.md").write_text("Follow infrastructure instructions.\n")
+    flow(library, "--mode", "embedded", "init", "--no-agent", "--flavor", "python-lib")
+    git(api, "remote", "set-url", "origin", "https://github.com/example/api.git")
+    flow(api, "--mode", "stealth", "init", "--no-agent", "--flavor", "web-app")
+    stealth = Path(json.loads(flow(api, "agent", "--mode", "stealth", "paths").stdout)["config"])
+    for member, config in ((api, stealth), (library, library / "agent-flow.config")):
+        (member / "contract.md").write_text(f"# {member.name} contract\n")
+        (member / "checklist.md").write_text("# Test rules\n")
+        with config.open("a") as stream:
+            stream.write(
+                '\n[canonical_docs.contract]\npaths = ["contract.md"]\n'
+                '[test_review]\nchecklist_path = "checklist.md"\nchecklist_section = "Test rules"\n'
+            )
+        (member / "AGENTS.md").write_text(f"Follow {member.name} instructions.\n")
+    discovered = json.loads(flow(infra, "agent", "discover").stdout)
+    assert discovered["configured"] is True
+    assert discovered["storage"]["mode"] == "workspace"
+    assert [(row["name"], row["flavor"], row["configuration"]) for row in discovered["workspace"]["members"]] == [
+        ("library", "python-lib", "embedded"),
+        ("api", "web-app", "stealth"),
+        ("infra", None, "none"),
+        ("notes", None, "none"),
+    ]
+    for prompt in ("clarify", "implement", "review-brief", "review", "alignment-review"):
+        output = flow(infra, "agent", "prompt", prompt).stdout
+        assert all(str(member / "AGENTS.md") in output for member in (api, library, infra))
+        notes = output.split("### notes (reference)", 1)[1]
+        assert "No repository instructions are available" in notes
+        assert "No agent-flow configuration, flavor guidance or canonical documents" in output
+        assert str(library / "checklist.md") in output and str(api / "contract.md") in output
+        assert "`api` depends_on `library`" in output and "`infra` deploys `api`" in output
+    new_doc = library / "release.md"
+    new_doc.write_text("# Release instructions\n")
+    with (library / "agent-flow.config").open("a") as stream:
+        stream.write('\n[canonical_docs.release]\npaths = ["release.md"]\n')
+    for prompt in ("review-brief", "review", "alignment-review"):
+        assert str(new_doc) in flow(infra, "agent", "prompt", prompt).stdout
+    (api / "contract.md").unlink()
+    failure = flow(infra, "agent", "prompt", "review", ok=False)
+    assert "example/api" in failure.stderr and "contract.md" in failure.stderr
+
+
+def test_workspace_prompts_omit_sibling_guidance_when_its_repositories_have_no_edges(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    catalog = workspace_root.parent / "repos.toml"
+    write_catalog(catalog, '[repos."example/library"]\n[repos."example/api"]\n[repos."example/infra"]\n')
+    for prompt in ("clarify", "implement", "review-brief", "review"):
+        output = flow(root, "agent", "prompt", prompt).stdout
+        assert "### Declared relationships" not in output
+        assert "against the sibling clone" not in output
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_single_repository_prompts_explain_workspace_selection(repo: Path, mode: str) -> None:
+    git(repo, "remote", "set-url", "origin", "https://github.com/example/library.git")
+    flow(repo, "init", "--mode", mode, "--no-agent")
+    discovered = json.loads(flow(repo, "agent", "discover").stdout)
+    assert discovered["storage"]["mode"] == mode
+
+    for prompt in ("clarify", "implement"):
+        output = flow(repo, "agent", "prompt", prompt).stdout
+        assert "State the workspace ID, changed members and reference members." in output
+        assert "Ask first when you inferred members." in output
+        assert "agent-flow agent workspace create <id>" in output
+        assert f"agent-flow agent --workspace <id> {prompt}" in output
+        assert "ask before moving the work to a workspace" in output
+        assert "agent-flow agent workspace add <id>" in output
+
+
+@pytest.mark.parametrize("kind", ["absolute", "traversal", "symlink"])
+def test_workspace_review_rejects_documents_outside_member_checkout(workspace_root: Path, kind: str) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    member = root / "library"
+    outside = root / "outside-policy.md"
+    outside.write_text("# Outside policy\n")
+    (member / "linked-policy.md").symlink_to(outside)
+    declared = {"absolute": str(outside), "traversal": "../outside-policy.md", "symlink": "linked-policy.md"}[kind]
+    (member / "agent-flow.config").write_text(f"[canonical_docs.policy]\npaths = [{json.dumps(declared)}]\n")
+
+    failure = flow(root, "agent", "prompt", "review", ok=False)
+
+    assert "example/library" in failure.stderr and "inside the source checkout" in failure.stderr
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_workspace_alignment_requires_disclosure_of_members_without_guidance(
+    workspace_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mixed: bool,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    documents = []
+    if mixed:
+        library = root / "library"
+        (library / "policy.md").write_text("# Policy\n")
+        (library / "agent-flow.config").write_text('[canonical_docs.policy]\npaths = ["policy.md"]\n')
+        documents.append("library/policy.md")
+    provider = StructuredReviewProvider(workspace_root.parent / "alignment-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    report = {
+        "schema_version": 1,
+        "status": "aligned",
+        "summary": "All supplied rules were applied.",
+        "findings": [],
+        "coverage": [
+            {
+                "document": document,
+                "status": "reviewed",
+                "areas": ["policy"],
+                "evidence": "Reviewed source against the policy.",
+                "limitations": [],
+            }
+            for document in documents
+        ],
+        "documentation_coherence": {
+            "reviewer": "test-documentation-reviewer",
+            "status": "coherent",
+            "documents": documents,
+            "comparisons": ["Reviewed available policies."],
+            "limitations": [],
+        },
+        "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
+        "limitations": [],
+    }
+    provider.complete(report)
+
+    result = flow(root, "agent", "alignment-review", ok=False)
+
+    assert "example/api" in result.stderr and "example/infra" in result.stderr
+    report["status"] = "blocked"
+    missing = ("api", "infra") if mixed else ("library", "api", "infra")
+    report["limitations"] = [f"example/{name}: member has no agent-flow configuration." for name in missing]
+    if not mixed:
+        report["limitations"].append("Workspace has no configured canonical documents.")
+    provider.complete(report)
+    accepted = flow(root, "agent", "alignment-review")
+    assert json.loads(accepted.stdout)["status"] == "blocked"
+
+
+def test_workspace_loop_validation_selection_and_gate_coverage(workspace_root: Path) -> None:
+    selected = create_workspace(workspace_root)
+    root = Path(selected["path"])
+    library, api, infra = (root / member for member in ("library", "api", "infra"))
+    unrelated = workspace_root.parent
+    flow(library, "--mode", "embedded", "init", "--no-agent")
+    git(api, "remote", "set-url", "origin", "https://github.com/example/api.git")
+    flow(api, "--mode", "stealth", "init", "--no-agent")
+    api_config = Path(json.loads(flow(api, "agent", "--mode", "stealth", "paths").stdout)["config"])
+    brief = draft_workspace_brief(root)
+    assert brief.is_relative_to(unrelated / "personal-work")
+    assert "project_flavor:" not in brief.read_text() and "## Current Behavior" not in brief.read_text()
+    ad_hoc = flow(unrelated, "agent", "--workspace", root.name, "clarify", "--ad-hoc", "Test")
+    assert f"agent-flow agent --workspace {root.name}" in ad_hoc.stdout
+    assert str(api) in ad_hoc.stdout
+    assert "select" in flow(infra, "agent", "testing-review", ok=False).stderr
+    assert (
+        "--workspace cannot be combined"
+        in flow(api, "agent", "--workspace", root.name, "--mode", "embedded", "status", ok=False).stderr
+    )
+    assert "unknown workspace" in flow(unrelated, "agent", "--workspace", "absent", "status", ok=False).stderr
+    add_member_contracts(brief)
+    valid = brief.read_text()
+    for invalid, problem in (
+        (valid.replace("## Member Changes", "## Changes"), "member_changes_missing"),
+        (valid.replace("### library", "### ghost"), "member_unknown"),
+        (valid.replace("## Landing Order", "## Order"), "landing_order_missing"),
+        (valid.replace("2. api: then deploy", ""), "landing_order_member_missing"),
+        (valid.replace("2. api:", "2. library:"), "landing_order_duplicate"),
+        (valid.replace("2. api:", "2. infra:"), "landing_order_member_invalid"),
+    ):
+        brief.write_text(invalid)
+        report = json.loads(flow(library, "agent", "validate", "brief", str(brief)).stdout)
+        assert not report["ok"] and problem in {error["code"] for error in report["errors"]}
+    brief.write_text(valid)
+    assert json.loads(flow(library, "agent", "validate", "brief", str(brief)).stdout)["ok"]
+    mark_ready(library, "brief-review", brief)
+    flow(unrelated, "agent", "--workspace", root.name, "implement", "0001")
+    current = json.loads(flow(infra, "agent", "current").stdout)
+    active = Path(current["brief_path"])
+    assert active.read_text() == brief.read_text()
+    mark_ready(api, "implementation-review", active)
+    assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
+    for path in (api / "tracked", infra / "tracked", library / "agent-flow.config", api_config):
+        old = path.read_text()
+        path.write_text(old + "\n# edit\n")
+        assert implementation_gate(root, active)["reason"] == "workspace_changed"
+        path.write_text(old)
+        assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
+    catalog = unrelated / "repos.toml"
+    old_catalog = catalog.read_text()
+    modifications = [
+        old_catalog.replace('trunk = "develop"', 'trunk = "next"'),
+        old_catalog.replace('protected = ["release/*"]', 'protected = ["release/*", "next/*"]'),
+        old_catalog.replace('depends_on = ["example/library"]', 'depends_on = ["example/infra"]').replace(
+            'deploys = ["example/api"]', ""
+        ),
+        old_catalog + '\n[repos."example/other"]\ndepends_on = ["example/api"]\n',
+    ]
+    for modified in modifications:
+        catalog.write_text(modified)
+        assert implementation_gate(library, active)["reason"] == "workspace_changed"
+    catalog.write_text(old_catalog + '\n[orgs.another]\ntrunk = "main"\n[repos."another/other"]\n')
+    assert implementation_gate(library, active)["state"] == "QUALITY_GATE_FRESH"
+    git(api, "switch", "-c", "off-branch")
+    assert implementation_gate(library, active)["reason"] == "workspace_changed"
+    git(api, "switch", selected["branch"])
+    assert implementation_gate(library, active)["state"] == "QUALITY_GATE_FRESH"
+    git(api, "commit", "--allow-empty", "-m", "Record member verification")
+    assert "api/@head" in implementation_gate(library, active)["workspace_changes"]["changed"]
+    assert not (api / "changes").exists() and not (infra / "changes").exists()
+
+
+def test_workspace_gate_excludes_member_workflow_files(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, reference = root / "library", root / "infra"
+    records = library / "changes" / "current" / "WORKBOOK.md"
+    records.parent.mkdir(parents=True)
+    records.write_text("# Member workbook\n")
+    (library / "agent-flow.config").write_text('[canonical_docs.notes]\npaths = ["changes/current/WORKBOOK.md"]\n')
+    brief = draft_workspace_brief(root)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    active = Path(json.loads(flow(root, "agent", "current").stdout)["brief_path"])
+    mark_ready(root, "implementation-review", active)
+    assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
+
+    records.write_text("# Member workbook\n\nLocal verification notes.\n")
+    (reference / "changes").mkdir()
+    (reference / "changes" / "reference-brief.md").write_text("# Reference workflow\n")
+
+    assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
+    records.unlink()
+    assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
+    (reference / "tracked").write_text("source change")
+    assert implementation_gate(root, active)["reason"] == "workspace_changed"
+
+
+def test_delete_abandons_active_execution_but_preserves_workbook(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    brief = draft_workspace_brief(root)
+    frontmatter, body = brief.read_text().split("contact_surfaces:", 1)
+    brief.write_text(frontmatter + "contact_surfaces:\n  - public_api\n---\n" + body.split("\n---\n", 1)[1])
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    paths = json.loads(flow(root, "agent", "paths").stdout)
+    execution = Path(paths["current"])
+    assert (execution / "WORKBOOK.md").exists()
+    flow(workspace_root.parent, "workspace", "delete", root.name)
+    assert not root.exists() and not Path(paths["gates"]).exists()
+    assert json.loads((execution / "execution.json").read_text())["status"] == "abandoned"
+    assert (execution / "WORKBOOK.md").is_file() and brief.is_file()
+    assert (
+        "no clones on this machine"
+        in flow(workspace_root.parent, "agent", "--workspace", root.name, "status", ok=False).stderr
+    )
+
+
+@pytest.fixture
+def github(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
+    world = FakeGitHub(workspace_root.parent / "github-tools")
+    monkeypatch.setenv("PATH", str(world.directory) + os.pathsep + os.environ["PATH"])
+    for key, value in world.env.items():
+        monkeypatch.setenv(key, value)
+    for name in ("library", "api", "infra"):
+        world.repository(f"example/{name}")
+    return world
+
+
+def publish_workspace(root: Path, *members: str) -> dict[str, str]:
+    for member in members:
+        (root / member / "tracked").write_text(member)
+    flow(root, "commit-and-publish")
+    return {member: git(root / member, "rev-parse", "HEAD") for member in members}
+
+
+def test_gc_reports_off_branch_rechecks_safety_and_only_deletes_collectable(
+    workspace_root: Path,
+    github: FakeGitHub,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    empty = Path(create_workspace(workspace_root, "empty")["path"])
+    parent = workspace_root.parent
+    flow(parent, "workspace", "create", "context-only", "--reference", "example/infra")
+    [tip] = publish_workspace(root, "library").values()
+    url = github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
+    github.close_pull_request(11, merged=True)
+    git(root / "library", "switch", "main")
+    rows = json.loads(flow(parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["context-only"]["verdict"] == "reference only"
+    assert by_id["empty"]["verdict"] == "empty"
+    row = by_id[root.name]
+    assert row["verdict"] == "off branch" and row["deleted"] is False
+    assert [member["state"] for member in row["members"]] == ["off branch", "untouched", None]
+    assert row["members"][0]["pull_request"] == url
+    assert row["members"][1]["pull_request"] is None
+    git(root / "library", "switch", "feature/feature-work")
+    (root / "api" / "extra").write_text("keep this")
+    rows = json.loads(flow(parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+    row = next(item for item in rows if item["id"] == root.name)
+    assert row["verdict"] == "unsafe" and not row["deleted"]
+    assert row["members"][1]["findings"] == ["uncommitted or untracked changes"]
+    (root / "api" / "extra").unlink()
+    rows = json.loads(flow(parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+    row = next(item for item in rows if item["id"] == root.name)
+    assert row["verdict"] == "collectable" and row["deleted"]
+    assert not root.exists() and empty.is_dir() and (workspace_root / "context-only").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "verdict"),
+    [
+        ("in review", "rejected upstream", "in review"),
+        ("merged", "unpublished", "unpublished"),
+        ("ahead of merge", "merged", "ahead of merge"),
+        ("rejected upstream", "merged", "rejected upstream"),
+        ("unknown", "in review", "unknown"),
+    ],
+)
+def test_gc_keeps_all_member_states_when_verdict_has_precedence(
+    workspace_root: Path,
+    github: FakeGitHub,
+    left: str,
+    right: str,
+    verdict: str,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    heads = publish_workspace(root, "library", "api")
+    for number, (member, state) in enumerate(zip(("library", "api"), (left, right), strict=True), 11):
+        repository = f"example/{member}"
+        if state == "unknown":
+            github.fail("HTTP 401: Bad credentials", endpoint=f"repos/{repository}")
+        elif state != "unpublished":
+            head = "b" * 40 if state == "ahead of merge" else heads[member]
+            github.open_pull_request(repository, number, "example:feature/feature-work", head=head)
+            if state != "in review":
+                github.close_pull_request(number, merged=state != "rejected upstream")
+    [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+    assert row["verdict"] == verdict and row["reason"] and not row["deleted"]
+    assert [member["state"] for member in row["members"]] == [left, right, None]
+    assert root.is_dir()
+
+
+def open_workspace_requests(root: Path, github: FakeGitHub) -> dict[str, str]:
+    heads = publish_workspace(root, "library", "api")
+    for member, head in heads.items():
+        github.push(f"example/{member}", "feature/feature-work", head)
+    for number, (member, head) in enumerate(heads.items(), 11):
+        github.open_pull_request(f"example/{member}", number, "example:feature/feature-work", head=head)
+    return heads
+
+
+@pytest.mark.parametrize(("closed", "verdict"), [(False, "in review"), (True, "rejected upstream")])
+def test_gc_keeps_unmerged_requests_even_when_their_tip_is_already_on_trunk(
+    workspace_root: Path,
+    github: FakeGitHub,
+    closed: bool,
+    verdict: str,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library_tip = publish_workspace(root, "library")["library"]
+    api_tip = git(root / "api", "rev-parse", "origin/develop")
+    github.open_pull_request("example/library", 11, "example:feature/feature-work", head=library_tip)
+    github.close_pull_request(11, merged=True)
+    api_url = github.open_pull_request("example/api", 12, "example:feature/feature-work", head=api_tip)
+    if closed:
+        github.close_pull_request(12, merged=False)
+
+    [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+
+    assert row["verdict"] == verdict and not row["deleted"]
+    assert row["members"][1]["state"] == verdict and row["members"][1]["pull_request"] == api_url
+    assert (root / "library" / "tracked").read_text() == "library"
+
+
+def watch_workspace(root: Path, monkeypatch: pytest.MonkeyPatch, clock: FakeClock):
+    monkeypatch.chdir(root)
+    return CliRunner().invoke(cli, ["agent", "watch"], obj=CliAdapters(clock=clock))
+
+
+def test_workspace_watch_waits_for_every_new_head_and_uses_schema_three(
+    workspace_root: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    heads = open_workspace_requests(root, github)
+    github.check_run("example/api", heads["api"], 2, "test deployment")
+    clock = FakeClock()
+    clock.at(3, lambda: github.check_run("example/api", heads["api"], 2, "test deployment", conclusion="success"))
+    result = watch_workspace(root, monkeypatch, clock)
+    assert result.exit_code == 0, result.stderr
+    summary = json.loads(result.stdout)
+    assert summary["schema_version"] == 3 and summary["timed_out"] is False
+    assert summary["workspace"] == {"id": root.name, "branch": "feature/feature-work"}
+    for row in summary["members"]:
+        assert row["repository"] == f"example/{row['member']}"
+        assert row["summary"]["schema_version"] == 2
+        assert row["summary"]["head"] == heads[row["member"]]
+        assert row["summary"]["status"] == "checks_finished"
+
+
+def test_workspace_watch_reports_terminal_state_and_preserves_pending_member_for_later(
+    workspace_root: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    heads = open_workspace_requests(root, github)
+    github.check_run("example/api", heads["api"], 2, "test deployment")
+    github.close_pull_request(11, merged=True)
+    result = watch_workspace(root, monkeypatch, FakeClock())
+    assert result.exit_code == 0, result.stderr
+    first, second = json.loads(result.stdout)["members"]
+    assert first["summary"]["status"] == "merged"
+    assert second["summary"] is None
+    github.check_run("example/api", heads["api"], 2, "test deployment", conclusion="success")
+    result = watch_workspace(root, monkeypatch, FakeClock())
+    assert result.exit_code == 0, result.stderr
+    first, second = json.loads(result.stdout)["members"]
+    assert first["summary"] is None
+    assert second["summary"]["status"] == "checks_finished"
+
+
+def test_required_watch_failure_saves_no_member_cursor(
+    workspace_root: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    open_workspace_requests(root, github)
+    github.close_pull_request(11, merged=True)
+    github.fail("HTTP 401: Bad credentials", endpoint="repos/example/api")
+    result = watch_workspace(root, monkeypatch, FakeClock())
+    assert result.exit_code == 1
+    summary = json.loads(result.stdout)
+    assert summary["error"]["code"] == "watch_failed" and "api" in summary["error"]["message"]
+    assert not list(Path(os.environ["AGENT_FLOW_STATE_HOME"]).rglob("watch/workspace.json"))
+
+
+@pytest.mark.parametrize(
+    ("closed", "marker"),
+    [(True, "not a timestamp"), (True, True), (False, "2026-01-01T12:00:00Z")],
+)
+def test_invalid_merge_marker_fails_watch_and_prevents_collection(
+    workspace_root: Path,
+    github: FakeGitHub,
+    closed: bool,
+    marker: object,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    [tip] = publish_workspace(root, "library").values()
+    github.push("example/library", "feature/feature-work", tip)
+    github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
+    if closed:
+        github.close_pull_request(11, merged=False)
+    github.set_pull_request_merge_marker(11, marker)
+
+    watch = subprocess.run(["agent-flow", "agent", "watch"], cwd=root, capture_output=True, text=True, timeout=15)
+    [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+
+    assert row["verdict"] == "unknown" and not row["deleted"]
+    assert row["members"][0]["state"] == "unknown"
+    assert (root / "library" / "tracked").read_text() == "library"
+    assert watch.returncode == 1
+    error = json.loads(watch.stdout)["error"]
+    assert error["code"] == "watch_failed" and "example/library" in error["message"]
+    assert "invalid pull request merge" in error["message"]
+    assert not list(Path(os.environ["AGENT_FLOW_STATE_HOME"]).rglob("watch/workspace.json"))
+
+
+def test_reference_only_workspace_reports_no_work(workspace_root: Path) -> None:
+    flow(workspace_root.parent, "agent", "workspace", "create", "context", "--reference", "example/library")
+    root = workspace_root / "context"
+    for command in ("commit", "commit-and-publish"):
+        assert "Nothing to commit" in flow(root, command).stdout
+    result = flow(root, "agent", "watch", ok=False)
+    assert "no changed member has work to watch" in result.stderr
+    assert json.loads(result.stdout)["error"]["code"] == "watch_failed"
+
+
+@pytest.mark.parametrize("polls", [1, 4, 5])
+def test_workspace_watch_does_not_report_during_a_transient_member_failure(
+    workspace_root: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    polls: int,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    open_workspace_requests(root, github)
+    github.close_pull_request(11, merged=True)
+    github.fail("HTTP 502: Bad gateway", endpoint="repos/example/api")
+    clock = FakeClock()
+    clock.at(polls, lambda: github.fail(""))
+    result = watch_workspace(root, monkeypatch, clock)
+    state = list(Path(os.environ["AGENT_FLOW_STATE_HOME"]).rglob("watch/workspace.json"))
+    assert "api: transient GitHub failure (1/5)" in result.stderr
+    if polls == 5:
+        assert result.exit_code == 1
+        assert clock.elapsed_minutes() == 4
+        assert "five consecutive transient GitHub failures" in result.stderr
+        assert not state
+    else:
+        assert result.exit_code == 0, result.stderr
+        assert clock.elapsed_minutes() == polls
+        assert json.loads(result.stdout)["members"][0]["summary"]["status"] == "merged"
+        assert state
+
+
+def test_workspace_watch_timeout_keeps_every_summary_null(
+    workspace_root: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    heads = open_workspace_requests(root, github)
+    github.check_run("example/api", heads["api"], 2, "test deployment")
+    result = watch_workspace(root, monkeypatch, FakeClock(oversleep_minutes=360))
+    assert result.exit_code == 0, result.stderr
+    summary = json.loads(result.stdout)
+    assert summary["timed_out"] is True
+    assert [member["summary"] for member in summary["members"]] == [None, None]
+    assert not list(Path(os.environ["AGENT_FLOW_STATE_HOME"]).rglob("watch/workspace.json"))
+
+
+def test_workspace_root_precedence_and_checkout_boundaries(
+    workspace_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parent = workspace_root.parent
+    settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
+    configured = parent / "configured-clones"
+    settings.write_text(f'workspace_root = "{configured}"\n')
+    args = ("agent", "workspace", "create")
+    members = ("--reference", "example/library")
+    flow(parent, *args, "from-environment", *members)
+    assert (workspace_root / "from-environment").is_dir() and not configured.exists()
+    monkeypatch.delenv("AGENT_FLOW_WORKSPACE_ROOT")
+    flow(parent, *args, "from-settings", *members)
+    assert (configured / "from-settings").is_dir()
+    settings.unlink()
+    assert "AGENT_FLOW_WORKSPACE_ROOT" in flow(parent, *args, "no-setting", *members, ok=False).stderr
+    link = parent / "clone-link"
+    link.symlink_to(parent / "seed-library")
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(link / "uncreated"))
+    assert "outside a Git checkout" in flow(parent, *args, "inside-checkout", *members, ok=False).stderr
+    assert not (link / "uncreated").exists()
+    link.unlink()
+    link.symlink_to(parent / "personal-work")
+    assert "separate from the work home" in flow(parent, *args, "inside-work-home", *members, ok=False).stderr
+    assert not (link / "uncreated").exists()
+
+
+def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    hook = workspace_root.parent / "library.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    for member in ("library", "api"):
+        (root / member / "tracked").write_text(member)
+    outcome = flow(root, "commit-and-publish", ok=False)
+    assert "library: committed Update library; push failed" in outcome.stdout
+    assert "api: committed Update api; pushed" in outcome.stdout
+    assert git(root / "library", "show", "HEAD:tracked") == "library"
+    assert "feature/feature-work" not in git(workspace_root.parent / "library.git", "branch")
+    assert git(workspace_root.parent / "api.git", "show", "refs/heads/feature/feature-work:tracked") == "api"
+    hook.unlink()
+    flow(root, "commit-and-publish")
+    assert git(workspace_root.parent / "library.git", "show", "refs/heads/feature/feature-work:tracked") == "library"
+
+
+def test_delete_finds_stash_and_commits_on_another_local_branch(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, infra = root / "library", root / "infra"
+    git(library, "switch", "-c", "extra-branch")
+    git(library, "commit", "--allow-empty", "-m", "Unpushed work")
+    git(library, "switch", "feature/feature-work")
+    (infra / "tracked").write_text("stashed")
+    git(infra, "stash", "push")
+    report = flow(workspace_root.parent, "workspace", "delete", root.name, ok=False)
+    assert "library: local branch extra-branch has commits absent from remote-tracking branches" in report.stderr
+    assert "infra: stash" in report.stderr
+    assert (root / "library").is_dir() and git(infra, "stash", "list")
+    flow(workspace_root.parent, "workspace", "delete", root.name, "--force")
+    assert not root.exists()
+
+
+def test_gc_rechecks_for_local_edits_after_reading_pull_requests(
+    workspace_root: Path,
+    github: FakeGitHub,
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    [tip] = publish_workspace(root, "library").values()
+    github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
+    github.close_pull_request(11, merged=True)
+    change = root / "infra" / "new-work"
+    github.write_during("repos/example/library/pulls", change, "preserve this")
+    [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
+    assert row["verdict"] == "unsafe" and not row["deleted"]
+    assert row["members"][2]["findings"] == ["uncommitted or untracked changes"]
+    assert change.read_text() == "preserve this"
+
+
+def test_catalog_is_optional_for_single_repo_and_discover_lists_neighbours(repo: Path, operator: Path) -> None:
+    flow(repo, "init", "--no-agent")
+    flow(repo, "agent", "status")
+    flow(repo, "agent", "clarify", "--ad-hoc", "Test the repository")
+    assert "catalog" not in json.loads(flow(repo, "agent", "discover").stdout)
+    missing = flow(repo, "agent", "workspace", "create", "work", "--repo", "example/library", ok=False)
+    assert str(operator) in missing.stderr
+    write_catalog(operator, '[repos."example/library"]\ndepends_on = ["example/second"]\n[repos."example/second"]\n')
+    discovery = json.loads(flow(repo, "agent", "discover").stdout)
+    assert discovery["repository"] == {"key": "example/library", "trunk": "main", "neighbours": ["example/second"]}
+    assert discovery["catalog"] == {"path": str(operator), "repositories": ["example/library", "example/second"]}
+
+
+def test_tag_named_like_trunk_cannot_bypass_guard(repo: Path, operator: Path) -> None:
+    write_catalog(operator)
+    git(repo, "tag", "main")
+    (repo / "tracked").write_text("edit")
+    assert "branch 'main' is protected" in flow(repo, "commit", ok=False).stderr
+    assert git(repo, "diff", "--cached") == ""
+
+
+def test_create_refuses_invalid_members_before_creating_directories(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    catalog = parent / "repos.toml"
+    with catalog.open("a") as stream:
+        stream.write('\n[orgs.another]\ntrunk = "main"\n[repos."another/library"]\n')
+    args = ("agent", "workspace", "create", "work")
+    for members, reason in (
+        ((), "specify at least one member"),
+        (("--repo", "example/absent"), "not in the repository catalog"),
+        (("--repo", "example/library", "--reference", "example/library"), "duplicate member directory"),
+        (("--repo", "example/library", "--reference", "another/library"), "duplicate member directory"),
+        (("--repo", "example/library", "--branch", "release/topic"), "protected pattern"),
+    ):
+        assert reason in flow(parent, *args, *members, ok=False).stderr
+        assert not workspace_root.exists()
+        assert not (parent / "personal-work").exists()
+
+
+def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    create = ("agent", "workspace", "create", "--reference", "example/library", "--")
+    for name in ("", "-leading", ".hidden", "../outside", "space here", "sub/dir", "a" * 65):
+        assert "invalid workspace ID" in flow(parent, *create, name, ok=False).stderr
+        assert not workspace_root.exists()
+        assert not (parent / "personal-work").exists()
+    existing = workspace_root / "some-directory"
+    existing.mkdir(parents=True)
+    marker = existing / "keep"
+    marker.write_text("preexisting")
+    assert "directory or binding already exists" in flow(parent, *create, existing.name, ok=False).stderr
+    assert set(existing.iterdir()) == {marker}
+    assert marker.read_text() == "preexisting"
+
+    name = "Good.ID_9-" + "a" * 54
+    assert len(name) == 64
+    flow(parent, *create, name)
+    flow(parent, "workspace", "delete", name)
+    record = parent / "personal-work" / "workspaces" / name / "workspace.json"
+    before = record.read_bytes()
+    assert "workspace record already exists" in flow(parent, *create, name, ok=False).stderr
+    assert record.read_bytes() == before and not (workspace_root / name).exists()
+
+
+def test_add_refuses_existing_remote_branch_before_promoting_reference(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    flow(parent, "workspace", "create", "work", "--reference", "example/library")
+    root = workspace_root / "work"
+    library = root / "library"
+    (library / "tracked").write_text("reference edit")
+    git(parent / "api.git", "branch", "feature/work", "develop")
+    record = parent / "personal-work/workspaces/work/workspace.json"
+    before = record.read_bytes()
+    failed = flow(
+        parent, "agent", "workspace", "add", "work", "--repo", "example/library", "--repo", "example/api", ok=False
+    )
+    assert "already exists on the remote" in failed.stderr
+    assert record.read_bytes() == before and not (root / "api").exists()
+    assert git(library, "branch", "--show-current") == "main"
+    assert (library / "tracked").read_text() == "reference edit"

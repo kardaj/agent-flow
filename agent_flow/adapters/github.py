@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -112,6 +114,10 @@ class GitHubError(RuntimeError):
     """GitHub rejected or could not serve a request, or `gh` is unavailable."""
 
 
+class TransientGitHubError(GitHubError):
+    """A transport, server or rate-limit failure eligible for another poll."""
+
+
 class GitHubAdapter(Protocol):
     def repository(self, repository: str) -> Repository:
         """Return the repository's fork parent and default branch."""
@@ -147,28 +153,27 @@ class GhGitHubAdapter:
         parent, default_branch = raw.get("parent"), raw.get("default_branch")
         if not isinstance(default_branch, str) or not default_branch:
             raise GitHubError(f"unexpected GitHub response for {endpoint}: no default branch")
-        return Repository(str(parent["full_name"]) if isinstance(parent, dict) else None, default_branch)
+        if parent is not None and (not isinstance(parent, dict) or not isinstance(parent.get("full_name"), str)):
+            raise GitHubError(f"unexpected GitHub response for {endpoint}: invalid fork parent")
+        return Repository(parent["full_name"] if parent is not None else None, default_branch)
 
     def branch_head(self, repository: str, branch: str) -> str | None:
+        endpoint = f"repos/{repository}/git/ref/heads/{quote(branch, safe='/')}"
         try:
-            ref = self._object(f"repos/{repository}/git/ref/heads/{quote(branch, safe='/')}")
+            ref = self._object(endpoint)
         except _NotFoundError:
             return None
-        return str(ref["object"]["sha"])
+        obj = ref.get("object")
+        sha = obj.get("sha") if isinstance(obj, dict) else None
+        if not _valid_sha(sha):
+            raise GitHubError(f"unexpected GitHub response for {endpoint}: invalid branch head")
+        assert isinstance(sha, str)
+        return sha
 
     def pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequest]:
         head = quote(f"{head_owner}:{branch}", safe="")
-        return [
-            PullRequest(
-                number=int(raw["number"]),
-                url=str(raw["html_url"]),
-                state="merged" if raw.get("merged_at") else str(raw["state"]),
-                repository=repository,
-                head=str(raw["head"]["sha"]),
-                updated_at=str(raw["updated_at"]),
-            )
-            for raw in self._items(f"repos/{repository}/pulls?state=all&head={head}&per_page=100", ".[]")
-        ]
+        endpoint = f"repos/{repository}/pulls?state=all&head={head}&per_page=100"
+        return [_pull_request(raw, repository, endpoint) for raw in self._items(endpoint, ".[]")]
 
     def check_snapshot(self, repository: str, commit: str) -> CheckSnapshot:
         owner, name = repository.split("/", 1)
@@ -190,7 +195,18 @@ class GhGitHubAdapter:
             "graphql",
         )
         try:
-            if raw.get("errors"):
+            errors = raw.get("errors")
+            if (
+                isinstance(errors, list)
+                and errors
+                and all(
+                    isinstance(error, dict)
+                    and (error.get("type") == "RATE_LIMITED" or _transient(str(error.get("message", ""))))
+                    for error in errors
+                )
+            ):
+                raise TransientGitHubError(f"GitHub could not serve check summary for {repository}@{commit}: {errors}")
+            if errors:
                 raise ValueError("GraphQL errors")
             resolved = raw["data"]["repository"]["object"]
             if resolved["oid"] != commit:
@@ -263,24 +279,16 @@ class GhGitHubAdapter:
         number = pull_request.number
         hint = f"&since={quote(since, safe='')}" if since else ""
         conversation = [
-            Comment("comment", _login(raw), str(raw["created_at"]), str(raw["html_url"]), raw.get("body") or "")
+            _comment(raw, "comment")
             for raw in self._items(f"{base}/issues/{number}/comments?per_page=100{hint}", ".[]")
         ]
         reviews = [
-            Comment("review", _login(raw), str(raw["submitted_at"]), str(raw["html_url"]), raw.get("body") or "")
+            _comment(raw, "review")
             for raw in self._items(f"{base}/pulls/{number}/reviews?per_page=100", ".[]")
             if raw.get("submitted_at")
         ]
         inline = [
-            Comment(
-                "review_comment",
-                _login(raw),
-                str(raw["created_at"]),
-                str(raw["html_url"]),
-                raw.get("body") or "",
-                path=raw.get("path"),
-                line=raw.get("line") if raw.get("line") is not None else raw.get("original_line"),
-            )
+            _comment(raw, "review_comment")
             for raw in self._items(f"{base}/pulls/{number}/comments?per_page=100{hint}", ".[]")
         ]
         return conversation + reviews + inline
@@ -310,11 +318,15 @@ class GhGitHubAdapter:
         command = ["gh", "api", "-H", "Accept: application/vnd.github+json", *args]
         try:
             result = self._runner(command, repository)
+        except subprocess.TimeoutExpired as exc:
+            raise TransientGitHubError(f"gh api {endpoint} timed out") from exc
         except FileNotFoundError as exc:
             raise GitHubError("gh is not installed; install the GitHub CLI and authenticate it") from exc
         if result.returncode:
             detail = (result.stderr or result.stdout).strip() or f"gh exited with status {result.returncode}"
             message = f"gh api {endpoint} failed: {detail}"
+            if _transient(detail):
+                raise TransientGitHubError(message)
             if (
                 "HTTP 403" in detail
                 and any(
@@ -333,6 +345,83 @@ class GhGitHubAdapter:
 
 class _NotFoundError(GitHubError):
     pass
+
+
+def _transient(detail: str) -> bool:
+    message = detail.lower()
+    if status := re.search(r"\bhttp ([1-5]\d\d)\b", message):
+        code = int(status[1])
+        return code >= 500 or code == 429 or (code == 403 and "rate limit" in message)
+    if re.search(r'(?im)^(?:gh: )?(?:get|head|post|put|patch|delete) "https?://[^"\r\n]+": \S', detail):
+        # gh uses Go's HTTP client, which reports transport errors as method, URL, and cause.
+        return True
+    return any(
+        phrase in message
+        for phrase in (
+            "rate limit",
+            "connection reset",
+            "connection refused",
+            "connection timed out",
+            "i/o timeout",
+            "tls handshake timeout",
+            "network is unreachable",
+            "no such host",
+            "could not resolve host",
+            "temporary failure in name resolution",
+            "unexpected eof",
+        )
+    )
+
+
+def _pull_request(raw: dict[str, Any], repository: str, endpoint: str) -> PullRequest:
+    number, url, state = raw.get("number"), raw.get("html_url"), raw.get("state")
+    head, updated = raw.get("head"), raw.get("updated_at")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    if (
+        type(number) is not int
+        or number < 1
+        or not isinstance(url, str)
+        or not url.startswith("https://")
+        or state not in ("open", "closed")
+        or not isinstance(sha, str)
+        or not _valid_sha(sha)
+        or not isinstance(updated, str)
+        or not _valid_timestamp(updated)
+    ):
+        raise GitHubError(f"unexpected GitHub response for {endpoint}: invalid pull request")
+    merged_at = raw.get("merged_at")
+    if "merged_at" not in raw or (merged_at is not None and (state != "closed" or not _valid_timestamp(merged_at))):
+        raise GitHubError(f"unexpected GitHub response for {endpoint}: invalid pull request merge state")
+    return PullRequest(number, url, "merged" if merged_at is not None else state, repository, sha, updated)
+
+
+def _valid_sha(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", value) is not None
+
+
+def _valid_timestamp(value: object) -> bool:
+    try:
+        return isinstance(value, str) and datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _comment(raw: dict[str, Any], kind: str) -> Comment:
+    timestamp = raw.get("submitted_at" if kind == "review" else "created_at")
+    url, body = raw.get("html_url"), raw.get("body")
+    path = raw.get("path") if kind == "review_comment" else None
+    line = raw.get("line") if raw.get("line") is not None else raw.get("original_line")
+    if (
+        not isinstance(timestamp, str)
+        or not _valid_timestamp(timestamp)
+        or not isinstance(url, str)
+        or not url
+        or (body is not None and not isinstance(body, str))
+        or (path is not None and not isinstance(path, str))
+        or (line is not None and type(line) is not int)
+    ):
+        raise GitHubError(f"invalid GitHub {kind} response")
+    return Comment(kind, _login(raw), timestamp, url, body or "", path, line if kind == "review_comment" else None)
 
 
 class _PermissionError(GitHubError):
@@ -396,5 +485,11 @@ def _login(raw: dict[str, Any]) -> str:
 def _run_gh(command: list[str], repository: str | None) -> subprocess.CompletedProcess[str]:
     environment = {**os.environ, "GH_REPO": repository} if repository else None
     return subprocess.run(
-        command, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL, env=environment
+        command,
+        text=True,
+        capture_output=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        env=environment,
+        timeout=60,
     )

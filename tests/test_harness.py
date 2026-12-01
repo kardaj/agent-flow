@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import click
-from harness_manifest import expand_shell_command, from_json, load_manifest, to_json
+from harness_manifest import expand_shell_command, from_json, load_manifest, resolve_manifest, to_json
 
 from agent_flow.cli import cli
 
@@ -47,7 +47,12 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path):
     assert from_json(manifest_output) == manifest
     assert manifest_output == to_json(manifest)
     assert manifest.vars == ("AGENT_FLOW_HOME",)
-    assert manifest.writable_roots == (Path("${AGENT_FLOW_HOME}"), Path("~/.local/state/agent-flow"))
+    assert manifest.optional_vars == ("AGENT_FLOW_REPOS_CONFIG", "AGENT_FLOW_WORKSPACE_ROOT")
+    assert manifest.writable_roots == (
+        Path("${AGENT_FLOW_HOME}"),
+        Path("~/.local/state/agent-flow"),
+        Path("${AGENT_FLOW_WORKSPACE_ROOT}"),
+    )
     assert manifest.installs == ()
     assert manifest.instructions is None
     assert [(skill.name, skill.invocation) for skill in manifest.skills] == [
@@ -56,6 +61,14 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path):
     ]
     assert json.loads(manifest_output)["schema_version"] == 4
     assert manifest.network_domains == ()
+    resolved = resolve_manifest(manifest, home=tmp_path, variables={"AGENT_FLOW_HOME": str(tmp_path / "work")})
+    assert resolved.writable_roots == (tmp_path / "work", tmp_path / ".local/state/agent-flow")
+    resolved = resolve_manifest(
+        manifest,
+        home=tmp_path,
+        variables={"AGENT_FLOW_HOME": str(tmp_path / "work"), "AGENT_FLOW_WORKSPACE_ROOT": str(tmp_path / "clones")},
+    )
+    assert resolved.writable_roots[-1] == tmp_path / "clones"
     assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
     assert not Path(os.environ["AGENT_FLOW_HOME"]).exists()
     assert not Path(os.environ["AGENT_FLOW_STATE_HOME"]).exists()

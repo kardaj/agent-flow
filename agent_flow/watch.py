@@ -9,15 +9,27 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent_flow.adapters.clock import Clock
 from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter
-from agent_flow.adapters.github import Check, CheckSnapshot, Comment, GitHubAdapter, GitHubError, PullRequest
+from agent_flow.adapters.github import (
+    Check,
+    CheckSnapshot,
+    Comment,
+    GitHubAdapter,
+    GitHubError,
+    PullRequest,
+    TransientGitHubError,
+)
 from agent_flow.models import ProjectPaths
-from agent_flow.storage import digest, normalize_remote
+from agent_flow.storage import digest, local_lock, normalize_remote, read_json, write_json
+
+if TYPE_CHECKING:
+    from agent_flow.workspace_context import WorkspaceContext
 
 SCHEMA_VERSION = 2
+WORKSPACE_SCHEMA_VERSION = 3
 ERROR_CODE = "watch_failed"
 POLL_SECONDS = 60
 SETTLE = timedelta(minutes=2)
@@ -61,6 +73,26 @@ class _Tracking:
     last_new_comment_at: datetime | None = None
     waiting_for: str = ""
     pull_request: PullRequest | None = None
+    pending_head: bool = False
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    summary: dict[str, Any]
+    evidence: dict[str, Any]
+
+
+@dataclass
+class _Retry:
+    progress: Callable[[str], None]
+    label: str
+    failures: int = 0
+
+    def failed(self, exc: TransientGitHubError) -> None:
+        self.failures += 1
+        if self.failures == 5:
+            raise WatchError(f"{self.label}: five consecutive transient GitHub failures: {exc}") from exc
+        self.progress(f"{self.label}: transient GitHub failure ({self.failures}/5): {exc}")
 
 
 def github_repository(url: str) -> str | None:
@@ -109,7 +141,7 @@ def read_target(git: SubprocessGitAdapter) -> Target:
 
 def state_file(paths: ProjectPaths, branch: str) -> Path:
     """The branch's previous report: embedded current work, or machine-local state in stealth mode."""
-    if paths.mode == "stealth":
+    if paths.external:
         assert paths.local_state is not None
         return paths.local_state / "watch" / paths.checkout_id / f"{digest(branch)}.json"
     return paths.current / "watch" / f"{digest(branch)}.json"
@@ -143,6 +175,18 @@ def select_pull_request(candidates: list[PullRequest]) -> PullRequest | None:
     if open_requests:
         return open_requests[0]
     return max(candidates, key=lambda request: request.updated_at, default=None)
+
+
+def find_pull_request(
+    github: GitHubAdapter,
+    repository: str,
+    branch: str,
+    candidates: list[str],
+) -> PullRequest | None:
+    owner = repository.split("/")[0]
+    return select_pull_request(
+        [request for candidate in candidates for request in github.pull_requests(candidate, owner, branch)]
+    )
 
 
 def _iso(moment: datetime) -> str:
@@ -212,28 +256,46 @@ class Watch:
     def run(self) -> dict[str, Any]:
         started = self.clock.now()
         tracking: _Tracking | None = None
+        selected: Target | None = None
+        retry = _Retry(self.progress, "")
         while True:
             now = self.clock.now()
             target = read_target(self.git)
-            if tracking is None or tracking.target != target:
-                tracking = self._follow(target, switched=tracking is not None)
+            switched = selected is not None and selected != target
+            if selected != target:
+                tracking = None
+                retry = _Retry(self.progress, target.repository)
+                selected = target
             if now - started >= TIMEOUT:
+                tracking = tracking or _Tracking(
+                    target, _load_previous(state_file(self.paths, target.branch), target.branch), []
+                )
                 return self._summary(
                     "timed_out", tracking, started, tracking.previous.get("head"), tracking.pull_request
                 )
-            report = self._poll(tracking, now, started)
-            if report is not None:
-                return report
+            try:
+                if tracking is None:
+                    prior = _load_previous(state_file(self.paths, target.branch), target.branch)
+                    tracking = self._follow(target, prior, switched=switched)
+                outcome = self._poll(tracking, now, started)
+            except TransientGitHubError as exc:
+                retry.failed(exc)
+            else:
+                retry.failures = 0
+                if outcome is not None:
+                    _save_previous(state_file(self.paths, target.branch), outcome.evidence)
+                    return outcome.summary
             self.clock.sleep(POLL_SECONDS)
 
-    def _follow(self, target: Target, *, switched: bool) -> _Tracking:
+    def _follow(
+        self, target: Target, previous: dict[str, Any], *, switched: bool = False, workspace: bool = False
+    ) -> _Tracking:
         verb = "Switched to" if switched else "Watching"
         try:
             repository = self.github.repository(target.repository)
             default_branch = target.remote_branch == repository.default_branch
             note = "; default branch, no pull request needed" if default_branch else ""
             self.progress(f"{verb} {target.repository} branch {target.remote_branch} (remote {target.remote}){note}")
-            previous = _load_previous(state_file(self.paths, target.branch), target.branch)
             tracking = _Tracking(
                 target,
                 previous,
@@ -241,18 +303,21 @@ class Watch:
                 default_branch,
             )
             if "head" not in previous:
-                tracking.baseline = self._baseline(target)
+                tracking.baseline = self._baseline(target, workspace=workspace)
+        except TransientGitHubError:
+            raise
         except GitHubError as exc:
             raise WatchError(str(exc)) from exc
         return tracking
 
-    def _baseline(self, target: Target) -> str | None:
+    def _baseline(self, target: Target, *, workspace: bool = False) -> str | None:
         """The current remote head when it does not hold the local work: local HEAD differs or the tree is dirty."""
         remote = self.github.branch_head(target.repository, target.remote_branch)
         if remote is None:
             return None
         try:
-            adopted = self.git.head() == remote and not self.git.has_changes()
+            local = self.git.branch_tip(target.branch) if workspace else self.git.head()
+            adopted = local == remote and not self.git.has_changes()
         except GitWorkspaceError as exc:
             raise WatchError(str(exc)) from exc
         if adopted:
@@ -260,19 +325,25 @@ class Watch:
         self.progress(f"Waiting for a push: local work is not in {remote}")
         return remote
 
-    def _poll(self, tracking: _Tracking, now: datetime, started: datetime) -> dict[str, Any] | None:
+    def _poll(
+        self,
+        tracking: _Tracking,
+        now: datetime,
+        started: datetime,
+        *,
+        workspace: bool = False,
+    ) -> _Outcome | None:
         target = tracking.target
+        tracking.pending_head = False
         try:
-            candidates = [
-                request
-                for repository in tracking.repositories
-                for request in self.github.pull_requests(
-                    repository, target.repository.split("/")[0], target.remote_branch
-                )
-            ]
-            request = tracking.pull_request = select_pull_request(candidates)
+            request = tracking.pull_request = find_pull_request(
+                self.github,
+                target.repository,
+                target.remote_branch,
+                tracking.repositories,
+            )
             if request is not None and request.state != "open":
-                return self._closed(tracking, started, request)
+                return self._closed(tracking, started, request, workspace=workspace)
             if request is None:
                 tracking.pull_request_found_at = None
             elif tracking.pull_request_found_at is None:
@@ -283,16 +354,19 @@ class Watch:
                 self._waiting(tracking, f"Waiting for branch {target.remote_branch} on {target.repository}")
                 return None
             if head != tracking.previous.get("head", tracking.baseline):
+                tracking.pending_head = True
                 return self._new_head(tracking, now, started, head, request)
             if request is not None and tracking.previous.get("cursor"):
                 return self._new_comments(tracking, now, started, head, request)
             return None
+        except TransientGitHubError:
+            raise
         except GitHubError as exc:
             raise WatchError(str(exc)) from exc
 
     def _new_head(
         self, tracking: _Tracking, now: datetime, started: datetime, head: str, request: PullRequest | None
-    ) -> dict[str, Any] | None:
+    ) -> _Outcome | None:
         if head != tracking.head:
             tracking.head, tracking.head_found_at = head, now
             tracking.snapshots, tracking.last_check_change_at, tracking.counts_reported = None, None, {}
@@ -349,7 +423,7 @@ class Watch:
 
     def _new_comments(
         self, tracking: _Tracking, now: datetime, started: datetime, head: str, request: PullRequest
-    ) -> dict[str, Any] | None:
+    ) -> _Outcome | None:
         cursor = self.clock.now()
         comments = comments_since(
             self.github.comments(request, tracking.previous["cursor"]), tracking.previous["cursor"]
@@ -363,10 +437,24 @@ class Watch:
             return None
         return self._finish("comments", tracking, started, head, request, [], comments, cursor)
 
-    def _closed(self, tracking: _Tracking, started: datetime, request: PullRequest) -> dict[str, Any]:
+    def _closed(
+        self,
+        tracking: _Tracking,
+        started: datetime,
+        request: PullRequest,
+        *,
+        workspace: bool,
+    ) -> _Outcome | None:
         since = tracking.previous.get("cursor")
         cursor = self.clock.now()
         comments = comments_since(self.github.comments(request, since), since)
+        if (
+            workspace
+            and not comments
+            and request.head == tracking.previous.get("head")
+            and request.state == tracking.previous.get("status")
+        ):
+            return None
         return self._finish(request.state, tracking, started, request.head, request, [], comments, cursor)
 
     def _finish(
@@ -380,13 +468,13 @@ class Watch:
         comments: list[Comment],
         cursor: datetime,
         check_summary: list[dict[str, Any]] | None = None,
-    ) -> dict[str, Any]:
+    ) -> _Outcome:
         summary = self._summary(status, tracking, started, head, request)
         summary["checks"] = [_check_row(check) for check in checks]
         summary["check_summary"] = check_summary
         summary["comments"] = [_comment_row(comment) for comment in comments]
-        _save_previous(
-            state_file(self.paths, tracking.target.branch),
+        return _Outcome(
+            summary,
             {
                 "schema_version": 1,
                 "branch": tracking.target.branch,
@@ -396,7 +484,6 @@ class Watch:
                 "reported_at": summary["finished_at"],
             },
         )
-        return summary
 
     def _summary(
         self, status: str, tracking: _Tracking, started: datetime, head: str | None, request: PullRequest | None
@@ -424,3 +511,148 @@ class Watch:
         if tracking.waiting_for != message:
             tracking.waiting_for = message
             self.progress(message)
+
+
+@dataclass
+class _FollowedMember:
+    name: str
+    repository: str
+    target: Target
+    watch: Watch
+    retry: _Retry
+    tracking: _Tracking | None = None
+
+    def poll(self, previous: dict[str, Any], now: datetime, started: datetime) -> _Outcome | None:
+        if not isinstance(previous, dict) or (previous and previous.get("branch") != self.target.branch):
+            raise WatchError("invalid previous workspace watch evidence")
+        if self.tracking is None:
+            self.tracking = self.watch._follow(self.target, previous, workspace=True)
+        return self.watch._poll(self.tracking, now, started, workspace=True)
+
+
+class WorkspaceWatch:
+    """Poll every followed branch and commit cursor updates as one report."""
+
+    def __init__(
+        self,
+        paths: ProjectPaths,
+        workspace: WorkspaceContext,
+        github: GitHubAdapter,
+        clock: Clock,
+        progress: Callable[[str], None],
+    ) -> None:
+        self.paths = paths
+        self.workspace = workspace
+        self.github = github
+        self.clock = clock
+        self.progress = progress
+        self.state = workspace.record.state / "watch" / "workspace.json"
+
+    def run(self) -> dict[str, Any]:
+        record = self.workspace.record
+        lock = record.lock.with_name(record.id + ".watch.lock")
+        with local_lock(lock):
+            return self._run()
+
+    def _run(self) -> dict[str, Any]:
+        started = self.clock.now()
+        members = self._members()
+        prior = read_json(self.state) if self.state.is_file() else {}
+        while (now := self.clock.now()) - started < TIMEOUT:
+            outcomes = self._poll(members, prior, now, started)
+            if outcomes:
+                # Deletion can proceed during polling. Do not recreate state after a delete.
+                with local_lock(self.workspace.record.lock):
+                    if not self.workspace.record.binding.is_file():
+                        raise WatchError(
+                            f"{self.workspace.record.id}: workspace clone binding disappeared during watch"
+                        )
+                    write_json(self.state, {**prior, **{name: result.evidence for name, result in outcomes.items()}})
+                return self._summary(members, outcomes, timed_out=False)
+            self.clock.sleep(POLL_SECONDS)
+        return self._summary(members, {}, timed_out=True)
+
+    def _members(self) -> list[_FollowedMember]:
+        branch = self.workspace.record.branch
+        members = []
+        for item in self.workspace.members:
+            if item.member.role != "changed":
+                continue
+            name, repository = item.member.name, item.member.repository
+            git = SubprocessGitAdapter(item.root)
+            try:
+                if item.trunk is None:
+                    raise WatchError("catalog trunk is unknown")
+                if not git.beyond_trunk(branch, item.trunk):
+                    continue
+                target = _workspace_target(git, branch)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise WatchError(f"{name} ({repository}): {exc}") from exc
+            watch = Watch(self.paths, git, self.github, self.clock, self.progress)
+            members.append(_FollowedMember(name, repository, target, watch, _Retry(self.progress, name)))
+        if not members:
+            raise WatchError(f"{self.workspace.record.id}: no changed member has work to watch")
+        return members
+
+    def _poll(
+        self,
+        members: list[_FollowedMember],
+        prior: dict[str, Any],
+        now: datetime,
+        started: datetime,
+    ) -> dict[str, _Outcome]:
+        outcomes = {}
+        failed = pending = terminal = False
+        for member in members:
+            try:
+                outcome = member.poll(prior.get(member.name, {}), now, started)
+            except TransientGitHubError as exc:
+                member.retry.failed(exc)
+                failed = True
+                continue
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise WatchError(f"{member.name} ({member.target.repository}): {exc}") from exc
+            member.retry.failures = 0
+            if outcome:
+                outcomes[member.name] = outcome
+                terminal |= outcome.summary["status"] in {"merged", "closed"}
+            elif member.tracking:
+                pending |= member.tracking.pending_head
+        return outcomes if not failed and (terminal or not pending) else {}
+
+    def _summary(
+        self,
+        members: list[_FollowedMember],
+        outcomes: dict[str, _Outcome],
+        *,
+        timed_out: bool,
+    ) -> dict[str, Any]:
+        return {
+            "schema_version": WORKSPACE_SCHEMA_VERSION,
+            "workspace": {"id": self.workspace.record.id, "branch": self.workspace.record.branch},
+            "timed_out": timed_out,
+            "members": [
+                {
+                    "member": member.name,
+                    "repository": member.repository,
+                    "summary": outcomes[member.name].summary if member.name in outcomes else None,
+                }
+                for member in members
+            ],
+        }
+
+
+def _workspace_target(git: SubprocessGitAdapter, branch: str) -> Target:
+    checkout = git.checkout_info()
+    if checkout is None or checkout.root != git.root:
+        raise WatchError("workspace member clone is missing")
+    remote = git.branch_remote(branch)
+    if remote is None and len(checkout.remotes) == 1:
+        remote = next(iter(checkout.remotes))
+    if remote is None or remote not in checkout.remotes:
+        raise WatchError(f"workspace branch {branch!r} has no usable configured remote or sole remote")
+    url = git.remote_url(remote)
+    identity = github_repository(url or checkout.remotes[remote])
+    if identity is None:
+        raise WatchError(f"remote {remote} is not a GitHub repository")
+    return Target(branch, remote, branch, identity)

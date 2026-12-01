@@ -1,7 +1,8 @@
 schema_version = 4
 name = "agent-flow"
 vars = ["AGENT_FLOW_HOME"]
-writable_roots = ["${AGENT_FLOW_HOME}", "~/.local/state/agent-flow"]
+optional_vars = ["AGENT_FLOW_REPOS_CONFIG", "AGENT_FLOW_WORKSPACE_ROOT"]
+writable_roots = ["${AGENT_FLOW_HOME}", "~/.local/state/agent-flow", "${AGENT_FLOW_WORKSPACE_ROOT}"]
 network_domains = []
 
 [rules]
@@ -23,7 +24,7 @@ justification = "operator-only entry point; agents must use the agent group with
 
 [[rules.rules]]
 effect = "deny"
-command = ["agent-flow", ["close", "home", "init", "remote-alias", "--home", "--config", "--mode", "--execution"]]
+command = ["agent-flow", ["close", "commit", "commit-and-publish", "home", "init", "remote-alias", "workspace", "--home", "--config", "--mode", "--execution", "--workspace"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [[skills]]
@@ -33,9 +34,11 @@ description = "Clarify an agent-flow Change Brief in this conversation: create o
 body = '''
 Run the agent-flow clarification workflow in this conversation.
 
-1. Run `agent-flow agent discover`. If it reports `"configured": false`, tell the user that agent-flow is not configured for this repository and stop; do not initialize it.
+1. Run `agent-flow agent discover`. For an explicit workspace request, use its catalog and workspace records. State the workspace ID, changed members and reference members. Use the user's selection when named and ask before using inferred members. For a new workspace, propose an ID if the user did not name one and run `agent-flow agent workspace create <id> --repo <owner/name> --reference <owner/name>` with the selected members and roles. Use an existing workspace with local clones. If a record exists without local clones, report it and stop. Continue with `agent-flow agent --workspace <id> discover` and carry the selector into clarification. For ordinary repository work, if discovery reports `"configured": false`, tell the user and stop; do not initialize it.
 2. Run `agent-flow agent clarify "<brief or request>"` with the brief path, padded number such as `0025`, or request the user gave, or `agent-flow agent clarify` when they gave none. Add `--ad-hoc` only when the user does not want a durable brief. The command resolves or creates the brief and prints the clarification workflow.
 3. Follow the printed workflow here until it reaches its completion state. Do not start a separate clarify session.
+
+Ask before moving a single-repository brief to a workspace if you find another repository must change. In a workspace, state any missing repository to add or reference member to promote and use `agent-flow agent workspace add <id> --repo <owner/name>`. Ask first when you inferred the member selection.
 
 Use only `agent-flow agent` commands, with storage options after `agent`. Root commands are operator-only; report a denied command or discovery error instead of working around it.
 '''
@@ -47,9 +50,11 @@ description = "Implement an agent-flow Change Brief or ad hoc objective in this 
 body = '''
 Run the agent-flow implementation workflow in this conversation.
 
-1. Run `agent-flow agent discover`. If it reports `"configured": false`, tell the user that agent-flow is not configured for this repository and stop; do not initialize it.
+1. Run `agent-flow agent discover`, using `agent-flow agent --workspace <id> discover` when the request names a workspace or the conversation already selected one. Otherwise discovery uses the workspace containing the working directory. Carry the selector into implementation. If discovery reports `"configured": false`, tell the user and stop; do not initialize it.
 2. Run `agent-flow agent implement "<brief or objective>"` with the brief path, padded number such as `0025`, Markdown request file, or objective the user gave, or `agent-flow agent implement` to use the current Change Brief. The command activates a reviewed brief when needed and prints the implementation workflow.
 3. Follow the printed workflow here until its completion rule is satisfied. Do not start a separate implementation session.
+
+Ask before moving single-repository work to a workspace if you find another repository must change. In a workspace, state any missing repository to add or reference member to promote and use `agent-flow agent workspace add <id> --repo <owner/name>`. Ask first when you inferred the member selection.
 
 Use only `agent-flow agent` commands, with storage options after `agent`. Root commands are operator-only; report a denied command or discovery error instead of working around it.
 '''
