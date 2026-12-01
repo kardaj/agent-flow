@@ -76,7 +76,8 @@ def component_rows(config: ProjectConfig) -> list[dict[str, Any]]:
 def instruction_paths(config: ProjectConfig, component: str | None = None) -> list[str]:
     """Discover instruction candidates while retaining package and directory scope."""
     root = config.paths.root.resolve()
-    paths = [config.paths.agents_md]
+    # `paths.agents_md` is the legacy cleanup target; operational instructions are the checkout's own.
+    paths = [root / "AGENTS.md"]
     if component is not None:
         directory = (root / config.components[component].path).resolve()
         for ancestor in reversed((directory, *directory.parents)):

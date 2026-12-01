@@ -550,12 +550,31 @@ def _implement_target(config, brief_or_objective: str | None) -> tuple[Path | No
         except FileNotFoundError:
             brief_path = None
     if brief_path is not None:
+        _reject_archived_snapshot(config, brief_path)
+        if config.workspace:
+            try:
+                config.workspace.require_workspace_target(brief_path.resolve())
+            except ValueError as exc:
+                raise click.ClickException(str(exc)) from exc
         if _is_markdown_request(config, brief_path):
             objective = f"Implement the ad hoc request in Markdown file {brief_path.resolve()}:\n\n{brief_path.read_text(encoding='utf-8')}"
             brief_path = None
         else:
             brief_path = brief_path.resolve()
     return brief_path, objective
+
+
+def _reject_archived_snapshot(config: ProjectConfig, path: Path) -> None:
+    """An unfinished archived attempt stays managed work; it is retried through its canonical brief."""
+
+    archive = config.paths.done.parent / "archived"
+    for candidate in (path.absolute(), path.resolve()):
+        if candidate.is_relative_to(archive.absolute()) or candidate.is_relative_to(archive.resolve()):
+            base = archive.absolute() if candidate.is_relative_to(archive.absolute()) else archive.resolve()
+            brief_id = candidate.relative_to(base).parts[0]
+            raise click.ClickException(
+                f"{path} belongs to an archived unfinished attempt; implement its canonical brief {brief_id} instead"
+            )
 
 
 def _is_markdown_request(config: ProjectConfig, path: Path) -> bool:
@@ -576,7 +595,7 @@ def status_command(explain_storage: bool) -> None:
     config = _config()
     data = status(config)
     if explain_storage:
-        _json(data["storage"])
+        _json({**data["storage"], **({"workspace": data["workspace"]} if "workspace" in data else {})})
     click.echo(f"Project: {config.name} ({config.flavor})")
     if data["current"]:
         click.echo(f"Current: {data['current']['id']}")
@@ -741,6 +760,9 @@ def agent_prompt(
             config = review_config(KINDS[mode], discover_root(), flavor)
             if no_design_review:
                 config = replace(config, architecture_design_review=False)
+        elif mode == "configure":
+            # Inspect the same repair context that `configure` launches with when the saved config cannot load.
+            config = _config_or_default()[0]
         else:
             config = _config()
         click.echo(render_prompt(config, mode), nl=False)
@@ -887,7 +909,17 @@ def agent_validate_config(intended: Path, initial: bool, allow_flavor_change: bo
     try:
         current_flavor = load_config(root).configured_flavor
     except Exception as exc:
-        result = validate_config(root, intended, allow_initial_flavor_change=True)
+        try:
+            saved_flavor = _config_or_default()[0].configured_flavor
+        except Exception:
+            saved_flavor = None
+        # An unrelated load error leaves a readable explicit flavor protected.
+        result = validate_config(
+            root,
+            intended,
+            current_flavor=saved_flavor,
+            allow_initial_flavor_change=saved_flavor is None or initial or allow_flavor_change,
+        )
         result.warnings.append(ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}"))
         _json(result.to_dict())
         return
@@ -1513,7 +1545,7 @@ def _capture(scope: design.Scope, *, verbose: bool, output_path: Path | None) ->
 
 def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
     try:
-        config = _existing_valid_config(review_agent=review_agent)
+        config = _existing_valid_config(review_agent=review_agent, alignment=True)
         plan = alignment_review_plan(config, review_agent)
         output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None), config=config)
         invocation = AgentCliInvocation(
@@ -1572,6 +1604,8 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
             target,
             extra_roots=[config.paths.briefs, config.paths.current] if config.paths.external else [],
         )
+        if config.workspace and resolved_target is not None:
+            config.workspace.require_workspace_target(resolved_target)
         plan = gate_review_plan(config, gate_name, review_agent)
         prompt = str(plan["prompt"])
         output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
@@ -1790,7 +1824,7 @@ def _config_status(load_error: str | None) -> str:
     return "Config status: agent-flow.config could not be loaded\n\n```\n" + load_error + "\n```"
 
 
-def _existing_valid_config(*, review_agent: str | None = None):
+def _existing_valid_config(*, review_agent: str | None = None, alignment: bool = False):
     root = discover_root()
     from agent_flow.storage import resolve_paths
 
@@ -1804,7 +1838,7 @@ def _existing_valid_config(*, review_agent: str | None = None):
     if config.workspace:
         from agent_flow.workspace_context import validate_member_authorities
 
-        validate_member_authorities(config.workspace)
+        validate_member_authorities(config.workspace, alignment=alignment)
         return config
     result = validate_config(root, config_path, current_flavor=config.flavor, review_provider=review_agent)
     if not result.ok:

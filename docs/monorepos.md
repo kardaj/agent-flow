@@ -35,7 +35,7 @@ Testing-review instruction inventories also discover nested `AGENTS.md` files be
 
 Repository settings own workflow storage, provider selection and review policy. Package configuration files and automatic recursive configuration merging are not supported. Component declaration order determines inspection order and the first-appearance order of combined flavor-default contact surfaces. An explicit root `[surfaces].enabled` list retains its exact valid selection and ordering under the normal preference rules. Briefs select only the available surfaces whose contracts actually change. A root project flavor does not replace component guidance in a component-aware workflow.
 
-Discovery and status expose component IDs, roots and flavors. `agent paths` retains the repository workflow paths and adds source paths under `component:<id>` keys. Invocations from nested package directories discover the same selected repository configuration and lifecycle workspace.
+Discovery and status expose component IDs, roots and flavors. `agent paths` retains the repository workflow paths and adds source paths under `component:<id>` keys. Invocations from nested package directories discover the same selected repository configuration and lifecycle workspace. An `agent-flow.config` placed inside such a checkout does not select a separate workflow there.
 
 ## Briefs and implementation
 

@@ -198,8 +198,14 @@ def _transition(config: ProjectConfig, record: dict, action: str) -> None:
     if action == "finish":
         if brief_changed(config):
             raise ValueError("brief changed; review and adopt its current revision before finishing")
-        if gate_status(config, "implementation-review", None)["state"] != "QUALITY_GATE_FRESH":
-            raise ValueError("a fresh implementation review is required before finishing")
+        adopted = config.paths.current / "CHANGE.md"
+        status = gate_status(config, "implementation-review", adopted)
+        reviewed = Path((status["record"] or {}).get("target") or "")
+        if not reviewed.is_absolute():
+            reviewed = config.paths.root / reviewed
+        # An ad hoc objective records its own target in the same gate; it never completes the adopted brief.
+        if status["state"] != "QUALITY_GATE_FRESH" or reviewed.resolve() != adopted.resolve():
+            raise ValueError("a fresh implementation review of the adopted brief is required before finishing")
     record["status"] = states[action]
     if action in {"finish", "abandon"}:
         record["finished_at"] = timestamp()

@@ -27,7 +27,7 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
 
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
-    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING", "DESIGN"):
+    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING", "ARCHITECTURE", "DESIGN"):
         monkeypatch.delenv(f"AGENT_FLOW_CODEX_{task}_REVIEW", raising=False)
     monkeypatch.setenv(
         "PATH", f"{installed_provider_bin}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"

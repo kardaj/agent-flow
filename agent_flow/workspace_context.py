@@ -37,6 +37,14 @@ class MemberContext:
             "configuration": self.provenance,
         }
 
+    @property
+    def workflow_directory(self) -> Path | None:
+        """The member's own workflow records; only an embedded member keeps them in its checkout."""
+        return self.root / "changes" if self.provenance == "embedded" else None
+
+    def owns_workflow_path(self, path: str | Path) -> bool:
+        return _is_workflow_path(self.root, self.workflow_directory, path)
+
     def instructions(self) -> list[str]:
         paths = {self.root / "AGENTS.md"}
         if self.config:
@@ -45,7 +53,7 @@ class MemberContext:
         return sorted(
             str(path)
             for path in paths
-            if path.resolve().is_relative_to(self.root) and not _is_workflow_path(self.root, path) and path.is_file()
+            if path.resolve().is_relative_to(self.root) and not self.owns_workflow_path(path) and path.is_file()
         )
 
 
@@ -74,6 +82,12 @@ class WorkspaceContext:
             for source, relation, target in self.catalog.edges()
             if source in by_key and target in by_key
         ]
+
+    def require_workspace_target(self, target: Path) -> None:
+        """Reject a review or implementation target taken from a member's own workflow records."""
+        for member in self.members:
+            if member.owns_workflow_path(target):
+                raise ValueError(f"{target}: {member.member.name}'s changes/ directory is outside workspace scope")
 
     def catalog_evidence(self) -> dict[str, Any]:
         keys = {member.member.repository for member in self.members}
@@ -126,25 +140,28 @@ def _load_member(workspace: Workspace, member: Member, catalog: Catalog, home: P
             path = match[0] / "agent-flow.config"
             provenance = "stealth"
         config = config_from_data(root, tomllib.loads(path.read_text(encoding="utf-8")))
-        config = _scope_member_guidance(replace(config, paths=replace(config.paths, config=path)))
+        config = replace(config, paths=replace(config.paths, config=path))
+        if provenance == "embedded":
+            config = _scope_member_guidance(config)
         return MemberContext(member, root, trunk, provenance, config)
     except (OSError, ValueError, RuntimeError) as exc:
         raise ValueError(f"{member.repository}: {exc}") from exc
 
 
-def _is_workflow_path(root: Path, path: str | Path) -> bool:
-    directory = root / "changes"
+def _is_workflow_path(root: Path, directory: Path | None, path: str | Path) -> bool:
+    if directory is None:
+        return False
     candidate = root / path
     return candidate.is_relative_to(directory) or candidate.resolve().is_relative_to(directory)
 
 
 def _scope_member_guidance(config: ProjectConfig) -> ProjectConfig:
-    """Keep member-local workflow records out of workspace review guidance."""
+    """Keep an embedded member's workflow records out of workspace review guidance."""
     root = config.paths.root
 
     def included(path: str, key: str) -> bool:
         selected = validate_source_containment(root, path, key)
-        return not _is_workflow_path(root, selected)
+        return not _is_workflow_path(root, root / "changes", selected)
 
     def documents(groups: dict[str, tuple[str, ...]], prefix: str = "") -> dict[str, tuple[str, ...]]:
         return {
@@ -173,12 +190,18 @@ def _scope_member_guidance(config: ProjectConfig) -> ProjectConfig:
     )
 
 
-def validate_member_authorities(context: WorkspaceContext) -> None:
+def validate_member_authorities(context: WorkspaceContext, *, alignment: bool = False) -> None:
+    """Require configured member authorities; alignment instead inventories a missing root document."""
     for member in context.members:
         if member.config is None:
             continue
+        optional = (
+            {member.config.paths.root / path for paths in member.config.canonical_docs.values() for path in paths}
+            if alignment and not member.config.components
+            else set()
+        )
         for path in authority_paths(member.config):
-            if not path.is_file():
+            if not path.is_file() and path not in optional:
                 raise ValueError(f"{member.member.repository}: configured document is missing: {path}")
         validation = validate_test_review(member.config)
         if not validation.ok:
@@ -192,6 +215,9 @@ def template_members(context: WorkspaceContext) -> list[dict[str, Any]]:
             "instructions": member.instructions(),
             "components": member.config.components if member.config else {},
             "documents": [str(path) for path in authority_paths(member.config)] if member.config else [],
+            "missing_documents": [str(path) for path in authority_paths(member.config) if not path.is_file()]
+            if member.config
+            else [],
             "checklists": checklists(member.config) if member.config else {},
         }
         for member in context.members

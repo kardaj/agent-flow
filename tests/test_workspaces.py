@@ -533,6 +533,9 @@ def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guida
         ("infra", None, "none"),
         ("notes", None, "none"),
     ]
+    explained, _ = json.JSONDecoder().raw_decode(flow(infra, "status", "--explain").stdout)
+    assert explained["mode"] == "workspace"
+    assert explained["workspace"]["members"] == discovered["workspace"]["members"]
     for prompt in ("clarify", "implement", "review-brief", "review", "alignment-review"):
         output = flow(infra, "agent", "prompt", prompt).stdout
         assert all(str(member / "AGENTS.md") in output for member in (api, library, infra))
@@ -547,9 +550,18 @@ def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guida
         stream.write('\n[canonical_docs.release]\npaths = ["release.md"]\n')
     for prompt in ("review-brief", "review", "alignment-review"):
         assert str(new_doc) in flow(infra, "agent", "prompt", prompt).stdout
+    documentation = flow(infra, "agent", "prompt", "review-docs").stdout
+    assert str(api / "contract.md") in documentation and str(new_doc) in documentation
+    assert "Repository instructions" not in documentation
+    assert "repository instructions when working in that member" not in documentation
+    assert "Flavor `web-app`" in documentation and "Preserve route/page behavior" not in documentation
+    assert "Preserve route/page behavior" in flow(infra, "agent", "prompt", "review").stdout
     (api / "contract.md").unlink()
     failure = flow(infra, "agent", "prompt", "review", ok=False)
     assert "example/api" in failure.stderr and "contract.md" in failure.stderr
+    alignment = flow(infra, "agent", "prompt", "alignment-review").stdout
+    assert f"`{api / 'contract.md'}` is missing; inventory it as unavailable" in alignment
+    assert str(new_doc) in alignment
 
 
 def test_workspace_prompts_omit_sibling_guidance_when_its_repositories_have_no_edges(workspace_root: Path) -> None:
@@ -737,14 +749,50 @@ def test_workspace_gate_excludes_member_workflow_files(workspace_root: Path) -> 
     assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
 
     records.write_text("# Member workbook\n\nLocal verification notes.\n")
-    (reference / "changes").mkdir()
-    (reference / "changes" / "reference-brief.md").write_text("# Reference workflow\n")
 
     assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
     records.unlink()
     assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
-    (reference / "tracked").write_text("source change")
+    # A member without an embedded configuration keeps no workflow records there; its `changes/` is source.
+    (reference / "changes").mkdir()
+    (reference / "changes" / "release-notes.md").write_text("# Source file\n")
     assert implementation_gate(root, active)["reason"] == "workspace_changed"
+
+
+def test_member_workflow_file_cannot_be_a_workspace_target(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    records = root / "library" / "changes" / "current" / "CHANGE.md"
+    records.parent.mkdir(parents=True)
+    records.write_text("# Member brief\n")
+    (root / "library" / "agent-flow.config").write_text("")
+    source = root / "infra" / "changes" / "release-notes.md"
+    source.parent.mkdir()
+    source.write_text("# Source file\n")
+    target = ("--target", str(records))
+
+    marked = flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        *target,
+        "--review-agent-id",
+        "x",
+        ok=False,
+    )
+    reviewed = flow(root, "agent", "review", "implementation", *target, ok=False)
+    implemented = flow(root, "agent", "implement", str(records), ok=False)
+
+    assert "outside workspace scope" in marked.stderr
+    assert "outside workspace scope" in reviewed.stderr
+    assert "outside workspace scope" in implemented.stderr
+    assert "Member brief" not in implemented.stdout
+    assert implementation_gate(root, root / "library" / "tracked")["reason"] == "no_record"
+    # A member without an embedded configuration has no workflow records in its checkout.
+    mark_ready(root, "implementation-review", source)
+    assert implementation_gate(root, source)["state"] == "QUALITY_GATE_FRESH"
 
 
 def test_delete_abandons_active_execution_but_preserves_workbook(workspace_root: Path) -> None:
@@ -1095,6 +1143,19 @@ def test_delete_finds_stash_and_commits_on_another_local_branch(workspace_root: 
     assert (root / "library").is_dir() and git(infra, "stash", "list")
     flow(workspace_root.parent, "workspace", "delete", root.name, "--force")
     assert not root.exists()
+
+
+def test_delete_finds_commits_reachable_only_from_a_tag(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library = root / "library"
+    git(library, "commit", "--allow-empty", "-m", "Tagged work")
+    git(library, "tag", "keep-me")
+    git(library, "reset", "--hard", "HEAD~1")
+
+    report = flow(workspace_root.parent, "workspace", "delete", root.name, ok=False)
+
+    assert "library: a tag has commits absent from remote-tracking branches" in report.stderr
+    assert git(library, "rev-parse", "keep-me")
 
 
 def test_gc_rechecks_for_local_edits_after_reading_pull_requests(

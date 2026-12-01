@@ -89,3 +89,22 @@ def test_configure_should_allow_initial_flavor_selection_when_saved_config_omits
     prompt = agent(tmp_path, "prompt", "configure").stdout
     assert "Flavor source: default" in prompt
     assert json.loads(agent(tmp_path, "validate", "config", "--intended", str(intended)).stdout)["ok"]
+
+
+def test_repair_should_keep_a_saved_flavor_protected_when_an_unrelated_setting_is_invalid(tmp_path: Path) -> None:
+    saved = '[project]\nname = "Example"\nflavor = "web-app"\n\n[surfaces]\nenabled = [1]\n'
+    (tmp_path / "agent-flow.config").write_text(saved)
+    intended = tmp_path / "intended.config"
+    intended.write_text('[project]\nname = "Example"\nflavor = "swift-app"\n')
+
+    rejected = json.loads(agent(tmp_path, "validate", "config", "--intended", str(intended)).stdout)
+    approved = json.loads(
+        agent(tmp_path, "validate", "config", "--intended", str(intended), "--allow-flavor-change").stdout
+    )
+    prompt = agent(tmp_path, "prompt", "configure").stdout
+
+    assert [error["code"] for error in rejected["errors"]] == ["project_flavor_change"]
+    assert [warning["code"] for warning in rejected["warnings"]] == ["config_current_invalid"]
+    assert approved["ok"] is True
+    assert "Flavor source: explicit" in prompt
+    assert (tmp_path / "agent-flow.config").read_text() == saved

@@ -135,6 +135,23 @@ def test_attempt_completion_is_separate_from_closing_the_brief(workspace):
     assert Path(active["brief_path"]).exists()
 
 
+def test_ad_hoc_review_does_not_complete_the_managed_attempt(workspace):
+    w = workspace
+    w.init()
+    brief = w.brief()
+    active = w.json("implement", brief.stem)["current"]
+    objective = w.base / "objective.md"
+    objective.write_text("# Unrelated ad hoc objective\n")
+    w.mark("implementation-review", objective)
+
+    result = w.run("finish", ok=False)
+
+    assert "implementation review of the adopted brief" in result.stderr
+    assert w.json("agent", "current")["brief_path"] == active["brief_path"]
+    w.mark("implementation-review", Path(active["brief_path"]))
+    assert w.json("finish")["status"] == "completed"
+
+
 def test_revision_adoption_and_head_changes_invalidate_gates(workspace):
     w = workspace
     w.init()
@@ -603,6 +620,9 @@ def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brie
         assert list(w.source.iterdir()) == [w.source / "source.txt"]
     else:
         archive = next((Path(paths["done"]).parent / "archived" / previous.stem).iterdir())
+        retried = w.run(*command, str(archive / "CHANGE.md"), ok=False, input_text="")
+        assert f"implement its canonical brief {previous.stem} instead" in retried.stderr
+        assert w.json("agent", "current")["id"] == next_brief.stem
     assert {p: (archive / p).read_bytes() for p in preserved} == preserved
     assert w.json("agent", "gate", "status", "--gate", "brief-review")["state"] == "QUALITY_GATE_FRESH"
     # Archiving an unfinished attempt must not make its numbered brief ambiguous.

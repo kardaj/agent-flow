@@ -281,7 +281,7 @@ def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any]) -> 
     if config.workspace:
         from agent_flow.workspace_context import template_members, validate_member_authorities
 
-        validate_member_authorities(config.workspace)
+        validate_member_authorities(config.workspace, alignment=mode in {"alignment-review", "review-docs"})
         context.update(
             workspace=config.workspace.row(),
             workspace_members=template_members(config.workspace),
@@ -687,7 +687,7 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
     return _aggregate_hash(hashes), hashes
 
 
-def _checkout_hashes(root: Path, extra: tuple[Path, ...] = (), *, member: bool = False) -> dict[str, str]:
+def _checkout_hashes(root: Path, extra: tuple[Path, ...] = (), *, excluded: Path | None = None) -> dict[str, str]:
     git = SubprocessGitAdapter(root)
     gitlinks = git.workspace_gitlinks()
     files = set(git.workspace_files()) | gitlinks.keys() | {str(path) for path in extra}
@@ -698,7 +698,7 @@ def _checkout_hashes(root: Path, extra: tuple[Path, ...] = (), *, member: bool =
             relative.startswith(f"{CURRENT_DIR.as_posix()}/")
             or relative.startswith("changes/briefs/.gates/")
             or relative.startswith(".agent-flow/")
-            or (member and path.is_relative_to(root / "changes"))
+            or (excluded is not None and path.is_relative_to(excluded))
         ):
             continue
         digest = (
@@ -746,7 +746,12 @@ def _multi_repository_fingerprint(config: ProjectConfig) -> tuple[str, dict[str,
         if item.config:
             hashes[f"{name}/@configuration"] = hash_file(item.config.paths.config)
             extra += tuple(authority_paths(item.config))
-        hashes.update({f"{name}/{path}": value for path, value in _checkout_hashes(root, extra, member=True).items()})
+        hashes.update(
+            {
+                f"{name}/{path}": value
+                for path, value in _checkout_hashes(root, extra, excluded=item.workflow_directory).items()
+            }
+        )
     return _aggregate_hash(hashes), hashes
 
 
@@ -829,6 +834,8 @@ def mark_gate_clean(
     recorded_target = str(target)
     if not target.is_absolute():
         target = config.paths.root / target
+    if config.workspace:
+        config.workspace.require_workspace_target(target)
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         try:
             target_hash = _hash_workspace_path(target, str(target))

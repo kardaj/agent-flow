@@ -295,3 +295,17 @@ def test_single_project_should_accept_new_flavors_without_component_workflow(
     world.run("init", "--no-agent", "--flavor", flavor)
     assert "components" not in world.json("agent", "discover")
     assert focus in world.run("agent", "prompt", "implement").stdout
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_monorepo_should_keep_the_repository_workflow_when_a_package_holds_its_own_configuration(
+    tmp_path: Path, mode: str
+) -> None:
+    world, config = monorepo(tmp_path, mode)
+    expected = world.json("agent", "paths")
+    package = world.source / "cli"
+    (world.source / ".git").mkdir()  # the fake Git has no on-disk metadata; discovery finds the checkout by it
+    (package / "agent-flow.config").write_text('name = "shadow"\nflavor = "python-cli"\n')
+
+    assert world.json("agent", "paths", cwd=package) == expected
+    assert world.json("agent", "discover", cwd=package)["storage"]["config"] == str(config)

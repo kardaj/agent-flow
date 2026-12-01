@@ -252,7 +252,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
         raise ValueError(f"{kind.command} does not yet support flavor {config.flavor!r}")
     registered = registered_documents(config.canonical_docs)
     checklist = [config.test_review.checklist_path] if kind.test_checklists and config.test_review else []
-    guidance = list(dict.fromkeys([config.paths.display(config.paths.agents_md), *registered, *checklist]))
+    guidance = list(dict.fromkeys([config.paths.display(config.paths.root / "AGENTS.md"), *registered, *checklist]))
     recommendations = recommendation_context(kind, config, [config.flavor])
     return render_template(
         f"prompts/{kind.command}.md.j2",

@@ -166,6 +166,9 @@ class SubprocessGitAdapter:
                 findings.append(
                     f"local branch {ref.removeprefix('refs/heads/')} has commits absent from remote-tracking branches"
                 )
+        # A clone cannot tell its own tags from fetched ones offline, so any tag-only commit counts as local work.
+        if self._workspace_result(["rev-list", "--max-count=1", "--tags", "--not", "--remotes"]).stdout:
+            findings.append("a tag has commits absent from remote-tracking branches")
         ignored = self._workspace_result(
             ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]
         ).stdout

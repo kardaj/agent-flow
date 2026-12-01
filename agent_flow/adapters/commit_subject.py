@@ -33,6 +33,25 @@ class SubjectGenerator(Protocol):
     def generate(self, root: Path, change: str) -> str: ...
 
 
+def subject_args(schema: Path, response: Path) -> list[str]:
+    """Arguments passed to `codex`; the prompt arrives on stdin."""
+    return [
+        "exec",
+        "--ephemeral",
+        "--sandbox",
+        "read-only",
+        "--model",
+        COMMIT_SUBJECT.model,
+        "-c",
+        f'model_reasoning_effort="{COMMIT_SUBJECT.effort}"',
+        "--output-schema",
+        str(schema),
+        "--output-last-message",
+        str(response),
+        "-",
+    ]
+
+
 class CodexSubjectGenerator:
     def generate(self, root: Path, change: str) -> str:
         prompt = HEADER + change
@@ -41,22 +60,7 @@ class CodexSubjectGenerator:
             schema = Path(directory) / "subject.schema.json"
             response = Path(directory) / "response.json"
             schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
-            command = [
-                "codex",
-                "exec",
-                "--ephemeral",
-                "--sandbox",
-                "read-only",
-                "--model",
-                COMMIT_SUBJECT.model,
-                "-c",
-                f'model_reasoning_effort="{COMMIT_SUBJECT.effort}"',
-                "--output-schema",
-                str(schema),
-                "--output-last-message",
-                str(response),
-                "-",
-            ]
+            command = ["codex", *subject_args(schema, response)]
             for attempt in range(4):
                 response.unlink(missing_ok=True)
                 result = subprocess.run(

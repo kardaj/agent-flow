@@ -733,6 +733,19 @@ def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_sessi
     assert "Queued the summary to Codex session thread-1" in result.stderr
 
 
+def test_codex_wake_up_receives_personal_provider_environment_defaults(world: WatchWorld) -> None:
+    """The fake fails only when the default from personal settings reaches the `codex queue` process."""
+    world.pushed_pull_request()
+    world.github.close_pull_request(7, merged=True)
+    settings = Path(world.world.env["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text('[adapters.codex.env]\nFAKE_CODEX_FAIL = "1"\n')
+
+    result = world.run("agent", "watch", CODEX_THREAD_ID="thread-1")
+
+    assert json.loads(result.stdout)["status"] == "merged"
+    assert "codex queue exited with status 3" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("status", "failing", "progress"),
     [
