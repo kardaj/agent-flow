@@ -4,9 +4,9 @@ sequence: 38
 slug: multi-repo-workspaces
 status: todo
 created_at: 2026-11-30T10:45:17+01:00
-started_at:
+started_at: 2026-12-01T08:41:54+01:00
 finished_at:
-branch:
+branch: workspaces
 project_flavor: python-lib
 contact_surfaces:
   - public_api
