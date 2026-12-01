@@ -97,43 +97,8 @@ class SubprocessGitAdapter:
         """Return the stored fetch URL before Git applies URL rewrites."""
         return self._config_value(f"remote.{remote}.url")
 
-    def check_ordinary_push(self, checkout: CheckoutInfo) -> None:
-        """Check the selected default remote before running Git's ordinary push."""
-        branch = checkout.branch
-        remote = (
-            self._config_value(f"branch.{branch}.pushRemote")
-            or self._config_value("remote.pushDefault")
-            or self.branch_remote(branch)
-            or (next(iter(checkout.remotes)) if len(checkout.remotes) == 1 else "origin")
-        )
-        mirror = self._config_value(f"remote.{remote}.mirror", "--type=bool")
-        refspecs = self._push_refspecs(remote)
-        if mirror == "true" or any(spec.startswith("+") or (spec.startswith(":") and spec != ":") for spec in refspecs):
-            raise ValueError(f"{self.root}: push to {remote!r} is configured to force or delete remote refs")
-        recurse = self._config_value("push.recurseSubmodules")
-        if recurse is None and self._config_value("submodule.recurse", "--type=bool") == "true":
-            recurse = "on-demand"
-        if recurse in {"on-demand", "only"}:
-            raise ValueError(f"{self.root}: push to {remote!r} would push submodules through separate push settings")
-
-    def _push_refspecs(self, remote: str) -> list[str]:
-        key = f"remote.{remote}.push"
-        result = self._run(["config", "--null", "--get-all", key])
-        if result.returncode not in {0, 1}:
-            raise GitWorkspaceError(result.stderr.strip() or f"cannot read Git configuration {key}")
-        configured = result.stdout.split("\0")[:-1]
-        if self.remote_url(remote) is not None or not remote or Path(remote).name != remote or remote in {".", ".."}:
-            return configured
-        # Git can also load Push lines from a legacy file for a named remote.
-        path = self._workspace_result(["rev-parse", "--git-path", f"remotes/{remote}"]).stdout.removesuffix("\n")
-        try:
-            legacy = (self.root / path).read_text(errors="surrogateescape").splitlines()
-        except FileNotFoundError:
-            return configured
-        return configured + [line.removeprefix("Push:").strip() for line in legacy if line.startswith("Push:")]
-
-    def _config_value(self, key: str, *options: str) -> str | None:
-        result = self._run(["config", *options, "--get", key])
+    def _config_value(self, key: str) -> str | None:
+        result = self._run(["config", "--get", key])
         if result.returncode == 1:
             return None
         if result.returncode:

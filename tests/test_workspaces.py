@@ -115,7 +115,7 @@ def test_unlisted_commit_and_publish_uses_git_settings(repo: Path, operator: Pat
 
 
 @pytest.mark.parametrize("configured_push", ["force", "delete", "mirror"])
-def test_unlisted_publish_refuses_git_configuration_that_overwrites_or_deletes_refs(
+def test_unlisted_publish_honors_force_delete_and_mirror_settings(
     repo: Path,
     configured_push: str,
 ) -> None:
@@ -125,8 +125,7 @@ def test_unlisted_publish_refuses_git_configuration_that_overwrites_or_deletes_r
     git(seed, "commit", "-am", "Work on remote")
     git(seed, "push")
     git(seed, "push", "origin", "HEAD:refs/heads/keep")
-    before = git(remote, "show-ref")
-    original = git(repo, "rev-parse", "HEAD")
+    remote_main = git(remote, "rev-parse", "refs/heads/main")
     if configured_push == "mirror":
         git(repo, "config", "remote.origin.mirror", "true")
     else:
@@ -134,12 +133,15 @@ def test_unlisted_publish_refuses_git_configuration_that_overwrites_or_deletes_r
         git(repo, "config", "remote.origin.push", refspec)
     (repo / "tracked").write_text("local work")
 
-    result = flow(repo, "commit-and-publish", "--force", ok=False)
+    flags = ("--force",) if configured_push == "delete" else ()
+    flow(repo, "commit-and-publish", *flags)
 
-    assert "origin" in result.stderr and "force or delete" in result.stderr
-    assert git(remote, "show-ref") == before
-    assert git(repo, "rev-parse", "HEAD") == original
-    assert git(repo, "diff", "--cached") == ""
+    head = git(repo, "rev-parse", "HEAD")
+    assert git(repo, "show", "HEAD:tracked") == "local work"
+    assert git(remote, "rev-parse", "refs/heads/main") == (remote_main if configured_push == "delete" else head)
+    assert ("refs/heads/keep" in git(remote, "for-each-ref", "--format=%(refname)", "refs/heads")) == (
+        configured_push == "force"
+    )
 
 
 def test_unlisted_publish_honors_the_selected_remotes_safe_refspec(repo: Path) -> None:

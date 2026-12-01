@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
-from agent_flow.adapters.git import SubprocessGitAdapter, _run_git
+from agent_flow.adapters.git import _run_git
 
 
 class GitWriter(Protocol):
@@ -41,12 +41,7 @@ class SubprocessGitWriter:
 
     def push(self, root: Path, branch: str, remote: str | None) -> None:
         if remote is None:
-            git = SubprocessGitAdapter(root)
-            checkout = git.checkout_info()
-            if checkout is None or checkout.branch != branch:
-                raise ValueError(f"{root}: branch changed after publish preflight")
-            git.check_ordinary_push(checkout)
-            self._write(root, "-c", "push.autoSetupRemote=true", "push", "--no-force")
+            self._write(root, "-c", "push.autoSetupRemote=true", "push")
             return
         ref = f"refs/heads/{branch}"
         self._write(

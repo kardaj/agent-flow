@@ -43,8 +43,6 @@ def preflight(
     if expected_branch is not None and branch != expected_branch:
         raise ValueError(f"{name}: branch {branch!r} differs from workspace branch {expected_branch!r}")
     if repository is None:
-        if publish:
-            SubprocessGitAdapter(checkout.root).check_ordinary_push(checkout)
         return CommitTarget(checkout, None)
     if (rule := repository.protection(branch)) and not force:
         raise ValueError(f"{name}: branch {branch!r} is protected by {rule}; use --force to override")
