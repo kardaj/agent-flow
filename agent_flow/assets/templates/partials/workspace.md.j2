@@ -1,0 +1,49 @@
+## Workspace {{ workspace.id }}
+
+The workspace branch is `{{ workspace.branch }}`. Use one Change Brief, execution, workbook and pair of gates for the whole workspace.{% if mode != "review-docs" %} Read and follow each member's repository instructions when working in that member. Run source and Git inspection commands from the relevant member path. Inspect reference members for context without modifying them. Keep workflow files outside the clones. Select the workspace in workflow commands with `{{ agent_cli }}`.{% endif %}
+
+{% for member in workspace_members %}
+### {{ member.name }} ({{ member.role }})
+
+- Repository `{{ member.repository }}`, clone `{{ member.path }}`, trunk `{{ member.trunk or "unknown" }}`.
+{% if mode == "review-docs" %}
+{% elif member.instructions %}
+- Repository instructions{% for path in member.instructions %} `{{ path }}`{% if not loop.last %},{% endif %}{% endfor %}.
+{% else %}
+- No repository instructions are available.
+{% endif %}
+{% if member.flavor %}
+- Flavor `{{ member.flavor }}` from {{ member.configuration }} configuration.
+{% if mode != "review-docs" %}
+{% set focus_flavor = member.flavor %}
+{% include "partials/flavor-focus.md.j2" %}
+{% endif %}
+{% for identifier, component in member.components.items() %}
+- Component `{{ identifier }}` under `{{ member.path }}/{{ component.path }}`, flavor `{{ component.flavor }}`.
+{% if mode != "review-docs" %}
+{% set focus_flavor = component.flavor %}
+{% include "partials/flavor-focus.md.j2" %}
+{% endif %}
+{% endfor %}
+{% for path in member.documents %}
+- Canonical document `{{ path }}`{% if path in member.missing_documents %} is missing; inventory it as unavailable and disclose the limitation{% endif %}.
+{% endfor %}
+{% for scope, checklist in member.checklists.items() %}
+- Test checklist for `{{ scope }}` at `{{ member.path }}/{{ checklist.checklist_path }}`{% if checklist.checklist_section %}, heading {{ checklist.checklist_section | tojson }}{% endif %}.
+{% endfor %}
+{% else %}
+- No agent-flow configuration, flavor guidance or canonical documents are available. Inspect this member and disclose this limitation in review.
+{% endif %}
+{% endfor %}
+
+{% if mode in ["clarify", "implement", "review-brief", "review"] %}
+Use the shared brief sections for cross-repository behavior. Under `Member Changes`, use one `### <member name>` for each affected member, with its local behavior, compatibility requirements, acceptance criteria and focused verification. Use a short impact note for affected reference members. When two or more changed members have a subsection, `Landing Order` must list each of those members exactly once in merge and release order, with the member name first in each numbered item.
+{% endif %}
+{% if workspace_edges %}
+
+### Declared relationships
+
+{% for edge in workspace_edges %}
+- `{{ edge.source }}` {{ edge.relation }} `{{ edge.target }}` at `{{ edge.path }}`.{% if mode == "review-brief" %} If this contract changes, check that the brief states how to verify it against the sibling clone at this path rather than the released dependency.{% elif mode in ["clarify", "implement", "review"] %} If this contract changes, verify it against the sibling clone at this path rather than the released dependency. Record the verification in the brief and implementation evidence.{% endif %}
+{% endfor %}
+{% endif %}

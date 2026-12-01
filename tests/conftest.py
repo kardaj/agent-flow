@@ -27,7 +27,7 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
 
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
-    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING", "DESIGN"):
+    for task in ("BRIEF", "IMPLEMENTATION", "ALIGNMENT", "TESTING", "ARCHITECTURE", "DESIGN"):
         monkeypatch.delenv(f"AGENT_FLOW_CODEX_{task}_REVIEW", raising=False)
     monkeypatch.setenv(
         "PATH", f"{installed_provider_bin}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
@@ -35,3 +35,5 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
     monkeypatch.setenv("AGENT_FLOW_HOME", str(tmp_path / "personal-work"))
     monkeypatch.setenv("AGENT_FLOW_STATE_HOME", str(tmp_path / "personal-state"))
     monkeypatch.setenv("AGENT_FLOW_USER_CONFIG", str(tmp_path / "user-settings.toml"))
+    monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(tmp_path / "repos.toml"))
+    monkeypatch.delenv("AGENT_FLOW_WORKSPACE_ROOT", raising=False)

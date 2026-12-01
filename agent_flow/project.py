@@ -32,7 +32,8 @@ class Project:
         """Discover and load a project from a starting path."""
 
         root = discover_root(start)
-        return cls(root=root, config=load_config(root))
+        config = load_config(root)
+        return cls(root=config.paths.root, config=config)
 
     @classmethod
     def init(
@@ -58,6 +59,10 @@ class Project:
                 OPTIONS.reset(token)
         if mode != "embedded":
             raise ValueError("mode must be embedded or stealth")
+        from agent_flow.storage import resolve_paths
+
+        if resolve_paths(project_root).workspace_id:
+            raise ValueError("init is repository-scoped; enter a member and select --mode embedded or --mode stealth")
         config = init_project(project_root, name=name, flavor=flavor, update_agents_md=update_agents_md)
         return cls(root=project_root, config=config)
 
@@ -75,16 +80,16 @@ class Project:
         """Activate a reviewed managed change without launching a provider or changing Git."""
 
         result = activate_change(self.config, brief_or_id)
-        if self.config.paths.mode == "stealth":
-            self._reload_stealth()
+        if self.config.paths.external:
+            self._reload_external()
         return result
 
     def finish(self) -> dict[str, Any]:
         """Finish and archive the current managed change."""
 
         result = finish_change(self.config)
-        if self.config.paths.mode == "stealth":
-            self._reload_stealth()
+        if self.config.paths.external:
+            self._reload_external()
         return result
 
     def status(self) -> dict[str, Any]:
@@ -95,17 +100,22 @@ class Project:
     def sync(self) -> "Project":
         """Refresh configuration defaults and workflow setup."""
 
-        if self.config.paths.mode == "stealth":
-            self._reload_stealth(sync=True)
+        if self.config.paths.external:
+            self._reload_external(sync=True)
         else:
             self.config = sync_project(self.root)
         return self
 
-    def _reload_stealth(self, *, sync: bool = False) -> None:
+    def _reload_external(self, *, sync: bool = False) -> None:
         from agent_flow.storage import OPTIONS, StorageOptions
 
         paths = self.config.paths
-        token = OPTIONS.set(StorageOptions(home=paths.work_home, config=paths.config, mode="stealth"))
+        options = (
+            StorageOptions(home=paths.work_home, workspace=paths.workspace_id)
+            if paths.workspace_id
+            else StorageOptions(home=paths.work_home, config=paths.config, mode="stealth")
+        )
+        token = OPTIONS.set(options)
         try:
             self.config = sync_project(self.root) if sync else load_config(self.root)
         finally:

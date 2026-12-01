@@ -103,20 +103,193 @@ def main() -> None:
 )
 @click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
 @click.option("--execution", default=None, help="Explicitly select an execution owned by this checkout.")
+@click.option("--workspace", default=None, help="Select a multi-repository workspace by ID.")
 @click.pass_context
 def cli(
-    ctx: click.Context, home: Path | None, config_path: Path | None, mode: str | None, execution: str | None
+    ctx: click.Context,
+    home: Path | None,
+    config_path: Path | None,
+    mode: str | None,
+    execution: str | None,
+    workspace: str | None,
 ) -> None:
     """Manage agentic coding workflows."""
     from agent_flow.storage import OPTIONS, StorageOptions
 
-    token = OPTIONS.set(StorageOptions(home, config_path, mode, execution))
+    if workspace is not None and (mode is not None or config_path is not None):
+        raise click.UsageError("--workspace cannot be combined with --mode or --config")
+    token = OPTIONS.set(StorageOptions(home, config_path, mode, execution, workspace))
     ctx.call_on_close(lambda: OPTIONS.reset(token))
 
 
 @cli.group("home")
 def home_commands() -> None:
     """Manage the personal work repository location."""
+
+
+@cli.group("workspace")
+def workspace_commands() -> None:
+    """Create, inspect and retire multi-repository workspaces."""
+
+
+@click.group("workspace")
+def agent_workspace_commands() -> None:
+    """Create a workspace or add members."""
+
+
+@workspace_commands.command("create")
+@click.argument("workspace_id")
+@click.option("--repo", "changed", multiple=True)
+@click.option("--reference", "references", multiple=True)
+@click.option("--branch")
+def workspace_create(
+    workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...], branch: str | None
+) -> None:
+    """Clone the selected repositories for a new workspace."""
+    from agent_flow import workspaces
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import work_home
+
+    catalog = require_catalog()
+    result = workspaces.create(work_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references, branch)
+    _json(workspaces.creation_result(result, catalog))
+
+
+@workspace_commands.command("add")
+@click.argument("workspace_id")
+@click.option("--repo", "changed", multiple=True)
+@click.option("--reference", "references", multiple=True)
+def workspace_add(workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...]) -> None:
+    """Clone more members or promote a reference member."""
+    from agent_flow import workspaces
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import work_home
+
+    catalog = require_catalog()
+    result = workspaces.add(work_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references)
+    _json(workspaces.creation_result(result, catalog))
+
+
+@workspace_commands.command("list")
+@click.option("--all", "all_records", is_flag=True)
+@click.option("--json", "json_output", is_flag=True)
+def workspace_list(all_records: bool, json_output: bool) -> None:
+    """List local workspace clones and their deletion status."""
+    from agent_flow import workspaces
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import work_home
+
+    require_catalog()
+    report = workspaces.list_workspaces(work_home(), workspaces.WorkspaceFiles(), all_records=all_records)
+    _print_workspaces(report, json_output=json_output)
+
+
+@workspace_commands.command("delete")
+@click.argument("workspace_id")
+@click.option("--force", is_flag=True, help="Delete clones even when they contain local work.")
+def workspace_delete(workspace_id: str, force: bool) -> None:
+    """Remove local clones and bindings while retaining portable work records."""
+    from agent_flow import workspaces
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import work_home
+
+    require_catalog()
+    _json(workspaces.delete(work_home(), workspaces.WorkspaceFiles(), workspace_id, force=force))
+
+
+@workspace_commands.command("gc")
+@click.option("--apply", is_flag=True, help="Delete workspaces eligible for collection.")
+@click.option("--json", "json_output", is_flag=True)
+def workspace_gc(apply: bool, json_output: bool) -> None:
+    """Report which finished workspaces can be safely removed."""
+    from agent_flow import workspaces
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import work_home
+
+    report = workspaces.collect(
+        work_home(), require_catalog(), _adapters().github, workspaces.WorkspaceFiles(), apply=apply
+    )
+    _print_workspaces(report, json_output=json_output)
+
+
+def _print_workspaces(report: dict, *, json_output: bool) -> None:
+    if json_output:
+        _json(report)
+        return
+    for row in report["workspaces"]:
+        status = row.get("verdict") or (row["deletion"] or {}).get("status", "record only")
+        deleted = " [deleted]" if row.get("deleted") else ""
+        click.echo(f"{row['id']} ({row['branch']}) {status}{deleted}")
+        if row.get("reason"):
+            click.echo(f"  {row['reason']}")
+        if row["last_activity"]:
+            click.echo(f"  Last activity {row['last_activity']}")
+        for member in row["members"]:
+            state = f", {member['state']}" if member.get("state") else ""
+            request = f" {member['pull_request']}" if member.get("pull_request") else ""
+            click.echo(f"  {member['repository']} ({member['role']}{state}){request}")
+        for reason in (row["deletion"] or {}).get("reasons", []):
+            click.echo(f"  {reason}")
+
+
+agent_workspace_commands.add_command(workspace_create)
+agent_workspace_commands.add_command(workspace_add)
+
+
+@cli.command("commit")
+@click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
+def commit_command(force: bool) -> None:
+    """Commit staged changes with a generated subject, staging all if needed."""
+    _commit_changes(force=force, publish=False)
+
+
+@cli.command("commit-and-publish")
+@click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
+def commit_and_publish(force: bool) -> None:
+    """Commit changes and push the branch without force."""
+    _commit_changes(force=force, publish=True)
+
+
+def _commit_changes(*, force: bool, publish: bool) -> None:
+    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
+    from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.catalog import load_catalog, require_catalog
+    from agent_flow.commits import make_commit, preflight, require_checkout, workspace_commit
+    from agent_flow.storage import OPTIONS, work_home
+    from agent_flow.workspace_records import select_workspace
+    from agent_flow.workspaces import locked_workspace
+
+    catalog = load_catalog()
+    writer = SubprocessGitWriter()
+    generator = CodexSubjectGenerator()
+    if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
+        with locked_workspace(workspace.id, work_home()) as workspace:
+            outcomes, failed = workspace_commit(
+                workspace,
+                catalog or require_catalog(),
+                writer,
+                generator,
+                force=force,
+                publish=publish,
+            )
+        for member, messages in outcomes.items():
+            click.echo(f"{member}: " + "; ".join(messages))
+        if failed:
+            raise click.exceptions.Exit(1)
+        if not outcomes:
+            click.echo("Nothing to commit.")
+        return
+    checkout = require_checkout(Path.cwd())
+    repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
+    target = preflight(checkout, repository, force=force, publish=publish)
+    subject = make_commit(target, writer, generator, report_subject=click.echo)
+    if subject is None:
+        raise click.ClickException("No changes to commit.")
+    if publish:
+        writer.push(checkout.root, checkout.branch, target.remote)
 
 
 @home_commands.command("init")
@@ -143,6 +316,7 @@ def execution_list() -> None:
 
     config = _config()
     require_stealth(config)
+    assert config.paths.project_store is not None
     _json([read_json(path) for path in sorted((config.paths.project_store / "executions").glob("*/execution.json"))])
 
 
@@ -208,6 +382,8 @@ def init(
             paths = register_project(discover_root(), name=name, flavor=flavor)
             project = Project(paths.root, load_config(paths.root))
         else:
+            if mode == "embedded":
+                OPTIONS.set(replace(OPTIONS.get(), mode="embedded"))
             project = Project.init(name=name, flavor=flavor)
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
@@ -248,7 +424,7 @@ def sync(dry_run: bool) -> None:
     _print_sync_report(report, dry_run=dry_run)
     verb = "Previewed synchronization" if dry_run else "Synchronized agent-flow"
     click.echo(f"{verb} for {config.name} ({config.flavor}).")
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         click.echo(f"External config: {config.paths.config}")
         return
 
@@ -287,6 +463,10 @@ def behaviors(request: str | None) -> None:
     """Open a behavior documentation loop with a Codex author."""
 
     config = _config()
+    if config.workspace:
+        raise click.ClickException(
+            "behaviors is repository-scoped; enter a member and select --mode embedded or --mode stealth"
+        )
     _prepare_launch_workspace(config, "behaviors")
     plan = launch_plan(config, provider="codex")
     if not _confirm_agent_launch(plan, "behaviors", config.paths.root):
@@ -370,12 +550,31 @@ def _implement_target(config, brief_or_objective: str | None) -> tuple[Path | No
         except FileNotFoundError:
             brief_path = None
     if brief_path is not None:
+        _reject_archived_snapshot(config, brief_path)
+        if config.workspace:
+            try:
+                config.workspace.require_workspace_target(brief_path.resolve())
+            except ValueError as exc:
+                raise click.ClickException(str(exc)) from exc
         if _is_markdown_request(config, brief_path):
             objective = f"Implement the ad hoc request in Markdown file {brief_path.resolve()}:\n\n{brief_path.read_text(encoding='utf-8')}"
             brief_path = None
         else:
             brief_path = brief_path.resolve()
     return brief_path, objective
+
+
+def _reject_archived_snapshot(config: ProjectConfig, path: Path) -> None:
+    """An unfinished archived attempt stays managed work; it is retried through its canonical brief."""
+
+    archive = config.paths.done.parent / "archived"
+    for candidate in (path.absolute(), path.resolve()):
+        if candidate.is_relative_to(archive.absolute()) or candidate.is_relative_to(archive.resolve()):
+            base = archive.absolute() if candidate.is_relative_to(archive.absolute()) else archive.resolve()
+            brief_id = candidate.relative_to(base).parts[0]
+            raise click.ClickException(
+                f"{path} belongs to an archived unfinished attempt; implement its canonical brief {brief_id} instead"
+            )
 
 
 def _is_markdown_request(config: ProjectConfig, path: Path) -> bool:
@@ -396,7 +595,7 @@ def status_command(explain_storage: bool) -> None:
     config = _config()
     data = status(config)
     if explain_storage:
-        _json(data["storage"])
+        _json({**data["storage"], **({"workspace": data["workspace"]} if "workspace" in data else {})})
     click.echo(f"Project: {config.name} ({config.flavor})")
     if data["current"]:
         click.echo(f"Current: {data['current']['id']}")
@@ -423,9 +622,15 @@ def finish() -> None:
 @click.option("--config", "config_path", type=click.Path(path_type=Path), help="Explicit external configuration.")
 @click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
 @click.option("--execution", default=None, help="Select an execution owned by this checkout.")
+@click.option("--workspace", default=None, help="Select a multi-repository workspace by ID.")
 @click.pass_context
 def agent(
-    ctx: click.Context, home: Path | None, config_path: Path | None, mode: str | None, execution: str | None
+    ctx: click.Context,
+    home: Path | None,
+    config_path: Path | None,
+    mode: str | None,
+    execution: str | None,
+    workspace: str | None,
 ) -> None:
     """Machine-readable commands for agents."""
     from agent_flow.storage import OPTIONS, StorageOptions
@@ -437,6 +642,7 @@ def agent(
             config_path if config_path is not None else inherited.config,
             mode if mode is not None else inherited.mode,
             execution if execution is not None else inherited.execution,
+            workspace if workspace is not None else inherited.workspace,
         )
     )
     ctx.call_on_close(lambda: OPTIONS.reset(token))
@@ -444,6 +650,7 @@ def agent(
 
 agent.add_command(execution_commands)
 agent.add_command(sync)
+agent.add_command(agent_workspace_commands)
 
 
 @cli.command("lockdown")
@@ -467,14 +674,35 @@ def manifest_command() -> None:
 @agent.command("discover")
 def agent_discover() -> None:
     """Read-only discovery for user-invoked agent-flow skills."""
-    from agent_flow.storage import agent_command, explain
+    from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.catalog import load_catalog
+    from agent_flow.storage import agent_command, explain, work_home
+    from agent_flow.workspace_records import workspace_records
 
     config = _config()
     configured = config.paths.config.is_file()
+    extra: dict[str, Any] = {}
+    if catalog := (config.workspace.catalog if config.workspace else load_catalog()):
+        git = SubprocessGitAdapter(Path.cwd())
+        checkout = git.checkout_info()
+        repository = catalog.match(git, checkout) if checkout else None
+        extra["catalog"] = {"path": str(catalog.path), "repositories": list(catalog.repositories)}
+        extra["workspaces"] = [
+            {"id": workspace.id, "has_clones": bool(workspace.directory and workspace.directory.is_dir())}
+            for workspace in workspace_records(work_home())
+        ]
+        if repository:
+            extra["repository"] = {
+                "key": repository.key,
+                "trunk": repository.trunk,
+                "neighbours": catalog.neighbours({repository.key}),
+            }
     _json(
         {
             "configured": configured,
             "storage": explain(config.paths),
+            **extra,
+            **({"workspace": config.workspace.row()} if config.workspace else {}),
             **({"components": component_rows(config)} if config.components else {}),
             "instruction": (
                 f"Before implementation or PR work run `{agent_command(config.paths)} prompt implement`; "
@@ -532,6 +760,9 @@ def agent_prompt(
             config = review_config(KINDS[mode], discover_root(), flavor)
             if no_design_review:
                 config = replace(config, architecture_design_review=False)
+        elif mode == "configure":
+            # Inspect the same repair context that `configure` launches with when the saved config cannot load.
+            config = _config_or_default()[0]
         else:
             config = _config()
         click.echo(render_prompt(config, mode), nl=False)
@@ -633,7 +864,7 @@ def agent_config_help() -> None:
 
     data = config_help()
     config = _config()
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         command = agent_command(config.paths)
         data["purpose"] = (
             "Edit the selected external configuration; stealth creates no workflow files in the source checkout."
@@ -678,7 +909,17 @@ def agent_validate_config(intended: Path, initial: bool, allow_flavor_change: bo
     try:
         current_flavor = load_config(root).configured_flavor
     except Exception as exc:
-        result = validate_config(root, intended, allow_initial_flavor_change=True)
+        try:
+            saved_flavor = _config_or_default()[0].configured_flavor
+        except Exception:
+            saved_flavor = None
+        # An unrelated load error leaves a readable explicit flavor protected.
+        result = validate_config(
+            root,
+            intended,
+            current_flavor=saved_flavor,
+            allow_initial_flavor_change=saved_flavor is None or initial or allow_flavor_change,
+        )
         result.warnings.append(ValidationMessage("config_current_invalid", f"current config cannot be loaded: {exc}"))
         _json(result.to_dict())
         return
@@ -1304,7 +1545,7 @@ def _capture(scope: design.Scope, *, verbose: bool, output_path: Path | None) ->
 
 def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
     try:
-        config = _existing_valid_config(review_agent=review_agent)
+        config = _existing_valid_config(review_agent=review_agent, alignment=True)
         plan = alignment_review_plan(config, review_agent)
         output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None), config=config)
         invocation = AgentCliInvocation(
@@ -1361,8 +1602,10 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         resolved_target = _review_target(
             config.paths.root,
             target,
-            extra_roots=[config.paths.briefs, config.paths.current] if config.paths.mode == "stealth" else [],
+            extra_roots=[config.paths.briefs, config.paths.current] if config.paths.external else [],
         )
+        if config.workspace and resolved_target is not None:
+            config.workspace.require_workspace_target(resolved_target)
         plan = gate_review_plan(config, gate_name, review_agent)
         prompt = str(plan["prompt"])
         output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
@@ -1410,9 +1653,11 @@ def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None)
     active_brief = config.paths.current / "CHANGE.md"
     if review_name in {"alignment-review", GateName.IMPLEMENTATION_REVIEW.value} and active_brief.is_file():
         protected.append(active_brief)
-    if review_name == "alignment-review":
+    if review_name == "alignment-review" or config.workspace:
         protected.append(config.paths.config)
         protected.extend(authority_paths(config))
+    if config.workspace:
+        protected.extend(item.config.paths.config for item in config.workspace.members if item.config is not None)
     return protected
 
 
@@ -1433,7 +1678,7 @@ def _review_output_path(
     if output is None:
         return None
     resolved = output.resolve()
-    if config is not None and config.paths.mode == "stealth" and resolved.is_relative_to(config.paths.root):
+    if config is not None and config.paths.external and resolved.is_relative_to(config.paths.root):
         raise click.UsageError("stealth review logs must be outside the source checkout")
     for input_path in protected:
         if resolved == input_path.resolve() or (
@@ -1468,22 +1713,31 @@ def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> N
 def agent_watch() -> None:
     """Wait for checks on a newly pushed head, new PR comments, or a merge or close, then print one JSON summary."""
     from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.watch import ERROR_CODE, SCHEMA_VERSION, Watch
+    from agent_flow.watch import ERROR_CODE, SCHEMA_VERSION, WORKSPACE_SCHEMA_VERSION, Watch, WorkspaceWatch
 
     adapters = _adapters()
+    schema = SCHEMA_VERSION
+
+    def progress(message: str) -> None:
+        click.echo(message, err=True)
+
     try:
         config = _config()
-        report = Watch(
-            config.paths,
-            SubprocessGitAdapter(config.paths.root),
-            adapters.github,
-            adapters.clock,
-            lambda message: click.echo(message, err=True),
-        ).run()
+        if config.workspace:
+            schema = WORKSPACE_SCHEMA_VERSION
+            report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
+        else:
+            report = Watch(
+                config.paths,
+                SubprocessGitAdapter(config.paths.root),
+                adapters.github,
+                adapters.clock,
+                progress,
+            ).run()
         failed = False
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
         message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
-        report = {"schema_version": SCHEMA_VERSION, "error": {"code": ERROR_CODE, "message": message}}
+        report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
         failed = True
     summary = json.dumps(report, indent=2, sort_keys=True)
     thread = os.environ.get(THREAD_VARIABLE)
@@ -1506,7 +1760,7 @@ def agent_doctor() -> None:
     _json(doctor(_config()).to_dict())
 
 
-def _config():
+def _config() -> ProjectConfig:
     try:
         return load_config(discover_root())
     except (OSError, ValueError, RuntimeError) as exc:
@@ -1522,12 +1776,14 @@ def _config_or_default() -> tuple[ProjectConfig, str | None]:
     paths = resolve_paths(root)
     config_path = paths.config
     if not config_path.exists():
-        if paths.mode == "stealth":
+        if paths.external:
             raise click.ClickException(f"missing configuration: {config_path}")
         return default_config(root), f"missing {CONFIG_FILE_NAME}: {config_path}"
     try:
         return load_config(root), None
     except (OSError, ValueError) as exc:
+        if paths.workspace_id:
+            raise click.ClickException(str(exc)) from exc
         return replace(_repair_config_context(root, config_path), paths=paths), str(exc)
 
 
@@ -1568,7 +1824,7 @@ def _config_status(load_error: str | None) -> str:
     return "Config status: agent-flow.config could not be loaded\n\n```\n" + load_error + "\n```"
 
 
-def _existing_valid_config(*, review_agent: str | None = None):
+def _existing_valid_config(*, review_agent: str | None = None, alignment: bool = False):
     root = discover_root()
     from agent_flow.storage import resolve_paths
 
@@ -1579,6 +1835,11 @@ def _existing_valid_config(*, review_agent: str | None = None):
         config = load_config(root)
     except Exception as exc:
         raise click.ClickException(f"agent-flow.config cannot be loaded: {exc}") from exc
+    if config.workspace:
+        from agent_flow.workspace_context import validate_member_authorities
+
+        validate_member_authorities(config.workspace, alignment=alignment)
+        return config
     result = validate_config(root, config_path, current_flavor=config.flavor, review_provider=review_agent)
     if not result.ok:
         raise click.ClickException(json.dumps(result.to_dict(), indent=2, sort_keys=True))
@@ -1624,7 +1885,7 @@ def _launch_adapter(
 
 
 def _prepare_launch_workspace(config: ProjectConfig, mode: str, brief_path: Path | None = None) -> None:
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         from agent_flow.executions import require_implementation_execution
 
         if mode == "implement" and brief_path is None:

@@ -84,7 +84,7 @@ def create_brief(config: ProjectConfig, slug: str) -> ChangeBrief:
         "started_at": "",
         "finished_at": "",
         "branch": "",
-        "project_flavor": config.flavor,
+        **({} if config.workspace else {"project_flavor": config.flavor}),
         "contact_surfaces": list(config.surfaces),
     }
     body = _render_brief_body(config)
@@ -149,6 +149,8 @@ def validate_brief(config: ProjectConfig, path: Path) -> ValidationResult:
     _validate_frontmatter_identity(config, brief, errors)
     _validate_required_sections(config, brief, errors)
     _validate_surfaces(config, brief, errors, warnings)
+    if config.workspace:
+        _validate_member_changes(config, brief, errors)
     if config.components:
         section = section_text_by_heading(brief.body).get("component changes", "")
         in_fence = False
@@ -331,11 +333,76 @@ def _validate_frontmatter_identity(config: ProjectConfig, brief: ChangeBrief, er
 
 
 def _validate_required_sections(config: ProjectConfig, brief: ChangeBrief, errors: list[ValidationMessage]) -> None:
-    flavor = "python-lib" if config.components else str(brief.frontmatter.get("project_flavor") or config.flavor)
+    flavor = (
+        "python-lib"
+        if config.components or config.workspace
+        else str(brief.frontmatter.get("project_flavor") or config.flavor)
+    )
     for slot in _missing_required_slots(brief.body, flavor):
         errors.append(
             ValidationMessage("required_slot_missing", f"missing required canonical slot: {slot}", str(brief.path))
         )
+
+
+def _validate_member_changes(config: ProjectConfig, brief: ChangeBrief, errors: list[ValidationMessage]) -> None:
+    assert config.workspace is not None
+    roles = {member.member.name: member.member.role for member in config.workspace.members}
+    sections = section_text_by_heading(brief.body)
+
+    def error(code: str, message: str) -> None:
+        errors.append(ValidationMessage(code, message, str(brief.path)))
+
+    if "member changes" not in sections:
+        error("member_changes_missing", "missing Member Changes section")
+        return
+    members = _member_subsections(sections["member changes"])
+    for name in sorted(members - roles.keys()):
+        error("member_unknown", f"unknown member in Member Changes: {name}")
+    changed = {name for name in members if roles.get(name) == "changed"}
+    order = sections.get("landing order")
+    if len(changed) > 1 and order is None:
+        error("landing_order_missing", "missing Landing Order section for multiple changed members")
+    if order is not None:
+        errors.extend(_validate_landing_order(brief.path, order, changed))
+
+
+def _member_subsections(section: str) -> set[str]:
+    members = set()
+    fenced = False
+    for line in section.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        if not fenced and (heading := re.fullmatch(r"###\s+(.+?)\s*", line)):
+            members.add(heading[1].strip("` "))
+    return members
+
+
+def _validate_landing_order(path: Path, order: str, changed: set[str]) -> list[ValidationMessage]:
+    errors = []
+    listed: set[str] = set()
+
+    def error(code: str, message: str) -> None:
+        errors.append(ValidationMessage(code, message, str(path)))
+
+    for line in order.splitlines():
+        if not line.strip() or line.startswith("<!--"):
+            continue
+        match = re.match(r"^\s*\d+[.)]\s+`?([A-Za-z0-9._-]+)`?(?=$|\s|[:,;])", line)
+        if not match:
+            if listed and line.startswith(("  ", "\t")):
+                continue
+            error("landing_order_item_invalid", f"expected a numbered member item in Landing Order: {line.strip()}")
+            continue
+        name = match[1]
+        if name not in changed:
+            error("landing_order_member_invalid", f"Landing Order lists {name}, which has no changed-member subsection")
+        if name in listed:
+            error("landing_order_duplicate", f"Landing Order lists {name} more than once")
+        listed.add(name)
+    if len(changed) > 1 or listed:
+        for name in sorted(changed - listed):
+            error("landing_order_member_missing", f"Landing Order omits {name}")
+    return errors
 
 
 def _validate_surfaces(

@@ -13,7 +13,7 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 
 - Fake at the lowest practical boundary so production code above it still runs. Provider stub executables on `PATH` and real `git` in throwaway repositories are the defaults; adapter-level fakes such as `FakeAgentCli` skip invocation building and output handling, so keep subprocess coverage for those paths.
 - Keep shared fakes in `tests/fakes.py` with per-instance state. Inject them through production seams: keyword parameters such as `launch operations with an injected adapter`, or `CliAdapters` passed as the root Click context object (`CliRunner().invoke(cli, args, obj=CliAdapters(agent_cli=fake))`).
-- Reserve a fake `GitAdapter` for conditions real Git cannot cheaply produce, such as a missing executable, malformed output, or timeouts. Production constructs `SubprocessGitAdapter` directly today, so add a seam before writing such a test.
+- Reserve a fake `GitAdapter` for conditions real Git cannot cheaply produce, such as a missing executable, malformed output, or timeouts. Where the code under test constructs `SubprocessGitAdapter` directly, add a seam before writing such a test.
 - Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
 - Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
 
@@ -39,4 +39,4 @@ Apply each item to every new or edited test scenario.
 | Evidence | Covers | Status |
 |---|---|---|
 | Scenario suite | Every workflow scenario, every change | Exists (`tests/`) |
-| Provider CLI check | The real `codex` and `claude` still list every flag agent-flow passes (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
+| Provider CLI check | The real `codex` and `claude` still list the flags agent-flow passes for owner launches, reviews, structured output and commit subjects; the `codex queue` wake-up is not covered (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |

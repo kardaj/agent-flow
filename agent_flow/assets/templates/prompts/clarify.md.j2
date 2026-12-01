@@ -23,6 +23,9 @@ Enabled contact surfaces:
 - `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
+{% if config.workspace %}
+Record cross-repository contracts in the shared sections and keep local verification and compatibility in Member Changes.
+{% endif %}
 {% set review_voice = false %}
 {% include "partials/contact-surface-contract.md.j2" %}
 

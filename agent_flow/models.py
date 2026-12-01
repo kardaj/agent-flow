@@ -5,9 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent_flow.defaults import ALIGNMENT_REVIEW, REVIEW
+
+if TYPE_CHECKING:
+    from agent_flow.workspace_context import WorkspaceContext
 
 BRIEFS_DIR = Path("changes/briefs")
 CURRENT_DIR = Path("changes/current")
@@ -60,6 +63,11 @@ class ProjectPaths:
     project_store: Path | None = None
     local_state: Path | None = None
     binding: Path | None = None
+    workspace_id: str = ""
+
+    @property
+    def external(self) -> bool:
+        return self.mode in {"stealth", "workspace"}
 
     def display(self, path: Path) -> str:
         """Use relative source paths and absolute external workflow paths."""
@@ -241,6 +249,7 @@ class ProjectConfig:
     configured_flavor: str | None = None
     design_review: DesignReviewSettings | None = None
     architecture_design_review: bool = True
+    workspace: WorkspaceContext | None = None
 
 
 @dataclass

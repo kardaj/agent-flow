@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-13T11:50:58+01:00",
+  "review_agent_id": "01a1d486-4dcd-7262-9fac-357a8dc12a03",
+  "schema_version": 2,
+  "target": "changes/briefs/0036-make-watch-compatible-with-restricted-personal-access-tokens.md",
+  "target_hash": "1a794fb956af1e2090291e4cf7bc79f8b6f7ab5e68393b28e948ea4e843c294a"
+}

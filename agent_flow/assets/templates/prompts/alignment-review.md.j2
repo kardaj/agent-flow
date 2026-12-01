@@ -44,7 +44,7 @@ You are reviewing the whole repository, read-only, for alignment with its config
 - Apply the entire checklist file.
 {% endif %}
 {% endif %}
-{% if components %}
+{% if components or config.workspace %}
 For every configured checklist scope, assign workers to the applicable source/test areas. Root testing rules apply repository-wide and component rules supplement them. Report each area's scope in `test_checklist.areas[].area` using the exact prefix listed below, followed by its area name; preserve separate coverage even when paths or local names repeat.
 {% for scope, checklist in checklists.items() %}
 - Scope {{ scope | tojson }}: prefix {{ checklist_area_prefix(scope) | tojson }}; file {{ checklist.checklist_path | tojson }}; section {{ checklist.checklist_section | tojson }}.
@@ -78,6 +78,12 @@ Return only one JSON object matching the supplied output schema, without Markdow
 - `coverage` lists each configured document exactly once; reviewed documents need nonempty evidence. `documentation_coherence.documents` lists every configured document; a completed coherence pass needs nonempty comparisons, including internal consistency checks when only one document is configured. For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation; use `null` for an unavailable independent reviewer identity.
 - `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each completed area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`. Report unfinished areas as unverified with limitations.
 - Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
+{% if workspace_alignment_limitations %}
+- Include every following entry verbatim in top-level `limitations`. Inspect the affected members using the available evidence. Return `blocked` when these limitations prevent full coverage and there are no actionable findings.
+{% for limitation in workspace_alignment_limitations %}
+  - {{ limitation }}
+{% endfor %}
+{% endif %}
 - `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.
 - Before returning, check the report against each rule above, especially that `status` follows from the findings and coverage.
 

@@ -66,7 +66,7 @@ from agent_flow.models import (
     ValidationMessage,
     ValidationResult,
 )
-from agent_flow.storage import agent_command, check_write_paths, cli_command, explain, local_lock
+from agent_flow.storage import agent_command, check_write_paths, cli_command, explain
 from agent_flow.templates import (
     render_optional_template,
     render_template,
@@ -151,6 +151,8 @@ def sync_project(root: Path, *, dry_run: bool = False, report: SyncReport | None
 def _sync_project_config(root: Path, *, dry_run: bool = False, changes: list[str] | None = None) -> ProjectConfig:
     root = root.resolve()
     config = load_config(root)
+    if config.workspace:
+        raise ValueError("workspace configuration comes from each member; select a member's config with --mode")
     config_path = config.paths.config
     if not config_path.exists():
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
@@ -241,6 +243,8 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
+    if config.workspace and mode in {"behaviors", "review-behaviors", "configure", "init-config"}:
+        raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
     if mode == "review-behaviors":
         return render_template("prompts/review-behaviors.md.j2", {})
     if mode == "behaviors":
@@ -262,12 +266,36 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
     if mode == "alignment-review":
+        from agent_flow.alignment import workspace_alignment_limitations
+
         context["alignment_selection"] = ALIGNMENT_REVIEW
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
+        context["workspace_alignment_limitations"] = workspace_alignment_limitations(config)
         context["documentation_review_contract"] = render_prompt(config, "review-docs")
     prompt = render_template(f"prompts/{mode}.md.j2", context)
-    if config.components:
+    return prompt + _prompt_scope(config, mode, context)
+
+
+def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any]) -> str:
+    prompt = ""
+    if config.workspace:
+        from agent_flow.workspace_context import template_members, validate_member_authorities
+
+        validate_member_authorities(config.workspace, alignment=mode in {"alignment-review", "review-docs"})
+        context.update(
+            workspace=config.workspace.row(),
+            workspace_members=template_members(config.workspace),
+            workspace_edges=config.workspace.edges(),
+        )
+        prompt += "\n\n" + render_template("partials/workspace.md.j2", context)
+        prompt += (
+            f"\nWorkspace briefs: `{config.paths.briefs}`. "
+            f"Execution: `{config.paths.current}`. Local gates: `{config.paths.gate_dir}`.\n"
+        )
+    elif config.components:
         prompt += "\n\n" + render_template("partials/components.md.j2", context)
+    if config.workspace is None and mode in {"clarify", "implement"}:
+        prompt += "\n\n" + render_template("partials/workspace-conversation.md.j2", context)
     if config.paths.mode == "stealth":
         prompt += (
             "\n\nStealth storage contract:\n"
@@ -290,7 +318,8 @@ def status(config: ProjectConfig) -> dict[str, Any]:
     """Return mechanical project status."""
 
     return {
-        "project": {"name": config.name, "flavor": config.flavor},
+        "project": {"name": config.name, "flavor": config.flavor if config.workspace is None else None},
+        **({"workspace": config.workspace.row()} if config.workspace else {}),
         **({"components": component_rows(config)} if config.components else {}),
         "storage": explain(config.paths),
         "paths": paths_dict(config),
@@ -320,6 +349,11 @@ def paths_dict(config: ProjectConfig) -> dict[str, str]:
         "agents_md": str(paths.agents_md),
         "gates": str(paths.gate_dir),
         "artifacts_registry": str(paths.artifacts_registry),
+        **(
+            {f"member:{item.member.name}": str(item.root) for item in config.workspace.members}
+            if config.workspace
+            else {}
+        ),
         **{
             f"component:{identifier}": str(paths.root / component.path)
             for identifier, component in config.components.items()
@@ -342,10 +376,10 @@ def current(config: ProjectConfig) -> dict[str, Any] | None:
         "brief_path": str(brief.path),
         "workbook_path": str(config.paths.current / "WORKBOOK.md"),
         "done_archive_target": str(archive) if archive else None,
-        "branch": brief.frontmatter.get("branch", ""),
+        "branch": config.paths.branch if config.workspace else brief.frontmatter.get("branch", ""),
         **(
             {"execution": execution_record(config), "brief_changed": brief_changed(config)}
-            if config.paths.mode == "stealth"
+            if config.paths.external
             else {}
         ),
     }
@@ -354,11 +388,10 @@ def current(config: ProjectConfig) -> dict[str, Any] | None:
 def new_change(config: ProjectConfig, slug: str) -> Path:
     """Create a new durable todo brief."""
 
-    if config.paths.mode == "stealth":
-        assert config.paths.local_state is not None
-        with local_lock(config.paths.local_state / "briefs.lock"):
-            return create_brief(config, slug).path
-    return create_brief(config, slug).path
+    from agent_flow.storage import workflow_lock
+
+    with workflow_lock(config, "briefs"):
+        return create_brief(config, slug).path
 
 
 class ActiveChangeExistsError(RuntimeError):
@@ -373,7 +406,7 @@ def activate_change(config: ProjectConfig, brief_or_id: str, *, archive_current:
     if active:
         canonical = (
             config.paths.briefs / active["execution"]["brief_file"]
-            if config.paths.mode == "stealth"
+            if config.paths.external
             else config.paths.briefs / f"{active['id']}.md"
         )
         if source not in {config.paths.current / "CHANGE.md", canonical}:
@@ -386,10 +419,10 @@ def activate_change(config: ProjectConfig, brief_or_id: str, *, archive_current:
             archive_unfinished_change(config)
             config = load_config(config.paths.root)
         else:
-            if config.paths.mode == "stealth":
+            if config.paths.external:
                 require_implementation_execution(config)
             return {"current": active, "source_brief": str(source), "git_action": "not_mutated"}
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         return start_execution(config, brief_or_id)
     return _activate_embedded_change(config, brief_or_id)
 
@@ -397,7 +430,7 @@ def activate_change(config: ProjectConfig, brief_or_id: str, *, archive_current:
 def archive_unfinished_change(config: ProjectConfig) -> None:
     """Preserve the entire attempt and leave its canonical brief available to retry."""
 
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         from agent_flow.storage import OPTIONS
 
         if OPTIONS.get().execution:
@@ -465,7 +498,7 @@ def _activate_embedded_change(config: ProjectConfig, brief_or_id: str) -> dict[s
 def finish_change(config: ProjectConfig) -> dict[str, Any]:
     """Archive the single current managed change and clear current."""
 
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         return update_execution(config, "finish")
     current_brief_path = config.paths.current / "CHANGE.md"
     if not current_brief_path.exists():
@@ -519,7 +552,7 @@ def gate_status(config: ProjectConfig, gate_name: str, target: Path | None) -> d
     """Return quality-gate freshness for a target."""
 
     if (
-        config.paths.mode == "stealth"
+        config.paths.external
         and config.paths.execution_id
         and brief_changed(config)
         and not (
@@ -543,7 +576,7 @@ def _stored_gate_status(
         record_path = _gate_record_path(config, gate_name)
     try:
         record = parse_gate_record(record_path.read_bytes())
-        recorded_files = normalized_files(record, stealth=config.paths.mode == "stealth")
+        recorded_files = normalized_files(record, stealth=config.paths.external)
     except FileNotFoundError:
         return _gate_result(gate_name, None, blocked_reason or "no_record")
     except (OSError, ValueError, UnicodeError) as exc:
@@ -559,6 +592,9 @@ def _validated_gate_status(
 ) -> dict[str, Any]:
     if record.get("readiness") != "ready":
         return _gate_result(gate_name, record, "not_ready")
+    if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
+        if record.get("workspace_members_hash") != _workspace_members_hash(config):
+            return _gate_result(gate_name, record, "workspace_changed")
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         result = _implementation_record_status(config, gate_name, record, recorded_files)
         if result is not None:
@@ -574,7 +610,7 @@ def _implementation_record_status(
     try:
         fingerprint, files = _workspace_fingerprint(config)
         active_brief_hash = _active_brief_hash(config)
-    except (GitWorkspaceError, OSError) as exc:
+    except (GitWorkspaceError, OSError, ValueError) as exc:
         return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
     if fingerprint != record["workspace_fingerprint"]:
         changes = {
@@ -635,27 +671,36 @@ def _gate_result(
 
 
 def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
+    if config.workspace:
+        return _multi_repository_fingerprint(config)
     root = config.paths.root
-    git = SubprocessGitAdapter(root)
-    gitlinks = git.workspace_gitlinks()
-    files = set(git.workspace_files()) | gitlinks.keys()
-    if config.paths.mode == "stealth":
-        files.add(str(config.paths.config))
     hashes: dict[str, str] = {}
-    if config.paths.mode == "stealth":
+    if config.paths.external:
+        git = SubprocessGitAdapter(root)
         hashes["@execution"] = hashlib.sha256(json.dumps(explain(config.paths), sort_keys=True).encode()).hexdigest()
         hashes["@head"] = git.workspace_head()
         hashes["@workflow"] = hashlib.sha256(
             (render_prompt(config, "implement") + render_prompt(config, "review")).encode()
         ).hexdigest()
+    extra = (config.paths.config,) if config.paths.external else ()
+    hashes.update(_checkout_hashes(root, extra))
+    return _aggregate_hash(hashes), hashes
+
+
+def _checkout_hashes(root: Path, extra: tuple[Path, ...] = (), *, excluded: Path | None = None) -> dict[str, str]:
+    git = SubprocessGitAdapter(root)
+    gitlinks = git.workspace_gitlinks()
+    files = set(git.workspace_files()) | gitlinks.keys() | {str(path) for path in extra}
+    hashes = {}
     for relative in sorted(files):
+        path = root / relative
         if (
             relative.startswith(f"{CURRENT_DIR.as_posix()}/")
             or relative.startswith("changes/briefs/.gates/")
             or relative.startswith(".agent-flow/")
+            or (excluded is not None and path.is_relative_to(excluded))
         ):
             continue
-        path = root / relative
         digest = (
             _hash_gitlink(root, relative, gitlinks[relative])
             if relative in gitlinks
@@ -663,10 +708,51 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
         )
         if digest is not None:
             hashes[relative] = digest
+    return hashes
+
+
+def _aggregate_hash(hashes: dict[str, str]) -> str:
     aggregate = hashlib.sha256()
     for relative, digest in hashes.items():
         aggregate.update(relative.encode("utf-8", "surrogateescape") + b"\0" + digest.encode() + b"\n")
-    return aggregate.hexdigest(), hashes
+    return aggregate.hexdigest()
+
+
+def _workspace_members_hash(config: ProjectConfig) -> str:
+    assert config.workspace
+    return hashlib.sha256(json.dumps(config.workspace.record.to_record(), sort_keys=True).encode()).hexdigest()
+
+
+def _multi_repository_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
+    from agent_flow.components import authority_paths
+
+    context = config.workspace
+    assert context is not None
+    hashes = {
+        "@execution": hashlib.sha256(json.dumps(explain(config.paths), sort_keys=True).encode()).hexdigest(),
+        "@catalog": hashlib.sha256(json.dumps(context.catalog_evidence(), sort_keys=True).encode()).hexdigest(),
+        "@workflow": hashlib.sha256(
+            (render_prompt(config, "implement") + render_prompt(config, "review")).encode()
+        ).hexdigest(),
+    }
+    for item in context.members:
+        name, root = item.member.name, item.root
+        git = SubprocessGitAdapter(root)
+        checkout = git.checkout_info()
+        if checkout is None or checkout.root != root:
+            raise GitWorkspaceError(f"{root}: workspace member checkout is unavailable")
+        hashes[f"{name}/@head"] = hashlib.sha256(f"{checkout.branch}\0{git.workspace_head()}".encode()).hexdigest()
+        extra = tuple(Path(path) for path in item.instructions())
+        if item.config:
+            hashes[f"{name}/@configuration"] = hash_file(item.config.paths.config)
+            extra += tuple(authority_paths(item.config))
+        hashes.update(
+            {
+                f"{name}/{path}": value
+                for path, value in _checkout_hashes(root, extra, excluded=item.workflow_directory).items()
+            }
+        )
+    return _aggregate_hash(hashes), hashes
 
 
 def _hash_gitlink(root: Path, relative: str, commit: str) -> str:
@@ -737,7 +823,7 @@ def mark_gate_clean(
     """Record a clean quality gate for a target file."""
 
     if (
-        config.paths.mode == "stealth"
+        config.paths.external
         and config.paths.execution_id
         and brief_changed(config)
         and gate_name == GateName.IMPLEMENTATION_REVIEW.value
@@ -748,6 +834,8 @@ def mark_gate_clean(
     recorded_target = str(target)
     if not target.is_absolute():
         target = config.paths.root / target
+    if config.workspace:
+        config.workspace.require_workspace_target(target)
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         try:
             target_hash = _hash_workspace_path(target, str(target))
@@ -765,6 +853,8 @@ def mark_gate_clean(
         "readiness": readiness,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
+        record["workspace_members_hash"] = _workspace_members_hash(config)
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         try:
             fingerprint, files = _workspace_fingerprint(config)
@@ -775,7 +865,7 @@ def mark_gate_clean(
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_gate_record(path, record, stealth=config.paths.mode == "stealth")
+    write_gate_record(path, record, stealth=config.paths.external)
     return path
 
 
@@ -791,14 +881,14 @@ def invalidate_gate(config: ProjectConfig, gate_name: str, reason: str, target: 
         "reason": reason,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    write_gate_record(path, record, stealth=config.paths.mode == "stealth")
+    write_gate_record(path, record, stealth=config.paths.external)
     return path
 
 
 def workbook_append(config: ProjectConfig, kind: str, title: str, body: str = "") -> Path:
     """Append a summarized workbook entry."""
 
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         require_execution_branch(config)
     workbook = _ensure_workbook(config)
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -871,7 +961,7 @@ def artifacts_list(config: ProjectConfig) -> list[dict[str, Any]]:
 def artifacts_add(config: ProjectConfig, path: Path, kind: str, name: str) -> Path:
     """Register an artifact path."""
 
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         require_execution_branch(config)
     check_write_paths(config.paths, config.paths.artifacts_registry)
     if not path.exists():
@@ -956,7 +1046,7 @@ def doctor(config: ProjectConfig) -> ValidationResult:
 
 
 def _doctor_brief_gate_warnings(config: ProjectConfig) -> list[ValidationMessage]:
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         return []
     warnings: list[ValidationMessage] = []
     brief_gate_dir = config.paths.briefs / ".gates"
@@ -1029,7 +1119,7 @@ def launch_plan(config: ProjectConfig, brief_path: Path | None = None, provider:
 
     name = resolve_provider(provider, os.environ, config)
     command, extra_args, adapter_mode = adapter_settings(config, name)
-    if config.paths.mode == "stealth":
+    if config.paths.external:
         extra_args.extend(
             add_dir_args(
                 dict.fromkeys((config.paths.project_store, config.paths.local_state, config.paths.config.parent))
@@ -1061,8 +1151,10 @@ def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = 
 def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
     """Return a standalone repository review against configured canonical docs."""
 
-    if not any(config.canonical_docs.values()) and not any(
-        paths for component in config.components.values() for paths in component.canonical_docs.values()
+    if (
+        not config.workspace
+        and not any(config.canonical_docs.values())
+        and not any(paths for component in config.components.values() for paths in component.canonical_docs.values())
     ):
         raise ValueError("alignment-review requires documentation paths configured under canonical_docs.<id>.paths")
     return _review_plan(config, "alignment-review", agent)
@@ -1092,6 +1184,8 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None, *, 
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
+    if config.workspace and provider == "codex":
+        extra_args.append("--skip-git-repo-check")
     if (
         prompt_mode in {"alignment-review", "testing-review", "architecture-review", "design-review"}
         and provider == "claude"
@@ -1141,7 +1235,7 @@ def ensure_current_gitignored(
 def current_is_gitignored(config: ProjectConfig) -> bool:
     """Check whether the current workspace is listed in .gitignore."""
 
-    return config.paths.mode == "stealth" or _gitignore_lists(config, config.paths.current)
+    return config.paths.external or _gitignore_lists(config, config.paths.current)
 
 
 def _gitignore_entry(config: ProjectConfig, path: Path) -> str:
@@ -1189,7 +1283,7 @@ def _prompt_context(config: ProjectConfig, mode: str) -> dict[str, Any]:
     )
     return {
         "project_name": config.name,
-        "project_flavor": config.flavor,
+        "project_flavor": None if config.workspace else config.flavor,
         "configuration_source": configuration_source,
         "flavor_source": (
             "bootstrap"
@@ -1289,7 +1383,7 @@ def _gate_record_path(config: ProjectConfig, gate_name: str, target: Path | None
         if selected == config.paths.current / "CHANGE.md" and selected.is_file():
             return config.paths.gate_dir / "brief-review.json"
         if selected.parent == config.paths.briefs and selected.suffix == ".md" and selected.is_file():
-            if config.paths.mode == "stealth":
+            if config.paths.external:
                 assert config.paths.local_state is not None
                 return config.paths.local_state / "brief-gates" / f"{selected.stem}.json"
             return config.paths.briefs / ".gates" / f"{selected.stem}.json"

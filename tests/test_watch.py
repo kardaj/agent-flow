@@ -733,6 +733,19 @@ def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_sessi
     assert "Queued the summary to Codex session thread-1" in result.stderr
 
 
+def test_codex_wake_up_receives_personal_provider_environment_defaults(world: WatchWorld) -> None:
+    """The fake fails only when the default from personal settings reaches the `codex queue` process."""
+    world.pushed_pull_request()
+    world.github.close_pull_request(7, merged=True)
+    settings = Path(world.world.env["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text('[adapters.codex.env]\nFAKE_CODEX_FAIL = "1"\n')
+
+    result = world.run("agent", "watch", CODEX_THREAD_ID="thread-1")
+
+    assert json.loads(result.stdout)["status"] == "merged"
+    assert "codex queue exited with status 3" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("status", "failing", "progress"),
     [
@@ -749,7 +762,7 @@ def test_installed_cli_applies_the_first_head_rule_on_the_default_branch(
     world.push(REPO, "main", H1)
     world.checkout["status"] = status
     world.world.save()
-    world.github.fail("HTTP 502: Bad gateway", endpoint=failing)
+    world.github.fail("HTTP 401: Bad credentials", endpoint=failing)
 
     result = world.run("agent", "watch", ok=False)
 
@@ -816,10 +829,6 @@ def test_a_failed_codex_wake_up_is_reported_without_losing_the_summary(world: Wa
         ),
         (lambda world: world.github.fail("HTTP 401: Bad credentials"), "Bad credentials"),
         (
-            lambda world: world.github.fail("HTTP 403: API rate limit exceeded", endpoint=f"repos/{REPO}"),
-            "API rate limit exceeded",
-        ),
-        (
             lambda world: world.github.set_default_branch(REPO, None),
             f"unexpected GitHub response for repos/{REPO}: no default branch",
         ),
@@ -883,13 +892,54 @@ def test_a_missing_gh_fails_the_watch_but_not_other_commands(world: WatchWorld) 
 
 
 def test_a_failed_watch_still_wakes_the_codex_session(world: WatchWorld) -> None:
-    world.github.fail("HTTP 502: Bad gateway")
+    world.github.fail("HTTP 401: Bad credentials")
 
     result = world.run("agent", "watch", ok=False, CODEX_THREAD_ID="thread-1")
 
     [call] = world.codex.calls()
     assert call[4] == result.stdout.removesuffix("\n")
     assert json.loads(call[4])["error"]["code"] == "watch_failed"
+
+
+@pytest.mark.parametrize("polls", [1, 4])
+def test_watch_retries_transient_errors_and_resets_after_a_success(world: WatchWorld, polls: int) -> None:
+    world.pushed_pull_request()
+    endpoint = f"repos/{REPO}"
+    world.github.fail("HTTP 502: Bad gateway", endpoint=endpoint)
+    clock = FakeClock()
+    clock.at(polls, lambda: world.github.fail(""))
+    clock.at(polls + 1, lambda: world.github.fail("HTTP 403: API rate limit exceeded", endpoint=f"repos/{REPO}/pulls"))
+    clock.at(polls + 5, lambda: world.github.fail(""))
+    result = world.watch(clock)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "checks_finished"
+    assert result.stderr.count("transient GitHub failure (1/5)") == 2
+    assert "API rate limit exceeded" in result.stderr
+
+
+def test_watch_stops_after_five_consecutive_transient_errors(world: WatchWorld) -> None:
+    world.github.fail("connection reset by peer")
+    clock = FakeClock()
+    result = world.watch(clock)
+    assert result.exit_code == 1
+    assert clock.elapsed_minutes() == 4
+    assert json.loads(result.stdout)["schema_version"] == 2
+    assert "five consecutive transient GitHub failures" in result.stderr
+    assert "connection reset by peer" in result.stderr
+    assert not (Path(world.paths["current"]) / "watch").exists()
+
+
+def test_watch_retries_a_go_http_transport_error(world: WatchWorld) -> None:
+    world.pushed_pull_request()
+    world.github.fail(f'Get "https://api.github.com/repos/{REPO}": EOF', endpoint=f"repos/{REPO}")
+    clock = FakeClock()
+    clock.at(1, lambda: world.github.fail(""))
+
+    result = world.watch(clock)
+
+    assert result.exit_code == 0, result.stderr
+    assert "transient GitHub failure (1/5)" in result.stderr and "EOF" in result.stderr
+    assert json.loads(result.stdout)["status"] == "checks_finished"
 
 
 def test_stealth_watch_keeps_its_state_outside_the_source_checkout(tmp_path: Path) -> None:

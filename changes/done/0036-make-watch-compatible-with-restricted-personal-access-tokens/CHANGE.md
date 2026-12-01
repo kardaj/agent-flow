@@ -2,10 +2,10 @@
 id: 0036-make-watch-compatible-with-restricted-personal-access-tokens
 sequence: 36
 slug: make-watch-compatible-with-restricted-personal-access-tokens
-status: todo
+status: done
 created_at: 2026-11-13T11:13:38+01:00
 started_at: 2026-11-13T12:06:46+01:00
-finished_at:
+finished_at: 2026-12-01T08:41:34+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:

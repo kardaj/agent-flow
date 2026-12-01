@@ -1,0 +1,65 @@
+# Repository catalog and workspaces
+
+Agent-flow reads the user-owned repository catalog at `~/.config/agent-flow/repos.toml`. Set `AGENT_FLOW_REPOS_CONFIG` to select another file. Manage the file through your dotfiles.
+
+```toml
+schema_version = 1
+
+[orgs.example]
+trunk = "main"
+protected = ["release/*"]
+
+[repos."example/library"]
+
+[repos."example/api"]
+trunk = "develop"
+depends_on = ["example/library"]
+```
+
+Each organization declares a default trunk and can declare protected patterns. A repository can override its trunk or replace the pattern list. The effective trunk is always protected. Patterns match the full branch name case-sensitively. A `*` matches any number of characters, including slashes, and a `?` matches one character. All other characters are literal. Use `depends_on` and `deploys` for relationships to declared repositories. The combined graph must be acyclic.
+
+## Commit and publish
+
+`agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.
+
+`agent-flow commit-and-publish` then pushes. For a listed repository, both commands refuse a protected branch before staging or committing. Pass `--force` to override branch protection. Publishing uses the branch's configured remote or the sole remote, and sets the upstream to the same-named branch. A differently named upstream or an ambiguous remote prevents publishing and committing.
+
+Outside a workspace, an unlisted repository uses the same push as `dot-commit-and-publish`, `git -c push.autoSetupRemote=true push`. This applies when the catalog is missing or omits the repository. Git applies its configured remote and refspecs, including force, deletion and mirror settings. The command's `--force` option has no effect in this mode.
+
+## Local clones
+
+Set `workspace_root` in the user settings file or export `AGENT_FLOW_WORKSPACE_ROOT` to an absolute directory outside the work home and any checkout. The environment variable takes precedence. The portable workspace record lives under `workspaces/<id>` in the work home. Clone paths and other local state live in the machine-local state directory.
+
+```sh
+agent-flow workspace create password-verification --repo example/api --reference example/library
+agent-flow workspace add password-verification --repo example/library
+agent-flow workspace list --json
+```
+
+Create and add clone each new member from GitHub using SSH. Changed members use `feature/<id>` by default, based on their individual remote trunks. References stay on their trunks. Adding an existing reference with `--repo` promotes it from its current trunk and preserves local edits. New branches must be unprotected and absent from the remote. Agents can use `agent-flow agent workspace create` and `agent-flow agent workspace add`.
+
+Inside a workspace, the operator commit commands preflight every changed member before staging anything. Each must still be listed in the catalog and checked out on the recorded workspace branch. References are skipped. Publishing starts only after the commit phase succeeds. A retry can publish commits left local by an earlier failure.
+
+Use `workspace list --all` to include workspaces that have a record without local clones. `workspace delete <id>` keeps portable work records and removes local clones and bindings. It checks every clone for uncommitted changes, untracked files, stashes, and commits on a local branch, a detached HEAD or a tag that are absent from the clone's remote-tracking branches. This uses local information from cloning and pushing, so a fetched tag that no remote branch contains also counts. Ignored files are removed, and the result reports how many clones held any. `--force` overrides the deletion checks.
+
+`workspace gc` checks the recorded branch and its pull request for each changed member. Apply with `workspace gc --apply`. A workspace is collectable when it is safe to delete, all changed members are on the workspace branch and are merged or untouched, and at least one is merged at the exact local tip. Off-branch members, unknown states, work in review, unmerged changes, empty workspaces and reference-only workspaces are kept. Use `--json` for member states, pull requests, deletion findings and the workspace verdict.
+
+## Clarify and implement
+
+Run the workflow inside the workspace directory or any member clone. From elsewhere, put `--workspace <id>` after `agent` or before an operator command.
+
+```sh
+agent-flow agent --workspace password-verification clarify "Add password verification"
+agent-flow agent --workspace password-verification validate brief 0001
+agent-flow agent --workspace password-verification implement 0001
+```
+
+The workspace shares one brief store, execution, workbook and pair of review gates. Each member supplies its live embedded or stealth configuration, with embedded configuration taking precedence. Read every member's repository instructions. Reviews still inspect members without configuration and report the missing guidance. `discover` and `status --explain` show where the workspace and its member configuration came from. `paths` lists clone directories under `member:<name>`.
+
+Write shared behavior in the main brief sections. Under `Member Changes`, give each affected member a subsection with its local contract and verification. Include a numbered `Landing Order` when two or more changed members have subsections, with each member listed once in merge and release order. If a contract changes across a declared dependency or deployment relationship, use the sibling clone paths provided in the prompt to verify that contract.
+
+An implementation gate covers every member, including references. It tracks member source files, checked-out branches, HEADs, configuration, catalog trunks and protection, and declared relationships. For a member with an embedded `agent-flow.config`, its own `changes/` workflow directory is outside the workspace's review and file fingerprint. Editing files there leaves the gate fresh, and a file there cannot be named as a workspace implementation, review or gate target. A commit still changes the member's HEAD. In any other member, `changes/` is ordinary source. Adding or promoting a member also invalidates the brief review.
+
+To select a member's own project, run from that clone and pass `--mode embedded`, `--mode stealth` or `--config`. Standalone testing, architecture, design and behavior workflows require this repository scope. Workspace `finish` completes the attempt after a fresh implementation review. Run `close <brief>` to mark the brief done. Both preserve the clones.
+
+Once changed members have local commits beyond trunk, `agent-flow agent watch` follows their branches on GitHub and returns one schema-3 report. [External review](external-review.md) describes the member summaries, retries and timeout.

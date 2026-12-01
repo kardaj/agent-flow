@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from typing import Protocol
 
+from agent_flow.user_settings import provider_environment
+
 THREAD_VARIABLE = "CODEX_THREAD_ID"
 
 
@@ -21,7 +23,13 @@ class SubprocessCodexWake:
     def queue(self, thread: str, message: str) -> None:
         command = ["codex", "queue", "--thread", thread, "--message", message, "--resume"]
         try:
-            result = subprocess.run(command, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL)
+            environment = provider_environment("codex")
+        except (OSError, ValueError) as exc:
+            raise CodexWakeError(f"could not read Codex provider settings: {exc}") from exc
+        try:
+            result = subprocess.run(
+                command, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL, env=environment
+            )
         except FileNotFoundError as exc:
             raise CodexWakeError("codex is not installed") from exc
         except OSError as exc:

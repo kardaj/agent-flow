@@ -8,7 +8,7 @@ The implement/review loop is the local feedback loop. Feedback on the pushed bra
 agent-flow agent watch
 ```
 
-The command takes no options and only supports GitHub through the installed, authenticated `gh` CLI; every other command works without `gh`. It reads the current branch from local Git on every poll and follows it when it changes. The remote is the branch's upstream remote, otherwise the only remote; an upstream remote that is not configured, several remotes without an upstream, a detached HEAD or a remote that is not on `github.com` fail. The remote branch is the upstream branch, otherwise the local branch name.
+The command takes no options and reads GitHub through the installed, authenticated `gh` CLI. In a single repository it reads the current branch from local Git on every poll and follows it when it changes. It selects the branch's upstream remote or the sole configured remote. An unavailable upstream remote, several remotes without an upstream, a detached HEAD or a remote outside `github.com` fails. The remote branch is the upstream branch when configured and the local branch name otherwise.
 
 The watch blocks, polls about once a minute and exits with one outcome:
 
@@ -66,7 +66,17 @@ Aggregate state classification:
 
 Unknown states, duplicate state entries, invalid or inconsistent counts and partial/error GraphQL responses fail. A null rollup has empty maps and zero counts. A zero `failed` count alone does not establish success; retain the overall provider state and available latest results when triaging. All outcomes, including settled unsuccessful CI, exit zero. Schema-1 report consumers must adopt these aggregate/detail semantics before consuming schema 2. The previous-report file remains schema 1 with the same head/cursor fields; existing records need no migration.
 
-Failures print a schema-2 JSON `error` object with code `watch_failed` and exit nonzero: no Git checkout, a detached HEAD, an unselectable or non-GitHub remote, several open pull requests, a missing `gh`, required-data errors, or a request GitHub rejects or cannot serve. Authentication, rate-limit, transport and malformed-detail errors remain failures even during optional enrichment; only an identified permission denial for those individual reads degrades to aggregates. Failures reading the default branch, local `HEAD` or working tree status also fail. No successful watch state is recorded on failure. A remote is named by its normalized host and path, never with credentials from its URL. Stderr shows the repository, remote and branch, default-branch and push-wait reasons, the head and PR found, aggregate known/pending counts per repository, unavailable-detail reasons and comment batches.
+Transport errors, HTTP 5xx responses and rate limits are retried on the next poll. Stderr explains each retry. A successful poll resets the failure count. Five consecutive failures end the watch and report the last error. Authentication failures, unreadable required data, ambiguous pull requests, malformed responses, missing tools and invalid local Git context fail on the first occurrence. An identified permission denial for individual check details still leaves the aggregates available.
+
+Single-repository failures print a schema-2 JSON `error` object with code `watch_failed` and exit nonzero. A failed watch records no new head or cursor. Stderr identifies the repository, remote and branch and reports reasons for waiting, heads and pull requests found, check counts, unavailable detail, comment batches and retries.
+
+## Workspace reports
+
+Select a [workspace](workspaces.md) implicitly from its directory or explicitly with `agent-flow agent --workspace <id> watch`. The command follows the recorded branch in every changed member with local commits beyond its trunk. It fails immediately if there is no such member.
+
+A workspace emits one schema-3 object. `workspace` has the ID and branch. `members` lists followed members in workspace order. Each item has `member`, `repository`, and `summary`, with the latter containing the existing schema-2 object or `null`. It reports when a merge or closure has occurred, or when at least one member has a result and no member has a new head pending. An early merge or closure report can have a null summary for another member whose new head is still pending. A later watch can deliver that member's outcome.
+
+The six-hour deadline applies to the whole workspace. On timeout, `timed_out` is true and all member summaries are null. On successful feedback it is false. A transient failure in any member delays the whole report and carries its own consecutive-failure count. A failed watch names the member and records neither head nor comment cursor for any member. Successful cursor updates and watch state stay local to the workspace clones.
 
 ## Waking the agent
 

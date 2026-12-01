@@ -50,7 +50,7 @@ packages = ["agent_flow"]
 include = ["agent_flow", "pyproject.toml", "tool-manifest.toml"]
 
 [tool.pytest.ini_options]
-addopts = "--disable-warnings --cov=agent_flow --cov-report=term-missing --no-cov-on-fail --dist=loadscope"
+addopts = "-n auto --disable-warnings --cov=agent_flow --cov-report=term-missing --no-cov-on-fail --dist=loadscope"
 
 [[tool.mypy.overrides]]
 module = ["harness_manifest", "harness_manifest.*"]

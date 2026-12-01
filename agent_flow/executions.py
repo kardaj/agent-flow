@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from agent_flow.brief import read_brief, resolve_brief_path, validate_brief, write_brief
 from agent_flow.models import ProjectConfig
-from agent_flow.storage import check_write_paths, local_lock, read_json, write_json
+from agent_flow.storage import check_write_paths, read_json, workflow_lock, write_json
 
 
 class BriefReviewRequiredError(ValueError):
@@ -27,7 +27,7 @@ def timestamp() -> str:
 
 
 def require_stealth(config: ProjectConfig) -> None:
-    if config.paths.mode != "stealth":
+    if not config.paths.external:
         raise ValueError("execution commands require stealth mode; embedded mode retains its current change workflow")
 
 
@@ -87,7 +87,7 @@ def start_execution(config: ProjectConfig, target: str) -> dict:
             "starting an execution requires a named branch; detached HEAD can select an existing execution explicitly"
         )
     assert paths.local_state and paths.project_store and paths.binding
-    with local_lock(paths.local_state / "execution.lock"):
+    with workflow_lock(config, "execution"):
         if paths.binding.exists():
             raise ValueError("this checkout and branch already have an execution; finish or abandon it first")
         source = checked_source(config, target)
@@ -148,7 +148,7 @@ def update_execution(config: ProjectConfig, action: str) -> dict:
         require_execution_branch(config)
     paths = config.paths
     assert paths.local_state and paths.binding
-    with local_lock(paths.local_state / "execution.lock"):
+    with workflow_lock(config, "execution"):
         record = execution_record(config)
         if record is None:
             raise ValueError("no execution selected")
@@ -198,8 +198,14 @@ def _transition(config: ProjectConfig, record: dict, action: str) -> None:
     if action == "finish":
         if brief_changed(config):
             raise ValueError("brief changed; review and adopt its current revision before finishing")
-        if gate_status(config, "implementation-review", None)["state"] != "QUALITY_GATE_FRESH":
-            raise ValueError("a fresh implementation review is required before finishing")
+        adopted = config.paths.current / "CHANGE.md"
+        status = gate_status(config, "implementation-review", adopted)
+        reviewed = Path((status["record"] or {}).get("target") or "")
+        if not reviewed.is_absolute():
+            reviewed = config.paths.root / reviewed
+        # An ad hoc objective records its own target in the same gate; it never completes the adopted brief.
+        if status["state"] != "QUALITY_GATE_FRESH" or reviewed.resolve() != adopted.resolve():
+            raise ValueError("a fresh implementation review of the adopted brief is required before finishing")
     record["status"] = states[action]
     if action in {"finish", "abandon"}:
         record["finished_at"] = timestamp()
@@ -210,7 +216,7 @@ def close_brief(config: ProjectConfig, target: str) -> dict:
     require_stealth(config)
     paths = config.paths
     assert paths.project_store and paths.local_state
-    with local_lock(paths.local_state / "execution.lock"):
+    with workflow_lock(config, "execution"):
         source = resolve_brief_path(config, target)
         check_write_paths(paths, source)
         if source.parent != paths.briefs:

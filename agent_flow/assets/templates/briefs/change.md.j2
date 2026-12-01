@@ -2,13 +2,22 @@
 
 ## Request
 
-{% if not config.components and config.flavor in ["swift-app", "web-app"] -%}
+{% if not config.workspace and not config.components and config.flavor in ["swift-app", "web-app"] -%}
 ## Current Behavior
 
 {% endif -%}
 ## Desired Behavior
 
-{% if config.components -%}
+{% if config.workspace -%}
+## Member Changes
+
+<!-- Add a subsection for each affected member. Include local behavior, compatibility, acceptance criteria and focused verification. Use a short impact note for a reference member. -->
+
+## Landing Order
+
+<!-- For two or more changed members with subsections, list each once in merge and release order, starting each numbered item with the member name. -->
+
+{% elif config.components -%}
 ## Component Changes
 
 Add a `### <configured component ID>` subsection only for each affected component. Describe its behavior, compatibility requirements, local acceptance criteria and focused verification. Record short impact notes for relevant unchanged components; unrelated components need no placeholder. Shared requirements and cross-component contracts stay in the shared sections.
@@ -16,7 +25,7 @@ Add a `### <configured component ID>` subsection only for each affected componen
 {% endif -%}
 ## Critical Contact Surfaces
 
-{% if not config.components and config.flavor in ["swift-app", "web-app"] -%}
+{% if not config.workspace and not config.components and config.flavor in ["swift-app", "web-app"] -%}
 ## Copy
 
 ## Design And Layout

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from agent_flow.adapters import PROVIDERS
+from agent_flow.adapters.commit_subject import subject_args
 from agent_flow.adapters.structured_review import structured_output_args
 from agent_flow.workflow import add_dir_args
 
@@ -27,7 +28,7 @@ HELP_FLAG = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
 def _flags(argv: list[str]) -> set[str]:
-    return {arg for arg in argv if arg.startswith("-")}
+    return {arg for arg in argv if arg.startswith("-") and arg != "-"}
 
 
 def _subcommand(argv: list[str]) -> tuple[str, ...]:
@@ -45,6 +46,11 @@ def test_real_provider_cli_lists_every_flag_agent_flow_passes(provider: str, tmp
         *(spec.launch_args(mode, add_dir_args([tmp_path])) for mode in ("interactive", "exec")),
         [*spec.review_args([], "contract-check-model", "high"), *structured_output_args(provider, {}, tmp_path)],
     ]
+    if provider == "codex":
+        invocations += [
+            subject_args(tmp_path / "subject.schema.json", tmp_path / "response.json"),
+            spec.review_args(["--skip-git-repo-check"], "contract-check-model", "high"),
+        ]
     help_flags: dict[tuple[str, ...], set[str]] = {}
     missing: list[str] = []
 

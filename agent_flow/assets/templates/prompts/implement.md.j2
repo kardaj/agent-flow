@@ -14,7 +14,9 @@ Enabled contact surfaces:
 
 Repository-specific focus:
 
-{% if not components %}
+{% if config.workspace %}
+Apply the scoped guidance below and verify the shared behavior across member repositories.
+{% elif not components %}
 {% set focus_flavor = project_flavor %}
 {% include "partials/flavor-focus.md.j2" %}
 {% else %}
