@@ -703,7 +703,7 @@ def test_stealth_sync_reaches_all_local_stores_and_preserves_portable_and_other_
     for path in stores:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(json_bytes(old))
-    portable = Path(p.paths["config"]).parent / "executions/test-completed/gates/copy.json"
+    portable = Path(p.paths["briefs"]).parent / "executions/test-completed/gates/copy.json"
     portable.parent.mkdir(parents=True)
     portable.write_bytes(json_bytes(old))
     other = state.parent / "test-other-project/brief-gates/test.json"

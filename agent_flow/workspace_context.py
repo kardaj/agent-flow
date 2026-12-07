@@ -13,7 +13,7 @@ from agent_flow.components import authority_paths, checklists, instruction_paths
 from agent_flow.config import config_from_data, default_config, validate_source_containment, validate_test_review
 from agent_flow.flavors import SURFACE_CATALOG
 from agent_flow.models import ProjectConfig, ProjectPaths, TestReviewSettings
-from agent_flow.storage import match_project
+from agent_flow.storage import match_project, outside_checkout, registered_config
 from agent_flow.workspace_records import Member, Workspace, workspace_record
 from agent_flow.workspaces import require_member_checkout
 
@@ -137,7 +137,8 @@ def _load_member(workspace: Workspace, member: Member, catalog: Catalog, home: P
             match = match_project(home, remotes)
             if match is None:
                 return MemberContext(member, root, trunk, "none", None)
-            path = match[0] / "agent-flow.config"
+            path = registered_config(match[0])
+            outside_checkout(root, path)
             provenance = "stealth"
         config = config_from_data(root, tomllib.loads(path.read_text(encoding="utf-8")))
         config = replace(config, paths=replace(config.paths, config=path))

@@ -44,9 +44,10 @@ These optional tables apply in both embedded and stealth mode to implementation,
 ```text
 work/
   agent-flow.toml
+  config/repos.toml
+  config/projects/<project-id>/agent-flow.config
   projects/<project-id>/
     project.json
-    agent-flow.config
     briefs/0001-example.md
     executions/<execution-id>/
       execution.json
@@ -55,6 +56,14 @@ work/
       artifacts.json              # when used
       artifacts/                  # when used
 ```
+
+Stealth reads the portable project config directly. Existing registrations with a config beside `project.json` remain readable. To move that file to the portable location, run `agent-flow init --mode stealth --no-agent` in the checkout. The registration, aliases, briefs and executions keep their existing paths.
+
+### Synchronizing an embedded config
+
+Run `agent-flow config import` inside the repository to copy its checked-out `agent-flow.config` into the work home. The first import registers the repository by its Git remote. Run `agent-flow config apply` to copy the portable file back into the checkout. Review and commit that change through your usual workflow. Both commands accept the global `--home PATH` before `config`.
+
+The embedded workflow always reads the checked-out config. Switching branches, opening a workspace and running ordinary workflow maintenance leave its portable copy alone. Each machine records the last synchronized content hash per checkout. A transfer that would overwrite independently edited content shows a diff, including on a first transfer between differing copies. Reconcile the files and retry, or use `--force` on the chosen direction to replace the destination deliberately.
 
 Project IDs are stable directory identifiers initially derived from normalized remote identity. `project.json` contains schema version 1, the ID, and normalized remote aliases. Source checkout paths and ownership records are stored only in local state. Execution records contain portable IDs, branch, adopted brief hash, lifecycle status, and timestamps. Execution IDs are independent random identifiers, so separate attempts do not overwrite each other. Local verification records, locks, checkout/branch bindings and [design review](design-review.md) screenshots (`design-review/screenshots` under local state, or `design-review/components/<id>/screenshots` for a component) are not stored in the work repository. In embedded mode, design review screenshots live under the ignored `changes/current/design-review/screenshots`, or `changes/current/design-review/components/<id>/screenshots` for a component. [External review](external-review.md) watch reports follow the same split: per checkout and branch under `watch/` in local state, or under the ignored `changes/current/watch/` in embedded mode. Concurrent local lifecycle operations are serialized with OS locks; Git synchronization of a work repository is not distributed locking. Numbered brief allocation is serialized locally; independently created briefs on different machines can still require ordinary Git conflict resolution.
 

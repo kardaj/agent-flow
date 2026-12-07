@@ -127,6 +127,29 @@ def home_commands() -> None:
     """Manage the personal work repository location."""
 
 
+@cli.group("config")
+def config_commands() -> None:
+    """Reconcile the current checkout's config with its portable copy."""
+
+
+@config_commands.command("import")
+@click.option("--force", is_flag=True, help="Replace a divergent portable copy.")
+def config_import(force: bool) -> None:
+    """Copy the checkout config into the selected work home."""
+    from agent_flow.config_transfer import transfer_config
+
+    click.echo(transfer_config("import", force=force))
+
+
+@config_commands.command("apply")
+@click.option("--force", is_flag=True, help="Replace a divergent checkout config.")
+def config_apply(force: bool) -> None:
+    """Apply the portable config to the current checkout."""
+    from agent_flow.config_transfer import transfer_config
+
+    click.echo(transfer_config("apply", force=force))
+
+
 @cli.group("workspace")
 def workspace_commands() -> None:
     """Create, inspect and retire multi-repository workspaces."""

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Iterator
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from agent_flow.adapters.git import SubprocessGitAdapter
+from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
 from agent_flow.models import ProjectConfig, ProjectPaths
 from agent_flow.user_settings import load_user_settings, user_settings
 
@@ -153,14 +153,28 @@ def read_json(path: Path) -> dict:
     return value
 
 
-def write_json(path: Path, value: dict) -> None:
+def write_bytes_atomic(path: Path, value: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
-        temporary.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+        temporary.write_bytes(value)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def write_json(path: Path, value: dict) -> None:
+    write_bytes_atomic(path, (json.dumps(value, indent=2, sort_keys=True) + "\n").encode())
+
+
+def portable_config(directory: Path) -> Path:
+    return directory.parent.parent / "config" / "projects" / directory.name / "agent-flow.config"
+
+
+def registered_config(directory: Path) -> Path:
+    portable = portable_config(directory)
+    legacy = directory / "agent-flow.config"
+    return legacy if not portable.exists() and legacy.is_file() else portable
 
 
 @contextmanager
@@ -235,7 +249,7 @@ def resolve_paths(root: Path) -> ProjectPaths:
         record = {"id": digest(remote)}
         directory = home / "projects" / record["id"]
     state = state_home() / digest(str(home)) / record["id"]
-    config_path = explicit or directory / "agent-flow.config"
+    config_path = explicit or registered_config(directory)
     outside_checkout(root, home, state, directory, config_path)
     outside_checkout(
         root,
@@ -351,35 +365,57 @@ def _execution_directory(
     return current
 
 
+@contextmanager
+def project_registration(checkout: CheckoutInfo) -> Iterator[Path]:
+    """Serialize portable configuration changes and publish new registrations last."""
+    home = work_home()
+    outside_checkout(checkout.root, home, state_home(), state_home() / "registry.lock", home / "projects")
+    with local_lock(state_home() / "registry.lock"):
+        urls = checkout.remotes
+        matched = match_project(home, urls)
+        if matched:
+            directory, _, remote = matched
+        else:
+            if "origin" not in urls and len(urls) != 1:
+                raise ValueError("registration requires origin or exactly one remote")
+            remote = normalize_remote(urls.get("origin") or next(iter(urls.values())))
+            directory = home / "projects" / digest(remote)
+        portable = portable_config(directory)
+        outside_checkout(
+            checkout.root,
+            directory,
+            directory / "project.json",
+            directory / "agent-flow.config",
+            portable.parent,
+            portable,
+        )
+        yield directory
+        if matched is None:
+            write_json(directory / "project.json", {"schema_version": 1, "id": directory.name, "remotes": [remote]})
+
+
+def migrate_registered_config(directory: Path) -> Path:
+    portable = portable_config(directory)
+    legacy = directory / "agent-flow.config"
+    if legacy.exists():
+        if portable.exists() and legacy.read_bytes() != portable.read_bytes():
+            raise ValueError(f"conflicting legacy and portable configs: {legacy} and {portable}")
+        if not portable.exists():
+            write_bytes_atomic(portable, legacy.read_bytes())
+        legacy.unlink()
+    return portable
+
+
 def register_project(root: Path, *, name: str | None, flavor: str) -> ProjectPaths:
-    from agent_flow.config import initial_config_text, sync_model_defaults
+    from agent_flow.config import initial_config_text
 
     checkout = SubprocessGitAdapter(root).checkout_info()
     if checkout is None:
         raise ValueError("stealth mode requires a Git checkout")
-    home = work_home()
-    outside_checkout(checkout.root, home, state_home(), state_home() / "registry.lock", home / "projects")
-    urls = checkout.remotes
-    if "origin" in urls:
-        remote = normalize_remote(urls["origin"])
-    elif len(urls) == 1:
-        remote = normalize_remote(next(iter(urls.values())))
-    else:
-        raise ValueError("registration requires origin or exactly one remote")
-    with local_lock(state_home() / "registry.lock"):
-        matched = match_project(home, urls)
-        if matched is None:
-            directory = home / "projects" / digest(remote)
-            directory.mkdir(parents=True, exist_ok=False)
-            try:
-                (directory / "agent-flow.config").write_text(initial_config_text(name or checkout.root.name, flavor))
-                sync_model_defaults(directory / "agent-flow.config")
-                write_json(directory / "project.json", {"schema_version": 1, "id": directory.name, "remotes": [remote]})
-            except Exception:
-                import shutil
-
-                shutil.rmtree(directory)
-                raise
+    with project_registration(checkout) as directory:
+        config = migrate_registered_config(directory)
+        if not config.exists() and not (directory / "project.json").exists():
+            write_bytes_atomic(config, initial_config_text(name or checkout.root.name, flavor).encode())
     token = OPTIONS.set(replace(OPTIONS.get(), mode="stealth"))
     try:
         return resolve_paths(checkout.root)

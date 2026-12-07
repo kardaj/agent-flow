@@ -99,6 +99,24 @@ def write_catalog(path: Path, repos: str = '[repos."example/library"]\n') -> Non
     path.write_text('schema_version = 1\n[orgs.example]\ntrunk = "main"\nprotected = ["release/*"]\n' + repos)
 
 
+def test_catalog_follows_selected_home_and_explicit_override(repo, operator, monkeypatch):
+    personal = operator.parent / "test-user"
+    monkeypatch.setenv("HOME", str(personal))
+    monkeypatch.delenv("AGENT_FLOW_REPOS_CONFIG")
+    legacy = personal / ".config/agent-flow/repos.toml"
+    legacy.parent.mkdir(parents=True)
+    write_catalog(legacy)
+    selected = operator.parent / "selected-home"
+    args = ("--home", str(selected), "commit")
+    assert "protected by catalog trunk" in flow(repo, *args, ok=False).stderr
+    portable = selected / "config/repos.toml"
+    portable.parent.mkdir(parents=True)
+    write_catalog(portable, '[repos."example/other"]\n')
+    assert "No changes to commit" in flow(repo, *args, ok=False).stderr
+    monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(legacy))
+    assert "protected by catalog trunk" in flow(repo, *args, ok=False).stderr
+
+
 def test_unlisted_commit_and_publish_uses_git_settings(repo: Path, operator: Path) -> None:
     (repo / "tracked").write_text("staged")
     (repo / "extra").write_text("untracked")

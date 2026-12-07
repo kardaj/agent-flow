@@ -45,10 +45,10 @@ def _declares_components(config: Path) -> bool:
 
 
 def _registered_components(remotes: dict[str, str]) -> bool:
-    from agent_flow.storage import match_project, work_home
+    from agent_flow.storage import match_project, registered_config, work_home
 
     try:
         matched = match_project(work_home(), remotes)
     except (OSError, ValueError):
         return False
-    return matched is not None and _declares_components(matched[0] / CONFIG_NAME)
+    return matched is not None and _declares_components(registered_config(matched[0]))

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
-from agent_flow.storage import normalize_remote
+from agent_flow.storage import normalize_remote, work_home
 
 NAME = re.compile(r"(?!(?:\.|\.\.|\.git)$)[A-Za-z0-9._-]+", re.IGNORECASE | re.ASCII)
 
@@ -80,11 +80,11 @@ class Catalog:
 
 
 def catalog_path() -> Path:
-    return (
-        Path(os.environ.get("AGENT_FLOW_REPOS_CONFIG", Path.home() / ".config/agent-flow/repos.toml"))
-        .expanduser()
-        .resolve()
-    )
+    if override := os.environ.get("AGENT_FLOW_REPOS_CONFIG"):
+        return Path(override).expanduser().resolve()
+    portable = work_home() / "config/repos.toml"
+    legacy = Path.home() / ".config/agent-flow/repos.toml"
+    return legacy if not portable.exists() and legacy.is_file() else portable
 
 
 def require_catalog() -> Catalog:

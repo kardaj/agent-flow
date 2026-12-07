@@ -4,6 +4,8 @@ Mechanics:
 - Apply changes in this order: write the intended config to a temporary file in the resolved workflow workspace, run `{{ agent_cli }} validate config --intended <path>{{ validate_flags }}`, replace `{{ paths.config }}` only when validation returns `ok: true`, then run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}Sync removes legacy Codex policy from the external config only; do not install files in the source checkout.{% else %}Sync removes legacy Codex policy, refreshes workflow directories and ignore entries, and removes retired installation files and managed repository instructions.{% endif %}
 
 - If validation or sync fails, report the failure and do not claim {{ completion_noun }} is complete.
+{% if config.paths.mode == "embedded" %}- The checked-out config is active. When the user wants to synchronize the portable copy, hand them the operator command `agent-flow config import` to copy this config to the work home or `agent-flow config apply` to bring the portable copy into this checkout.
+{% endif %}
 
 Policy facts:
 
