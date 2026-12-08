@@ -1,5 +1,25 @@
 # External review
 
+## Publishing a PR review
+
+To inspect feedback before posting it, run:
+
+```sh
+agent-flow pr-review https://github.com/qucit/datastore/pull/68 --dry-run --output ./review-68
+```
+
+Open `review-68/preview.md` to see inline findings, thread resolutions, and replies. Preview uses read access and requires no signing key. Choose a new output directory for each preview. Keep its contents together, including the saved review bundles.
+
+To post the reviewed feedback with your publishing credentials, run `agent-flow pr-review publish ./review-68`. This revalidates the saved bundles and compares the proposed writes against current GitHub state before posting. A changed revision, affected discussion, or edited preview requires a fresh dry run. Publishing a saved review runs no models and creates no checkout.
+
+`agent-flow pr-review https://github.com/OWNER/REPO/pull/NUMBER` runs the Kardaj code, architecture, and canonical-docs reviews concurrently for a configured `python-lib` or `python-backend` project. Run it from any directory. It fetches the PR’s base and head over SSH from `git@github.com:OWNER/REPO.git` into a temporary checkout. GitHub API calls use gh authentication. It loads the target's agent-flow configuration, Python standards, canonical documents, and test checklist.
+
+When the three passes produce candidate findings, a final pass uses `gpt-6.2-sol` with medium reasoning effort to compare them against the diff. It groups reports of the same defect, keeps independent findings, and drops claims that lack a concrete consequence at the proposed priority. Each surviving comment keeps a source finding's pass and location. Thread resolutions follow the original review decisions. The preview and direct publication both use the finalized findings. Publishing a saved preview reuses those decisions.
+
+The command requires Git, uv, a signed-in Codex CLI, and gh authenticated as the user publishing the review. Preview and publish with the same GitHub account. Publication requires pull request write access and permission to resolve threads. The account selected for `kardaj-hq/github-actions` needs read access to download the pinned shared action.
+
+After all three reviews validate, the command publishes inline findings and thread resolutions as your GitHub user. Findings carry an italic *Automated review* footer and a hidden personal review marker. Reruns recognize threads by the opening comment's author and marker, deduplicate findings across passes, and explain and resolve addressed threads. The same ownership check applies to automated resolution replies. A stale base or head stops publication. After a partial publication failure, rerun the same command to reconcile with the current threads.
+
 The implement/review loop is the local feedback loop. Feedback on the pushed branch, such as CI checks and pull request comments, is an external review that feeds the same loop. `agent-flow agent watch` waits for that feedback on GitHub and wakes the owner agent with one JSON summary; the agent triages it, records it in the workbook and fixes confirmed problems through the existing findings, review-resolution and implementation-gate steps. There is no new gate, workbook kind or setting.
 
 ## Command

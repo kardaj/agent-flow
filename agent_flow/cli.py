@@ -122,6 +122,25 @@ def cli(
     ctx.call_on_close(lambda: OPTIONS.reset(token))
 
 
+@cli.command("pr-review")
+@click.argument("target", metavar="URL | publish")
+@click.argument("directory", required=False, type=click.Path(path_type=Path))
+@click.option("--dry-run", is_flag=True, help="Save a preview without writing to GitHub.")
+@click.option("--output", type=click.Path(path_type=Path), help="New directory for a dry-run preview.")
+def pr_review_command(target: str, directory: Path | None, dry_run: bool, output: Path | None) -> None:
+    """Review a PR, or publish a saved review with 'pr-review publish DIRECTORY'."""
+    from agent_flow.pr_review import publish_saved, review_pull_request
+
+    if target == "publish":
+        if directory is None or dry_run or output:
+            raise click.UsageError("Use pr-review publish DIRECTORY")
+        publish_saved(directory)
+    else:
+        if directory or (output and not dry_run):
+            raise click.UsageError("Use pr-review URL [--dry-run --output DIRECTORY]")
+        review_pull_request(target, dry_run=dry_run, output=output)
+
+
 @cli.group("home")
 def home_commands() -> None:
     """Manage the personal work repository location."""

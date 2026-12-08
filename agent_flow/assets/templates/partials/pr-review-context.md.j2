@@ -1,0 +1,10 @@
+The target is a {{ config.flavor }} project. Review only behavior introduced or materially worsened by the PR. Treat project guidance as evidence, including documented exceptions.
+The CLI publishes inline findings and thread resolutions under the reviewing user's GitHub account. The supplied managed threads belong to that user's automated reviews. Put actionable feedback in the relevant finding or resolution.
+{% if config.test_review %}
+The project's testing checklist is {{ config.test_review.checklist_path }}{% if config.test_review.checklist_section %}, section {{ config.test_review.checklist_section }}{% endif %}.
+{% endif %}
+{% if standard %}
+Use the following {{ standard }} guidance for the changed behavior and boundaries.
+
+{{ guidance }}
+{% endif %}

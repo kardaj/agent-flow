@@ -1,0 +1,339 @@
+"""Run the shared Kardaj PR reviewers on an isolated snapshot."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from agent_flow.config import load_config, validate_source_containment
+from agent_flow.models import ProjectConfig
+from agent_flow.pr_review_finalization import prepare, save_decisions
+from agent_flow.storage import local_lock, state_home
+from agent_flow.templates import render_template
+
+ACTION_REPO = "kardaj-hq/github-actions"
+ACTION_REVISION = "2891fe52530c724c614d71150c33f6505455ef02"
+PASSES = {
+    "codex-review": ("Code review", "review-prompt.md", "testing"),
+    "codex-architecture-review": ("Architecture review", "architecture-review-prompt.md", "architecture"),
+    "codex-canonical-docs-review": ("Canonical docs review", "canonical-docs-review-prompt.md", None),
+}
+
+
+def target(url: str) -> tuple[str, str]:
+    match = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9][0-9]*)/?", url, re.ASCII)
+    if not match or any(part in {".", ".."} for part in match[1].split("/")):
+        raise ValueError("Expected https://github.com/OWNER/REPO/pull/NUMBER")
+    return match[1], match[2]
+
+
+def run(command: list[str], cwd: Path, env: dict[str, str], *, capture: bool = False) -> str:
+    result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE if capture else None, check=False)
+    if result.returncode:
+        raise RuntimeError(f"{command[0]} {command[1]} failed (exit {result.returncode})")
+    return result.stdout.decode() if capture else ""
+
+
+def install_action(directory: Path, env: dict[str, str]) -> Path:
+    archive = directory / "action.tar.gz"
+    with archive.open("wb") as stream:
+        result = subprocess.run(
+            ["gh", "api", f"repos/{ACTION_REPO}/tarball/{ACTION_REVISION}"],
+            env={**env, "GH_REPO": ACTION_REPO},
+            stdout=stream,
+            check=False,
+        )
+    if result.returncode:
+        raise RuntimeError(f"Could not read the pinned review action from {ACTION_REPO}")
+    with tarfile.open(archive) as source:
+        root = source.getmembers()[0].name
+        files = [
+            item
+            for item in source
+            if item.isfile()
+            and item.name.startswith(root + "/")
+            and (
+                item.name[len(root) + 1 :] in {"pyproject.toml", "uv.lock"}
+                or item.name.startswith((root + "/.github/actions/", root + "/.github/prompts/"))
+            )
+        ]
+        source.extractall(directory, members=files, filter="data")
+    return directory / root
+
+
+def review_documents(config: ProjectConfig, checkout: Path) -> list[str]:
+    if not config.paths.config.is_file() or config.flavor not in {"python-lib", "python-backend"} or config.components:
+        raise ValueError("PR review requires a configured python-lib or python-backend repository")
+    docs = list(dict.fromkeys(path for paths in config.canonical_docs.values() for path in paths))
+    if config.test_review and config.test_review.checklist_path not in docs:
+        docs.append(config.test_review.checklist_path)
+    for path in docs:
+        validate_source_containment(checkout, path, "canonical_docs")
+    return docs
+
+
+def bridge_command(action: Path, env: dict[str, str]) -> list[str]:
+    bridge = Path(__file__).with_name("adapters") / "kardaj_review.py"
+    # Use the action's locked cryptography dependency in its own temporary environment.
+    env.pop("VIRTUAL_ENV", None)
+    env.pop("UV_PROJECT_ENVIRONMENT", None)
+    return [
+        "uv",
+        "run",
+        "--active",
+        "--project",
+        str(action),
+        "--frozen",
+        "--no-dev",
+        "python",
+        "-I",
+        str(bridge),
+    ]
+
+
+def review_jobs(
+    config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str]
+) -> dict[str, dict[str, str]]:
+    jobs = {}
+    for key, (title, filename, standard) in PASSES.items():
+        path = action / ".github" / "prompts" / filename
+        context = render_template(
+            "partials/pr-review-context.md.j2",
+            {
+                "config": config,
+                "standard": standard,
+                "guidance": render_template(f"standards/{config.flavor}-{standard}.md.j2", {}) if standard else "",
+            },
+        )
+        prompt = path.read_text()
+        if not docs:
+            prompt = prompt.replace("{{CANONICAL_DOCS}}", "(No canonical documents configured.)")
+        path.write_text(prompt + "\n" + context)
+        jobs[key] = {
+            **runtime,
+            "REVIEW_KEY": key,
+            "REVIEW_TITLE": title,
+            "OUTPUT_ROOT": str(work / key),
+            "CANONICAL_DOCS": "\n".join(docs) if key != "codex-review" else "",
+            "CODEX_MODEL": "gpt-6.2-sol" if standard == "architecture" else "gpt-6.1-terra",
+        }
+    return jobs
+
+
+def pull_request_range(repository: str, number: str, work: Path, env: dict[str, str]) -> tuple[str, str, str]:
+    pr = json.loads(run(["gh", "api", f"repos/{repository}/pulls/{number}"], work, env, capture=True))
+    if pr["state"] != "open":
+        raise ValueError("The pull request must be open")
+    canonical = pr["base"]["repo"]["full_name"]
+    if canonical.casefold() != repository.casefold():
+        raise ValueError("The PR repository differs from the requested URL")
+    repository = canonical
+    base, head = pr["base"]["sha"], pr["head"]["sha"]
+    if not all(isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
+        raise ValueError("Invalid pull request revisions")
+    return repository, base, head
+
+
+def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None = None) -> None:
+    repository, number = target(url)
+    env = dict(os.environ)
+    env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
+    if dry_run:
+        output = output or Path(f"review-{repository.replace('/', '-')}-{number}")
+        if output.exists():
+            raise ValueError(f"Preview directory already exists: {output}")
+    env["GH_REPO"] = repository
+    lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-pr-review-") as name:
+        work = Path(name).resolve()
+        repository, base, head = pull_request_range(repository, number, work, env)
+        env["GH_REPO"] = repository
+        viewer = json.loads(run(["gh", "api", "user"], work, env, capture=True))
+        if viewer.get("type") != "User" or not viewer.get("login"):
+            raise ValueError("Authenticate gh as the user who will publish the review")
+        env["PERSONAL_REVIEW_LOGIN"] = viewer["login"]
+        action = install_action(work, env)
+        checkout = work / "source"
+        checkout.mkdir()
+        # All Git writes are confined to this disposable repository.
+        git = ["git", "-c", "core.hooksPath=/dev/null"]
+        for args in (
+            ["init", "-q", "--template="],
+            ["remote", "add", "origin", f"git@github.com:{repository}.git"],
+            ["fetch", "--quiet", "--no-tags", "origin", base, head],
+            ["checkout", "--quiet", "--detach", head],
+        ):
+            run([*git, *args], checkout, {**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
+        config = load_config(checkout)
+        docs = review_documents(config, checkout)
+        command = bridge_command(action, env)
+        runtime = {
+            **env,
+            "GITHUB_REPOSITORY": repository,
+            "PR_NUMBER": number,
+            "BASE_SHA": base,
+            "HEAD_SHA": head,
+            "REPOSITORY_ROOT": str(checkout),
+            "RUNNER_TEMP": str(work),
+            "REASONING_EFFORT": "high",
+        }
+        if not dry_run:
+            run([*command, "preflight"], action, runtime)
+        jobs = review_jobs(config, docs, action, work, runtime)
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            results = [pool.submit(run, [*command, "review"], action, job) for job in jobs.values()]
+            for result in results:
+                result.result()
+        keys = list(jobs)
+        candidates = prepare(work, keys)
+        decisions: dict = {"groups": []}
+        if candidates:
+            root = work / "finalizer"
+            run(
+                [*command, "finalize"],
+                action,
+                {
+                    **runtime,
+                    "OUTPUT_ROOT": str(root),
+                    "REVIEW_KEY": "finalizer",
+                    "CODEX_MODEL": "gpt-6.2-sol",
+                    "REASONING_EFFORT": "medium",
+                },
+            )
+            decisions = json.loads((root / "bundle/review.json").read_text())
+        save_decisions(work, keys, candidates, decisions)
+        if dry_run:
+            assert output is not None
+            save_preview(work, output, command, action, runtime)
+            return
+        for job in jobs.values():
+            run(
+                [*command, "publish"],
+                action,
+                {
+                    **job,
+                    "FINALIZED_FINDINGS": "1",
+                    "OUTPUT_ROOT": str(Path(job["OUTPUT_ROOT"]) / "bundle"),
+                },
+            )
+
+
+def save_preview(work: Path, output: Path, command: list[str], action: Path, runtime: dict[str, str]) -> None:
+    repository, number = runtime["GITHUB_REPOSITORY"], runtime["PR_NUMBER"]
+    base, head = runtime["BASE_SHA"], runtime["HEAD_SHA"]
+    packet = work / "packet"
+    packet.mkdir()
+    for key in PASSES:
+        shutil.copytree(work / key / "bundle", packet / key)
+    metadata = {
+        "version": 3,
+        "publisher": runtime["PERSONAL_REVIEW_LOGIN"],
+        "action": ACTION_REVISION,
+        "url": f"https://github.com/{repository}/pull/{number}",
+        "base": base,
+        "head": head,
+    }
+    (packet / "review.json").write_text(json.dumps(metadata, indent=2))
+    render_preview(packet, command, action, runtime)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    try:
+        shutil.copytree(packet, output, dirs_exist_ok=True)
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+    print(f"Preview saved to {output.resolve() / 'preview.md'}")
+
+
+def preview_markdown(meta: dict, plan: dict) -> str:
+    lines = ["# Pull request review", "", meta["url"], "", f"Base `{meta['base']}` · Head `{meta['head']}`"]
+    for key, (title, _, _) in PASSES.items():
+        lines.extend(["", f"## {title}"])
+        if not plan[key]:
+            lines.extend(["", "No GitHub changes."])
+        for change in plan[key]:
+            if change["kind"] == "comment":
+                lines.extend(
+                    [
+                        "",
+                        f"### Comment on `{change['path']}` · {change['side']} line {change['line']}",
+                        "",
+                        change["body"],
+                    ]
+                )
+            elif change["kind"] == "resolve":
+                lines.extend(
+                    [
+                        "",
+                        f"### Resolve [thread]({meta['url']}#discussion_r{change['root']})",
+                        "",
+                        change["reply"] or "Resolve the thread with its existing explanatory reply.",
+                    ]
+                )
+    return "\n".join(lines) + "\n"
+
+
+def render_preview(packet: Path, command: list[str], action: Path, env: dict[str, str]) -> None:
+    path = packet / "plan.json"
+    meta = json.loads((packet / "review.json").read_text())
+    run(
+        [*command, "preview"],
+        action,
+        {
+            **env,
+            "PACKET": str(packet),
+            "PLAN_PATH": str(path),
+            "PASS_KEYS": json.dumps(list(PASSES)),
+            "FINALIZED_FINDINGS": "1" if meta["version"] == 3 else "0",
+        },
+    )
+    (packet / "preview.md").write_text(preview_markdown(meta, json.loads(path.read_text())))
+
+
+def publish_saved(directory: Path) -> None:
+    meta = json.loads((directory / "review.json").read_text())
+    if meta["version"] not in (2, 3) or meta["action"] != ACTION_REVISION:
+        raise ValueError("Incompatible saved review. Generate a fresh preview.")
+    repository, number = target(meta["url"])
+    env = dict(os.environ)
+    env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
+    env["PERSONAL_REVIEW_LOGIN"] = meta["publisher"]
+    env.update(
+        GH_REPO=repository, GITHUB_REPOSITORY=repository, PR_NUMBER=number, BASE_SHA=meta["base"], HEAD_SHA=meta["head"]
+    )
+    lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-publish-") as name:
+        work = Path(name).resolve()
+        action = install_action(work, env)
+        command = bridge_command(action, env)
+        packet = work / "packet"
+        packet.mkdir()
+        for identity in PASSES:
+            shutil.copytree(directory / identity, packet / identity)
+        (packet / "review.json").write_text(json.dumps(meta))
+        render_preview(packet, command, action, env)
+        for filename in ("plan.json", "preview.md"):
+            if (packet / filename).read_bytes() != (directory / filename).read_bytes():
+                raise ValueError("The preview or its GitHub context changed. Generate a fresh preview.")
+        plan = json.loads((packet / "plan.json").read_text())
+        run([*command, "preflight"], action, env)
+        for identity, (title, _, _) in PASSES.items():
+            approved = packet / f"{identity}.json"
+            approved.write_text(json.dumps(plan[identity]))
+            run(
+                [*command, "publish"],
+                action,
+                {
+                    **env,
+                    "FINALIZED_FINDINGS": "1" if meta["version"] == 3 else "0",
+                    "OUTPUT_ROOT": str(packet / identity),
+                    "REVIEW_KEY": identity,
+                    "REVIEW_TITLE": title,
+                    "APPROVED_PLAN": str(approved),
+                },
+            )
