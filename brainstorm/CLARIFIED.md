@@ -786,12 +786,12 @@ For example, one generic `clarify.md.j2` can render differently for `swift-app`,
 
 Example source prompts should live outside this overview so `CLARIFIED.md` stays readable:
 
-- [Generic implementation workflow partial](example-prompts/partials/implementation-workflow.md)
-- [Python backend brief review prompt example](example-prompts/agent-flow-review-brief.python-backend.md)
-- [Swift app implement prompt example](example-prompts/agent-flow-implement.swift-app.md)
-- [Swift app review prompt example](example-prompts/agent-flow-review.swift-app.md)
-- [Python backend implement prompt example](example-prompts/agent-flow-implement.python-backend.md)
-- [Python backend diff quality gate example](example-prompts/agent-flow-review.python-backend.md)
+- [Generic implementation workflow partial](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/partials/implementation-workflow.md)
+- [Python backend brief review prompt example](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/agent-flow-review-brief.python-backend.md)
+- [Swift app implement prompt example](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/agent-flow-implement.swift-app.md)
+- [Swift app review prompt example](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/agent-flow-review.swift-app.md)
+- [Python backend implement prompt example](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/agent-flow-implement.python-backend.md)
+- [Python backend diff quality gate example](https://github.com/kardaj/agent-flow/blob/ada44cf30ba39a39025859b9f2d3607b7b3a35fa/brainstorm/example-prompts/agent-flow-review.python-backend.md)
 
 ### Clarify prompt contract
 

@@ -12,6 +12,7 @@ dependencies = [
     "click",
     "harness-manifest",
     "jinja2",
+    "markdown-it-py>=3,<5",
     "tomlkit",
     "pydbml>=1.2.1",
 ]

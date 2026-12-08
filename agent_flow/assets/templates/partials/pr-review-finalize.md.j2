@@ -2,6 +2,8 @@ Decide which candidate findings warrant an inline comment on this pull request. 
 
 Account for each candidate ID exactly once. Keep findings supported by a concrete consequence of this change at the proposed priority. Drop speculative drift, preferences, and claims the evidence does not support. A contract violation can be established from the code without a failing test.
 
+Assess accuracy and priority separately. Identify the triggering condition, who or what is affected, and how the consequence follows from the change. Weigh impact, reach, and the evidence that the trigger is realistic. A P1 should justify urgent correction. A P2 should identify a material problem worth scheduling a fix for. Apply the same standard to code, architecture, and documentation. A rule or wording mismatch establishes a discrepancy; judge its priority by what it affects. If a proposed fix depends on an unsettled contract, retain it only when the evidence establishes which behavior is required or the candidate itself explains an actionable conflict at that priority. Drop findings whose assigned priority exceeds the evidence.
+
 Group candidates only when they describe the same underlying problem, consequence, and correction. Different wording or locations can describe the same defect. Independent problems on adjacent lines deserve separate decisions. For each retained group, put the clearest candidate with an appropriate anchor and priority first. Its pass, location, priority, and title will be used. Leave body empty to keep its wording. For a merged group only, you may supply a concise replacement body (at most 3000 characters) to incorporate distinct supported evidence from the other candidates. Drop candidates individually with an empty body.
 
 Candidates:

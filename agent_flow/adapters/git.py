@@ -185,6 +185,19 @@ class SubprocessGitAdapter:
             _validate_workspace_path(path)
         return entries
 
+    def tree_files(self, commit: str) -> dict[str, str]:
+        """Map snapshot paths to regular-file blob IDs; keep links and submodules opaque."""
+        files = {}
+        for entry in self._workspace_entries(["ls-tree", "-rz", commit]):
+            metadata, path = entry.split("\t", 1)
+            mode, _, oid = metadata.split()
+            _validate_workspace_path(path)
+            files[path] = oid if mode in {"100644", "100755"} else ""
+        return files
+
+    def blob_text(self, oid: str) -> str:
+        return self._workspace_result(["cat-file", "blob", oid]).stdout
+
     def workspace_gitlinks(self) -> dict[str, str]:
         """Inspect gitlinks separately from regular files, rejecting conflicts."""
 

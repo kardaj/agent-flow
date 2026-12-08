@@ -221,3 +221,33 @@ def test_root_command_launches_sol_in_project(setup_review) -> None:
     args = provider.args.read_text().splitlines()
     assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
+
+
+def test_ready_depends_on_references_outside_reviewed_pages(setup_review) -> None:
+    world, provider, author = setup_review
+    source = world.source / "README.md"
+    source.write_text("[Runbook](docs/run.md)\n")
+    commit = "c" * 40
+    world.checkouts[str(world.source)].update(
+        refs={"origin/develop": commit},
+        trees={commit: {"README.md": source.read_text(), "docs/run.md": "# Recovery\n"}},
+        files=["README.md", INDEX, TOPIC, "docs/run.md"],
+    )
+    world.save()
+    provider.complete(report())
+    reviewed = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
+    assert reviewed["state"] == "references_blocked"
+    assert reviewed["reference_check"]["findings"][0]["source"] == "README.md"
+    assert world.json(*REVIEW, "--status") == reviewed
+    runbook = world.source / "docs/run.md"
+    runbook.touch()
+    source.write_text("`docs/run.md` and `docs/example.md`\n")
+    assert world.json(*REVIEW, "--status")["state"] == "ready"
+    runbook.unlink()
+    blocked = world.json(*REVIEW, "--status")
+    assert blocked["state"] == "references_blocked"
+    assert [(f["kind"], f["blocking"]) for f in blocked["reference_check"]["findings"]] == [
+        ("removed_literal", True),
+        ("literal", False),
+    ]
+    assert provider.calls.read_text().splitlines() == ["launch"]

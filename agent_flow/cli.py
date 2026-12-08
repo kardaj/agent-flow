@@ -931,6 +931,18 @@ def agent_validate_all() -> None:
     _json(validate_all(_config()).to_dict())
 
 
+@agent_validate.command("docs")
+@click.option("--base", help="Local Git ref to compare with the current checkout.")
+def agent_validate_docs(base: str | None) -> None:
+    """Report blocking and advisory findings for local documentation references."""
+    from agent_flow.doc_refs import validate_docs
+
+    report = validate_docs(_config().paths, base)
+    _json(report)
+    if not report["ok"]:
+        raise click.exceptions.Exit(1)
+
+
 @agent_validate.command("brief")
 @click.argument("brief")
 def agent_validate_brief(brief: str) -> None:
@@ -1083,6 +1095,7 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
 
 
 @agent_review.command("behaviors")
+@click.option("--base", help="Local comparison ref for the documentation reference check.")
 @click.option(
     "--author-report", type=click.Path(path_type=Path, dir_okay=False), help="Sol's source verification report."
 )
@@ -1092,7 +1105,7 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
     "--status", "status_only", is_flag=True, help="Show the latest recorded review and its current freshness."
 )
 def agent_review_behaviors(
-    author_report: Path | None, follow_up: str | None, blind_after: str | None, status_only: bool
+    author_report: Path | None, follow_up: str | None, blind_after: str | None, status_only: bool, base: str | None
 ) -> None:
     """Review a frozen behavior reference with the canned Luna reviewer."""
 
@@ -1101,7 +1114,7 @@ def agent_review_behaviors(
         if status_only:
             if author_report is not None or follow_up is not None or blind_after is not None:
                 raise ValueError("--status takes no review inputs")
-            _json(behavior_review_status(config.paths))
+            _json(behavior_review_status(config.paths, base))
             return
         if blind_after is not None and (author_report is not None or follow_up is not None):
             raise ValueError("--blind-after uses the prior follow-up as its only review input")
@@ -1121,6 +1134,7 @@ def agent_review_behaviors(
                 author_report=author_report,
                 follow_up=follow_up,
                 blind_after=blind_after,
+                base=base,
             )
         )
     except (OSError, ValueError, RuntimeError) as exc:

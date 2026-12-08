@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, resolve_executable
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
+from agent_flow.doc_refs import validate_docs
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, array_schema, enum_schema, object_schema, validate_report_schema
 from agent_flow.storage import check_write_paths, local_lock, read_json, write_json
@@ -60,14 +61,27 @@ def _current_fingerprint(root: Path) -> str | None:
         return None
 
 
-def review_status(paths: ProjectPaths) -> dict[str, Any]:
+def _check_references(paths: ProjectPaths, record: dict[str, Any], base: str | None) -> dict[str, Any]:
+    if record["state"] not in {"ready", "references_blocked"}:
+        return record
+    result = validate_docs(paths, base or record.get("reference_base"))
+    record = dict(record)
+    if result["ok"]:
+        record["state"] = "ready"
+        record.pop("reference_check", None)
+    else:
+        record.update(state="references_blocked", reference_check=result)
+    return record
+
+
+def review_status(paths: ProjectPaths, base: str | None = None) -> dict[str, Any]:
     latest = record_directory(paths) / "latest.json"
     if not latest.is_file():
         return {"state": "unreviewed", "record_directory": str(latest.parent)}
     record = read_json(latest)
     if _current_fingerprint(paths.root) != record["fingerprint"]:
         record["state"] = "stale"
-    return record
+    return _check_references(paths, record, base)
 
 
 def _previous_review(directory: Path, review_id: str) -> dict[str, Any]:
@@ -144,6 +158,7 @@ def review_behaviors(
     author_report: Path | None,
     follow_up: str | None,
     blind_after: str | None,
+    base: str | None = None,
 ) -> dict[str, Any]:
     directory = record_directory(paths)
     latest = directory / "latest.json"
@@ -159,7 +174,8 @@ def review_behaviors(
             if prior["state"] != "needs_blind_review" or prior["fingerprint"] != fingerprint:
                 raise ValueError("blind confirmation requires a passing follow-up for the current draft")
             if saved := _saved_blind_review(latest, blind_after):
-                return saved
+                return _check_references(paths, saved, base)
+            base = base or prior.get("reference_base")
             source_report = prior["source_report"]
         else:
             if author_report is None:
@@ -167,6 +183,7 @@ def review_behaviors(
             source_report, response = _source_report(author_report, follow_up=follow_up is not None)
             if follow_up:
                 prior = _previous_review(directory, follow_up)
+                base = base or prior.get("reference_base")
                 if prior["state"] != "revise":
                     raise ValueError("follow-up requires a review with blocking findings")
                 inputs["follow_up"] = {"previous_review": prior["report"], "author_response": response}
@@ -199,7 +216,7 @@ def review_behaviors(
             state = "stale"
         review_id = uuid4().hex
         record_path = directory / f"{review_id}.json"
-        record = {
+        record: dict[str, Any] = {
             "schema_version": 1,
             "id": review_id,
             "state": state,
@@ -211,7 +228,9 @@ def review_behaviors(
             "source_report": source_report,
             "report": report,
             "record_path": str(record_path),
+            "reference_base": base,
         }
+        record = _check_references(paths, record, base)
         check_write_paths(paths, record_path)
         write_json(record_path, record)
         write_json(latest, record)

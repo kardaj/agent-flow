@@ -313,6 +313,21 @@ elif args == ["symbolic-ref", "--quiet", "HEAD"]:
 elif args == ["remote"]: print("\\n".join(data["remotes"]))
 elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
 elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
+    ref = args[4].removesuffix("^{commit}")
+    commit = data.get("refs", {}).get(ref, data["head"] if ref == "HEAD" else None)
+    if not commit: sys.exit(1)
+    print(commit)
+elif args[:2] == ["ls-tree", "-rz"]:
+    import hashlib
+    for path, content in data.get("trees", {}).get(args[2], {}).items():
+        oid = hashlib.sha256(content.encode()).hexdigest()
+        sys.stdout.write("100644 blob " + oid + "\\t" + path + "\\0")
+elif args[:2] == ["cat-file", "blob"]:
+    import hashlib
+    content = next((v for tree in data.get("trees", {}).values() for v in tree.values() if hashlib.sha256(v.encode()).hexdigest() == args[2]), None)
+    if content is None: sys.exit(1)
+    sys.stdout.write(content)
 elif args == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
     sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", [])))
 elif args[:2] == ["config", "--get"]:

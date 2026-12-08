@@ -125,6 +125,18 @@ Paused attempts remain selected but cannot launch implementation until resumed. 
 
 Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change or relevant file change invalidates affected evidence.
 
+## Checking documentation references in a repository
+
+Run `agent-flow agent validate docs --base origin/develop` to compare the working checkout, including untracked, non-ignored pages, with a local Git snapshot. The checker reads all Markdown and reStructuredText pages and the selected project configuration. This includes incoming links from pages outside the canonical document list. In a workspace, run from a member with an explicit storage mode.
+
+Every explicit local link, image and canonical document path must resolve in the current checkout. A missing file or linked Markdown heading blocks validation even if it was already missing at the base. Repair the link or remove it when it no longer serves the reader. External URLs are outside the local check.
+
+The JSON report lists each finding's source file, line, target, reason and kind. The `blocking` field determines whether validation fails (exit 1). The `introduced` field indicates whether the finding is new relative to the base. An inline path literal also blocks if its target file disappeared since the base (`removed_literal`). Other unresolved inline literals are advisory because documentation often names examples or files generated at runtime.
+
+The default comparison uses the catalog's remote trunk, then for uncataloged repositories the locally recorded remote HEAD or HEAD. An empty repository has an empty baseline. An explicitly requested or catalog-selected ref must be available locally.
+
+Behavior review checks references before returning `ready`, including when reading an existing review's status. A passing reader review with blocking findings returns `references_blocked` and includes the findings. After repairing references outside the reviewed pages, check status again to reuse the existing reader review. Use `--base` on the review command to select the same comparison for later rounds and status checks.
+
 ## Multi-repository storage
 
 A [workspace](workspaces.md) holds separate member clones under the configured workspace root. The work home keeps its portable record, briefs and executions under `workspaces/<id>/`. Each execution retains its brief snapshot and workbook. The machine-local workspace state holds the clone path, execution bindings, review gates and watch state. Workspace discovery takes precedence inside the workspace directory and its clones. Use `--workspace <id>` from another directory or choose a member configuration with an explicit `--mode` or `--config`.
