@@ -1086,12 +1086,9 @@ def agent_review_behaviors(
             return
         if blind_after is not None and (author_report is not None or follow_up is not None):
             raise ValueError("--blind-after uses the prior follow-up as its only review input")
-        command = resolve_executable(config.adapters.codex.command, config.paths.root)
-        if command is None:
-            raise AgentCliCommandNotFoundError(config.adapters.codex.command)
         invocation = AgentCliInvocation(
             adapter="codex",
-            command=command,
+            command=config.adapters.codex.command,
             args=codex_review_args(["--skip-git-repo-check"], LUNA.model, LUNA.effort),
             prompt=render_prompt(config, "review-behaviors"),
             mode="review-behaviors",

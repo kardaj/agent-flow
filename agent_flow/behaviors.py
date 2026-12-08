@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
 
-from agent_flow.adapters.agent_cli import AgentCliInvocation
+from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, resolve_executable
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, array_schema, enum_schema, object_schema, validate_report_schema
@@ -76,6 +76,22 @@ def _previous_review(directory: Path, review_id: str) -> dict[str, Any]:
     return read_json(directory / f"{review_id}.json")
 
 
+def _saved_blind_review(latest: Path, parent_id: str) -> dict[str, Any] | None:
+    current = read_json(latest) if latest.exists() else {}
+    if current.get("kind") == "blind" and current.get("previous") == parent_id:
+        return current
+    for path in sorted(latest.parent.glob("*.json")):
+        if not re.fullmatch(r"[0-9a-f]{32}", path.stem):
+            continue
+        record = read_json(path)
+        if record.get("kind") == "blind" and record.get("previous") == parent_id:
+            # Recover a result saved just before the latest-record write was interrupted.
+            if current.get("id") == parent_id or not current:
+                write_json(latest, record)
+            return record
+    return None
+
+
 def _source_report(path: Path, *, follow_up: bool) -> tuple[str, str]:
     text = path.read_text(encoding="utf-8")
     header, _, body = text.lstrip().partition("\n")
@@ -89,10 +105,23 @@ def _source_report(path: Path, *, follow_up: bool) -> tuple[str, str]:
     return text, response
 
 
+def _validate_assessments(report: dict[str, Any]) -> None:
+    for row in report["coverage"]:
+        for field in ("question", "assessment"):
+            if not row[field].strip():
+                raise ValueError(f"{row['path']}: behavior review {field} must be nonblank")
+    for field in ("reader_priorities", "repetition"):
+        if not report[field].strip():
+            raise ValueError(f"behavior review {field} must be nonblank")
+    if any(not row["reason"].strip() for row in report["recheck"]):
+        raise ValueError("each behavior recheck reason must be nonblank")
+
+
 def _validate_report(report: Any, documents: dict[str, str], prior_findings: list[dict[str, str]]) -> None:
     validate_report_schema(report, REVIEW_SCHEMA, label="behavior review")
     if sorted(row["path"] for row in report["coverage"]) != sorted(documents):
         raise ValueError("the behavior review must cover every supplied page exactly once")
+    _validate_assessments(report)
     findings = report["findings"]
     ids = [row["id"] for row in findings]
     if len(ids) != len(set(ids)) or any(not all(field.strip() for field in row.values()) for row in findings):
@@ -129,6 +158,8 @@ def review_behaviors(
             prior = _previous_review(directory, blind_after)
             if prior["state"] != "needs_blind_review" or prior["fingerprint"] != fingerprint:
                 raise ValueError("blind confirmation requires a passing follow-up for the current draft")
+            if saved := _saved_blind_review(latest, blind_after):
+                return saved
             source_report = prior["source_report"]
         else:
             if author_report is None:
@@ -141,9 +172,17 @@ def review_behaviors(
                 inputs["follow_up"] = {"previous_review": prior["report"], "author_response": response}
                 prior_findings = prior["report"]["findings"]
 
+        command = resolve_executable(invocation.command, paths.root)
+        if command is None:
+            raise AgentCliCommandNotFoundError(invocation.command)
         with TemporaryDirectory(prefix="agent-flow-behavior-review-") as workspace:
             result = adapter.review(
-                replace(invocation, cwd=Path(workspace), prompt=invocation.prompt + "\n\n" + json.dumps(inputs)),
+                replace(
+                    invocation,
+                    command=command,
+                    cwd=Path(workspace),
+                    prompt=invocation.prompt + "\n\n" + json.dumps(inputs),
+                ),
                 REVIEW_SCHEMA,
             )
         if result.returncode or result.error or result.log_error:

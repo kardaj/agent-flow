@@ -122,6 +122,58 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     assert "requires a passing follow-up for the current draft" in stale_confirmation.stderr
 
 
+def test_blind_retry_returns_saved_result_and_preserves_latest_review(setup_review) -> None:
+    world, provider, author = setup_review
+    author.write_text(
+        "# Source check: VERIFIED\n## Reader-facing response\nCommit clarified.\n## Source coverage\nTests.\n"
+    )
+    provider.complete(report(revise=True), report(follow_up=True))
+    initial = world.json(*REVIEW, "--author-report", str(author))
+    parent = world.json(*REVIEW, "--follow-up", initial["id"], "--author-report", str(author))
+    blind = (*REVIEW, "--blind-after", parent["id"])
+    provider.complete(report(), returncode=1)
+    world.run(*blind, ok=False)
+    assert world.json(*REVIEW, "--status") == parent
+    provider.complete(report(revise=True))
+    completed = world.json(*blind)
+    assert completed["state"] == "revise"
+    provider.complete(report())
+    calls = provider.calls.read_bytes()
+    assert world.json(*blind) == completed
+    assert provider.calls.read_bytes() == calls
+    # Simulate interruption between the immutable result write and the latest-record write.
+    latest = Path(completed["record_path"]).with_name("latest.json")
+    latest.write_bytes(Path(parent["record_path"]).read_bytes())
+    assert world.json(*blind) == completed
+    assert world.json(*REVIEW, "--status") == completed
+    assert provider.calls.read_bytes() == calls
+    later = world.json(*REVIEW, "--author-report", str(author))
+    calls = provider.calls.read_bytes()
+    assert world.json(*blind) == completed
+    assert provider.calls.read_bytes() == calls
+    assert world.json(*REVIEW, "--status") == later
+
+
+@pytest.mark.parametrize("field", ["question", "assessment", "reader_priorities", "repetition", "reason"])
+def test_review_rejects_blank_assessment_text(setup_review, field: str) -> None:
+    world, provider, author = setup_review
+    author.write_text(
+        "# Source check: VERIFIED\n## Reader-facing response\nCommit clarified.\n## Source coverage\nTests.\n"
+    )
+    invalid = report(follow_up=True)
+    if field in {"question", "assessment"}:
+        invalid["coverage"][1][field] = " \t"
+    elif field == "reason":
+        invalid["recheck"][0][field] = " \t"
+    else:
+        invalid[field] = " \t"
+    provider.complete(report(revise=True), invalid)
+    previous = world.json(*REVIEW, "--author-report", str(author))
+    result = world.run(*REVIEW, "--follow-up", previous["id"], "--author-report", str(author), ok=False)
+    assert field in result.stderr
+    assert world.json(*REVIEW, "--status") == previous
+
+
 def test_review_change_during_independent_pass_leaves_stale_record(setup_review) -> None:
     world, provider, author = setup_review
     changing = provider.directory / "during"
