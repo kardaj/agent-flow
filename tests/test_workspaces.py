@@ -275,6 +275,11 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     git(repo, "config", "--unset-all", "remote.origin.pushurl")
     fetch_url = git(repo, "config", "remote.origin.url")
     other_url = "ssh://git@github.com/example/other.git"
+    # The journal is tracked, even though other execution artifacts are ignored.
+    git(repo, "add", "-f", str(workbook_path))
+    git(repo, "commit", "-m", "Track original workbook")
+    original_head = git(repo, "rev-parse", "HEAD")
+    tracked_workbook = git(repo, "show", "HEAD:changes/current/WORKBOOK.md")
     rewrite = f"url.{other_url}.pushInsteadOf"
     git(repo, "config", rewrite, fetch_url)
     assert "push destination" in flow(repo, "agent", command, ok=False).stderr
@@ -300,6 +305,10 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     workbook = (current / "WORKBOOK.md").read_text()
     assert f"Committed {reviewed}" in workbook
     assert f"Pushed {reviewed} to origin/feature" in workbook
+    assert git(remotes[0], "show", "feature:changes/current/WORKBOOK.md") == tracked_workbook
+    assert git(repo, "diff", "--name-only", "HEAD^", "HEAD") == "tracked"
+    assert "No changes to commit" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == reviewed
     assert "Failed" in workbook
 
     # A Git read used only to describe the newly created commit can fail.
@@ -621,18 +630,24 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
 
 
 def test_agent_publication_refuses_workspace_promoted_after_resolution(workspace_root, monkeypatch):
-    from agent_flow.cli import _config
+    from agent_flow.storage import local_lock
 
     root = Path(create_workspace(workspace_root)["path"])
     monkeypatch.chdir(root)
-    config = _config()
-    objective = config.paths.current / "objective.md"
+    objective = Path(json.loads(flow(root, "agent", "paths").stdout)["current"]) / "objective.md"
     objective.parent.mkdir(parents=True, exist_ok=True)
     objective.write_text("Publish reviewed members")
     (root / "infra/tracked").write_text("reference edit")
-    flow(root, "workspace", "add", "feature-work", "--repo", "example/infra")
-    monkeypatch.setattr("agent_flow.cli._config", lambda: config)
-    result = CliRunner().invoke(cli, ["agent", "commit-and-publish", "--target", str(objective)])
+
+    def promote_before_lock(path):
+        flow(root, "workspace", "add", "feature-work", "--repo", "example/infra")
+        return local_lock(path)
+
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "commit-and-publish", "--target", str(objective)],
+        obj=CliAdapters(acquire_lock=promote_before_lock),
+    )
     assert result.exit_code and "workspace changed" in str(result.exception)
     assert not objective.with_name("objective.md.activity.md").exists()
     assert not git(root / "infra", "diff", "--cached")

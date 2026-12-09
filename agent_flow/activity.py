@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ContextManager, TextIO
@@ -43,14 +44,23 @@ def _destination(config: ProjectConfig, target: Path | None) -> Path | None:
     return destination
 
 
+@dataclass(frozen=True)
+class ActivityLog:
+    path: Path | None
+    record: Callable[[str], None]
+
+    def __call__(self, message: str) -> None:
+        self.record(message)
+
+
 @contextmanager
 def activity(
     config: ProjectConfig, command: str, target: Path | None, opener: ActivityOpener, warn: Callable[[str], None]
-) -> Iterator[Callable[[str], None]]:
+) -> Iterator[ActivityLog]:
     """Keep the original file open so a background watch cannot append to a replacement brief."""
     destination = _destination(config, target)
     if destination is None:
-        yield lambda _: None
+        yield ActivityLog(None, lambda _: None)
         return
     run = uuid4().hex[:12]
     stack = ExitStack()
@@ -75,7 +85,7 @@ def activity(
 
         record("Started.")
         try:
-            yield record
+            yield ActivityLog(destination, record)
         except Exception as exc:
             # External program diagnostics can contain authenticated remote URLs.
             record(str(exc) if isinstance(exc, ValueError) else f"Failed ({type(exc).__name__}); see command output.")

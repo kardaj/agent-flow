@@ -16,7 +16,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
-from agent_flow.activity import ActivityOpener, activity, open_activity, watch_result
+from agent_flow.activity import ActivityLog, ActivityOpener, activity, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -58,6 +58,7 @@ from agent_flow.practice_review import (
 )
 from agent_flow.project import Project
 from agent_flow.review_schema import ReportViolations
+from agent_flow.storage import LockOpener, local_lock
 from agent_flow.templates import render_template
 from agent_flow.workflow import (
     PROMPT_NAMES,
@@ -371,7 +372,7 @@ def _commit_checkout(
     force: bool,
     publish: bool,
     agent_operation: bool,
-    record: Callable[[str], None] | None,
+    record: ActivityLog | None,
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git import SubprocessGitAdapter
@@ -384,7 +385,13 @@ def _commit_checkout(
     if record:
         record(f"Checkout: {repository.key if repository else checkout.root} on {checkout.branch or 'detached HEAD'}.")
     target = preflight(checkout, repository, force=force, publish=publish, agent_operation=agent_operation)
-    subject = make_commit(target, writer, CodexSubjectGenerator(), report_subject=click.echo)
+    subject = make_commit(
+        target,
+        writer,
+        CodexSubjectGenerator(),
+        report_subject=click.echo,
+        activity_path=record.path if record else None,
+    )
     if subject is None:
         if not (
             agent_operation
@@ -777,7 +784,7 @@ def agent_commit_and_publish(target: Path | None) -> None:
     config = _config()
     workspace = config.workspace
     with (
-        workflow_lock(config, "publish") if workspace else nullcontext(),
+        workflow_lock(config, "publish", _adapters().acquire_lock) if workspace else nullcontext(),
         activity(config, "commit-and-publish", target, _adapters().activity_opener, _activity_warning) as record,
     ):
         catalog = require_catalog()
@@ -1876,26 +1883,33 @@ def agent_watch(target: Path | None) -> None:
     schema = SCHEMA_VERSION
     report: dict[str, Any] | None = None
 
+    watch: Watch | None = None
+
     def progress(message: str | WaitingForPush) -> None:
         click.echo(str(message), err=True)
-        if isinstance(message, WaitingForPush):
-            record(str(message))
+        if isinstance(message, WaitingForPush) and (
+            not managed or watch is None or message.target == watch.starting_target
+        ):
+            record(f"{message.target.repository} {message.target.branch}: {message}")
 
     try:
         config = _config()
         with activity(config, "watch", target, adapters.activity_opener, _activity_warning) as record:
+            managed = record.path == config.paths.current / "WORKBOOK.md"
             if config.workspace:
                 schema = WORKSPACE_SCHEMA_VERSION
                 report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
             else:
-                report = Watch(
+                watch = Watch(
                     config.paths,
                     SubprocessGitAdapter(config.paths.root),
                     adapters.github,
                     adapters.clock,
                     progress,
-                ).run()
-            record(watch_result(report))
+                )
+                report = watch.run()
+            if not managed or watch is None or watch.current_target == watch.starting_target:
+                record(watch_result(report))
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
         message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
         report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
@@ -2097,6 +2111,7 @@ class CliAdapters:
     clock: Clock = field(default_factory=SystemClock)
     codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
     activity_opener: ActivityOpener = field(default=open_activity)
+    acquire_lock: LockOpener = field(default=local_lock)
 
 
 def _adapters() -> CliAdapters:

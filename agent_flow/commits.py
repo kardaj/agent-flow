@@ -116,6 +116,7 @@ def make_commit(
     generator: SubjectGenerator,
     *,
     report_subject: Callable[[str], None] | None = None,
+    activity_path: Path | None = None,
 ) -> str | None:
     root = target.checkout.root
     git = SubprocessGitAdapter(root)
@@ -124,7 +125,7 @@ def make_commit(
     original_head = git.ref("HEAD")
     diff = git.staged_diff("--binary")
     if not diff and git.has_changes():
-        writer.stage_all(root)
+        writer.stage_all(root, activity_path)
         diff = git.staged_diff("--binary")
     if not diff:
         return None

@@ -1364,10 +1364,6 @@ def _write_summary(config: ProjectConfig, archive_dir: Path, brief: Any) -> None
 
 
 def _archive_optional_files(config: ProjectConfig, archive_dir: Path) -> None:
-    workbook = config.paths.current / "WORKBOOK.md"
-    if workbook.is_file():
-        shutil.copy2(workbook, archive_dir / workbook.name)
-
     if config.paths.artifacts_registry.exists():
         shutil.copy2(config.paths.artifacts_registry, archive_dir / config.paths.artifacts_registry.name)
 
@@ -1377,6 +1373,11 @@ def _archive_optional_files(config: ProjectConfig, archive_dir: Path) -> None:
 
     if config.paths.gate_dir.exists():
         shutil.copytree(config.paths.gate_dir, archive_dir / "gates")
+
+    # Preserve open watch handles when the completed brief leaves current/.
+    workbook = config.paths.current / "WORKBOOK.md"
+    if workbook.is_file():
+        workbook.rename(archive_dir / workbook.name)
 
 
 def _gate_record_path(config: ProjectConfig, gate_name: str, target: Path | None = None) -> Path:

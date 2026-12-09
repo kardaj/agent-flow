@@ -114,7 +114,7 @@ Agents start the watch as a background command and end their turn. Claude Code n
 
 ## Workflow
 
-During managed work, the agent publish and watch commands append timestamped activity entries to the active workbook. Entries from one invocation share an identifier. A publish records the commit and push outcomes; a watch records its start and the observed result. For ad hoc work, pass `--target <path>` to write the history beside that target in the resolved workflow workspace. The agent records its feedback triage separately.
+During managed work, the agent publish and watch commands append timestamped activity entries to the active workbook. Entries from one invocation share an identifier. Publication records commit and push outcomes and excludes its own journal from automatic staging. A watch records its start and feedback for its starting target. If the branch changes, the watch follows it and reports the result to the caller. If the brief finishes while the watch is running, its completed workbook receives feedback for the starting target. For ad hoc work, pass `--target <path>` to write the history beside that target in the resolved workflow workspace. The agent records its feedback triage separately.
 
 After verification and a fresh independent local review, the implementation workflow runs `agent-flow agent commit-and-publish` for eligible changes and starts `agent-flow agent watch` on the published branch. A local-only request or repository restriction takes precedence. If the catalog or branch policy prevents publication, the agent reports the reason and watches for the operator's push when available.
 

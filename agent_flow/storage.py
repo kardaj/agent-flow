@@ -7,7 +7,8 @@ import json
 import os
 import re
 import shlex
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -194,8 +195,11 @@ def local_lock(path: Path) -> Iterator[None]:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+LockOpener = Callable[[Path], AbstractContextManager[None]]
+
+
 @contextmanager
-def workflow_lock(config: ProjectConfig, purpose: str) -> Iterator[None]:
+def workflow_lock(config: ProjectConfig, purpose: str, acquire: LockOpener = local_lock) -> Iterator[None]:
     """Keep local workspace lifecycle and workflow writes in the same lock."""
     if not config.paths.external:
         yield
@@ -203,7 +207,7 @@ def workflow_lock(config: ProjectConfig, purpose: str) -> Iterator[None]:
     workspace = config.workspace
     state = config.paths.local_state
     assert state is not None
-    with local_lock(workspace.record.lock if workspace else state / f"{purpose}.lock"):
+    with acquire(workspace.record.lock if workspace else state / f"{purpose}.lock"):
         if workspace:
             from agent_flow.workspace_records import workspace_record
 
@@ -212,6 +216,23 @@ def workflow_lock(config: ProjectConfig, purpose: str) -> Iterator[None]:
             if current != workspace.record or not current.directory or not current.directory.is_dir():
                 raise ValueError(f"{workspace.record.id}: workspace changed while resolving the command; retry")
         yield
+
+
+def select_project_config(
+    root: Path, embedded: Path, options: StorageOptions
+) -> tuple[Path, CheckoutInfo | None, tuple[Path, dict, str] | None]:
+    explicit = options.config.expanduser().resolve() if options.config else None
+    if explicit is None and options.mode != "stealth" and (embedded.exists() or options.mode == "embedded"):
+        return embedded, None, None
+    checkout = SubprocessGitAdapter(root).checkout_info()
+    matched = match_project(work_home(), checkout.remotes) if checkout else None
+    if explicit is not None:
+        return explicit, checkout, matched
+    if matched:
+        return registered_config(matched[0]), checkout, matched
+    if options.mode == "stealth":
+        raise ValueError("repository is not registered; run agent-flow init --mode stealth")
+    return embedded, None, None
 
 
 def resolve_paths(root: Path) -> ProjectPaths:
@@ -225,17 +246,10 @@ def resolve_paths(root: Path) -> ProjectPaths:
         if workspace := select_workspace(root, options.workspace):
             return _workspace_paths(workspace)
     local = root / "agent-flow.config"
-    explicit = options.config.expanduser().resolve() if options.config else None
-    if options.mode != "stealth" and (local.exists() or options.mode == "embedded") and explicit is None:
+    config_path, checkout, matched = select_project_config(root, local, options)
+    if config_path == local and options.config is None:
         return ProjectPaths.from_root(root)
     home = work_home()
-    git = SubprocessGitAdapter(root)
-    checkout = git.checkout_info()
-    matched = match_project(home, checkout.remotes) if checkout else None
-    if matched is None and explicit is None:
-        if options.mode == "stealth":
-            raise ValueError("repository is not registered; run agent-flow init --mode stealth")
-        return ProjectPaths.from_root(root)
     if checkout is None:
         raise ValueError("stealth mode requires a Git checkout")
     root = checkout.root
@@ -249,7 +263,6 @@ def resolve_paths(root: Path) -> ProjectPaths:
         record = {"id": digest(remote)}
         directory = home / "projects" / record["id"]
     state = state_home() / digest(str(home)) / record["id"]
-    config_path = explicit or registered_config(directory)
     outside_checkout(root, home, state, directory, config_path)
     outside_checkout(
         root,

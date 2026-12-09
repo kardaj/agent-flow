@@ -8,7 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.config import config_from_data, validate_source_containment
 from agent_flow.models import ProjectConfig
 from agent_flow.pr_review import (
@@ -20,7 +19,7 @@ from agent_flow.pr_review import (
     review_temp_root,
     run_passes,
 )
-from agent_flow.storage import OPTIONS, match_project, registered_config, work_home
+from agent_flow.storage import OPTIONS, select_project_config
 
 
 def isolated_environment() -> dict[str, str]:
@@ -152,20 +151,12 @@ def materialize_submodules(root: Path, checkout: Path, *, working_tree: bool) ->
 
 
 def snapshot_config(root: Path, checkout: Path) -> ProjectConfig:
-    options = OPTIONS.get()
-    embedded = validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
-    path = options.config.expanduser() if options.config else None
-    if path is None and (options.mode == "embedded" or (embedded.exists() and options.mode != "stealth")):
-        path = embedded if embedded.exists() else None
-    elif path is None:
-        info = SubprocessGitAdapter(root).checkout_info()
-        match = match_project(work_home(), info.remotes) if info else None
-        if match:
-            path = registered_config(match[0])
-        elif options.mode == "stealth":
-            raise ValueError("repository is not registered; run agent-flow init --mode stealth")
-    if path is None:
-        return config_from_data(checkout, {})
+    embedded = checkout / "agent-flow.config"
+    path, _, _ = select_project_config(root, embedded, OPTIONS.get())
+    if path == embedded:
+        validate_source_containment(checkout, embedded.name, embedded.name)
+        if not path.exists():
+            return config_from_data(checkout, {})
     config = config_from_data(checkout, tomllib.loads(path.read_text(encoding="utf-8")))
     return replace(config, paths=replace(config.paths, config=path.resolve()))
 

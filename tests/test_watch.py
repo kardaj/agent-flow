@@ -750,7 +750,21 @@ def test_watch_logs_to_original_workbook_after_brief_is_archived(world):
     assert f"checks_finished, head {H1}" in archived.read_text()
 
 
+def test_watch_logs_completion_to_finished_brief(world):
+    brief = world.world.reviewed_brief("finish-while-watching")
+    world.run("agent", "implement", str(brief))
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    clock.at(1, lambda: world.run("finish"))
+    clock.at(2, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="success"))
+    assert world.report(clock)["head"] == H1
+    workbook = (Path(world.paths["done"]) / brief.stem / "WORKBOOK.md").read_text()
+    assert "Started." in workbook and f"checks_finished, head {H1}" in workbook
+
+
 def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_report(world: WatchWorld) -> None:
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     world.github.push(REPO, "other", H2)
@@ -772,6 +786,9 @@ def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_rep
     switched = result.stderr.index("Switched to example/project branch other (remote origin)")
     assert result.stderr.index(f"Waiting for a push: local work is not in {H2}") > switched
     assert "Waiting for a push" not in result.stderr[:switched]
+    workbook = (Path(world.paths["current"]) / "WORKBOOK.md").read_text()
+    assert "Started." in workbook
+    assert H2 not in workbook and H3 not in workbook
 
 
 def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_session(world: WatchWorld) -> None:

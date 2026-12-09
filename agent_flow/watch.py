@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class WaitingForPush:
+    target: Target
     head: str
 
     def __str__(self) -> str:
@@ -254,16 +255,19 @@ class Watch:
     def run(self) -> dict[str, Any]:
         started = self.clock.now()
         tracking: _Tracking | None = None
-        selected: Target | None = None
+        self.starting_target: Target | None = None
+        self.current_target: Target | None = None
         retry = _Retry(self.progress, "")
         while True:
             now = self.clock.now()
             target = read_target(self.git)
-            switched = selected is not None and selected != target
-            if selected != target:
+            if self.starting_target is None:
+                self.starting_target = target
+            switched = self.current_target is not None and self.current_target != target
+            if self.current_target != target:
                 tracking = None
                 retry = _Retry(self.progress, target.repository)
-                selected = target
+                self.current_target = target
             if now - started >= TIMEOUT:
                 tracking = tracking or _Tracking(
                     target, _load_previous(state_file(self.paths, target.branch), target.branch), []
@@ -320,7 +324,7 @@ class Watch:
             raise WatchError(str(exc)) from exc
         if adopted:
             return None
-        self.progress(WaitingForPush(remote))
+        self.progress(WaitingForPush(target, remote))
         return remote
 
     def _poll(

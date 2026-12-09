@@ -113,18 +113,53 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
         current_range_comment_concerns=lambda comments, config: comments,
         render_finding_body=str,
         publish_code_review_note=lambda api, config, report: api.rest("PATCH", "/pulls/11", {"body": "changed"}),
-        resolve_thread=lambda *args: None,
+        GitHubAPIError=RuntimeError,
+        RESOLVE_THREAD_MUTATION="mutation ResolveReviewThread",
+        fetch_thread=lambda api, thread_id: api.graphql("query Thread", {"id": thread_id})["node"],
+        require_current_range=lambda api, cfg: None,
     )
     client = ReviewGitHub(login)
+    config = SimpleNamespace(
+        repository="test-org/test-project",
+        pull_request_number=11,
+        head_sha="1" * 40,
+        base_sha="2" * 40,
+        review_key="code",
+        signing_private_key="",
+    )
+
+    def verify_ownership(thread, cfg):
+        assert publisher.is_owned_thread(thread, cfg.repository, cfg.pull_request_number, cfg.review_key)
+
+    publisher.verify_thread_ownership = verify_ownership
     calls = []
 
     def publish():
         calls.append("publish")
         publisher.publish_code_review_note(client, None, {})
+        client.thread.update(path="source.py", diffSide="RIGHT", originalLine=2)
+        root = client.thread["comments"]["nodes"][0]
+        root["author"] = {"login": login}
+        root["body"] = publisher.signed_finding_body(
+            "Original",
+            repository=config.repository,
+            pull_request=11,
+            review_key="code",
+            base_sha=config.base_sha,
+            head_sha=config.head_sha,
+            path="source.py",
+            side="RIGHT",
+            line=2,
+        )
+        assert publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
 
     publisher.main = publish
     review = SimpleNamespace(
-        PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset(), THREADS_QUERY="author { login }"
+        PR_REVIEW_KEYS=(),
+        PROMPT_FILES={},
+        CANONICAL_DOC_REVIEW_KEYS=frozenset(),
+        THREADS_QUERY="author { login }",
+        comment_nodes=lambda thread: thread["comments"]["nodes"],
     )
     monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", login)
     monkeypatch.delenv("APPROVED_PLAN", raising=False)
@@ -134,7 +169,11 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
     with pytest.raises(ValueError, match="publisher who prepared"):
         kardaj_review.run_github_mode(*args)
     assert calls == ["publish"]
-    assert client.writes == []
+    assert [(method, path) for method, path, _ in client.writes] == [
+        ("POST", "/repos/test-org/test-project/pulls/11/comments/11/replies"),
+        ("graphql", publisher.RESOLVE_THREAD_MUTATION),
+    ]
+    assert publisher.unsigned_comment_body(client.writes[0][2]["body"]) == "Addressed in `1111111`.\n\nFixed."
 
 
 @pytest.fixture
@@ -496,6 +535,9 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
             git("config", "--global", "url.https://github.com/example/.insteadOf", "test-alias:")
             git("config", "--global", "url.https://github.com/other/.insteadOf", "https://github.com/example/")
             options = ["--mode", "stealth"]
+        if selection in {"registered", "external"}:
+            (repo / "agent-flow.config").symlink_to(tmp_path / "outside.config")
+            (tmp_path / "outside.config").write_text("unselected")
     else:
         (repo / "integration").touch()
         git("add", "integration")
@@ -581,9 +623,11 @@ def execute(key):
         diff = (Path(os.environ["OUTPUT_ROOT"]) / "bundle/inputs/review.diff").read_text()
         if "+only in the working tree" in diff:
             finding["path"] = "fresh file"
-    result = {"findings": [finding] if key == "codex-review" else []}
+    dropped = {**finding, "title": "Discarded candidate", "body": "Discard this explanation."}
+    related = {**finding, "title": "Related candidate"}
+    result = {"findings": [finding, dropped, related] if key == "codex-review" else []}
     if key == "finalizer":
-        result = {"groups": [{"ids": [0], "keep": True, "body": ""}]}
+        result = {"groups": [{"ids": [0, 2], "keep": True, "body": "Finalized explanation."}, {"ids": [1], "keep": False, "body": ""}]}
     Path(os.environ["OUTPUT_LAST_MESSAGE"]).write_text(json.dumps(result))
     return SimpleNamespace(status="success")
 """)
@@ -641,7 +685,8 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
     assert saved.stat().st_mode & 0o077 == 0
     preview_text = (saved / "preview.md").read_text()
     assert preview_text.count("No findings.") == (3 if branch else 2)
-    assert "[P2] Feature issue" in preview_text
+    assert "[P2] Feature issue" in preview_text and "Finalized explanation." in preview_text
+    assert "Discarded candidate" not in preview_text and "Check the new line." not in preview_text
     expected_path = "feature" if branch else "fresh file"
     assert f"`{expected_path}` · RIGHT line 1" in preview_text
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
