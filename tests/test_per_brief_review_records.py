@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from fakes import WorkflowWorkspace
+
 from agent_flow.project import Project
 
 
@@ -58,33 +60,6 @@ def _disable_start_branches(root: Path) -> None:
         config.write("\n[git]\ncreate_branch_on_start = false\n")
 
 
-def test_cli_init_lists_queued_review_gate_in_gitignore(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "example"\n')
-    source_root = Path(__file__).resolve().parents[1]
-    env = os.environ.copy()
-    env["PYTHONPATH"] = f"{source_root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(source_root)
-    result = subprocess.run(
-        [
-            "agent-flow",
-            "init",
-            "--name",
-            "Example",
-            "--flavor",
-            "python-lib",
-            "--no-agent",
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    entries = (tmp_path / ".gitignore").read_text().splitlines()
-    assert "changes/current/" in entries
-    assert "changes/briefs/.gates/" in entries
-
-
 def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     a = project.new_change("first")
@@ -93,7 +68,9 @@ def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path
     b_record = _mark(tmp_path, b.path, "review-b")
     before = a_record.read_bytes()
     b_before = b_record.read_bytes()
-    assert a_record != b_record
+    assert a_record == tmp_path / "changes/briefs/.gates" / f"{a.id}.json"
+    assert b_record == tmp_path / "changes/briefs/.gates" / f"{b.id}.json"
+    assert not (tmp_path / ".agent-flow/gates").exists()
     assert _status(tmp_path, a.path)["state"] == "QUALITY_GATE_FRESH"
     assert _status(tmp_path, b.path)["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "validate", "brief-review", a.id)["state"] == "QUALITY_GATE_FRESH"
@@ -392,73 +369,43 @@ def test_sync_leaves_legacy_record_for_current_or_nonqueued_target(tmp_path: Pat
 
 
 def test_brief_gate_files_do_not_stale_implementation_review(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    brief = project.new_change("first")
-    (tmp_path / "changes/current/CHANGE.md").write_text("current\n")
-    (tmp_path / "agent-flow.config").write_text(
-        (tmp_path / "agent-flow.config").read_text() + "\n[integration]\nmanage_gitignore = false\n"
-    )
-    # The Git fake reports this record as tracked even though .gitignore management is disabled.
-    fake_bin = tmp_path / "fake-bin"
-    fake_bin.mkdir()
-    fake_git = fake_bin / "git"
-    fake_git.write_text(
-        '#!/bin/sh\nif [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
-        'if [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n'
-    )
-    fake_git.chmod(0o755)
-    (tmp_path / "fake-git-tracked-files").write_bytes(b"changes/briefs/.gates/0001-first.json\0")
-    marked = _cli(
-        tmp_path,
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "implementation-review",
-        "--target",
-        "changes/current/CHANGE.md",
-        "--review-agent-id",
-        "review-implementation",
-        git_bin=fake_bin,
-    )
-    assert marked.returncode == 0, marked.stderr
-    _mark(tmp_path, brief.path, "review-brief")
-    status = _cli(tmp_path, "agent", "gate", "status", "--gate", "implementation-review", git_bin=fake_bin)
-    assert status.returncode == 0, status.stderr
-    assert json.loads(status.stdout)["state"] == "QUALITY_GATE_FRESH"
+    world = WorkflowWorkspace(tmp_path)
+    world.run("init", "--no-agent")
+    brief = Path(world.run("new", "first").stdout.strip())
+    target = world.source / "changes/current/CHANGE.md"
+    target.write_text("current\n")
+    with (world.source / "agent-flow.config").open("a") as config:
+        config.write("\n[integration]\nmanage_gitignore = false\n")
+    world.set_files("changes/briefs/.gates/0001-first.json")
+    world.mark("implementation-review", target)
+
+    world.mark("brief-review", brief)
+
+    status = world.json("agent", "gate", "status", "--gate", "implementation-review")
+    assert status["state"] == "QUALITY_GATE_FRESH"
 
 
 def test_explicit_queued_record_target_stales_after_review_update(tmp_path: Path) -> None:
-    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
-    brief = project.new_change("first")
-    record = _mark(tmp_path, brief.path, "review-a")
-    fake_bin = tmp_path / "fake-bin"
-    fake_bin.mkdir()
-    fake_git = fake_bin / "git"
-    fake_git.write_text(
-        '#!/bin/sh\nif [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
-        'if [ "$1" = ls-files ]; then cat fake-git-tracked-files; exit 0; fi\nexit 1\n'
-    )
-    fake_git.chmod(0o755)
-    (tmp_path / "fake-git-tracked-files").write_bytes(f"{record.relative_to(tmp_path)}\0".encode())
-    marked = _cli(
-        tmp_path,
+    world = WorkflowWorkspace(tmp_path)
+    world.run("init", "--no-agent")
+    brief = Path(world.run("new", "first").stdout.strip())
+    record = Path(world.mark("brief-review", brief)["record"])
+    world.set_files(str(record.relative_to(world.source)))
+    world.mark("implementation-review", record)
+
+    world.json(
         "agent",
         "gate",
         "mark-clean",
         "--gate",
-        "implementation-review",
+        "brief-review",
         "--target",
-        str(record.relative_to(tmp_path)),
+        str(brief),
         "--review-agent-id",
-        "review-implementation",
-        git_bin=fake_bin,
+        "second-review",
     )
-    assert marked.returncode == 0, marked.stderr
-    _mark(tmp_path, brief.path, "review-b")
-    status = _cli(tmp_path, "agent", "gate", "status", "--gate", "implementation-review", git_bin=fake_bin)
-    assert status.returncode == 0, status.stderr
-    result = json.loads(status.stdout)
+
+    result = world.json("agent", "gate", "status", "--gate", "implementation-review")
     assert result["state"] == "QUALITY_GATE_REQUIRED"
     assert result["reason"] == "target_changed"
     assert result["workspace_changes"] is None

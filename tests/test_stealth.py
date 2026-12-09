@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -483,8 +482,7 @@ def test_sequence_resolves_current_brief_without_queued_source(workspace, mode):
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize("stored", ["queued", "archived"])
-@pytest.mark.parametrize("operation", ["validate", "implement"])
-def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
     brief = w.reviewed_brief("first")
@@ -498,14 +496,14 @@ def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_bri
     other.write_text(original.replace("0001-first", "0001-other"))
     current = w.json("agent", "current")
     before = {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()}
-    arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
     provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
-    result = w.run(*arguments, ok=False)
-    assert "ambiguous brief reference: 0001" in result.stderr
-    assert str(other) in result.stderr and str(Path(paths["current"]) / "CHANGE.md") in result.stderr
-    assert w.json("agent", "current") == current
-    assert Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes() == provider_before
-    assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
+    for arguments in (("agent", "validate", "brief", "0001"), ("implement", "0001")):
+        result = w.run(*arguments, ok=False)
+        assert "ambiguous brief reference: 0001" in result.stderr
+        assert str(other) in result.stderr and str(Path(paths["current"]) / "CHANGE.md") in result.stderr
+        assert w.json("agent", "current") == current
+        assert Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes() == provider_before
+        assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -619,17 +617,9 @@ def test_start_command_is_removed(workspace):
     w = workspace
     w.run("init", "--mode", "embedded", "--no-agent")
     result = w.run("start", "0001", ok=False)
-    assert "No such command 'start'" in result.stderr
-    assert "  start " not in w.run("--help").stdout
-    result = subprocess.run(
-        ["agent-flow", "start", "0001"],
-        cwd=w.source,
-        env=w.env,
-        text=True,
-        capture_output=True,
-    )
     assert result.returncode == 2
     assert "No such command 'start'" in result.stderr
+    assert "  start " not in w.run("--help").stdout
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

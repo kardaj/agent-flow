@@ -79,50 +79,58 @@ def assert_selection(provider: StructuredReviewProvider, model: str, effort: str
 @pytest.mark.parametrize(
     ("task", "command"), [(task, command) for task, commands in TASKS.items() for command in commands]
 )
-def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restoration(
+def test_task_aliases_launch_with_their_own_model_selection(
     policy_project: tuple[Path, StructuredReviewProvider], task: str, command: tuple[str, ...]
 ) -> None:
     root, provider = policy_project
     provider.complete(report(task))
     before = (root / "agent-flow.config").read_bytes()
     other_tasks = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "invalid-other-task" for other in TASKS if other != task}
-    default_model, default_effort = (
-        ("gpt-6.2-sol", "high") if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} else ("gpt-6-luna", "xhigh")
-    )
-    selection = OVERRIDES.get(task, "gpt-6.2-sol:high").split(":")
-    values = (
-        (None, "", "not:a:valid:value", "gpt-6-astra:high:fast", None)
-        if task == "ALIGNMENT"
-        else (None, OVERRIDES[task], None)
-    )
-    for override in values:
-        environment = {**other_tasks, **({f"AGENT_FLOW_CODEX_{task}_REVIEW": override} if override is not None else {})}
-        result = invoke(root, *command_arguments(task, command), **environment)
-        assert result.returncode == 0, result.stdout + result.stderr
-        model, effort = selection[:2] if override and task != "ALIGNMENT" else (default_model, default_effort)
-        tier = selection[2] if override and task != "ALIGNMENT" and len(selection) == 3 else None
-        assert_selection(provider, model, effort, tier)
-        assert "model=" not in result.stderr and "effort=" not in result.stderr
+    override = OVERRIDES.get(task, "ignored-model:medium:fast")
+    environment = {**other_tasks, f"AGENT_FLOW_CODEX_{task}_REVIEW": override}
+    result = invoke(root, *command_arguments(task, command), **environment)
+    assert result.returncode == 0, result.stdout + result.stderr
+    fields = ("gpt-6.2-sol:high" if task == "ALIGNMENT" else override).split(":")
+    model, effort = fields[:2]
+    tier = fields[2] if len(fields) == 3 else None
+    assert_selection(provider, model, effort, tier)
+    assert "model=" not in result.stderr and "effort=" not in result.stderr
+    assert (root / "agent-flow.config").read_bytes() == before
+    if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} and command[0] == "agent":
+        assert json.loads(result.stdout)["reviewer"] == {
+            "provider": "codex",
+            "model": model,
+            "effort": effort,
+            "session_id": "test-review-session",
+            "repair": None,
+        }
+    if task == "ALIGNMENT":
+        args = provider.args.read_text().splitlines()
+        assert f'agents.default_subagent_model="{model}"' in args
+        assert f'agents.default_subagent_reasoning_effort="{effort}"' in args
+        prompt = provider.prompt.read_text()
+        assert f"Documentation reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
+        assert f"Repository-alignment reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
+        assert "before waiting for either" in prompt
+        assert "Code/test checklist workers:" not in prompt  # No checklist is configured here.
+        rendered = invoke(root, "agent", "prompt", "alignment-review", **environment)
+        assert rendered.returncode == 0 and rendered.stdout.rstrip() in prompt
+
+    if command == TASKS[task][0]:
+        restored = invoke(root, *command_arguments(task, command), **other_tasks)
+        assert restored.returncode == 0, restored.stderr
+        if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"}:
+            assert_selection(provider, "gpt-6.2-sol", "high", None)
+        else:
+            assert_selection(provider, "gpt-6-luna", "xhigh", None)
         assert (root / "agent-flow.config").read_bytes() == before
-        if task in {"ALIGNMENT", "TESTING", "ARCHITECTURE"} and command[0] == "agent":
-            assert json.loads(result.stdout)["reviewer"] == {
-                "provider": "codex",
-                "model": model,
-                "effort": effort,
-                "session_id": "test-review-session",
-                "repair": None,
-            }
-        if task == "ALIGNMENT":
-            args = provider.args.read_text().splitlines()
-            assert f'agents.default_subagent_model="{model}"' in args
-            assert f'agents.default_subagent_reasoning_effort="{effort}"' in args
-            prompt = provider.prompt.read_text()
-            assert f"Documentation reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
-            assert f"Repository-alignment reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
-            assert "before waiting for either" in prompt
-            assert "Code/test checklist workers:" not in prompt  # No checklist is configured here.
-            rendered = invoke(root, "agent", "prompt", "alignment-review", **environment)
-            assert rendered.returncode == 0 and rendered.stdout.rstrip() in prompt
+
+
+@pytest.mark.parametrize("value", ["", "not:a:valid:value"])
+def test_alignment_ignores_invalid_model_overrides(value: str) -> None:
+    assert codex_task_selection("alignment-review", {"AGENT_FLOW_CODEX_ALIGNMENT_REVIEW": value}) == ModelDefaults(
+        "gpt-6.2-sol", "high"
+    )
 
 
 @pytest.mark.parametrize(

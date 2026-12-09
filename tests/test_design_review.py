@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -296,15 +297,34 @@ def test_each_capture_starts_empty_and_no_capture_reviews_the_last_capture(desig
     assert [row["image_count"] for row in reviewed["variants"]] == [2, 2, 2, 2]
 
 
-@pytest.mark.parametrize("command", [COMMANDS[0], COMMANDS[1]])
 @pytest.mark.parametrize(
-    ("environment", "config", "message"),
+    ("command", "environment", "config", "message"),
     [
-        ({"FAKE_CAPTURE_MODE": "fail"}, CONFIG, "exited with status 3"),
-        ({}, CONFIG.replace('"capture-ui"', '"missing-capture"'), "capture command not found: missing-capture"),
-        ({"FAKE_CAPTURE_SKIP": "narrow-dark"}, CONFIG, "variants have no images: narrow-dark"),
-        ({}, CONFIG.replace("docs/BEHAVIORS.md", "docs/MISSING.md"), "docs/MISSING.md does not exist"),
-        ({}, CONFIG.replace("docs/BEHAVIORS.md", "docs/folder.md"), "docs/folder.md is a directory"),
+        (("design-review",), {"FAKE_CAPTURE_MODE": "fail"}, CONFIG, "exited with status 3"),
+        (
+            ("agent", "design-review"),
+            {},
+            CONFIG.replace('"capture-ui"', '"missing-capture"'),
+            "capture command not found: missing-capture",
+        ),
+        (
+            ("agent", "design-review"),
+            {"FAKE_CAPTURE_SKIP": "narrow-dark"},
+            CONFIG,
+            "variants have no images: narrow-dark",
+        ),
+        (
+            ("design-review",),
+            {},
+            CONFIG.replace("docs/BEHAVIORS.md", "docs/MISSING.md"),
+            "docs/MISSING.md does not exist",
+        ),
+        (
+            ("agent", "design-review"),
+            {},
+            CONFIG.replace("docs/BEHAVIORS.md", "docs/folder.md"),
+            "docs/folder.md is a directory",
+        ),
     ],
 )
 def test_capture_and_document_failures_stop_before_the_provider(
@@ -391,35 +411,37 @@ def test_status_precedence_is_reported(
     assert report["status"] == expected and report["reviews"]["taste"]["reviewer"]["repair"] is None
 
 
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        lambda report: report["screenshots"].pop(),
-        lambda report: report["screenshots"].append({**report["screenshots"][0], "path": "wide-light/invented.png"}),
-        lambda report: report["screenshots"][0].update(variant="narrow-dark"),
-        lambda report: report["findings"].append(finding(screenshots=["wide-light/unknown.png"])),
-        lambda report: report["findings"].append(finding(variants=["tablet-light"])),
-        lambda report: report["documents"].pop(),
-        lambda report: report["screenshots"].append(dict(report["screenshots"][0])),
-        lambda report: report["documents"].append(dict(report["documents"][0])),
-        lambda report: report["findings"].append(finding(screenshots=[])),
-        lambda report: report.update(status="needs work"),
-        lambda report: report["findings"].append(finding("guidance conflict")),
-        lambda report: report["findings"].append(finding("missing state", screenshots=[], variants=[])),
-        lambda report: report["screenshots"][0].update(status="unreadable"),
-    ],
-)
-def test_invalid_reports_get_one_repair_then_fail(design: DesignWorld, invalid: Any) -> None:
+def test_design_review_reports_the_violation_and_accepts_a_corrected_report(design: DesignWorld) -> None:
     broken = design_report()
-    invalid(broken)
+    missing = broken["screenshots"].pop()["path"]
     design.provider.complete(broken, design_report())
-    repaired = json.loads(design.run("agent", "design-review").stdout)
-    assert repaired["reviews"]["taste"]["reviewer"]["repair"]["violations"] and design.launches() == 2
 
+    result = design.run("agent", "design-review")
+
+    assert design.launches() == 2
+    assert len(design.captures()) == 1
+    assert f"missing: {missing}" in design.provider.prompt.read_text()
+    report = json.loads(result.stdout)
+    assert report["status"] == "satisfied"
+    review = report["reviews"]["taste"]
+    assert any(image["path"] == missing for image in review["screenshots"])
+    assert f"missing: {missing}" in review["reviewer"]["repair"]["violations"][0]
+
+
+def test_design_review_refuses_a_report_that_remains_invalid_after_one_repair(design: DesignWorld) -> None:
+    broken = design_report()
+    missing = broken["screenshots"].pop()["path"]
     design.provider.complete(broken, broken)
+
     result = design.run("agent", "design-review", ok=False)
-    assert "report repair failed" in json.loads(result.stdout)["error"]["message"]
-    assert design.launches() == 4
+
+    assert result.returncode == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "design_review_failed"
+    assert "report repair failed" in error["message"]
+    assert f"missing: {missing}" in error["message"]
+    assert design.launches() == 2
+    assert len(design.captures()) == 1
 
 
 def settings_config(tmp_path: Path) -> tuple[Lens, Inventory]:
@@ -428,32 +450,110 @@ def settings_config(tmp_path: Path) -> tuple[Lens, Inventory]:
 
 
 @pytest.mark.parametrize(
-    ("kind", "fields", "valid"),
+    ("invalidate", "message"),
     [
-        ("missing state", {"variants": ["narrow-light", "narrow-dark"], "screenshots": ["wide-light/home.png"]}, True),
-        ("missing state", {"variants": [], "screenshots": [], "authority": "docs/BEHAVIORS.md#Empty states"}, True),
-        ("missing state", {"variants": [], "screenshots": []}, False),
-        ("missing state", {"variants": ["wide-light"], "screenshots": ["wide-light/home.png"]}, False),
-        ("guidance conflict", {"authority": "docs/DESIGN.md#Tokens"}, True),
-        ("guidance conflict", {"authority": "docs/DESIGN.md#Tokens", "screenshots": [], "variants": []}, True),
-        ("guidance conflict", {"authority": "design rubric"}, False),
-        ("guidance conflict", {"authority": "docs/OTHER.md#Tokens"}, False),
-        ("guidance conflict", {"authority": "docs/DESIGN.md"}, False),
-        ("guidance conflict", {"authority": "docs/DESIGN.md-forged#Tokens"}, False),
-        ("guidance conflict", {"authority": "docs/DESIGN.mdx#Tokens"}, False),
-        ("guidance conflict", {"authority": "docs/DESIGN.md Tokens"}, True),
-        ("defect", {"screenshots": []}, False),
-        ("pattern", {"screenshots": []}, False),
-        ("defect", {"authority": "the team wiki"}, False),
+        pytest.param(
+            lambda report: report["screenshots"].pop(),
+            "missing: narrow-dark/nested/detail.webp",
+            id="missing-screenshot",
+        ),
+        pytest.param(
+            lambda report: report["screenshots"].append(
+                {**report["screenshots"][0], "path": "wide-light/invented.png"}
+            ),
+            "not inventoried: wide-light/invented.png",
+            id="invented-screenshot",
+        ),
+        pytest.param(
+            lambda report: report["screenshots"][0].update(variant="narrow-dark"),
+            "screenshot 'wide-light/home.png' belongs to variant 'wide-light'",
+            id="wrong-variant",
+        ),
+        pytest.param(
+            lambda report: report["findings"].append(finding(screenshots=["wide-light/unknown.png"])),
+            "finding 'D1' cites images outside the inventory: wide-light/unknown.png",
+            id="unknown-evidence-image",
+        ),
+        pytest.param(
+            lambda report: report["findings"].append(finding(variants=["tablet-light"])),
+            "finding 'D1' cites undeclared variants: tablet-light",
+            id="unknown-evidence-variant",
+        ),
+        pytest.param(
+            lambda report: report["documents"].pop(),
+            "documents must list each configured document exactly once",
+            id="missing-document",
+        ),
+        pytest.param(
+            lambda report: report["screenshots"].append(dict(report["screenshots"][0])),
+            "repeated: wide-light/home.png",
+            id="repeated-screenshot",
+        ),
+        pytest.param(
+            lambda report: report["documents"].append(dict(report["documents"][0])),
+            "documents must list each configured document exactly once",
+            id="repeated-document",
+        ),
+        pytest.param(
+            lambda report: report.update(status="needs work"),
+            "status is 'needs work' but its findings and coverage require 'satisfied'",
+            id="unsupported-status",
+        ),
+        pytest.param(
+            lambda report: report["screenshots"][0].update(status="unreadable"),
+            "unreadable screenshot 'wide-light/home.png' must be reported as a defect",
+            id="unreported-unreadable-screenshot",
+        ),
     ],
 )
-def test_finding_evidence_rules(tmp_path: Path, kind: str, fields: dict[str, Any], valid: bool) -> None:
+def test_report_validation_locates_contract_violations(
+    tmp_path: Path, invalidate: Callable[[dict[str, Any]], object], message: str
+) -> None:
+    lens, inventory = settings_config(tmp_path)
+    report = design_report()
+    invalidate(report)
+
+    with pytest.raises(ReportViolations) as error:
+        validate_report(report, lens, inventory)
+
+    assert message in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "fields", "violation"),
+    [
+        ("missing state", {"variants": ["narrow-light", "narrow-dark"], "screenshots": ["wide-light/home.png"]}, None),
+        ("missing state", {"variants": [], "screenshots": [], "authority": "docs/BEHAVIORS.md#Empty states"}, None),
+        ("missing state", {"variants": [], "screenshots": []}, "a missing state must cite the images"),
+        (
+            "missing state",
+            {"variants": ["wide-light"], "screenshots": ["wide-light/home.png"]},
+            "a missing state must cite the images",
+        ),
+        ("guidance conflict", {"authority": "docs/DESIGN.md#Tokens"}, None),
+        ("guidance conflict", {"authority": "docs/DESIGN.md#Tokens", "screenshots": [], "variants": []}, None),
+        (
+            "guidance conflict",
+            {"authority": "design rubric"},
+            "a guidance conflict needs a configured document section",
+        ),
+        ("guidance conflict", {"authority": "docs/OTHER.md#Tokens"}, "authority must be"),
+        ("guidance conflict", {"authority": "docs/DESIGN.md"}, "authority must be"),
+        ("guidance conflict", {"authority": "docs/DESIGN.md-forged#Tokens"}, "authority must be"),
+        ("guidance conflict", {"authority": "docs/DESIGN.mdx#Tokens"}, "authority must be"),
+        ("guidance conflict", {"authority": "docs/DESIGN.md Tokens"}, None),
+        ("defect", {"screenshots": []}, "a defect must cite the inventoried screenshots"),
+        ("pattern", {"screenshots": []}, "a pattern must cite the inventoried screenshots"),
+        ("defect", {"authority": "the team wiki"}, "authority must be"),
+    ],
+)
+def test_finding_evidence_rules(tmp_path: Path, kind: str, fields: dict[str, Any], violation: str | None) -> None:
     config, inventory = settings_config(tmp_path)
     report = design_report(findings=[finding(kind, **fields)])
-    if valid:
+    if violation is None:
         assert validate_report(report, config, inventory) is report
     else:
-        with pytest.raises(ReportViolations):
+        with pytest.raises(ReportViolations, match=violation):
             validate_report(report, config, inventory)
 
 

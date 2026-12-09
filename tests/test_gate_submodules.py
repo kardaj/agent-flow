@@ -115,36 +115,6 @@ def project(tmp_path: Path) -> Iterator[SubmoduleProject]:
         shutil.rmtree(tmp_path)
 
 
-def test_tracked_file_changes_stale_submodule_gate(project: SubmoduleProject) -> None:
-    dependency = project.checkout(project.root / "dependency")
-    project.cli(*MARK)
-    assert project.cli(*STATUS)["state"] == "QUALITY_GATE_FRESH"
-    (dependency / "source.txt").write_text("changed\n")
-    status = project.cli(*STATUS)
-    assert status["reason"] == "workspace_changed"
-    assert status["workspace_changes"] == {"added": [], "changed": ["dependency"], "removed": []}
-
-
-def test_checkout_head_changes_stale_gate_with_identical_contents(project: SubmoduleProject) -> None:
-    dependency = project.checkout(project.root / "dependency")
-    project.cli(*MARK)
-    (dependency / "fake-git-head").write_text(OTHER_COMMIT + "\n")
-    assert project.cli(*STATUS)["reason"] == "workspace_changed"
-
-
-@pytest.mark.parametrize("empty_directory", [False, True])
-def test_indexed_commit_changes_stale_uninitialized_submodule_gate(
-    project: SubmoduleProject,
-    empty_directory: bool,
-) -> None:
-    if empty_directory:
-        (project.root / "dependency").mkdir()
-    project.cli(*MARK)
-    assert project.cli(*STATUS)["state"] == "QUALITY_GATE_FRESH"
-    project.index(project.root, ["dependency"], {"dependency": OTHER_COMMIT})
-    assert project.cli(*STATUS)["workspace_changes"]["changed"] == ["dependency"]
-
-
 def test_nested_submodules_and_spaces_stale_gate(project: SubmoduleProject) -> None:
     project.index(project.root, ["outer library"], {"outer library": COMMIT})
     dependency = project.checkout(project.root / "outer library")
@@ -156,19 +126,6 @@ def test_nested_submodules_and_spaces_stale_gate(project: SubmoduleProject) -> N
     project.cli(*MARK)
     source.write_text("changed\n")
     assert project.cli(*STATUS)["workspace_changes"]["changed"] == ["outer library"]
-
-
-def test_untracked_files_stale_gate_but_ignored_outputs_do_not(project: SubmoduleProject) -> None:
-    dependency = project.checkout(project.root / "dependency")
-    project.cli(*MARK)
-    (dependency / "ignored.log").write_text("build output\n")
-    assert project.cli(*STATUS)["state"] == "QUALITY_GATE_FRESH"
-    (dependency / "new.txt").write_text("untracked\n")
-    project.index(dependency, ["source.txt", "new.txt"], {})
-    assert project.cli(*STATUS)["reason"] == "workspace_changed"
-    project.cli(*MARK)
-    (dependency / "source.txt").unlink()
-    assert project.cli(*STATUS)["reason"] == "workspace_changed"
 
 
 @pytest.mark.parametrize(
@@ -265,9 +222,11 @@ def test_malformed_checkout_head_preserves_previous_gate(project: SubmoduleProje
 
 def test_initialization_changes_stale_gate(project: SubmoduleProject) -> None:
     project.cli(*MARK)
+    assert project.cli(*STATUS)["state"] == "QUALITY_GATE_FRESH"
     (project.root / "dependency").mkdir()
     assert project.cli(*STATUS)["reason"] == "workspace_changed"
     project.cli(*MARK)
+    assert project.cli(*STATUS)["state"] == "QUALITY_GATE_FRESH"
     (project.root / "dependency").rmdir()
     project.checkout(project.root / "dependency")
     assert project.cli(*STATUS)["reason"] == "workspace_changed"
@@ -347,17 +306,31 @@ def test_real_submodule_checkout_and_gitlink_drive_gate_freshness(tmp_path: Path
     assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
     (dependency / "build.log").write_text("build output\n")
     assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
-    (dependency / "source.txt").write_text("changed\n")
+
+    source = dependency / "source.txt"
+    source.write_text("changed\n")
     status = gate(*STATUS)
     assert status["reason"] == "workspace_changed"
     assert status["workspace_changes"] == {"added": [], "changed": ["dependency"], "removed": []}
+    source.write_text("original\n")
+    assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
 
-    (dependency / "source.txt").write_text("original\n")
+    untracked = dependency / "new.txt"
+    untracked.write_text("untracked\n")
+    assert gate(*STATUS)["reason"] == "workspace_changed"
+    untracked.unlink()
+    assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
+
+    source.unlink()
+    assert gate(*STATUS)["reason"] == "workspace_changed"
+    source.write_text("original\n")
     assert gate(*STATUS)["state"] == "QUALITY_GATE_FRESH"
 
     git(dependency, "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "Move checkout HEAD only")
     assert git(root, "diff", "--name-only") == "dependency\n"
-    assert gate(*STATUS)["workspace_changes"]["changed"] == ["dependency"]
+    status = gate(*STATUS)
+    assert status["reason"] == "workspace_changed"
+    assert status["workspace_changes"]["changed"] == ["dependency"]
     gate(*MARK)
     git(root, "add", "dependency")
     assert git(root, "diff", "--cached", "--name-only", "--", "dependency") == "dependency\n"

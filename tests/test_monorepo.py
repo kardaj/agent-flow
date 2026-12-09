@@ -83,14 +83,18 @@ def test_monorepo_should_share_discovery_paths_and_state_when_invoked_from_packa
     } == before
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("root_flavor", ["swift-app", "web-app", "python-lib"])
+@pytest.mark.parametrize(
+    ("mode", "root_flavor"),
+    [("embedded", "swift-app"), ("stealth", "web-app"), ("embedded", "python-lib")],
+)
 def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
     tmp_path: Path, mode: str, root_flavor: str
 ) -> None:
     world = WorkflowWorkspace(tmp_path)
     world.run("init", "--mode", mode, "--no-agent", "--flavor", root_flavor)
     config = Path(world.json("agent", "paths")["config"])
+    storage_root = world.source if mode == "embedded" else world.home
+    assert config.is_relative_to(storage_root)
     data = tomlkit.parse(config.read_text())
     if root_flavor in {"swift-app", "web-app"}:
         single_brief = Path(world.run("new", "single-app-ui").stdout.strip())
@@ -113,6 +117,7 @@ def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
         assert "copy, layout and user flows under the affected component in `Component Changes`" in prompt
         assert "write the full UI contract in `Copy` and `Design And Layout`" not in prompt
     path = Path(world.run("new", "component-app-ui").stdout.strip())
+    assert path.is_relative_to(storage_root)
     brief = read_brief(path)
     assert "## Copy\n" not in brief.body
     assert "## Design And Layout\n" not in brief.body
@@ -235,12 +240,15 @@ def test_monorepo_should_keep_one_brief_lifecycle_and_validate_component_referen
     assert "component_unknown" in {error["code"] for error in result["errors"]}
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("layers", ["shared", "package", "neither", "both"])
+@pytest.mark.parametrize(
+    ("mode", "layers"),
+    [("embedded", "shared"), ("stealth", "package"), ("embedded", "neither"), ("stealth", "both")],
+)
 def test_monorepo_should_accept_independently_optional_documentation_layers(
     tmp_path: Path, mode: str, layers: str
 ) -> None:
     world, config = monorepo(tmp_path, mode, documents=True)
+    assert config.is_relative_to(world.source if mode == "embedded" else world.home)
     data = tomlkit.parse(config.read_text())
     if layers in {"package", "neither"}:
         del data["canonical_docs"]

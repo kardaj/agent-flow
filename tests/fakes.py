@@ -657,6 +657,54 @@ if os.environ.get("FAKE_CODEX_FAIL"):
 """
 
 
+def github_aggregate_response(
+    head: str,
+    *,
+    runs: dict[str, int] | None = None,
+    statuses: dict[str, int] | None = None,
+    state: str = "SUCCESS",
+    null_rollup: bool = False,
+) -> dict[str, Any]:
+    runs, statuses = runs or {}, statuses or {}
+    contexts = {
+        "totalCount": sum(runs.values()) + sum(statuses.values()),
+        "checkRunCount": sum(runs.values()),
+        "statusContextCount": sum(statuses.values()),
+        "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
+        "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
+    }
+    commit = {"oid": head, "statusCheckRollup": None if null_rollup else {"state": state, "contexts": contexts}}
+    return {"data": {"repository": {"object": commit}}}
+
+
+def invalid_github_aggregate_response(head: str, condition: str) -> dict[str, Any]:
+    """Corrupt one part of an otherwise valid hosted response."""
+    response = github_aggregate_response(head, runs={"SUCCESS": 1})
+    data = response["data"]
+    repository = data["repository"]
+    commit = repository["object"]
+    rollup = commit["statusCheckRollup"]
+    contexts = rollup["contexts"]
+    run = contexts["checkRunCountsByState"][0]
+    other_head = ("b" if head[0] != "b" else "c") + head[1:]
+    mutations = {
+        "missing_commit": (repository, "object", None),
+        "missing_repository": (data, "repository", None),
+        "errors": (response, "errors", [{"message": "test-partial access denied"}]),
+        "wrong_commit": (commit, "oid", other_head),
+        "total": (contexts, "totalCount", 2),
+        "negative": (run, "count", -1),
+        "boolean": (contexts, "totalCount", True),
+        "unknown_state": (run, "state", "TEST_UNKNOWN"),
+        "duplicate": (contexts, "checkRunCountsByState", [run, {"state": "SUCCESS", "count": 0}]),
+        "null_counts": (contexts, "checkRunCountsByState", None),
+        "rollup_state": (rollup, "state", "TEST_UNKNOWN"),
+    }
+    target, key, value = mutations[condition]
+    target[key] = value
+    return response
+
+
 class FakeGitHub:
     """GitHub as seen through a fake `gh` executable: repositories, refs, pull requests, checks and comments.
 
@@ -840,27 +888,10 @@ class FakeGitHub:
         null_rollup: bool = False,
     ) -> None:
         """Aggregate scope may include historical attempts not present in latest-only details."""
-        runs, statuses = runs or {}, statuses or {}
-        contexts = {
-            "totalCount": sum(runs.values()) + sum(statuses.values()),
-            "checkRunCount": sum(runs.values()),
-            "statusContextCount": sum(statuses.values()),
-            "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
-            "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
-        }
         self.aggregate_response(
             repository,
             head,
-            {
-                "data": {
-                    "repository": {
-                        "object": {
-                            "oid": head,
-                            "statusCheckRollup": None if null_rollup else {"state": state, "contexts": contexts},
-                        }
-                    }
-                }
-            },
+            github_aggregate_response(head, runs=runs, statuses=statuses, state=state, null_rollup=null_rollup),
         )
 
     def deny_check_details(self, repository: str, head: str) -> None:
@@ -871,28 +902,7 @@ class FakeGitHub:
         )
 
     def invalid_aggregate(self, repository: str, head: str, condition: str) -> None:
-        """Corrupt one part of an otherwise valid hosted response."""
-        self.aggregate(repository, head, runs={"SUCCESS": 1})
-        self.reload()
-        response = self.state["repos"][repository]["aggregate_responses"][head]
-        commit = response["data"]["repository"]["object"]
-        contexts = commit["statusCheckRollup"]["contexts"]
-        mutations = {
-            "missing_commit": (response["data"]["repository"], "object", None),
-            "missing_repository": (response["data"], "repository", None),
-            "errors": (response, "errors", [{"message": "test-partial access denied"}]),
-            "wrong_commit": (commit, "oid", "0" * 40),
-            "total": (contexts, "totalCount", 2),
-            "negative": (contexts["checkRunCountsByState"][0], "count", -1),
-            "boolean": (contexts, "totalCount", True),
-            "unknown_state": (contexts["checkRunCountsByState"][0], "state", "TEST_UNKNOWN"),
-            "duplicate": (contexts, "checkRunCountsByState", contexts["checkRunCountsByState"] * 2),
-            "null_counts": (contexts, "checkRunCountsByState", None),
-            "rollup_state": (commit["statusCheckRollup"], "state", "TEST_UNKNOWN"),
-        }
-        target, key, value = mutations[condition]
-        target[key] = value
-        self.save()
+        self.aggregate_response(repository, head, invalid_github_aggregate_response(head, condition))
 
     def invalid_check_details(
         self, repository: str, head: str, *, field: str = "status", value: Any = "test-unknown"

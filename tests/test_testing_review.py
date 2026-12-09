@@ -1,16 +1,21 @@
-"""Testing assessments through the installed CLI in disposable repositories."""
+"""Testing assessment workflows and report validation in disposable repositories."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fakes import StructuredReviewProvider
 from test_stealth import Workspace
+
+from agent_flow.config import default_config
+from agent_flow.practice_review import TESTING, validate_review_report
+from agent_flow.review_schema import ReportViolations
 
 COMMANDS = [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")]
 STANDARDS = {
@@ -140,6 +145,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
         }
     else:
         assert "Testing: satisfied" in result.stdout
+        assert "python-lib-testing v2" in result.stdout
         assert "docs/testing.md" in result.stdout
 
 
@@ -196,8 +202,15 @@ def test_configured_flavor_can_be_overridden_without_changing_config_or_review_p
     assert "docs/missing.md" in provider.prompt.read_text()
 
 
-@pytest.mark.parametrize("mode", ["uninitialized", "embedded", "stealth"])
-@pytest.mark.parametrize("flavor", ["python-lib", "swift-app", "web-app", "typescript-backend"])
+@pytest.mark.parametrize(
+    ("flavor", "mode"),
+    [
+        ("python-lib", "embedded"),
+        ("swift-app", "stealth"),
+        ("web-app", "uninitialized"),
+        ("typescript-backend", "embedded"),
+    ],
+)
 def test_prompt_contains_bundled_standard_and_assessment_contract_without_creating_files(
     tmp_path: Path, repository: Path, mode: str, flavor: str
 ) -> None:
@@ -228,44 +241,33 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
     assert "## Shared Server World" not in result.stdout
     assert "fake-server" not in result.stdout
     assert "shared server" not in result.stdout.lower()
-    if flavor == "python-lib":
-        assert "test_<component>[_should_<behavior>][_when_<condition>]" in result.stdout
-        assert "11. **Cover variations" in result.stdout
-        assert "The `test_` prefix is required; `_should_` and `_when_` are optional" in result.stdout
-        assert "Keep production parsing, validation, decisions, and state transitions real" in result.stdout
-    elif flavor == "swift-app":
-        assert "test_<component>[_should_<behavior>][_when_<condition>]" in result.stdout
-        assert "12. **Choose the cheapest layer that can falsify the contract.**" in result.stdout
-        assert "13. **Make UI tests faithful user journeys.**" in result.stdout
-        assert "14. **Control time and asynchronous lifecycles.**" in result.stdout
-        assert "16. **Make verification coverage explicit.**" in result.stdout
-        assert "Swift Testing scenarios use descriptive names" in result.stdout
-        assert "authentic historical schemas or frozen fixtures" in result.stdout
-        assert "opt-in smoke or physical-device checks" in result.stdout
-        assert "guidance conflicts requiring a decision" in result.stdout
-        assert "python-lib-testing" not in result.stdout
-    elif flavor == "typescript-backend":
-        assert 'describe("when <condition>")' in result.stdout
-        assert 'it("should <behavior>")' in result.stdout
-        assert "4. **Build worlds through product events.**" in result.stdout
-        assert "7. **Keep simulation mechanics in the harness.**" in result.stdout
-        assert "12. **Validate every exchange against the API contract.**" in result.stdout
-        assert "14. **Place coverage by responsibility.**" in result.stdout
-        assert "Node, Bun, Deno, or a Workers-style platform" in result.stdout
-        assert "`vi.mock`, `jest.mock`, `mock.module`" in result.stdout
-        assert "Type checking belongs to the verification path" in result.stdout
-        assert "python-backend-testing" not in result.stdout
-        assert "test_<component>" not in result.stdout
-    else:
-        assert 'describe("when <condition>")' in result.stdout
-        assert "12. **Control asynchronous conditions at the boundary.**" in result.stdout
-        assert "14. **Use a real browser for browser-dependent contracts.**" in result.stdout
-        assert "16. **Account for the actual verification path.**" in result.stdout
-        assert "global and per-operation request gates" in result.stdout
-        assert "browser back/forward, reload, login/logout" in result.stdout
-        assert "DOM role queries alone do not prove focus trapping" in result.stdout
-        assert "does not require React, Bun, Happy DOM, Playwright" in result.stdout
-        assert "python-lib-testing" not in result.stdout
+    required_guidance = {
+        "python-lib": (
+            "The `test_` prefix is required",
+            "Keep production parsing, validation, decisions, and state transitions real",
+        ),
+        "swift-app": (
+            "UI tests faithful user journeys",
+            "Control time and asynchronous lifecycles",
+            "authentic historical schemas or frozen fixtures",
+            "opt-in smoke or physical-device checks",
+        ),
+        "typescript-backend": (
+            "Validate every exchange against the API contract",
+            "`vi.mock`, `jest.mock`, `mock.module`",
+            "Type checking belongs to the verification path",
+        ),
+        "web-app": (
+            "Use a real browser for browser-dependent contracts",
+            "global and per-operation request gates",
+            "DOM role queries alone do not prove focus trapping",
+        ),
+    }
+    for instruction in required_guidance[flavor]:
+        assert instruction in result.stdout
+    for other_flavor, (other_standard, _) in STANDARDS.items():
+        if other_flavor != flavor:
+            assert f"{other_standard['id']} v" not in result.stdout
     assert "finite refactoring backlog" in result.stdout
     assert "Do not edit files, initialize agent-flow" in result.stdout
 
@@ -288,11 +290,9 @@ def test_backend_flavor_reviews_against_the_backend_standard(
     assert "python-lib-testing" not in prompt
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-@pytest.mark.parametrize("initialized", [False, True])
-@pytest.mark.parametrize("flavor", ["swift-app", "web-app"])
+@pytest.mark.parametrize(("flavor", "initialized"), [("swift-app", True), ("web-app", False)])
 def test_apps_should_review_with_explicit_or_configured_flavor_without_changing_source(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], initialized: bool, flavor: str
+    repository: Path, provider: StructuredReviewProvider, initialized: bool, flavor: str
 ) -> None:
     if flavor == "swift-app":
         (repository / "Example.xctestplan").write_text('{"testTargets": []}\n')
@@ -304,34 +304,27 @@ def test_apps_should_review_with_explicit_or_configured_flavor_without_changing_
     provider.complete(assessment(flavor))
     before = snapshot(repository)
 
-    result = invoke(repository, *command, *([] if initialized else ["--flavor", flavor]))
+    result = invoke(repository, "agent", "testing-review", *([] if initialized else ["--flavor", flavor]))
 
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     assert f"{flavor}-testing v{STANDARDS[flavor][0]['version']}" in provider.prompt.read_text()
     assert "--sandbox\nread-only\n" in provider.args.read_text()
-    if command[0] == "agent":
-        report = json.loads(result.stdout)
-        assert report["flavor"] == flavor
-        assert report["standard"] == STANDARDS[flavor][0]
-        assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 17)]
-    else:
-        assert "Testing: satisfied" in result.stdout
-        assert f"{flavor}-testing v{STANDARDS[flavor][0]['version']}" in result.stdout
+    report = json.loads(result.stdout)
+    assert report["flavor"] == flavor
+    assert report["standard"] == STANDARDS[flavor][0]
+    assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 17)]
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-@pytest.mark.parametrize("initialized", [False, True])
 def test_typescript_backend_should_review_against_its_standard_without_changing_source(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], initialized: bool
+    repository: Path, provider: StructuredReviewProvider
 ) -> None:
     (repository / "package.json").write_text('{"name": "example-service", "scripts": {"test": "vitest run"}}\n')
-    if initialized:
-        (repository / "agent-flow.config").write_text('[project]\nflavor = "typescript-backend"\n')
+    (repository / "agent-flow.config").write_text('[project]\nflavor = "typescript-backend"\n')
     provider.complete(assessment("typescript-backend"))
     before = snapshot(repository)
 
-    result = invoke(repository, *command, *([] if initialized else ["--flavor", "typescript-backend"]))
+    result = invoke(repository, "agent", "testing-review")
 
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
@@ -339,98 +332,117 @@ def test_typescript_backend_should_review_against_its_standard_without_changing_
     assert "typescript-backend-testing v2" in prompt
     assert "Apply all 14 numbered checklist items" in prompt
     assert "python-backend-testing" not in prompt
-    if command[0] == "agent":
-        report = json.loads(result.stdout)
-        assert report["standard"] == {"id": "typescript-backend-testing", "version": 2}
-        assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 15)]
-    else:
-        assert "Testing: satisfied" in result.stdout
-        assert "typescript-backend-testing v2" in result.stdout
+    report = json.loads(result.stdout)
+    assert report["standard"] == {"id": "typescript-backend-testing", "version": 2}
+    assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 15)]
 
 
 @pytest.mark.parametrize(
-    "corrupt",
+    "corrupt,diagnostic",
     [
-        lambda report: report["areas"][0]["checklist"].pop(),
-        lambda report: report.update(standard={"id": "python-backend-testing", "version": 1}),
-        lambda report: report.update(standard={"id": "typescript-backend-testing", "version": 1}),
+        pytest.param(
+            lambda report: report["standard"].update(id="python-backend-testing"),
+            "report.standard.id",
+            id="python-backend id",
+        ),
+        pytest.param(
+            lambda report: report["standard"].update(version=1),
+            "report.standard.version",
+            id="wrong version",
+        ),
     ],
-    ids=["missing item", "python-backend id", "wrong version"],
 )
-def test_typescript_backend_should_reject_a_report_for_another_standard(
-    repository: Path, provider: StructuredReviewProvider, corrupt: Any
+def test_typescript_backend_rejects_mismatched_standard_identity(
+    repository: Path, corrupt: Callable[[dict[str, Any]], None], diagnostic: str
 ) -> None:
+    config = default_config(repository, flavor="typescript-backend")
     report = assessment("typescript-backend")
     corrupt(report)
-    provider.complete(report)
 
-    result = invoke(repository, "agent", "testing-review", "--flavor", "typescript-backend")
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(TESTING, report, config)
 
-    assert result.returncode != 0
-    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
-
-
-@pytest.mark.parametrize(
-    "flavor,items",
-    [("python-backend", 11), ("python-lib", 14), ("swift-app", 14), ("web-app", 14), ("typescript-backend", 16)],
-)
-def test_report_sized_for_another_standard_fails_with_json_error(
-    repository: Path, provider: StructuredReviewProvider, flavor: str, items: int
-) -> None:
-    provider.complete(assessment(flavor, items))
-
-    result = invoke(repository, "agent", "testing-review", "--flavor", flavor)
-
-    assert result.returncode != 0
-    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert any(violation.endswith(diagnostic) for violation in error.value.violations), error.value.violations
 
 
 @pytest.mark.parametrize(
-    "failure",
+    "flavor,items,diagnostic",
     [
-        "version",
-        "missing-item",
-        "duplicate-item",
-        "empty-evidence",
-        "unknown-area",
-        "failure-without-finding",
-        "false-satisfied",
-        "unverified",
-        "unsafe-document",
-        "malformed",
+        ("python-backend", 11, "missing: 12, 13, 14"),
+        ("python-lib", 14, "report.areas[0].checklist[11].item"),
+        ("swift-app", 14, "missing: 15, 16"),
+        ("web-app", 14, "missing: 15, 16"),
+        ("typescript-backend", 13, "missing: 14"),
+        ("typescript-backend", 16, "report.areas[0].checklist[14].item"),
     ],
 )
-def test_invalid_or_false_completion_reports_fail_with_json_error(
-    repository: Path, provider: StructuredReviewProvider, failure: str
+def test_report_rejects_incorrect_item_counts_for_the_selected_standard(
+    repository: Path, flavor: str, items: int, diagnostic: str
 ) -> None:
+    config = default_config(repository, flavor=flavor)
+
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(TESTING, assessment(flavor, items), config)
+
+    assert any(diagnostic in violation for violation in error.value.violations), error.value.violations
+
+
+@pytest.mark.parametrize(
+    "corrupt,diagnostic",
+    [
+        pytest.param(
+            lambda report: report["areas"][0]["checklist"][-1].update(item="1"),
+            "repeated: 1",
+            id="duplicate item",
+        ),
+        pytest.param(
+            lambda report: report["areas"][0]["checklist"][0].update(evidence=""),
+            "item 1: outcome requires evidence",
+            id="empty evidence",
+        ),
+        pytest.param(
+            lambda report: report.update(findings=[{**gap(), "area": "unknown"}]),
+            "area 'unknown' is not an inventoried area",
+            id="unknown area",
+        ),
+        pytest.param(
+            lambda report: report.update(findings=[gap()]),
+            "findings and coverage require 'needs work'",
+            id="unreported gap",
+        ),
+        pytest.param(
+            lambda report: report["areas"][0]["checklist"][6].update(status="unverified"),
+            "findings and coverage require 'incomplete'",
+            id="unverified checklist item",
+        ),
+    ],
+)
+def test_testing_report_validation_identifies_inconsistent_evidence(
+    repository: Path, corrupt: Callable[[dict[str, Any]], None], diagnostic: str
+) -> None:
+    config = default_config(repository)
     report = assessment()
-    checklist = report["areas"][0]["checklist"]
-    if failure == "version":
-        report["standard"]["version"] = 1
-    elif failure == "missing-item":
-        checklist.pop()
-    elif failure == "duplicate-item":
-        checklist[-1] = checklist[0]
-    elif failure == "empty-evidence":
-        checklist[0]["evidence"] = ""
-    elif failure == "unknown-area":
-        report["findings"] = [{**gap(), "area": "unknown"}]
-    elif failure == "failure-without-finding":
-        checklist[6]["status"] = "needs work"
-    elif failure == "false-satisfied":
-        report["findings"] = [gap()]
-    elif failure == "unverified":
-        checklist[6]["status"] = "unverified"
-    elif failure == "unsafe-document":
-        report["documentation"][0]["path"] = "../testing.md"
-    else:
-        report = {"unexpected": True}
-    provider.complete(report)
+    corrupt(report)
+
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(TESTING, report, config)
+
+    assert any(diagnostic in violation for violation in error.value.violations), error.value.violations
+
+
+def test_testing_review_refuses_a_malformed_report_after_repair(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    provider.complete({"unexpected": True})
 
     result = invoke(repository, "agent", "testing-review", "--flavor", "python-lib")
 
-    assert result.returncode != 0
-    assert json.loads(result.stdout)["error"]["code"] == "testing_review_failed"
+    assert result.returncode == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "testing_review_failed"
+    assert "report repair failed" in error["message"]
+    assert "testing report fields: report" in error["message"]
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
     assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
 
 

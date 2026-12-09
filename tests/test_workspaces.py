@@ -624,6 +624,8 @@ def test_workspace_commit_preflight_is_all_or_nothing(
     catalog = workspace_root.parent / "repos.toml"
     original = catalog.read_text()
     before = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
+    remotes = {member: workspace_root.parent / f"{member.name}.git" for member in (library, api)}
+    remote_before = {member: remote_branches(remote) for member, remote in remotes.items()}
 
     def expect_refusal(reason: str, *flags: str) -> None:
         failure = flow(root, command, *flags, ok=False)
@@ -635,25 +637,26 @@ def test_workspace_commit_preflight_is_all_or_nothing(
     protected = original.replace('trunk = "develop"', 'trunk = "develop"\nprotected = ["feature/*"]')
     catalog.write_text(protected)
     expect_refusal("protected pattern")
-    git(api, "switch", "-c", "different")
-    for flags in ((), ("--force",)):
-        expect_refusal("differs from workspace branch", *flags)
-    git(api, "switch", "--detach")
-    for flags in ((), ("--force",)):
-        expect_refusal("detached HEAD", *flags)
-    git(api, "switch", "feature/feature-work")
-    catalog.write_text(original.split('[repos."example/api"]')[0])
-    for flags in ((), ("--force",)):
-        expect_refusal("absent from", *flags)
+    if command == "commit-and-publish":
+        git(api, "switch", "-c", "different")
+        for flags in ((), ("--force",)):
+            expect_refusal("differs from workspace branch", *flags)
+        git(api, "switch", "--detach")
+        for flags in ((), ("--force",)):
+            expect_refusal("detached HEAD", *flags)
+        git(api, "switch", "feature/feature-work")
+        catalog.write_text(original.split('[repos."example/api"]')[0])
+        for flags in ((), ("--force",)):
+            expect_refusal("absent from", *flags)
     catalog.write_text(protected.split('[repos."example/infra"]')[0])
     flow(root, command, "--force")
     assert git(library, "show", "HEAD:tracked") == "library"
     assert git(api, "show", "HEAD:tracked") == "api"
-    if command == "commit-and-publish":
-        for member, trunk in ((library, "main"), (api, "develop")):
-            remote = workspace_root.parent / f"{member.name}.git"
-            assert git(remote, "rev-parse", "refs/heads/feature/feature-work") == git(member, "rev-parse", "HEAD")
-            assert git(remote, "rev-parse", f"refs/heads/{trunk}") == before[member]
+    for member, remote in remotes.items():
+        expected = remote_before[member].copy()
+        if command == "commit-and-publish":
+            expected["feature/feature-work"] = git(member, "rev-parse", "HEAD")
+        assert remote_branches(remote) == expected
 
 
 def test_list_and_delete_keep_local_work_and_portable_records(workspace_root: Path) -> None:

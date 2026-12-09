@@ -21,6 +21,7 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 
 Apply each item to every new or edited test scenario.
 
+- What user-visible regression would escape the existing suite without this scenario? For a parameterized case, identify the behavior or input rule each row protects. Exercise shared rules directly and keep command-level cases for outcomes that depend on the command.
 - The test name states the behavior, not the function under test.
 - The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
 - Use real commands or the `Project` API to create normal current state. Seed explicit historical, partial, stale or corrupt records when their stored representation is the input under test. In focused adapter tests, supply the inputs that the external interface can actually return.
