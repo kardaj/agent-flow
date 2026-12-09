@@ -204,6 +204,14 @@ class SubprocessGitAdapter:
     def blob_text(self, oid: str) -> str:
         return self._workspace_result(["cat-file", "blob", oid]).stdout
 
+    def blob_bytes(self, oid: str) -> bytes:
+        result = subprocess.run(["git", "cat-file", "blob", oid], cwd=self.root, capture_output=True)
+        if result.returncode:
+            raise GitWorkspaceError(
+                f"{self.root}: {result.stderr.decode(errors='replace').strip() or 'cannot read Git blob'}"
+            )
+        return result.stdout
+
     def workspace_gitlinks(self) -> dict[str, str]:
         """Inspect gitlinks separately from regular files, rejecting conflicts."""
 

@@ -723,6 +723,8 @@ def test_watch_waits_for_push_after_activity_append_failure(world):
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["head"] == H2
     assert "test log write failed" in result.stderr
+    workbook = (Path(world.paths["current"]) / "WORKBOOK.md").read_text()
+    assert f"checks_finished, head {H2}" in workbook
 
 
 def test_watch_logs_to_original_workbook_after_brief_is_archived(world):

@@ -114,23 +114,20 @@ def _rst(text: str) -> Page:
     return page
 
 
-def _decode_python(data: bytes) -> str:
-    if b"docs/" not in data:
-        return ""
-    encoding, _ = tokenize.detect_encoding(BytesIO(data).readline)
-    return data.decode(encoding)
-
-
-def _python_comments(text: str) -> Page:
+def _python_comments(data: bytes) -> Page:
     page = Page()
-    if "docs/" not in text:
+    if b"docs/" not in data:
         return page
     try:
-        for token in tokenize.generate_tokens(StringIO(text).readline):
+        encoding, _ = tokenize.detect_encoding(BytesIO(data).readline)
+        text = data.decode(encoding)
+        for token in tokenize.generate_tokens(StringIO(text, newline=None).readline):
             if token.type == tokenize.COMMENT:
                 page.references.extend(
                     Reference(token.start[0], match[0], kind="comment") for match in COMMENT_DOC.finditer(token.string)
                 )
+    except (UnicodeError, LookupError):
+        page.references.append(Reference(1, "", kind="scan_error"))
     except (tokenize.TokenError, SyntaxError) as exc:
         line = exc.args[1][0] if isinstance(exc, tokenize.TokenError) else exc.lineno
         page.references.append(Reference(line or 1, "", kind="scan_error"))
@@ -152,18 +149,18 @@ def _config_page(text: str) -> Page:
 
 
 class Snapshot:
-    def __init__(self, names: Iterable[str], read: Callable[[str], str], config_name: str):
+    def __init__(self, names: Iterable[str], read: Callable[[str], str | bytes], config_name: str):
         self.files = set(names)
         self.directories = {str(parent) for name in self.files for parent in Path(name).parents}
         self.page = cache(lambda name: Snapshot._parse(name, read(name), config_name))
 
     @staticmethod
-    def _parse(name: str, text: str, config_name: str) -> Page:
+    def _parse(name: str, data: str | bytes, config_name: str) -> Page:
+        if isinstance(data, bytes):
+            return _python_comments(data)
         if name == config_name:
-            return _config_page(text)
-        if name.lower().endswith(".py"):
-            return _python_comments(text)
-        return _rst(text) if name.lower().endswith(".rst") else _markdown(text)
+            return _config_page(data)
+        return _rst(data) if name.lower().endswith(".rst") else _markdown(data)
 
     def issue(self, source: str, ref: Reference) -> str | None:
         if ref.kind == "scan_error":
@@ -239,18 +236,19 @@ def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any
         current_files.add(config_name)
         tree[config_name] = ""
 
-    def read_old(name: str) -> str:
+    def python_source(name: str) -> bool:
+        return name != config_name and name.lower().endswith(".py")
+
+    def read_old(name: str) -> str | bytes:
         if external and name == config_name:
             return external.read_text(encoding="utf-8")
-        text = git.blob_text(tree[name]) if tree[name] else ""
-        if name.lower().endswith(".py") and "docs/" in text:
-            return _decode_python(text.encode("utf-8", errors="surrogateescape"))
-        return text
+        if python_source(name):
+            return git.blob_bytes(tree[name]) if tree[name] else b""
+        return git.blob_text(tree[name]) if tree[name] else ""
 
-    def read_current(name: str) -> str:
-        if name.lower().endswith(".py"):
-            return _decode_python((root / name).read_bytes())
-        return (root / name).read_text(encoding="utf-8")
+    def read_current(name: str) -> str | bytes:
+        path = root / name
+        return path.read_bytes() if python_source(name) else path.read_text(encoding="utf-8")
 
     old = Snapshot(tree, read_old, config_name)
     new = Snapshot(current_files, read_current, config_name)

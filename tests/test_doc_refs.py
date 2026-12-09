@@ -64,6 +64,30 @@ def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> N
     assert w.json(*command)["findings"] == []
 
 
+def test_python_decoding_errors_are_reported_for_checkout_and_baseline(tmp_path, isolated_git_config):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    broken = tmp_path / "broken.py"
+    broken.write_bytes(b"# coding: test-unknown\n# docs/stale.md\n")
+    readable = tmp_path / "readable.py"
+    readable.write_bytes(b'# coding: latin-1\r\n"""docs/string.md"""\r\n# caf\xe9: docs/old.md\r\n')
+    git("add", ".")
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "baseline")
+    (tmp_path / "new.py").write_bytes(b"# coding: utf-8\n# docs/broken.md\n# \xff\n")
+    result = subprocess.run(
+        ["agent-flow", "agent", "validate", "docs", "--base", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    findings = json.loads(result.stdout)["findings"]
+    assert [(f["source"], f["kind"], f["introduced"], f["blocking"]) for f in findings] == [
+        ("broken.py", "scan_error", False, True),
+        ("new.py", "scan_error", True, True),
+        ("readable.py", "comment", False, True),
+    ]
+
+
 def test_existing_comment_reference_and_incomplete_scan(tmp_path):
     w = WorkflowWorkspace(tmp_path)
     source = "module.py"

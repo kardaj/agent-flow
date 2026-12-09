@@ -37,11 +37,16 @@ def test_failed_resolution_posts_once_and_can_be_retried(error, capsys):
     client = ReviewGitHub()
     client.thread["viewerCanResolve"] = False
     client.resolution_error = error
+
+    def verify_ownership(thread, config):
+        if not publisher.is_owned_thread(thread, config.repository, config.pull_request_number, config.review_key):
+            raise ValueError("foreign review thread")
+
     publisher = SimpleNamespace(
         GitHubAPIError=RuntimeError,
         RESOLVE_THREAD_MUTATION="mutation ResolveReviewThread",
         fetch_thread=lambda api, thread_id: api.graphql("query Thread", {"id": thread_id})["node"],
-        verify_thread_ownership=lambda *args: None,
+        verify_thread_ownership=verify_ownership,
         current_range_comment_concerns=lambda comments, config: comments,
         require_current_range=lambda *args: None,
     )
@@ -56,7 +61,25 @@ def test_failed_resolution_posts_once_and_can_be_retried(error, capsys):
         review_key="code",
         signing_private_key="",
     )
+    client.thread.update(path="source.py", diffSide="RIGHT", originalLine=2)
+    root = client.thread["comments"]["nodes"][0]
+    root["body"] = publisher.signed_finding_body(
+        "Original discussion",
+        repository=config.repository,
+        pull_request=config.pull_request_number,
+        review_key=config.review_key,
+        base_sha=config.base_sha,
+        head_sha=config.head_sha,
+        path="source.py",
+        side="RIGHT",
+        line=2,
+    )
+    root["author"] = {"login": "test-other"}
     pr_preview.allow_manual_resolution(publisher)
+    with pytest.raises(ValueError, match="foreign review thread"):
+        publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
+    assert client.writes == []
+    root["author"]["login"] = client.login
     for _ in range(2):
         assert not publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
     ((method, path, payload),) = [write for write in client.writes if write[0] == "POST"]
@@ -745,13 +768,18 @@ elif mode == "finalize":
 elif mode == "preview":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
     keys = json.loads(os.environ["PASS_KEYS"])
-    Path(os.environ["PLAN_PATH"]).write_text(json.dumps({key: [] for key in keys}))
+    plan = {key: [] for key in keys}
+    plan["codex-review"] = [json.loads(os.environ["TEST_RESOLUTION"])]
+    Path(os.environ["PLAN_PATH"]).write_text(json.dumps(plan))
 else:
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
     assert os.environ["PERSONAL_REVIEW_LOGIN"] == os.environ["TEST_PUBLISHER"]
     if mode == "publish":
         bundle = Path(os.environ["OUTPUT_ROOT"])
         assert bundle.name in {"bundle", key}
+        if os.environ["TEST_SAVED"] == "1":
+            expected = [json.loads(os.environ["TEST_RESOLUTION"])] if key == "codex-review" else []
+            assert json.loads(Path(os.environ["APPROVED_PLAN"]).read_text()) == expected
         assert os.environ["FINALIZED_FINDINGS"] == "1"
         assert json.loads((bundle / "selected-findings.json").read_text()) == {"codex-review":{"0":"Combined evidence", "1":""}, "codex-test-design-review":{"0":""}}.get(key,{})
 with Path(os.environ["EVENTS"]).open("a") as out:
@@ -768,6 +796,16 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         "GUIDANCE": guidance,
         "TEST_PUBLISHER": "test-app[bot]" if flavor == "python-backend" else "test-user",
         "EVENTS": str(events),
+        "TEST_SAVED": "1" if preview else "0",
+        "TEST_RESOLUTION": json.dumps(
+            {
+                "kind": "resolve",
+                "thread": "T",
+                "root": 11,
+                "digest": "d" * 64,
+                "reply": "Addressed in the reviewed change.",
+            }
+        ),
         "FAIL": "codex-review" if fail else "",
     }
 
@@ -785,6 +823,8 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         assert calls == ["review"] * len(keys) + ["finalize", "preview"]
         report = tmp_path / "preview/preview.md"
         saved = report.read_text()
+        assert f"Attempt to resolve [thread]({url}#discussion_r11)" in saved
+        assert "Addressed in the reviewed change." in saved
         assert "Canonical docs review" in saved
         assert "Test design review" in saved
         report.write_text(saved + "edited")
