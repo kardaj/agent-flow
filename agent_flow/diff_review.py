@@ -18,12 +18,19 @@ from agent_flow.pr_review import (
 )
 
 
-def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+def isolated_environment() -> dict[str, str]:
+    return {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+
+def git(root: Path, *args: str, data: bytes | None = None, env: dict[str, str] | None = None) -> bytes:
     result = subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", *args],
         cwd=root,
-        env={**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"},
+        env={**(isolated_environment() if env is None else env), "GIT_OPTIONAL_LOCKS": "0"},
         input=data,
         capture_output=True,
     )
@@ -32,51 +39,47 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
     return result.stdout
 
 
+def source_git(root: Path, *args: str) -> bytes:
+    return git(root, *args, env=dict(os.environ))
+
+
 def revision(root: Path, ref: str) -> str:
-    return git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+    return source_git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
 def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -> tuple[str, str]:
     if base is None:
         try:
-            base = git(root, "symbolic-ref", "refs/remotes/origin/HEAD").decode().strip()
+            base = source_git(root, "symbolic-ref", "refs/remotes/origin/HEAD").decode().strip()
         except ValueError as exc:
             raise ValueError("Cannot determine the default branch. Supply --base REF.") from exc
     head = revision(root, target or "HEAD")
-    ancestor = git(root, "merge-base", revision(root, base), head).decode().strip()
+    ancestor = source_git(root, "merge-base", revision(root, base), head).decode().strip()
     checkout.mkdir()
-    git(checkout, "init", "-q", "--template=")
-    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    object_format = source_git(root, "rev-parse", "--show-object-format").decode().strip()
+    git(checkout, "init", "-q", "--template=", f"--object-format={object_format}")
+    objects = source_git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     (checkout / ".git/objects/info/alternates").write_bytes(objects)
-    for remote in git(root, "remote").decode().splitlines():
-        url = git(root, "remote", "get-url", remote).decode().strip()
+    for remote in source_git(root, "remote").decode().splitlines():
+        url = source_git(root, "remote", "get-url", remote).decode().strip()
         git(checkout, "remote", "add", "--", remote, url)
     if target is None:
-        if git(root, "ls-files", "-u"):
+        if source_git(root, "ls-files", "-u"):
             raise ValueError("Resolve index conflicts before reviewing the working tree.")
-        if any(entry.startswith(b"S ") for entry in git(root, "ls-files", "-t", "-z").split(b"\0")):
+        if any(entry.startswith(b"S ") for entry in source_git(root, "ls-files", "-t", "-z").split(b"\0")):
             raise ValueError("Working-tree review requires a full checkout. Select a committed branch instead.")
         # Seed the disposable index from the real index (including staged additions and deletions).
-        git(checkout, "update-index", "-z", "--index-info", data=git(root, "ls-files", "--stage", "-z"))
-        worktree = f"--work-tree={root}"
-        git(checkout, worktree, "add", "-u", "--", ".")
-        # Use the caller's ignore rules, including global excludes and .git/info/exclude.
-        untracked = subprocess.run(
-            ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root, capture_output=True, check=True
-        ).stdout
-        if untracked:
-            git(
-                checkout,
-                worktree,
-                "--literal-pathspecs",
-                "add",
-                "-f",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-                data=untracked,
-            )
+        git(checkout, "update-index", "-z", "--index-info", data=source_git(root, "ls-files", "--stage", "-z"))
+        # Apply the source checkout's attributes, clean filters and ignore rules.
+        # Direct all index and object writes to the disposable repository.
+        env = {
+            **os.environ,
+            "GIT_INDEX_FILE": str(checkout / ".git/index"),
+            "GIT_OBJECT_DIRECTORY": str(checkout / ".git/objects"),
+        }
+        git(root, "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "add", "-A", "--", ".", env=env)
         tree = git(checkout, "write-tree").decode().strip()
-        if tree != git(root, "rev-parse", head + "^{tree}").decode().strip():
+        if tree != source_git(root, "rev-parse", head + "^{tree}").decode().strip():
             head = (
                 git(
                     checkout,
@@ -101,7 +104,7 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
 def review_local(target: str | None, base: str | None, output: Path) -> None:
     if output.exists():
         raise ValueError(f"Preview directory already exists: {output}")
-    root = Path(os.fsdecode(git(Path.cwd(), "rev-parse", "--show-toplevel")).rstrip("\n"))
+    root = Path(os.fsdecode(source_git(Path.cwd(), "rev-parse", "--show-toplevel")).rstrip("\n"))
     with TemporaryDirectory(prefix="agent-flow-diff-review-", dir=review_temp_root()) as directory:
         work = Path(directory).resolve()
         checkout = work / "source"
@@ -111,7 +114,7 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
         validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
         config = load_config(checkout)
         docs = review_documents(config, checkout)
-        env = dict(os.environ)
+        env = isolated_environment()
         env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
         action = install_action(work, env)
         command = bridge_command(action, env)
@@ -124,8 +127,9 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
             "RUNNER_TEMP": str(work),
             "REASONING_EFFORT": "high",
         }
-        jobs = review_jobs(config, docs, action, work, runtime)
-        run_passes(work, action, command, runtime, jobs, "local-review")
+        mode = "local-review"
+        jobs = review_jobs(config, docs, action, work, runtime, mode)
+        run_passes(work, action, command, runtime, jobs, mode)
         lines = [
             "# Local diff review",
             "",

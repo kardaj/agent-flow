@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from uuid import uuid4
 
+from agent_flow.adapters.personal_review import VIEWER_QUERY, publisher_login
 from agent_flow.config import load_config, validate_source_containment
 from agent_flow.models import ProjectConfig
 from agent_flow.pr_review_finalization import prepare, save_decisions
@@ -118,7 +119,7 @@ def bridge_command(action: Path, env: dict[str, str]) -> list[str]:
 
 
 def review_jobs(
-    config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str]
+    config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str], mode: str
 ) -> dict[str, dict[str, str]]:
     jobs = {}
     for key, (title, filename, standard) in PASSES.items():
@@ -136,7 +137,7 @@ def review_jobs(
             "partials/pr-review-context.md.j2",
             {
                 "config": config,
-                "local_diff": "PR_NUMBER" not in runtime,
+                "local_diff": mode == "local-review",
                 "standard": standard,
                 "guidance": render_template(f"standards/{config.flavor}-{standard}.md.j2", {}) if standard else "",
             },
@@ -186,10 +187,8 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
         work = Path(name).resolve()
         repository, base, head = pull_request_range(repository, number, work, env)
         env["GH_REPO"] = repository
-        viewer = json.loads(run(["gh", "api", "user"], work, env, capture=True))
-        if viewer.get("type") != "User" or not viewer.get("login"):
-            raise ValueError("Authenticate gh as the user who will publish the review")
-        env["PERSONAL_REVIEW_LOGIN"] = viewer["login"]
+        response = run(["gh", "api", "graphql", "-f", f"query={VIEWER_QUERY}"], work, env, capture=True)
+        env["PERSONAL_REVIEW_LOGIN"] = publisher_login(json.loads(response)["data"])
         action = install_action(work, env)
         checkout = work / "source"
         checkout.mkdir()
@@ -218,9 +217,10 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
         }
         if not dry_run:
             run([*command, "preflight"], action, runtime)
-        jobs = review_jobs(config, docs, action, work, runtime)
+        mode = "review"
+        jobs = review_jobs(config, docs, action, work, runtime, mode)
         keys = list(jobs)
-        run_passes(work, action, command, runtime, jobs, "review")
+        run_passes(work, action, command, runtime, jobs, mode)
         if dry_run:
             assert output is not None
             save_preview(work, output, command, action, runtime, keys)

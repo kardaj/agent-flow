@@ -1830,6 +1830,7 @@ def agent_watch(target: Path | None) -> None:
 
     adapters = _adapters()
     schema = SCHEMA_VERSION
+    report: dict[str, Any] | None = None
 
     def progress(message: str) -> None:
         click.echo(message, err=True)
@@ -1851,11 +1852,13 @@ def agent_watch(target: Path | None) -> None:
                     progress,
                 ).run()
             record(watch_result(report))
-        failed = False
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
-        message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
-        report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
-        failed = True
+        if isinstance(exc, OSError) and report is not None:
+            click.echo(f"Watch completed, but its activity could not be recorded: {exc}", err=True)
+        else:
+            message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
+            report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
+    assert report is not None
     summary = json.dumps(report, indent=2, sort_keys=True)
     thread = os.environ.get(THREAD_VARIABLE)
     if thread:
@@ -1865,7 +1868,7 @@ def agent_watch(target: Path | None) -> None:
         except CodexWakeError as exc:
             click.echo(f"Codex wake-up failed: {exc}", err=True)
     click.echo(summary)
-    if failed:
+    if "error" in report:
         click.echo(f"Error: {report['error']['message']}", err=True)
         raise click.exceptions.Exit(1)
 

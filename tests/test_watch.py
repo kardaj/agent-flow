@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -123,8 +125,8 @@ def world(tmp_path: Path) -> WatchWorld:
 
 def test_finished_checks_report_the_head_pull_request_every_check_and_every_comment_kind(world: WatchWorld) -> None:
     directory = Path(world.paths["current"])
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "CHANGE.md").write_text("# Active brief\n")
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.run("agent", "workbook", "append", "--kind", "implementation", "--title", "Incomplete work")
     url = world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     world.github.status(REPO, H1, "lint", "pending")
@@ -145,6 +147,9 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
     workbook = (directory / "WORKBOOK.md").read_text()
     assert "activity: watch" in workbook and "Started." in workbook
     assert f"{REPO} feature: checks_finished, head {H1} PR #7" in workbook
+    validation = world.world.json("agent", "workbook", "validate")
+    assert not validation["ok"]
+    assert "workbook_entry_incomplete" in {error["code"] for error in validation["errors"]}
     assert json.loads(result.stdout) == {
         "schema_version": 2,
         "status": "checks_finished",
@@ -1288,6 +1293,12 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     prompt = world.run("agent", "prompt", "implement").stdout
 
     feedback = prompt.index("## External Feedback")
+    args = ["agent-flow", "agent"]
+    if mode == "stealth":
+        args.extend(["--mode", "stealth", "--home", str(world.world.home), "--config", world.paths["config"]])
+    command = shlex.join([*args, "commit-and-publish"])
+    assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
+    assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]
     assert prompt.index("## Completion Rule") < feedback
     for text in EXTERNAL_FEEDBACK:
         assert text in prompt[feedback:], text
@@ -1306,3 +1317,25 @@ def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(wo
     assert "After a merge of managed work, tell the user the brief is ready to close" in prompt
     assert "After a merge of ad hoc work, only report the merge." in prompt
     assert "Mode: ad hoc implementation" in prompt
+
+
+@pytest.mark.parametrize("fail_at", ["append", "close"])
+def test_watch_delivers_completed_report_after_activity_io_failure(world, monkeypatch, fail_at):
+    @contextmanager
+    def failing_activity(*args):
+        def append(message):
+            if fail_at == "append" and "checks_finished" in message:
+                raise OSError("test log write failed")
+
+        yield append
+        if fail_at == "close":
+            raise OSError("test log close failed")
+
+    monkeypatch.setattr("agent_flow.cli.activity", failing_activity)
+    world.pushed_pull_request()
+    result = world.watch(FakeClock(), CODEX_THREAD_ID="test-thread")
+    assert result.exit_code == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["status"] == "checks_finished" and report["head"] == H1
+    assert "activity" in result.stderr.lower() and "test log" in result.stderr
+    assert "Queued the summary" in result.stderr

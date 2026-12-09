@@ -127,11 +127,11 @@ def main(mode: str) -> None:
     publisher.render_finding_body = lambda finding: render(finding) + "\n\n_Automated review_"
     sys.path.append(str(Path(__file__).resolve().parent))
     client = github_client(repository)
-    viewer = client.rest("GET", "/user")
-    login = viewer.get("login")
-    if viewer.get("type") != "User" or not login or login.casefold() != os.environ["PERSONAL_REVIEW_LOGIN"].casefold():
-        raise ValueError("Authenticate gh as the GitHub user who prepared this review")
-    import_module("personal_review").configure(review, publisher, login)
+    ownership = import_module("personal_review")
+    login = ownership.publisher_login(client.graphql(ownership.VIEWER_QUERY, {}))
+    if login.casefold() != os.environ["PERSONAL_REVIEW_LOGIN"].casefold():
+        raise ValueError("Authenticate gh as the GitHub publisher who prepared this review")
+    ownership.configure(review, publisher, login)
     if mode in {"preview", "publish"} and os.environ.get("FINALIZED_FINDINGS") == "1":
         use_selected_findings(publisher)
     if mode == "preview":
@@ -149,7 +149,7 @@ def main(mode: str) -> None:
         Path(os.environ["PLAN_PATH"]).write_text(json.dumps(plan, sort_keys=True, indent=2))
         return
     if mode in {"publish", "preflight"}:
-        print(f"Review publisher: {viewer['login']}", flush=True)
+        print(f"Review publisher: {login}", flush=True)
         if mode == "publish":
             publisher.load_configuration = lambda: publisher.Configuration(
                 repository=repository,

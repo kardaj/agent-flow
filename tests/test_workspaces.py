@@ -233,7 +233,24 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     write_catalog(operator, '[repos."example/library"]\nagent_commit = "false"\n')
     assert "agent_commit: expected a boolean" in flow(repo, "agent", command, ok=False).stderr
     write_catalog(operator)
-    git(repo, "remote", "set-url", "--push", "origin", "https://github.com/example/other.git")
+    other = create_origin(repo.parent, "other")
+    remotes = [repo.parent / "library.git", other]
+    for remote in remotes:
+        git(repo, "config", "--global", "--unset-all", f"url.{remote}.insteadOf")
+    ssh = operator.parent / "test-ssh"
+    ssh.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n'
+        '  *example/other.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/other.git" ;;\n'
+        "  *) exit 1 ;;\nesac\n"
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    original_refs = [git(remote, "show-ref") for remote in remotes]
+    original_head = git(repo, "rev-parse", "HEAD")
+    git(repo, "remote", "set-url", "--push", "origin", "ssh://git@github.com/example/library.git")
+    git(repo, "remote", "set-url", "--add", "--push", "origin", "ssh://git@github.com/example/other.git")
     assert "push destination" in flow(repo, "agent", command, ok=False).stderr
     workbook_path = current / "WORKBOOK.md"
     managed_history = workbook_path.read_bytes()
@@ -242,15 +259,10 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     assert "push destination" in flow(repo, "agent", command, "--target", str(objective), ok=False).stderr
     assert "push destination" in (current / "objective.md.activity.md").read_text()
     assert workbook_path.read_bytes() == managed_history
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
     assert git(repo, "diff", "--cached") == ""
     git(repo, "config", "--unset-all", "remote.origin.pushurl")
-    git(repo, "config", "--global", "--unset-all", f"url.{repo.parent / 'library.git'}.insteadOf")
-    # Serve the catalog URL through a local transport stand-in.
-    ssh = operator.parent / "test-ssh"
-    ssh.write_text('#!/bin/sh\nexec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git"\n')
-    ssh.chmod(0o755)
-    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
     # A failed transport leaves the reviewed commit local. Retry from a clean checkout.
     with monkeypatch.context() as failed_transport:
         failed_transport.setenv("GIT_SSH_COMMAND", "false")

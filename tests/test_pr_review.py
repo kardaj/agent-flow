@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_flow.adapters import kardaj_review, personal_review
+from agent_flow.diff_review import snapshot
 from agent_flow.pr_review import PASSES
 from agent_flow.pr_review_finalization import save_decisions
 
@@ -29,25 +30,29 @@ def test_invalid_finalizer_partition_stops_publication(tmp_path, ids):
     assert not list(tmp_path.iterdir())
 
 
-def test_local_publisher_skips_shared_pr_description_update(monkeypatch):
+@pytest.mark.parametrize("login", ["test-user", "test-app[bot]"])
+def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
     publisher = SimpleNamespace(
+        THREAD_QUERY="author { login }",
         current_range_comment_concerns=lambda comments, config: comments,
         render_finding_body=str,
         publish_code_review_note=lambda *args: pytest.fail("Unexpected PR description update"),
     )
-    client = SimpleNamespace(rest=lambda method, path: {"login": "test-user", "type": "User"})
+    client = SimpleNamespace(graphql=lambda query, variables: {"viewer": {"login": login}})
     publisher.main = lambda: publisher.publish_code_review_note(client, None, {})
-    review = SimpleNamespace(PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset())
+    review = SimpleNamespace(
+        PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset(), THREADS_QUERY="author { login }"
+    )
     modules = {"review": review, "publish": publisher, "personal_review": personal_review}
     monkeypatch.setattr(kardaj_review, "import_module", modules.__getitem__)
     monkeypatch.setattr(kardaj_review, "github_client", lambda repo: client)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     monkeypatch.setenv("GITHUB_REPOSITORY", "test-org/test-project")
-    monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", "test-user")
+    monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", login)
     monkeypatch.delenv("APPROVED_PLAN", raising=False)
     kardaj_review.main("publish")
     monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", "test-other-user")
-    with pytest.raises(ValueError, match="user who prepared"):
+    with pytest.raises(ValueError, match="publisher who prepared"):
         kardaj_review.main("publish")
 
 
@@ -88,10 +93,51 @@ def test_personal_thread_ownership():
     own = {"user": root["author"], "body": body}
     assert publisher.current_range_comment_concerns([own, *others], None) == [own]
 
+    review.THREADS_QUERY = publisher.THREAD_QUERY = "author { login }"
+    personal_review.configure(review, publisher, "test-app[bot]")
+    root["author"] = {"login": "test-app", "__typename": "Bot"}
+    assert review.is_owned_thread(thread, *args)
+    root["author"]["__typename"] = "User"
+    assert not review.is_owned_thread(thread, *args)
+
 
 def executable(path: Path, source: str) -> None:
     path.write_text(f"#!{sys.executable}\n" + source)
     path.chmod(0o755)
+
+
+@pytest.mark.parametrize("case", ["crlf", "filter", "sha256", "alternate-index"])
+def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case):
+    repo = tmp_path / "source"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo)
+
+    git("init", "-q", "-b", "main", "--object-format=" + ("sha256" if case == "sha256" else "sha1"))
+    if case == "crlf":
+        git("config", "core.autocrlf", "true")
+    if case == "filter":
+        git("config", "filter.upper.clean", "tr a-z A-Z")
+        (repo / ".gitattributes").write_text("data filter=upper\n")
+    (repo / "data").write_bytes(b"hello\r\n" if case == "crlf" else b"hello\n")
+    (repo / ".gitignore").write_text("alt-only\n")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "base")
+    if case == "alternate-index":
+        index = tmp_path / "alternate.index"
+        shutil.copyfile(repo / ".git/index", index)
+        monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+        (repo / "alt-only").write_text("staged only in alternate index")
+        git("add", "-f", "alt-only")
+    before = git("ls-files", "--stage")
+    checkout = tmp_path / "snapshot"
+    base, head = snapshot(repo, checkout, None, "main")
+    assert git("ls-files", "--stage") == before
+    if case == "alternate-index":
+        assert (checkout / "alt-only").read_text() == "staged only in alternate index"
+    else:
+        assert head == base
 
 
 @pytest.mark.parametrize("branch", [False, True])
@@ -112,6 +158,9 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
     (repo / "feature").write_text("committed")
     git("add", "feature")
     git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "feature")
+    requested_head = git("rev-parse", "feature").decode().strip()
+    if branch:
+        git("switch", "-q", "main")
     (repo / "feature").write_text("staged")
     git("add", "feature")
     (repo / "feature").write_text("working")
@@ -125,6 +174,48 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
     prompts.mkdir(parents=True)
     for _, filename, _ in PASSES.values():
         (prompts / filename).write_text("test prompt")
+    if branch:
+        actions = prompts.parent / "actions/codex-review"
+        actions.mkdir(parents=True)
+        (actions / "publish.py").touch()
+        (actions / "review.py").write_text("""
+import json, os, subprocess
+from types import SimpleNamespace
+Configuration = SimpleNamespace
+PR_REVIEW_KEYS = ()
+PROMPT_FILES = {}
+CANONICAL_DOC_REVIEW_KEYS = frozenset()
+def prompt_file_for_review(key):
+    return key
+def prepare_review(config):
+    assert config.pull_request_number == 0 and config.head_sha == os.environ["REQUESTED_HEAD"]
+    assert config.base_sha == os.environ["REQUESTED_BASE"]
+    root = config.output_root / "bundle/inputs"
+    root.mkdir(parents=True)
+    snapshot_metadata(None, config, root / "metadata.json")
+    assert json.loads((root / "metadata.json").read_text())["head_sha"] == config.head_sha
+    snapshot_threads(None, config, root / "threads.json")
+    assert json.loads((root / "threads.json").read_text()) == {"threads": [], "resolved_threads": []}
+    diff = subprocess.check_output(["git", "diff", config.base_sha, config.head_sha], cwd=config.repository_root)
+    assert b"+committed" in diff
+    (root / "review.diff").write_bytes(diff)
+def finalize_review(config):
+    pass
+""")
+        (actions / "codex_cli.py").write_text("""
+import json, os
+from pathlib import Path
+from types import SimpleNamespace
+def load_configuration():
+    return os.environ["REVIEW_KEY"]
+def execute(key):
+    finding = {"priority": "P2", "title": "Feature issue", "body": "Check the new line.", "path": "feature", "side": "RIGHT", "line": 1}
+    result = {"findings": [finding] if key == "codex-review" else []}
+    if key == "finalizer":
+        result = {"groups": [{"ids": [0], "keep": True, "body": ""}]}
+    Path(os.environ["OUTPUT_LAST_MESSAGE"]).write_text(json.dumps(result))
+    return SimpleNamespace(status="success")
+""")
     archive = tmp_path / "action.tar.gz"
     with tarfile.open(archive, "w:gz") as stream:
         stream.add(tmp_path / "action", arcname="pinned")
@@ -137,19 +228,31 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
         """
 import os, sys
 from pathlib import Path
-assert sys.argv[-1] == "local-review"
+assert sys.argv[-1] in ("local-review", "finalize")
 root = Path(os.environ["REPOSITORY_ROOT"])
 branch = os.environ["TARGET_KIND"] == "branch"
+if branch:
+    assert os.environ["HEAD_SHA"] == os.environ["REQUESTED_HEAD"]
+assert any("This is a local diff review." in p.read_text() for p in Path(".github/prompts").glob("*"))
 assert (root / "feature").read_text() == ("committed" if branch else "working")
 assert (root / "fresh file").exists() != branch
 assert (root / "deleted").exists() == branch
 assert not (root / "ignored").exists()
+if branch:
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
 out = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
 out.mkdir(parents=True)
 (out / "review.json").write_text('{"findings": []}')
 """,
     )
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TARGET_KIND": "branch" if branch else "working"}
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "TARGET_KIND": "branch" if branch else "working",
+        "REQUESTED_HEAD": requested_head,
+        "REQUESTED_BASE": git("rev-parse", "main").decode().strip(),
+        "PR_NUMBER": "99",
+    }
     result = subprocess.run(
         ["agent-flow", "diff-review", *(["feature"] if branch else []), "--base", "main"],
         cwd=repo,
@@ -164,7 +267,11 @@ out.mkdir(parents=True)
     assert preview.parent.name.startswith("agent-flow-review-diff-")
     saved = Path(shutil.move(str(preview.parent), tmp_path / "saved"))
     assert saved.stat().st_mode & 0o077 == 0
-    assert (saved / "preview.md").read_text().count("No findings.") == 3
+    preview_text = (saved / "preview.md").read_text()
+    assert preview_text.count("No findings.") == (2 if branch else 3)
+    if branch:
+        assert "[P2] Feature issue" in preview_text
+        assert "`feature` · RIGHT line 1" in preview_text
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
     assert git("status", "--porcelain=v1") == before
     assert git("show", ":feature") == b"staged"
@@ -191,6 +298,7 @@ def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
         ("python-lib", True, False, "none"),
         ("python-backend", False, True, "both"),
         ("python-lib", False, True, "checklist"),
+        ("python-lib", False, True, "distinct"),
     ],
 )
 def test_configured_pass_publication(tmp_path, flavor, fail, preview, guidance):
@@ -212,8 +320,9 @@ from pathlib import Path
 if "tarball" in sys.argv[-1]:
     assert os.environ["GH_REPO"] == "kardaj-hq/github-actions"
     sys.stdout.buffer.write(Path(os.environ["ARCHIVE"]).read_bytes())
-elif sys.argv[-1] == "user":
-    print(json.dumps({"login": "test-user", "type": "User"}))
+elif sys.argv[2] == "graphql":
+    assert "viewer { login }" in sys.argv[-1]
+    print(json.dumps({"data": {"viewer": {"login": os.environ["TEST_PUBLISHER"]}}}))
 else:
     assert sys.argv[-1] == "repos/test-org/test-project/pulls/68"
     print(json.dumps({"state": "open", "base": {"sha": "a"*40, "repo": {"full_name":"test-org/test-project"}}, "head": {"sha": "b"*40}}))
@@ -230,8 +339,11 @@ if "remote" in sys.argv:
 if "checkout" in sys.argv:
     Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
     with Path("agent-flow.config").open("a") as out:
-        if os.environ["GUIDANCE"] in ("canonical", "both"):
+        if os.environ["GUIDANCE"] in ("canonical", "both", "distinct"):
             out.write('\\n[canonical_docs.testing]\\npaths = ["guide.md", "tests.md"]')
+        if os.environ["GUIDANCE"] == "distinct":
+            out.write('\\n[test_review]\\nchecklist_path = "checklist.md"\\nchecklist_section = "Testing principles"')
+            Path("checklist.md").write_text("# Testing principles")
         if os.environ["GUIDANCE"] in ("checklist", "both"):
             out.write('\\n[test_review]\\nchecklist_path = "tests.md"\\nchecklist_section = "Testing principles"')
         Path("guide.md").write_text("# Test design")
@@ -247,13 +359,13 @@ mode = sys.argv[-1]
 key = os.environ.get("REVIEW_KEY")
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md"}[os.environ["GUIDANCE"]]
+    test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[os.environ["GUIDANCE"]]
     docs = "README.md" + ("\\n" + test_docs if test_docs else "")
     assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":
         prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
-        assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both"))
-        assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both"))
+        assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
+        assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert "{{CANONICAL_DOCS}}" in prompt
     if os.environ["FAIL"] == key:
         sys.exit(1)
@@ -280,7 +392,7 @@ elif mode == "preview":
     Path(os.environ["PLAN_PATH"]).write_text(json.dumps({key: [] for key in keys}))
 else:
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    assert os.environ["PERSONAL_REVIEW_LOGIN"] == "test-user"
+    assert os.environ["PERSONAL_REVIEW_LOGIN"] == os.environ["TEST_PUBLISHER"]
     if mode == "publish":
         bundle = Path(os.environ["OUTPUT_ROOT"])
         assert bundle.name in {"bundle", key}
@@ -298,6 +410,7 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         "CODEX_REVIEW_SIGNING_PRIVATE_KEY": "test-key",
         "FLAVOR": flavor,
         "GUIDANCE": guidance,
+        "TEST_PUBLISHER": "test-app[bot]" if flavor == "python-backend" else "test-user",
         "EVENTS": str(events),
         "FAIL": "codex-review" if fail else "",
     }
