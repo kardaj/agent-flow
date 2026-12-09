@@ -23,7 +23,7 @@ Apply each item to every new or edited test scenario.
 
 - The test name states the behavior, not the function under test.
 - The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
-- Setup reaches project state through real commands or the `Project` API, not by writing internal records directly, unless the scenario is about corrupt or stale records.
+- Use real commands or the `Project` API to create normal current state. Seed explicit historical, partial, stale or corrupt records when their stored representation is the input under test. In focused adapter tests, supply the inputs that the external interface can actually return.
 - External conditions are named in setup, such as a missing provider, a failed exit, or an unavailable package, rather than implied by hard-coded values.
 - Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, and migration, assert the project filesystem contract.
 - When a scenario changes the world, check the world and the checkout with separate assertions.

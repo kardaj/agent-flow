@@ -1,9 +1,35 @@
 """Exercise branch-wide reference validation through the installed CLI."""
 
 import json
+import subprocess
 from pathlib import Path
 
 from fakes import WorkflowWorkspace
+
+
+def test_docs_discovers_untracked_incoming_page_and_ignores_excluded_one(tmp_path, isolated_git_config):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("ignored.md\n")
+    (tmp_path / "guide.md").write_text("# Before\n")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "Baseline")
+    (tmp_path / "guide.md").write_text("# After\n")
+    for path in ("incoming.md", "ignored.md"):
+        (tmp_path / path).write_text("[Previous heading](guide.md#before)\n")
+    result = subprocess.run(
+        ["agent-flow", "agent", "validate", "docs", "--base", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    (finding,) = json.loads(result.stdout)["findings"]
+    assert (finding["source"], finding["target"], finding["reason"], finding["blocking"]) == (
+        "incoming.md",
+        "guide.md#before",
+        "missing heading",
+        True,
+    )
 
 
 def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> None:

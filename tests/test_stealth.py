@@ -365,12 +365,19 @@ def test_unreviewed_implementation_gives_a_working_clarify_command(workspace, mo
     if mode == "stealth":
         assert not list(w.state.rglob("binding.json"))
         assert not list(w.home.rglob("execution.json"))
-    recovered = w.run(*recovery[1:])
     if agent_session:
+        recovered = w.run(*recovery[1:])
         assert f"Change Brief: {brief}" in recovered.stdout
         assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
     else:
-        assert Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+        source = w.source / "source.txt"
+        original_source = source.read_bytes()
+        w.install_clarification_owner()
+        w.run(*recovery[1:], "--provider", "claude")
+        assert brief.read_text().endswith("Clarified acceptance criterion.\n")
+        gate = w.json("agent", "gate", "status", "--gate", "brief-review", "--target", str(brief))
+        assert gate["state"] == "QUALITY_GATE_FRESH"
+        assert source.read_bytes() == original_source
     assert w.json("agent", "current") == {}
 
 

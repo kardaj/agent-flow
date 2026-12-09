@@ -316,10 +316,8 @@ def commit_all(root: Path, message: str) -> None:
 
 
 @pytest.fixture
-def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def isolated_git(tmp_path: Path, isolated_git_config) -> None:
     """Keep real Git away from the host's configuration and identity."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     git(tmp_path, "config", "--global", "user.name", "Test")
     git(tmp_path, "config", "--global", "user.email", "test@example.com")
     git(tmp_path, "config", "--global", "init.defaultBranch", "main")

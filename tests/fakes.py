@@ -499,6 +499,36 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
         self.mark("brief-review", path)
         return path
 
+    def install_clarification_owner(self):
+        """A child process which follows the pointed-at brief review and gate instructions."""
+        tools = self.base / "bin"
+        (tools / "claude").write_text(
+            f"#!{sys.executable}\n"
+            + r"""
+import pathlib, re, shlex, subprocess, sys
+prompt = sys.argv[-1]
+brief = pathlib.Path(re.search(r"^Change Brief: (.+)$", prompt, re.M)[1])
+assert "Mode: brief-targeted clarification" in prompt
+review = shlex.split(re.search(r"`([^`]+ review brief --target) <brief> -o <log>`", prompt)[1])
+mark = shlex.split(re.search(r"`([^`]+ gate mark-clean --gate brief-review --target) <brief>", prompt)[1])
+brief.write_text(brief.read_text() + "\nClarified acceptance criterion.\n")
+log = pathlib.Path(__file__).parent / "brief-review.log"
+subprocess.run([*review, str(brief), "--agent", "codex", "-o", str(log)], check=True)
+assert "readiness: ready" in log.read_text()
+subprocess.run([*mark, str(brief), "--review-agent-id", "test-independent-review", "--readiness", "ready"], check=True)
+"""
+        )
+        (tools / "codex").write_text(
+            f"#!{sys.executable}\n"
+            + """
+import sys
+prompt = sys.stdin.read() if sys.argv[-1] == "-" else sys.argv[-1]
+assert "Gate: brief-review" in prompt
+print("session-id: test-independent-review")
+print("readiness: ready")
+"""
+        )
+
     def mark(self, gate: str, path: Path, **kwargs):
         return self.json(
             "agent",

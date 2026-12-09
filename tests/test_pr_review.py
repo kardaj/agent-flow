@@ -229,8 +229,69 @@ def executable(path: Path, source: str) -> None:
     path.chmod(0o755)
 
 
+def test_publisher_routes_json_write_and_preserves_github_error_status(tmp_path):
+    # Stand in for the pinned action's client. The bridge installs its real gh transport here.
+    (tmp_path / "common.py").write_text("""
+class GitHubAPI:
+    def __init__(self, token, repository):
+        pass
+class GitHubAPIError(Exception):
+    pass
+""")
+    executable(
+        tmp_path / "gh",
+        """
+import json, os, sys
+with open("calls.jsonl", "a") as out:
+    print(json.dumps([os.environ["GH_REPO"], sys.argv[1:], json.load(sys.stdin)]), file=out)
+if os.path.exists("forbidden"):
+    sys.exit("Resource not accessible by integration (HTTP 403)")
+print('{"id": 11}')
+""",
+    )
+    script = """
+from pathlib import Path
+from common import GitHubAPIError
+from agent_flow.adapters.kardaj_review import github_client
+client = github_client("owner/project")
+def post():
+    return client._request("POST", "https://api.github.com/repos/owner/project/pulls/11/reviews", {"body": "Finding"})
+assert post() == {"id": 11}
+Path("forbidden").touch()
+try:
+    post()
+except GitHubAPIError as error:
+    assert error.args == ("Resource not accessible by integration (HTTP 403)", 403)
+else:
+    raise AssertionError("Expected the GitHub error to propagate")
+"""
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GH_REPO": "other/project"}
+    subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=env, check=True)
+    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert (
+        calls
+        == [
+            [
+                "owner/project",
+                [
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "--method",
+                    "POST",
+                    "repos/owner/project/pulls/11/reviews",
+                    "--input",
+                    "-",
+                ],
+                {"body": "Finding"},
+            ]
+        ]
+        * 2
+    )
+
+
 @pytest.mark.parametrize("case", ["crlf", "filter", "sha256", "alternate-index"])
-def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case):
+def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case, isolated_git_config):
     repo = tmp_path / "source"
     repo.mkdir()
 
@@ -266,7 +327,7 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case):
 
 
 @pytest.mark.parametrize("branch", [False, True])
-def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
+def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch, isolated_git_config):
     repo = tmp_path / "source"
     repo.mkdir()
 
@@ -290,7 +351,7 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
     git("add", "feature")
     (repo / "feature").write_text("working")
     (repo / "deleted").unlink()
-    (repo / "fresh file").touch()
+    (repo / "fresh file").write_text("only in the working tree\n")
     (repo / "ignored").touch()
     before = git("status", "--porcelain=v1")
     bin_dir = tmp_path / "bin"
@@ -299,11 +360,10 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
     prompts.mkdir(parents=True)
     for _, filename, _ in PASSES.values():
         (prompts / filename).write_text("test prompt")
-    if branch:
-        actions = prompts.parent / "actions/codex-review"
-        actions.mkdir(parents=True)
-        (actions / "publish.py").touch()
-        (actions / "review.py").write_text("""
+    actions = prompts.parent / "actions/codex-review"
+    actions.mkdir(parents=True)
+    (actions / "publish.py").touch()
+    (actions / "review.py").write_text("""
 import json, os, subprocess
 from types import SimpleNamespace
 Configuration = SimpleNamespace
@@ -313,7 +373,9 @@ CANONICAL_DOC_REVIEW_KEYS = frozenset()
 def prompt_file_for_review(key):
     return key
 def prepare_review(config):
-    assert config.pull_request_number == 0 and config.head_sha == os.environ["REQUESTED_HEAD"]
+    assert config.pull_request_number == 0
+    if os.environ["TARGET_KIND"] == "branch":
+        assert config.head_sha == os.environ["REQUESTED_HEAD"]
     assert config.base_sha == os.environ["REQUESTED_BASE"]
     root = config.output_root / "bundle/inputs"
     root.mkdir(parents=True)
@@ -322,12 +384,12 @@ def prepare_review(config):
     snapshot_threads(None, config, root / "threads.json")
     assert json.loads((root / "threads.json").read_text()) == {"threads": [], "resolved_threads": []}
     diff = subprocess.check_output(["git", "diff", config.base_sha, config.head_sha], cwd=config.repository_root)
-    assert b"+committed" in diff
+    assert (b"+committed" if os.environ["TARGET_KIND"] == "branch" else b"+working") in diff
     (root / "review.diff").write_bytes(diff)
 def finalize_review(config):
     pass
 """)
-        (actions / "codex_cli.py").write_text("""
+    (actions / "codex_cli.py").write_text("""
 import json, os
 from pathlib import Path
 from types import SimpleNamespace
@@ -335,6 +397,10 @@ def load_configuration():
     return os.environ["REVIEW_KEY"]
 def execute(key):
     finding = {"priority": "P2", "title": "Feature issue", "body": "Check the new line.", "path": "feature", "side": "RIGHT", "line": 1}
+    if key == "codex-review":
+        diff = (Path(os.environ["OUTPUT_ROOT"]) / "bundle/inputs/review.diff").read_text()
+        if "+only in the working tree" in diff:
+            finding["path"] = "fresh file"
     result = {"findings": [finding] if key == "codex-review" else []}
     if key == "finalizer":
         result = {"groups": [{"ids": [0], "keep": True, "body": ""}]}
@@ -363,11 +429,7 @@ assert (root / "feature").read_text() == ("committed" if branch else "working")
 assert (root / "fresh file").exists() != branch
 assert (root / "deleted").exists() == branch
 assert not (root / "ignored").exists()
-if branch:
-    os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
-out = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
-out.mkdir(parents=True)
-(out / "review.json").write_text('{"findings": []}')
+os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
 """,
     )
     env = {
@@ -393,10 +455,10 @@ out.mkdir(parents=True)
     saved = Path(shutil.move(str(preview.parent), tmp_path / "saved"))
     assert saved.stat().st_mode & 0o077 == 0
     preview_text = (saved / "preview.md").read_text()
-    assert preview_text.count("No findings.") == (2 if branch else 3)
-    if branch:
-        assert "[P2] Feature issue" in preview_text
-        assert "`feature` · RIGHT line 1" in preview_text
+    assert preview_text.count("No findings.") == 2
+    assert "[P2] Feature issue" in preview_text
+    expected_path = "feature" if branch else "fresh file"
+    assert f"`{expected_path}` · RIGHT line 1" in preview_text
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
     assert git("status", "--porcelain=v1") == before
     assert git("show", ":feature") == b"staged"

@@ -1337,3 +1337,8 @@ def test_watch_delivers_completed_report_after_activity_io_failure(world, fail_a
     assert world.codex.calls() == [
         ["queue", "--thread", "test-thread", "--message", result.stdout.rstrip("\n"), "--resume"]
     ]
+    later = FakeClock(start="2026-01-01T01:00:00+00:00")
+    later.at(10, lambda: world.push(REPO, "feature", H2))
+    resumed = world.report(later)
+    assert resumed["head"] == H2
+    assert resumed["since"] == report["finished_at"]

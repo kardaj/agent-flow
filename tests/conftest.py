@@ -7,6 +7,7 @@ import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -52,3 +53,17 @@ def isolated_agent_host(monkeypatch: pytest.MonkeyPatch, installed_provider_bin:
     monkeypatch.setenv("AGENT_FLOW_USER_CONFIG", str(tmp_path / "user-settings.toml"))
     monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(tmp_path / "repos.toml"))
     monkeypatch.delenv("AGENT_FLOW_WORKSPACE_ROOT", raising=False)
+
+
+@pytest.fixture
+def isolated_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run real Git against this test's checkout and private configuration."""
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+    with TemporaryDirectory(dir=tmp_path.parent) as directory:
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(Path(directory) / "gitconfig"))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
+        monkeypatch.setenv("XDG_CONFIG_HOME", directory)
+        yield

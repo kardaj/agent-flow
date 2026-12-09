@@ -31,12 +31,10 @@ def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess
 
 
 @pytest.fixture
-def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_config) -> Path:
     catalog = tmp_path / "repos.toml"
     monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
     monkeypatch.setenv("TEST_OPERATOR_DIRECTORY", str(tmp_path))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for kind in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{kind}_NAME", "Test Operator")
         monkeypatch.setenv(f"GIT_{kind}_EMAIL", "test-operator@example.invalid")
@@ -454,6 +452,30 @@ def test_add_promotes_reference_without_losing_edits_and_clones_members(workspac
     assert (library / "tracked").read_text() == "keep this"
     assert git(library.parent / "api", "branch", "--show-current") == "feature/work"
     assert git(library.parent / "infra", "branch", "--show-current") == "main"
+
+
+def test_second_promotion_failure_restores_first_reference_and_allows_retry(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    flow(parent, "workspace", "create", "work", "--reference", "example/library", "--reference", "example/api")
+    library, api = (workspace_root / "work" / name for name in ("library", "api"))
+    record = parent / "personal-work/workspaces/work/workspace.json"
+    original = record.read_bytes()
+    (library / "tracked").write_text("keep this edit")
+    # This local ref prevents creating feature/work while allowing the remote preflight to pass.
+    git(api, "branch", "feature")
+    args = ("workspace", "add", "work", "--repo", "example/library", "--repo", "example/api")
+    failure = flow(parent, *args, ok=False)
+    assert "cannot lock ref" in failure.stderr
+    assert record.read_bytes() == original
+    assert git(library, "branch", "--show-current") == "main"
+    assert git(api, "branch", "--show-current") == "develop"
+    assert git(library, "branch", "--list", "feature/work") == ""
+    assert (library / "tracked").read_text() == "keep this edit"
+    git(api, "branch", "-m", "feature", "previous-feature")
+    flow(parent, *args)
+    assert all(git(repo, "branch", "--show-current") == "feature/work" for repo in (library, api))
+    assert (library / "tracked").read_text() == "keep this edit"
+    assert [member["role"] for member in json.loads(record.read_text())["members"]] == ["changed", "changed"]
 
 
 def remote_branches(remote: Path) -> dict[str, str]:
