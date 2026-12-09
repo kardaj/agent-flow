@@ -219,6 +219,8 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
         assert snapshot(root) == before
     assert result.returncode == 0, result.stderr
     assert f"Repository: `{root}`" in result.stdout
+    assert "the outcome its assertions can distinguish" in result.stdout
+    assert "Consider introducing or extending a fake" in result.stdout
     standard, size = STANDARDS[flavor]
     assert f"{standard['id']} v{standard['version']}" in result.stdout
     assert f"Apply all {size} numbered checklist items" in result.stdout

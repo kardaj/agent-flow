@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import posixpath
 import re
+import tokenize
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cache
 from html.parser import HTMLParser
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
@@ -24,13 +26,17 @@ from agent_flow.models import ProjectPaths
 MARKDOWN = MarkdownIt("commonmark").enable("table")
 DOC_TYPES = {".md", ".markdown", ".rst"}
 LITERAL = re.compile(r"(?:[\w./-]+/[\w./-]+\.[\w-]+|[\w.-]+\.(?:md|rst|markdown))(?:#[\w-]+)?", re.I)
+COMMENT_DOC = re.compile(
+    r"""(?<![^\s`"'(\[<])docs/(?:[\w.-]+/)*[\w.-]+\.(?i:markdown|md|rst)(?:#[\w-]+)?"""
+    r"""(?=$|[\s`"'\])>,;!?]|\.(?:\s|$))"""
+)
 
 
 @dataclass(frozen=True)
 class Reference:
     line: int
     target: str
-    kind: Literal["explicit", "canonical", "literal"] = "explicit"
+    kind: Literal["explicit", "canonical", "literal", "comment"] = "explicit"
 
 
 @dataclass
@@ -108,6 +114,29 @@ def _rst(text: str) -> Page:
     return page
 
 
+def _decode_python(data: bytes) -> str:
+    if b"docs/" not in data:
+        return ""
+    encoding, _ = tokenize.detect_encoding(BytesIO(data).readline)
+    return data.decode(encoding)
+
+
+def _python_comments(text: str) -> Page:
+    page = Page()
+    if "docs/" not in text:
+        return page
+    try:
+        for token in tokenize.generate_tokens(StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                page.references.extend(
+                    Reference(token.start[0], match[0], kind="comment") for match in COMMENT_DOC.finditer(token.string)
+                )
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # A work-in-progress module may end mid-expression. Keep comments seen so far.
+        pass
+    return page
+
+
 def _config_page(text: str) -> Page:
     data = tomllib.loads(text)
     page = Page()
@@ -132,6 +161,8 @@ class Snapshot:
     def _parse(name: str, text: str, config_name: str) -> Page:
         if name == config_name:
             return _config_page(text)
+        if name.lower().endswith(".py"):
+            return _python_comments(text)
         return _rst(text) if name.lower().endswith(".rst") else _markdown(text)
 
     def issue(self, source: str, ref: Reference) -> str | None:
@@ -140,8 +171,10 @@ class Snapshot:
             return None
         raw = unquote(url.path)
         folder = posixpath.dirname(source)
-        if raw.startswith("/") or (
-            ref.kind == "literal" and not raw.startswith(".") and (raw in self.files or raw.startswith("docs/"))
+        if (
+            ref.kind == "comment"
+            or raw.startswith("/")
+            or (ref.kind == "literal" and not raw.startswith(".") and (raw in self.files or raw.startswith("docs/")))
         ):
             target = posixpath.normpath(raw.lstrip("/"))
         else:
@@ -207,10 +240,18 @@ def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any
     def read_old(name: str) -> str:
         if external and name == config_name:
             return external.read_text(encoding="utf-8")
-        return git.blob_text(tree[name]) if tree[name] else ""
+        text = git.blob_text(tree[name]) if tree[name] else ""
+        if name.lower().endswith(".py") and "docs/" in text:
+            return _decode_python(text.encode("utf-8", errors="surrogateescape"))
+        return text
+
+    def read_current(name: str) -> str:
+        if name.lower().endswith(".py"):
+            return _decode_python((root / name).read_bytes())
+        return (root / name).read_text(encoding="utf-8")
 
     old = Snapshot(tree, read_old, config_name)
-    new = Snapshot(current_files, lambda name: (root / name).read_text(encoding="utf-8"), config_name)
+    new = Snapshot(current_files, read_current, config_name)
     findings = _findings(old, new, config_name)
     return {"ok": not any(f["blocking"] for f in findings), "base": ref, "commit": commit, "findings": findings}
 
@@ -218,7 +259,7 @@ def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any
 def _findings(old: Snapshot, new: Snapshot, config_name: str) -> list[dict[str, Any]]:
     findings = []
     for source in sorted(new.files):
-        if source != config_name and Path(source).suffix.lower() not in DOC_TYPES:
+        if source != config_name and Path(source).suffix.lower() not in DOC_TYPES | {".py"}:
             continue
         broken = [(r, issue) for r in new.page(source).references if (issue := new.issue(source, r))]
         if not broken:

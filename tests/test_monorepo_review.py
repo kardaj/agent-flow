@@ -143,6 +143,8 @@ def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_sta
     prompt = fake.prompt.read_text()
     assert "whole monorepo" in prompt
     assert "according to tested behavior" in prompt
+    assert "the outcome its assertions can distinguish" in prompt
+    assert "Consider introducing or extending a fake" in prompt
     for identifier in ("sdk", "server", "cli"):
         assert f"{identifier}-TESTING.md" in prompt
     assert "python-lib-testing" not in prompt

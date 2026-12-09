@@ -6,6 +6,38 @@ from pathlib import Path
 from fakes import WorkflowWorkspace
 
 
+def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> None:
+    w = WorkflowWorkspace(tmp_path)
+    source = "pipeline_ctl/authorization.py"
+    old_page = "docs/authorizations.md"
+    new_page = "docs/behaviors/catalog.md"
+    comment = "# defer to `docs/authorizations.md` for most authoritative access information\n"
+    code = 'example = "# docs/string-example.md"\n# See https://example.org/docs/remote.md\n'
+    (w.source / source).parent.mkdir()
+    (w.source / source).write_text(comment + code)
+    (w.source / new_page).parent.mkdir(parents=True)
+    (w.source / new_page).write_text("# Catalog access\n")
+    w.docs_baseline("HEAD", "b" * 40, {source: comment, old_page: "# Access\n"}, [source, new_page])
+    command = ("agent", "validate", "docs", "--base", "HEAD")
+    report = json.loads(w.run(*command, ok=False).stdout)
+    assert report["findings"] == [
+        {
+            "source": source,
+            "line": 1,
+            "target": old_page,
+            "reason": "missing path",
+            "kind": "comment",
+            "introduced": True,
+            "blocking": True,
+        }
+    ]
+    (w.source / source).write_text(code + "# See docs/behaviors/catalog.md#absent.\n")
+    (finding,) = json.loads(w.run(*command, ok=False).stdout)["findings"]
+    assert (finding["line"], finding["reason"], finding["blocking"]) == (3, "missing heading", True)
+    (w.source / source).write_text("# See `docs/behaviors/catalog.md` for the catalog access rules.\n" + code)
+    assert w.json(*command)["findings"] == []
+
+
 def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -> None:
     w = WorkflowWorkspace(tmp_path)
     old = {

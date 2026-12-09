@@ -14,6 +14,8 @@ Do not edit files, initialize agent-flow, refactor tests, mark gates clean, or s
 5. Identify conflicts between repository guidance and the bundled standard. Report the decision needed instead of silently overriding the repository's behavioral contracts or treating its current practices as the ideal. Distinguish confirmed gaps, guidance conflicts and optional suggestions. Safe read-only checks are allowed; do not run suites that write files, start services or access live dependencies. State what was and was not verified.
 6. Propose minimal repository-relative Markdown documentation changes, reusing existing destinations and cross-links. Keep the generic checklist separate from repository-specific harness/boundary and verification guidance. Distinguish implemented helpers from proposed capabilities; do not describe planned refactoring as already available. Recommendations may include configuring the existing test-review checklist after adoption; this assessment never changes configuration. Include no usage examples or speculative policy additions.
 
+{% include "partials/testing-review-boundaries.md.j2" %}
+
 ## Bundled standard
 
 {{ checklist }}

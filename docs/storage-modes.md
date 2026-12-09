@@ -131,6 +131,8 @@ Run `agent-flow agent validate docs --base origin/develop` to compare the workin
 
 Every explicit local link, image and canonical document path must resolve in the current checkout. A missing file or linked Markdown heading blocks validation even if it was already missing at the base. Repair the link or remove it when it no longer serves the reader. External URLs are outside the local check.
 
+The checker also reads Python comments for bare or backticked repository-root paths under `docs/` ending in `.md`, `.markdown`, or `.rst`. A missing target or heading produces a blocking `comment` finding at the source line, including when the base already contains the stale mention. Python string literals and docstrings are outside this check.
+
 The JSON report lists each finding's source file, line, target, reason and kind. The `blocking` field determines whether validation fails (exit 1). The `introduced` field indicates whether the finding is new relative to the base. An inline path literal also blocks if its target file disappeared since the base (`removed_literal`). Other unresolved inline literals are advisory because documentation often names examples or files generated at runtime.
 
 The default comparison uses the catalog's remote trunk, then for uncataloged repositories the locally recorded remote HEAD or HEAD. An empty repository has an empty baseline. An explicitly requested or catalog-selected ref must be available locally.
