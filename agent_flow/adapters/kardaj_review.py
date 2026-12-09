@@ -85,6 +85,13 @@ def use_selected_findings(publisher: Any) -> None:
     publisher.publish_findings = publish_selected
 
 
+def register_test_design_pass(review: Any, publisher: Any) -> None:
+    key = "codex-test-design-review"
+    review.PROMPT_FILES[key] = "test-design-review-prompt.md"
+    review.CANONICAL_DOC_REVIEW_KEYS |= {key}
+    review.PR_REVIEW_KEYS = publisher.PR_REVIEW_KEYS = (*review.PR_REVIEW_KEYS, key)
+
+
 def main(mode: str) -> None:
     actions = Path.cwd() / ".github/actions"
     sys.path[:0] = [str(actions / "codex-review"), str(actions / "codex-cli")]
@@ -93,6 +100,7 @@ def main(mode: str) -> None:
         return
     review: Any = import_module("review")
     publisher: Any = import_module("publish")
+    register_test_design_pass(review, publisher)
     repository = os.environ["GITHUB_REPOSITORY"]
     render = publisher.render_finding_body
     publisher.render_finding_body = lambda finding: render(finding) + "\n\n_Automated review_"

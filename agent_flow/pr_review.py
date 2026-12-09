@@ -22,7 +22,18 @@ PASSES = {
     "codex-review": ("Code review", "review-prompt.md", "testing"),
     "codex-architecture-review": ("Architecture review", "architecture-review-prompt.md", "architecture"),
     "codex-canonical-docs-review": ("Canonical docs review", "canonical-docs-review-prompt.md", None),
+    "codex-test-design-review": ("Test design review", "test-design-review-prompt.md", None),
 }
+
+
+def saved_keys(meta: dict) -> list[str]:
+    original = [key for key in PASSES if key != "codex-test-design-review"]
+    if meta["version"] < 4:
+        return original
+    keys = meta.get("passes")
+    if keys not in (original, list(PASSES)):
+        raise ValueError("Invalid pass list in saved review")
+    return list(keys)
 
 
 def target(url: str) -> tuple[str, str]:
@@ -102,6 +113,12 @@ def review_jobs(
     jobs = {}
     for key, (title, filename, standard) in PASSES.items():
         path = action / ".github" / "prompts" / filename
+        documents = docs
+        if key == "codex-test-design-review":
+            if not config.test_review:
+                continue
+            path.write_text(render_template("partials/pr-test-design.md.j2", {"config": config}))
+            documents = [config.test_review.checklist_path]
         context = render_template(
             "partials/pr-review-context.md.j2",
             {
@@ -119,8 +136,10 @@ def review_jobs(
             "REVIEW_KEY": key,
             "REVIEW_TITLE": title,
             "OUTPUT_ROOT": str(work / key),
-            "CANONICAL_DOCS": "\n".join(docs) if key != "codex-review" else "",
-            "CODEX_MODEL": "gpt-6.2-sol" if standard == "architecture" else "gpt-6.1-terra",
+            "CANONICAL_DOCS": "\n".join(documents) if key != "codex-review" else "",
+            "CODEX_MODEL": "gpt-6.2-sol"
+            if key in {"codex-architecture-review", "codex-test-design-review"}
+            else "gpt-6.1-terra",
         }
     return jobs
 
@@ -210,7 +229,7 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
         save_decisions(work, keys, candidates, decisions)
         if dry_run:
             assert output is not None
-            save_preview(work, output, command, action, runtime)
+            save_preview(work, output, command, action, runtime, keys)
             return
         for job in jobs.values():
             run(
@@ -224,15 +243,18 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
             )
 
 
-def save_preview(work: Path, output: Path, command: list[str], action: Path, runtime: dict[str, str]) -> None:
+def save_preview(
+    work: Path, output: Path, command: list[str], action: Path, runtime: dict[str, str], keys: list[str]
+) -> None:
     repository, number = runtime["GITHUB_REPOSITORY"], runtime["PR_NUMBER"]
     base, head = runtime["BASE_SHA"], runtime["HEAD_SHA"]
     packet = work / "packet"
     packet.mkdir()
-    for key in PASSES:
+    for key in keys:
         shutil.copytree(work / key / "bundle", packet / key)
     metadata = {
-        "version": 3,
+        "version": 4,
+        "passes": keys,
         "publisher": runtime["PERSONAL_REVIEW_LOGIN"],
         "action": ACTION_REVISION,
         "url": f"https://github.com/{repository}/pull/{number}",
@@ -252,7 +274,8 @@ def save_preview(work: Path, output: Path, command: list[str], action: Path, run
 
 def preview_markdown(meta: dict, plan: dict) -> str:
     lines = ["# Pull request review", "", meta["url"], "", f"Base `{meta['base']}` · Head `{meta['head']}`"]
-    for key, (title, _, _) in PASSES.items():
+    for key in saved_keys(meta):
+        title = PASSES[key][0]
         lines.extend(["", f"## {title}"])
         if not plan[key]:
             lines.extend(["", "No GitHub changes."])
@@ -288,8 +311,8 @@ def render_preview(packet: Path, command: list[str], action: Path, env: dict[str
             **env,
             "PACKET": str(packet),
             "PLAN_PATH": str(path),
-            "PASS_KEYS": json.dumps(list(PASSES)),
-            "FINALIZED_FINDINGS": "1" if meta["version"] == 3 else "0",
+            "PASS_KEYS": json.dumps(saved_keys(meta)),
+            "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
         },
     )
     (packet / "preview.md").write_text(preview_markdown(meta, json.loads(path.read_text())))
@@ -297,7 +320,7 @@ def render_preview(packet: Path, command: list[str], action: Path, env: dict[str
 
 def publish_saved(directory: Path) -> None:
     meta = json.loads((directory / "review.json").read_text())
-    if meta["version"] not in (2, 3) or meta["action"] != ACTION_REVISION:
+    if meta["version"] not in (2, 3, 4) or meta["action"] != ACTION_REVISION:
         raise ValueError("Incompatible saved review. Generate a fresh preview.")
     repository, number = target(meta["url"])
     env = dict(os.environ)
@@ -313,7 +336,7 @@ def publish_saved(directory: Path) -> None:
         command = bridge_command(action, env)
         packet = work / "packet"
         packet.mkdir()
-        for identity in PASSES:
+        for identity in saved_keys(meta):
             shutil.copytree(directory / identity, packet / identity)
         (packet / "review.json").write_text(json.dumps(meta))
         render_preview(packet, command, action, env)
@@ -322,7 +345,8 @@ def publish_saved(directory: Path) -> None:
                 raise ValueError("The preview or its GitHub context changed. Generate a fresh preview.")
         plan = json.loads((packet / "plan.json").read_text())
         run([*command, "preflight"], action, env)
-        for identity, (title, _, _) in PASSES.items():
+        for identity in saved_keys(meta):
+            title = PASSES[identity][0]
             approved = packet / f"{identity}.json"
             approved.write_text(json.dumps(plan[identity]))
             run(
@@ -330,7 +354,7 @@ def publish_saved(directory: Path) -> None:
                 action,
                 {
                     **env,
-                    "FINALIZED_FINDINGS": "1" if meta["version"] == 3 else "0",
+                    "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
                     "OUTPUT_ROOT": str(packet / identity),
                     "REVIEW_KEY": identity,
                     "REVIEW_TITLE": title,

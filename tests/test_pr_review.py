@@ -35,7 +35,8 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch):
     )
     client = SimpleNamespace(rest=lambda method, path: {"login": "test-user", "type": "User"})
     publisher.main = lambda: publisher.publish_code_review_note(client, None, {})
-    modules = {"review": SimpleNamespace(), "publish": publisher, "personal_review": personal_review}
+    review = SimpleNamespace(PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset())
+    modules = {"review": review, "publish": publisher, "personal_review": personal_review}
     monkeypatch.setattr(kardaj_review, "import_module", modules.__getitem__)
     monkeypatch.setattr(kardaj_review, "github_client", lambda repo: client)
     monkeypatch.setattr(sys, "path", sys.path.copy())
@@ -113,7 +114,8 @@ def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
         ("python-backend", False, True),
     ],
 )
-def test_three_pass_publication(tmp_path, flavor, fail, preview):
+def test_configured_pass_publication(tmp_path, flavor, fail, preview):
+    keys = [key for key in PASSES if key != "codex-test-design-review" or flavor == "python-backend"]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     trusted = tmp_path / "action/.github/prompts"
@@ -148,6 +150,10 @@ if "remote" in sys.argv:
     assert sys.argv[-3:] == ["add", "origin", "git@github.com:test-org/test-project.git"]
 if "checkout" in sys.argv:
     Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
+    if os.environ["FLAVOR"] == "python-backend":
+        with Path("agent-flow.config").open("a") as out:
+            out.write('\\n[test_review]\\nchecklist_path = "tests.md"\\nchecklist_section = "Testing principles"')
+        Path("tests.md").write_text("# Testing principles")
 """,
     )
     executable(
@@ -159,13 +165,18 @@ mode = sys.argv[-1]
 key = os.environ.get("REVIEW_KEY")
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    assert os.environ["CANONICAL_DOCS"] == ("" if key == "codex-review" else "README.md")
+    docs = "README.md" if os.environ["FLAVOR"] == "python-lib" else "README.md\\ntests.md"
+    assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":"tests.md"}.get(key, docs)
+    if key == "codex-test-design-review":
+        prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
+        assert "Testing principles" in prompt and "{{CANONICAL_DOCS}}" in prompt
     if os.environ["FAIL"] == key:
         sys.exit(1)
     bundle = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
     (bundle / "inputs").mkdir(parents=True)
     (bundle / "inputs/review.diff").write_text("test diff")
     titles = {"codex-review": ["An accepted write can look rejected", "An independent error"], "codex-architecture-review": ["A later refusal hides an earlier write", "Speculative cleanup"], "codex-canonical-docs-review": []}
+    titles["codex-test-design-review"] = ["A test bypasses the production writer"]
     findings = [{"title": title, "path": "src.py", "line": 10+i} for i, title in enumerate(titles[key])]
     (bundle / "review.json").write_text(json.dumps({"findings": findings, "thread_resolutions": []}))
 elif mode == "finalize":
@@ -174,6 +185,9 @@ elif mode == "finalize":
     prompt = (root / "input/prompt.md").read_text()
     assert "test diff" in prompt and "A later refusal" in prompt
     groups = [{"ids": [0,2], "keep": True, "body": "Combined evidence"}, {"ids":[1], "keep":True, "body":""}, {"ids":[3], "keep":False, "body":""}]
+    if os.environ["FLAVOR"] == "python-backend":
+        assert "A test bypasses the production writer" in prompt
+        groups.append({"ids":[4],"keep":True,"body":""})
     (root / "bundle/review.json").write_text(json.dumps({"groups": groups}))
 elif mode == "preview":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
@@ -186,7 +200,7 @@ else:
         bundle = Path(os.environ["OUTPUT_ROOT"])
         assert bundle.name in {"bundle", key}
         assert os.environ["FINALIZED_FINDINGS"] == "1"
-        assert json.loads((bundle / "selected-findings.json").read_text()) == ({"0":"Combined evidence", "1":""} if key=="codex-review" else {})
+        assert json.loads((bundle / "selected-findings.json").read_text()) == {"codex-review":{"0":"Combined evidence", "1":""}, "codex-test-design-review":{"0":""}}.get(key,{})
 with Path(os.environ["EVENTS"]).open("a") as out:
     out.write(json.dumps([mode, key]) + "\\n")
 """,
@@ -211,10 +225,11 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         result = invoke(url, "--dry-run", "--output", "preview")
         assert result.returncode == 0, result.stderr
         calls = [json.loads(line)[0] for line in events.read_text().splitlines()]
-        assert calls == ["review"] * 3 + ["finalize", "preview"]
+        assert calls == ["review"] * len(keys) + ["finalize", "preview"]
         report = tmp_path / "preview/preview.md"
         saved = report.read_text()
         assert "Canonical docs review" in saved
+        assert "Test design review" in saved
         report.write_text(saved + "edited")
         assert invoke("publish", "preview").returncode != 0
         report.write_text(saved)
@@ -222,13 +237,13 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         result = invoke("publish", "preview")
         assert result.returncode == 0, result.stderr
         calls = [json.loads(line)[0] for line in events.read_text().splitlines()]
-        assert calls == ["preview", "preflight"] + ["publish"] * 3
+        assert calls == ["preview", "preflight"] + ["publish"] * len(keys)
         return
     result = invoke(url)
     assert (result.returncode != 0) == fail, result.stderr
     calls = [json.loads(line) for line in events.read_text().splitlines()]
     assert calls[0] == ["preflight", None]
     publications = [key for mode, key in calls if mode == "publish"]
-    assert publications == ([] if fail else list(PASSES))
+    assert publications == ([] if fail else keys)
     if not fail:
-        assert {key for mode, key in calls[1:4] if mode == "review"} == set(PASSES)
+        assert {key for mode, key in calls if mode == "review"} == set(keys)

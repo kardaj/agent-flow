@@ -65,6 +65,12 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     result = world.run("agent", "behaviors", "Explain checkpoints")
     assert "Explain checkpoints" in result.stdout
     assert "in place at `docs/behaviors.md`" in result.stdout
+    assert "## Maintaining this reference" in result.stdout
+    assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
+    pre_review = result.stdout.split("Before each initial or follow-up review,")[1].split("## Independent review loop")[
+        0
+    ]
+    assert " validate docs`" in pre_review
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
     assert not provider.calls.exists()
     provider.complete(

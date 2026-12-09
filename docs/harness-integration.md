@@ -19,6 +19,8 @@ Only agent-flow's own command prefixes are allowed or excluded from the sandbox.
 
 ## User-invoked workflows
 
+A behavior rewrite publishes tool-independent contributor guidance under “Maintaining this reference” in the behavior index and links to it from the repository-root `AGENTS.md`. The author runs `agent-flow agent validate docs` before submitting a draft or revision. The review also checks repository references before sign-off. Contributors can follow the published rules and verify links without installing the CLI.
+
 The manifest exports exactly two self-contained skills, both with `invocation = "user"`: `clarify-brief` and `implement-brief`. Each runs `agent-flow agent discover`, stops without initializing an unconfigured repository, then enters its workflow with `agent-flow agent clarify` or `agent-flow agent implement`, passing the brief reference, request, or objective from the user's invocation. The user's current conversation follows the printed workflow; no separate provider session is started. Storage selectors stay after `agent`; root commands remain operator-only. The skill bodies only route to the CLI: the workflow prompts stay in the CLI and are not duplicated in the skills, which bundle no scripts or installation paths.
 
 `agent testing-review --flavor python-lib|python-backend|swift-app|web-app|typescript-backend` is available to agents without initialization; its root `testing-review` spelling remains operator-only. It launches the independent read-only assessment and returns validated JSON. `agent prompt testing-review --flavor web-app` renders the web app contract without launching a provider. See [testing practices review](testing-review.md).

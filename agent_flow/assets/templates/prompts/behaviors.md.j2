@@ -1,6 +1,6 @@
 # Generate behavior documentation for a Python backend
 
-Create or update the service's behavior reference in place at `docs/behaviors.md` and, for longer references, `docs/behaviors/`. Begin with the existing pages when present. Apply the user's requested scope and read related pages to preserve shared rules and cross-links. Limit edits in the checkout to these behavior pages. Use repository-relative documentation links.
+Create or update the service's behavior reference in place at `docs/behaviors.md` and, for longer references, `docs/behaviors/`. Begin with the existing pages when present. Apply the user's requested scope and read related pages to preserve shared rules and cross-links. Limit checkout edits to the behavior reference and the contributor pointer described below. Write local links relative to the page containing them.
 
 Write for a product owner who needs to understand the rules and a new engineer who needs to learn the service. Explain what users, operators, and other systems can rely on it to do. Use the service's API specification as the authority for request and response contracts. Explain what the service does with an accepted request, what its results mean, and what happens across requests, background work, and failures.
 
@@ -41,7 +41,17 @@ Choose the simplest form that makes the relationship or rule clear. Mermaid work
 - Describe what the service does in the present tense. Give only the context a reader needs to apply a current rule. Keep records of completed work, planned work, migration progress, and one-off verification in their existing change or operations documents. Express a lasting compatibility case as a current condition and outcome, even when it concerns older clients or data. Describe rollout or configuration through the conditions that govern behavior. Include an underlying mechanism only as far as needed to make a guarantee or limitation understandable.
 - Make each rule understandable on the page. Use links for navigation between durable docs. Keep source paths, test names, line references, and lists of verification evidence in the review or completion report. If an implementation pointer helps orient a new engineer, name the owning module in prose.
 
-Before review, check the source coverage map against the draft, especially outcomes that span two features. Verify model edges and branches against actual behavior, including ordering, commit boundaries, and what happens after failure. Check that each material rule has one home and that documentation links resolve. Include the changed pages, source coverage, and verification limits in the author report. Use local repository evidence for this work.
+## Publish the contributor guidance
+
+Keep the following section at the end of `docs/behaviors.md`. Refresh it from this template on each rewrite. Preserve compatible project-specific guidance alongside it.
+
+{% include "partials/behavior-maintenance.md.j2" %}
+
+In the repository-root `AGENTS.md`, add this pointer once, or update an existing equivalent pointer. Create the file with just the pointer if absent. Preserve unrelated instructions. If the file is generated, edit its repository-owned source and follow the repository's regeneration instructions. If an explicit edit restriction prevents publishing the pointer, report the missing pointer.
+
+> When changing `docs/behaviors.md` or any page under `docs/behaviors/`, follow [Maintaining this reference](docs/behaviors.md#maintaining-this-reference).
+
+Before each initial or follow-up review, check the source coverage map against the draft, especially outcomes that span two features. Verify model edges and branches against actual behavior, including ordering, commit boundaries, and what happens after failure. Run `{{ agent_cli }} validate docs` on the edited checkout, using the same `--base <ref>` as the review if one was requested. Inspect the findings, repair broken references in scope and rerun after repairs. Report blockers outside scope with their source and target. Include the changed pages, source coverage, validation result and verification limits in the author report.
 
 ## Independent review loop
 
