@@ -6,9 +6,11 @@ import re
 import shutil
 import subprocess
 import tarfile
-from concurrent.futures import ThreadPoolExecutor
+import unicodedata
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
+from time import monotonic
 from uuid import uuid4
 
 from agent_flow.adapters.personal_review import VIEWER_QUERY, publisher_login
@@ -226,15 +228,42 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
             save_preview(work, output, command, action, runtime, keys)
             return
         for job in jobs.values():
-            run(
-                [*command, "publish"],
-                action,
-                {
-                    **job,
-                    "FINALIZED_FINDINGS": "1",
-                    "OUTPUT_ROOT": str(Path(job["OUTPUT_ROOT"]) / "bundle"),
-                },
-            )
+            job.update(FINALIZED_FINDINGS="1", OUTPUT_ROOT=str(Path(job["OUTPUT_ROOT"]) / "bundle"))
+        publish_passes(jobs, action, command)
+
+
+def publish_passes(jobs: dict[str, dict[str, str]], action: Path, command: list[str]) -> None:
+    """Keep publishers that can suppress each other's findings in preview order."""
+    paths_by_pass = {}
+    for key, job in jobs.items():
+        bundle = Path(job["OUTPUT_ROOT"])
+        findings = json.loads((bundle / "review.json").read_text())["findings"]
+        selected = (
+            json.loads((bundle / "selected-findings.json").read_text()) if job["FINALIZED_FINDINGS"] == "1" else None
+        )
+        # The pinned action's concern digest scopes duplicates to the NFKC, case-folded path.
+        paths_by_pass[key] = {
+            unicodedata.normalize("NFKC", finding["path"]).casefold()
+            for i, finding in enumerate(findings)
+            if selected is None or str(i) in selected
+        }
+
+    def publish(job: dict[str, str], predecessors: list[Future[None]]) -> None:
+        for predecessor in predecessors:
+            predecessor.result()
+        title = job["REVIEW_TITLE"]
+        start = monotonic()
+        print(f"Publishing {title}...", flush=True)
+        run([*command, "publish"], action, job)
+        print(f"Published {title} in {monotonic() - start:.1f}s", flush=True)
+
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        pending: dict[str, Future[None]] = {}
+        for key, job in jobs.items():
+            predecessors = [task for previous, task in pending.items() if paths_by_pass[key] & paths_by_pass[previous]]
+            pending[key] = pool.submit(publish, job, predecessors)
+        for task in pending.values():
+            task.result()
 
 
 def run_passes(
@@ -375,19 +404,17 @@ def publish_saved(directory: Path) -> None:
                 raise ValueError("The preview or its GitHub context changed. Generate a fresh preview.")
         plan = json.loads((packet / "plan.json").read_text())
         run([*command, "preflight"], action, env)
+        jobs = {}
         for identity in saved_keys(meta):
             title = PASSES[identity][0]
             approved = packet / f"{identity}.json"
             approved.write_text(json.dumps(plan[identity]))
-            run(
-                [*command, "publish"],
-                action,
-                {
-                    **env,
-                    "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
-                    "OUTPUT_ROOT": str(packet / identity),
-                    "REVIEW_KEY": identity,
-                    "REVIEW_TITLE": title,
-                    "APPROVED_PLAN": str(approved),
-                },
-            )
+            jobs[identity] = {
+                **env,
+                "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
+                "OUTPUT_ROOT": str(packet / identity),
+                "REVIEW_KEY": identity,
+                "REVIEW_TITLE": title,
+                "APPROVED_PLAN": str(approved),
+            }
+        publish_passes(jobs, action, command)

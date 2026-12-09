@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from copy import copy
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,11 @@ def use_selected_findings(publisher: Any) -> None:
             for i, finding in enumerate(report["findings"])
             if str(i) in selected
         ]
+        if not findings:
+            # Keep the action's scope/diff validation and evidence. Its two history
+            # scans are used only to suppress duplicate inline candidates.
+            api = copy(api)
+            api.paginate = lambda path: []
         return publish_findings(api, config, {**report, "findings": findings}, scope, threads)
 
     publisher.publish_findings = publish_selected

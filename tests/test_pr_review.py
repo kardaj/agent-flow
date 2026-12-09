@@ -715,6 +715,23 @@ def test_snapshot_materializes_selected_submodule_revision(tmp_path, isolated_gi
         snapshot(repo, tmp_path / "unavailable", "HEAD", "HEAD")
 
 
+def test_resolution_only_pass_skips_history_reads_and_keeps_thread_decisions(tmp_path):
+    history = SimpleNamespace(paginate=lambda path: pytest.fail(f"Unexpected history scan: {path}"))
+
+    def publish(api, config, report, scope, threads):
+        assert api.paginate("/reviews") == []
+        assert api.paginate("/comments") == []
+        return report
+
+    publisher = SimpleNamespace(publish_findings=publish)
+    kardaj_review.use_selected_findings(publisher)
+    (tmp_path / "selected-findings.json").write_text("{}")
+    resolution = {"thread_id": "T", "status": "RESOLVED"}
+    report = {"findings": [{"body": "Discarded"}], "thread_resolutions": [resolution]}
+    selected = publisher.publish_findings(history, SimpleNamespace(bundle_root=tmp_path), report, {}, [])
+    assert selected == {"findings": [], "thread_resolutions": [resolution]}
+
+
 def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
     config = SimpleNamespace(bundle_root=tmp_path)
     publisher = SimpleNamespace(publish_findings=lambda api, config, report, scope, threads: report)
@@ -813,6 +830,8 @@ if mode == "review":
     titles = {"codex-review": ["An accepted write can look rejected", "An independent error"], "codex-architecture-review": ["A later refusal hides an earlier write", "Speculative cleanup"], "codex-canonical-docs-review": []}
     titles["codex-test-design-review"] = ["A test bypasses the production writer"]
     findings = [{"title": title, "path": "src.py", "line": 10+i} for i, title in enumerate(titles[key])]
+    if key == "codex-test-design-review":
+        findings[0]["path"] = "tests.py" if os.environ["GUIDANCE"] == "canonical" else "SRC.py"
     (bundle / "review.json").write_text(json.dumps({"findings": findings, "thread_resolutions": []}))
 elif mode == "finalize":
     root = Path(os.environ["OUTPUT_ROOT"])
@@ -834,6 +853,18 @@ else:
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
     assert os.environ["PERSONAL_REVIEW_LOGIN"] == os.environ["TEST_PUBLISHER"]
     if mode == "publish":
+        import time
+        directory = Path(os.environ["EVENTS"]).parent
+        ready = {"codex-review", "codex-architecture-review", "codex-canonical-docs-review"}
+        if os.environ["GUIDANCE"] == "canonical":
+            ready.add("codex-test-design-review")
+        if key == "codex-test-design-review" and key not in ready:
+            assert (directory / "codex-review.done").exists(), "Overlapping paths published out of order"
+        (directory / (key + ".started")).touch()
+        deadline = time.monotonic() + 10
+        while not all((directory / (name + ".started")).exists() for name in ready):
+            assert time.monotonic() < deadline, "Independent publishers did not overlap"
+            time.sleep(0.02)
         bundle = Path(os.environ["OUTPUT_ROOT"])
         assert bundle.name in {"bundle", key}
         if os.environ["TEST_SAVED"] == "1":
@@ -841,6 +872,7 @@ else:
             assert json.loads(Path(os.environ["APPROVED_PLAN"]).read_text()) == expected
         assert os.environ["FINALIZED_FINDINGS"] == "1"
         assert json.loads((bundle / "selected-findings.json").read_text()) == {"codex-review":{"0":"Combined evidence", "1":""}, "codex-test-design-review":{"0":""}}.get(key,{})
+        (directory / (key + ".done")).touch()
 with Path(os.environ["EVENTS"]).open("a") as out:
     out.write(json.dumps([mode, key]) + "\\n")
 """,
@@ -900,6 +932,6 @@ with Path(os.environ["EVENTS"]).open("a") as out:
     calls = [json.loads(line) for line in events.read_text().splitlines()]
     assert calls[0] == ["preflight", None]
     publications = [key for mode, key in calls if mode == "publish"]
-    assert publications == ([] if fail else keys)
+    assert sorted(publications) == ([] if fail else sorted(keys))
     if not fail:
         assert {key for mode, key in calls if mode == "review"} == set(keys)

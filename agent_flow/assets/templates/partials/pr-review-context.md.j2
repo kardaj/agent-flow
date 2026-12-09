@@ -1,6 +1,6 @@
 The target is a {{ config.flavor }} project. Review only behavior introduced or materially worsened by the PR. Treat project guidance as evidence, including documented exceptions.
 {% if local_diff %}This is a local diff review. Use the supplied immutable Git range and changed-line anchors. There is no pull request or thread history. Put actionable feedback in findings for the local preview.
-{% else %}For PR URLs, diff-review publishes inline findings and thread resolutions as the authenticated GitHub user or app by default. A dry run saves them for preview. The supplied managed threads belong to that publisher's automated reviews. Put actionable feedback in the relevant finding or resolution.
+{% else %}For PR URLs, diff-review publishes inline findings and thread resolutions as the authenticated GitHub user or app by default. Independent passes can publish concurrently. A dry run saves them for preview. The supplied managed threads belong to that publisher's automated reviews. Put actionable feedback in the relevant finding or resolution.
 {% endif %}
 {% if config.test_review %}
 The project's testing checklist is {{ config.test_review.checklist_path }}{% if config.test_review.checklist_section %}, section {{ config.test_review.checklist_section }}{% endif %}.
