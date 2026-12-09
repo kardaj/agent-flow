@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 
 @pytest.fixture(scope="session")
-def installed_provider_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def installed_provider_bin(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Return a directory holding stub provider executables discoverable on PATH."""
 
     directory = tmp_path_factory.mktemp("installed-providers")
@@ -18,7 +20,20 @@ def installed_provider_bin(tmp_path_factory: pytest.TempPathFactory) -> Path:
         executable = directory / provider
         executable.write_text("#!/bin/sh\nexit 0\n")
         executable.chmod(0o755)
-    return directory
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory)
+
+
+@pytest.fixture
+def tmp_path(tmp_path: Path) -> Iterator[Path]:
+    """Release this test's checkout while leaving concurrent sessions under pytest's lock."""
+    try:
+        yield tmp_path
+    finally:
+        if tmp_path.exists():
+            shutil.rmtree(tmp_path)
 
 
 @pytest.fixture(autouse=True)

@@ -11,6 +11,7 @@ from tempfile import gettempdir
 from types import SimpleNamespace
 
 import pytest
+from fakes import ReviewGitHub
 
 from agent_flow.adapters import kardaj_review, personal_review, pr_preview
 from agent_flow.diff_review import snapshot
@@ -62,25 +63,115 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
         THREAD_QUERY="author { login }",
         current_range_comment_concerns=lambda comments, config: comments,
         render_finding_body=str,
-        publish_code_review_note=lambda *args: pytest.fail("Unexpected PR description update"),
+        publish_code_review_note=lambda api, config, report: api.rest("PATCH", "/pulls/11", {"body": "changed"}),
         resolve_thread=lambda *args: None,
     )
-    client = SimpleNamespace(graphql=lambda query, variables: {"viewer": {"login": login}})
-    publisher.main = lambda: publisher.publish_code_review_note(client, None, {})
+    client = ReviewGitHub(login)
+    calls = []
+
+    def publish():
+        calls.append("publish")
+        publisher.publish_code_review_note(client, None, {})
+
+    publisher.main = publish
     review = SimpleNamespace(
         PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset(), THREADS_QUERY="author { login }"
     )
-    modules = {"review": review, "publish": publisher, "personal_review": personal_review, "pr_preview": pr_preview}
-    monkeypatch.setattr(kardaj_review, "import_module", modules.__getitem__)
-    monkeypatch.setattr(kardaj_review, "github_client", lambda repo: client)
-    monkeypatch.setattr(sys, "path", sys.path.copy())
-    monkeypatch.setenv("GITHUB_REPOSITORY", "test-org/test-project")
     monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", login)
     monkeypatch.delenv("APPROVED_PLAN", raising=False)
-    kardaj_review.main("publish")
+    args = ("publish", "test-org/test-project", review, publisher, client, personal_review, pr_preview)
+    kardaj_review.run_github_mode(*args)
     monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", "test-other-user")
     with pytest.raises(ValueError, match="publisher who prepared"):
-        kardaj_review.main("publish")
+        kardaj_review.run_github_mode(*args)
+    assert calls == ["publish"]
+    assert client.writes == []
+
+
+@pytest.fixture
+def saved_publication(tmp_path, monkeypatch):
+    github = ReviewGitHub()
+    mutation = "mutation ResolveReviewThread"
+    publisher = SimpleNamespace(
+        render_finding_body=str,
+        current_range_comment_concerns=lambda comments, config: comments,
+        unsigned_comment_body=str,
+        RESOLVE_THREAD_MUTATION=mutation,
+        fetch_thread=lambda api, thread_id: api.graphql("query ReviewThread", {"id": thread_id})["node"],
+        verify_thread_ownership=lambda thread, config: None,
+        has_addressed_reply=lambda *args: False,
+        resolve_thread=lambda api, cfg, thread_id, **kwargs: api.graphql(mutation, {"threadID": thread_id}),
+    )
+    config = SimpleNamespace(
+        head_sha="123456789", review_key="code", repository="test-org/test-project", pull_request_number=11
+    )
+    preview = pr_preview.PreviewAPI(github, config, [])
+    review_path = "/repos/test-org/test-project/pulls/11/reviews"
+    comment = {"path": "source.py", "side": "RIGHT", "line": 2, "body": "Original finding"}
+    preview.rest("POST", review_path, {"comments": [comment]})
+    preview.plan_resolution(
+        publisher,
+        [{"id": "T", "comments": [{"database_id": 11, "body": "Original discussion"}]}],
+        "T",
+        reason="Fixed.",
+        post_reply=True,
+    )
+    assert github.writes == []
+    plan_path = tmp_path / "approved-plan.json"
+    plan_path.write_text(json.dumps(preview.changes))
+    monkeypatch.setenv("APPROVED_PLAN", str(plan_path))
+    monkeypatch.setenv("PERSONAL_REVIEW_LOGIN", github.login)
+    monkeypatch.delenv("FINALIZED_FINDINGS", raising=False)
+
+    def publish(operation):
+        publisher.main = lambda: operation(publisher.github_api(config.repository), publisher)
+        kardaj_review.run_github_mode(
+            "publish", config.repository, SimpleNamespace(), publisher, github, personal_review, pr_preview
+        )
+
+    return github, config, publish
+
+
+def test_saved_publication_sends_approved_comment_reply_and_resolution(saved_publication):
+    github, config, publish = saved_publication
+    comments = {"comments": [{"path": "source.py", "side": "RIGHT", "line": 2, "body": "Original finding"}]}
+    reply = {"body": "✅ Resolved in `1234567`.\n\nFixed."}
+    path = "/repos/test-org/test-project/pulls/11"
+
+    def send(api, publisher):
+        api.rest("POST", path + "/reviews", comments)
+        api.rest("POST", path + "/comments/11/replies", reply)
+        publisher.resolve_thread(api, config, "T", reason="Fixed.", post_reply=True)
+
+    publish(send)
+    assert github.writes == [
+        ("POST", path + "/reviews", comments),
+        ("POST", path + "/comments/11/replies", reply),
+        ("graphql", "mutation ResolveReviewThread", {"threadID": "T"}),
+    ]
+    assert github.thread["isResolved"]
+
+
+def test_saved_publication_refuses_unapproved_comment(saved_publication):
+    github, _, publish = saved_publication
+    with pytest.raises(ValueError, match="Publication changed"):
+        publish(
+            lambda api, publisher: api.rest(
+                "POST",
+                "/repos/test-org/test-project/pulls/11/comments",
+                {"path": "source.py", "side": "RIGHT", "line": 3, "body": "Original finding"},
+            )
+        )
+    assert github.writes == []
+
+
+def test_saved_publication_preserves_changed_discussion(saved_publication):
+    github, config, publish = saved_publication
+    github.thread["comments"]["nodes"].append({"databaseId": 12, "body": "Maintainer follow-up"})
+    with pytest.raises(ValueError, match="thread changed"):
+        publish(lambda api, publisher: publisher.resolve_thread(api, config, "T", reason="Fixed.", post_reply=True))
+    assert github.writes == []
+    assert not github.thread["isResolved"]
 
 
 def test_personal_thread_ownership():

@@ -27,8 +27,7 @@ def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
     commit = "b" * 40
-    w.checkouts[str(w.source)].update(refs={"origin/develop": commit}, trees={commit: old}, files=list(new))
-    w.save()
+    w.docs_baseline("origin/develop", commit, old, list(new))
     command = ("agent", "validate", "docs", "--base", "origin/develop")
     result = json.loads(w.run(*command, ok=False).stdout)
     assert result["commit"] == commit
@@ -49,14 +48,12 @@ def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -
     catalog = tmp_path / "catalog.toml"
     catalog.write_text('schema_version = 1\n[orgs.example]\ntrunk = "develop"\n[repos."example/project"]\n')
     w.env["AGENT_FLOW_REPOS_CONFIG"] = str(catalog)
-    w.checkouts[str(w.source)]["config"] = {"remote.origin.url": "git@github.com:example/project.git"}
-    w.save()
+    w.switch_branch("main", config={"remote.origin.url": "git@github.com:example/project.git"})
     assert json.loads(w.run(*command[:-2], ok=False).stdout) == result
     (w.source / "docs/run.md").write_text(old["docs/run.md"])
     (w.source / "docs/auth.md").write_text(old["docs/auth.md"])
     (w.source / "docs/missing.md").touch()
-    w.checkouts[str(w.source)]["files"].extend(["docs/auth.md", "docs/missing.md"])
-    w.save()
+    w.set_files(*new, "docs/auth.md", "docs/missing.md")
     remaining = json.loads(w.run(*command, ok=False).stdout)
     assert {f["target"] for f in remaining["findings"] if f["blocking"]} == {"already-broken.md", "docs/absent.md"}
     assert all(not f["introduced"] for f in remaining["findings"] if f["blocking"])
@@ -76,8 +73,7 @@ def test_docs_broken_literal_does_not_mask_explicit_link(tmp_path: Path) -> None
     old = "See `docs/missing.md`.\n"
     (w.source / "README.md").write_text("See [the runbook](docs/missing.md).\n")
     commit = "b" * 40
-    w.checkouts[str(w.source)].update(refs={"HEAD": commit}, trees={commit: {"README.md": old}}, files=["README.md"])
-    w.save()
+    w.docs_baseline("HEAD", commit, {"README.md": old}, ["README.md"])
     result = json.loads(w.run("agent", "validate", "docs", "--base", "HEAD", ok=False).stdout)
     (finding,) = result["findings"]
     assert finding["kind"] == "explicit"

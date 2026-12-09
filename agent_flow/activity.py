@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, ContextManager, TextIO
 from uuid import uuid4
 
 from agent_flow.executions import require_execution_branch
@@ -14,13 +14,17 @@ from agent_flow.models import ProjectConfig
 from agent_flow.storage import check_write_paths
 from agent_flow.workflow import _ensure_workbook
 
+ActivityOpener = Callable[[Path], ContextManager[TextIO]]
 
-def _open_activity(path: Path) -> TextIO:
+
+def open_activity(path: Path) -> TextIO:
     return path.open("a", encoding="utf-8")
 
 
 @contextmanager
-def activity(config: ProjectConfig, command: str, target: Path | None) -> Iterator[Callable[[str], None]]:
+def activity(
+    config: ProjectConfig, command: str, target: Path | None, opener: ActivityOpener = open_activity
+) -> Iterator[Callable[[str], None]]:
     """Keep the original file open so a background watch cannot append to a replacement brief."""
     directory = config.paths.current
     brief = directory / "CHANGE.md"
@@ -42,7 +46,7 @@ def activity(config: ProjectConfig, command: str, target: Path | None) -> Iterat
     if destination.is_symlink():
         raise ValueError("activity destination cannot be a symbolic link")
     run = uuid4().hex[:12]
-    with _open_activity(destination) as file:
+    with opener(destination) as file:
 
         def record(message: str) -> None:
             stamp = datetime.now().astimezone().isoformat(timespec="seconds")

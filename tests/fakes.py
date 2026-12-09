@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,60 @@ from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCli
 from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
 from agent_flow.design_review import VARIANTS_VARIABLE
 from agent_flow.gate_records import write_gate_record
+
+
+class FailingActivityFile:
+    """Keep the started entry on disk, then fail an append or close."""
+
+    def __init__(self, fail_at):
+        self.fail_at = fail_at
+
+    @contextmanager
+    def open(self, path):
+        with path.open("a") as stream:
+            self.stream = stream
+            self.writes = 0
+            yield self
+        if self.fail_at == "close":
+            raise OSError("test log close failed")
+
+    def write(self, text):
+        self.writes += 1
+        if self.fail_at == "append" and self.writes == 2:
+            raise OSError("test log write failed")
+        return self.stream.write(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
+class ReviewGitHub:
+    """Transport for review-publication tests, with observable writes and an editable discussion."""
+
+    owner = "test-org"
+    repository = "test-project"
+
+    def __init__(self, login="test-user"):
+        self.login = login
+        self.writes = []
+        self.thread = {
+            "isResolved": False,
+            "viewerCanResolve": True,
+            "comments": {"nodes": [{"databaseId": 11, "body": "Original discussion"}]},
+        }
+
+    def rest(self, method, path, payload=None):
+        self.writes.append((method, path, payload))
+        return {}
+
+    def graphql(self, query, variables):
+        if query.startswith("query ReviewPublisher"):
+            return {"viewer": {"login": self.login}}
+        if query.startswith("query "):
+            return {"node": self.thread}
+        self.writes.append(("graphql", query, variables))
+        self.thread["isResolved"] = True
+        return {}
 
 
 class ConcurrentGateReplacement:
@@ -197,7 +252,7 @@ class StructuredReviewProvider:
                 "else\n"
                 '  rm -f "$tmp"\n'
                 "fi\n"
-                'if [ -f "$dir/during" ]; then sh "$dir/during" || exit $?; fi\n'
+                'if [ -f "$dir/change" ]; then cp "$dir/change" "$(cat "$dir/change-path")" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
                 'cat "$events"\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
@@ -244,6 +299,10 @@ class StructuredReviewProvider:
         whose peer never starts within ten seconds exits 97."""
 
         (self.directory / "barrier").write_text(" ".join(lenses) + "\n")
+
+    def change_during_review(self, path: Path, contents: str) -> None:
+        (self.directory / "change-path").write_text(str(path))
+        (self.directory / "change").write_text(contents)
 
     def change_during_lens(self, lens: str, path: Path, contents: str) -> None:
         """Make each launch of `lens` write `contents` to `path` before replaying its report."""
@@ -376,6 +435,14 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
             "head": "a" * 40,
             "remotes": {"origin": remote},
         }
+        self.save()
+
+    def docs_baseline(self, ref: str, commit: str, tree: dict[str, str], files: Sequence[str]) -> None:
+        self.checkouts[str(self.source)].update(refs={ref: commit}, trees={commit: tree}, files=list(files))
+        self.save()
+
+    def set_files(self, *paths: str) -> None:
+        self.checkouts[str(self.source)]["files"] = list(paths)
         self.save()
 
     def save(self):

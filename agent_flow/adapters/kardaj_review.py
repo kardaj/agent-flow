@@ -123,11 +123,23 @@ def main(mode: str) -> None:
         execute_review(review, config)
         return
     repository = os.environ["GITHUB_REPOSITORY"]
+    sys.path.append(str(Path(__file__).resolve().parent))
+    run_github_mode(
+        mode,
+        repository,
+        review,
+        publisher,
+        github_client(repository),
+        import_module("personal_review"),
+        import_module("pr_preview"),
+    )
+
+
+def run_github_mode(
+    mode: str, repository: str, review: Any, publisher: Any, client: Any, ownership: Any, preview: Any
+) -> None:
     render = publisher.render_finding_body
     publisher.render_finding_body = lambda finding: render(finding) + "\n\n_Automated review_"
-    sys.path.append(str(Path(__file__).resolve().parent))
-    client = github_client(repository)
-    ownership = import_module("personal_review")
     login = ownership.publisher_login(client.graphql(ownership.VIEWER_QUERY, {}))
     if login.casefold() != os.environ["PERSONAL_REVIEW_LOGIN"].casefold():
         raise ValueError("Authenticate gh as the GitHub publisher who prepared this review")
@@ -135,7 +147,6 @@ def main(mode: str) -> None:
     if mode in {"preview", "publish"} and os.environ.get("FINALIZED_FINDINGS") == "1":
         use_selected_findings(publisher)
     if mode == "preview":
-        preview = import_module("pr_preview")
         plan = preview.plan(
             publisher,
             client,
@@ -165,7 +176,6 @@ def main(mode: str) -> None:
             publisher.github_api = lambda repository: client
             # The shared CI publisher also maintains a PR-body note. Local reviews only manage threads.
             publisher.publish_code_review_note = lambda api, configuration, review: False
-            preview = import_module("pr_preview")
             preview.allow_manual_resolution(publisher)
             if "APPROVED_PLAN" in os.environ:
                 preview.guard(publisher, client, json.loads(Path(os.environ["APPROVED_PLAN"]).read_text()))

@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FakeClock, FakeGitHub, StructuredReviewProvider
+from fakes import FailingActivityFile, FakeClock, FakeGitHub, StructuredReviewProvider
 
 from agent_flow.cli import CliAdapters, cli
 
@@ -509,17 +508,16 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
         remote_branches(workspace_root.parent / "api.git"),
     )
     if log_failure:
-
-        @contextmanager
-        def faulty_activity(*args):
-            def record(message):
-                raise OSError("test log write failed")
-
-            yield record
-
-        monkeypatch.setattr("agent_flow.cli.activity", faulty_activity)
+        current = Path(json.loads(flow(library, "agent", "paths").stdout)["current"])
+        current.mkdir(parents=True, exist_ok=True)
+        objective = current / "objective.md"
+        objective.write_text("Publish the workspace changes.")
         monkeypatch.chdir(library)
-        result = CliRunner().invoke(cli, ["agent", "commit-and-publish"])
+        result = CliRunner().invoke(
+            cli,
+            ["agent", "commit-and-publish", "--target", str(objective)],
+            obj=CliAdapters(activity_opener=FailingActivityFile("append").open),
+        )
         assert result.exit_code == 0, result.exception
         assert "test log write failed" in result.stderr
         assert "pushed" in result.stdout

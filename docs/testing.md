@@ -6,7 +6,7 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 
 - **World**: state agent-flow does not own. That means Git repositories, the stealth work repository, provider CLIs (`codex`, `claude`), GitHub through `gh`, `uv`, the process environment, and the clock.
 - **Checkout**: one source checkout and its machine-local state, such as embedded `changes/current/`, stealth bindings, and gate records. Several checkouts may share one world and disagree with it.
-- **Driver**: how a scenario acts. Prefer the installed CLI through subprocess calls from a throwaway project. In-process `CliRunner` is acceptable for argument parsing, output, error paths, and launches through an injected fake adapter, including the prompt the fake receives.
+- **Driver**: how a scenario acts. Prefer the installed CLI through subprocess calls from a throwaway project. In-process `CliRunner` is acceptable for argument parsing, output, error paths, and launches through an injected fake adapter, including the prompt the fake receives. Use the real Click command with an injected clock for timed watch scenarios or an injected file opener for deterministic activity I/O failures. Keep installed CLI coverage for ordinary outcomes.
 - **Probe**: how a scenario observes. World probes read what the world accepted, such as work-repository files, provider invocations, and Git state. Checkout probes read what the checkout shows, such as status JSON, local records, and exit codes.
 
 ## Fakes
@@ -39,7 +39,7 @@ Apply each item to every new or edited test scenario.
 | Evidence | Covers | Status |
 |---|---|---|
 | Scenario suite | Every workflow scenario, every change | Exists (`tests/`) |
-| Provider CLI check | The real `codex` and `claude` still list the flags agent-flow passes for owner launches, reviews, structured output and commit subjects; the `codex queue` wake-up is not covered (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
+| Provider CLI check | The real `codex` and `claude` still list the flags agent-flow passes for owner launches, reviews, structured output and commit subjects; Codex also exposes the queue wake-up options (`tests/test_provider_cli_contract.py`) | Weekly in CI; locally with `AGENT_FLOW_PROVIDER_CONTRACT=codex,claude` |
 | Release artifact check | The sdist builds a wheel that, installed outside the source tree, serves the packaged manifest and prompts; dependency metadata is not resolved (`tests/test_release_artifact.py`) | Every change; skips with a stated reason when `uv` or its offline cache is unavailable |
 | Real submodule check | A real local submodule's gitlink and checkout drive gate freshness, and ignored files do not (`tests/test_gate_submodules.py`) | Every change |
 | gh adapter contract | `GhGitHubAdapter` requests every pull-request state across all pages of the routed repository (`tests/test_github_adapter.py`) | Every change; no network or credentials |

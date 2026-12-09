@@ -15,7 +15,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
-from agent_flow.activity import activity, watch_result
+from agent_flow.activity import ActivityOpener, activity, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -756,7 +756,7 @@ def agent_commit_and_publish(target: Path | None) -> None:
     config = _config()
     completed = False
     try:
-        with activity(config, "commit-and-publish", target) as record:
+        with activity(config, "commit-and-publish", target, _adapters().activity_opener) as record:
 
             def log(message: str) -> None:
                 try:
@@ -1857,7 +1857,7 @@ def agent_watch(target: Path | None) -> None:
 
     try:
         config = _config()
-        with activity(config, "watch", target) as record:
+        with activity(config, "watch", target, _adapters().activity_opener) as record:
             if config.workspace:
                 schema = WORKSPACE_SCHEMA_VERSION
                 report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
@@ -2073,6 +2073,7 @@ class CliAdapters:
     github: GitHubAdapter = field(default_factory=GhGitHubAdapter)
     clock: Clock = field(default_factory=SystemClock)
     codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
+    activity_opener: ActivityOpener = field(default=open_activity)
 
 
 def _adapters() -> CliAdapters:

@@ -30,6 +30,19 @@ class PreviewAPI:
         self.prior = prior
         self.changes: list[dict] = []
 
+    def plan_resolution(
+        self, publisher: Any, active: list[dict], thread_id: str, *, reason: str, post_reply: bool
+    ) -> bool:
+        thread = publisher.fetch_thread(self, thread_id)
+        publisher.verify_thread_ownership(thread, self.config)
+        if thread["isResolved"]:
+            return False
+        if post_reply:
+            require_reviewed_discussion(next(item for item in active if item["id"] == thread_id), thread)
+        change = resolution_action(publisher, self.config, thread, thread_id, reason, post_reply)
+        self.changes.append(change)
+        return change["kind"] == "resolve"
+
     def paginate(self, path: str) -> list[dict]:
         return self.client.paginate(path)
 
@@ -143,15 +156,7 @@ def plan_pass(publisher: Any, client: Any, config: Any, prior: list[dict]) -> li
     publisher.publish_findings(api, config, review, scope, [*active, *prior])
 
     def resolve(api: PreviewAPI, config: Any, thread_id: str, *, reason: str, post_reply: bool) -> bool:
-        thread = publisher.fetch_thread(api, thread_id)
-        publisher.verify_thread_ownership(thread, config)
-        if thread["isResolved"]:
-            return False
-        if post_reply:
-            require_reviewed_discussion(next(item for item in active if item["id"] == thread_id), thread)
-        change = resolution_action(publisher, config, thread, thread_id, reason, post_reply)
-        api.changes.append(change)
-        return change["kind"] == "resolve"
+        return api.plan_resolution(publisher, active, thread_id, reason=reason, post_reply=post_reply)
 
     publisher.resolve_thread = resolve
     result = publisher.apply_thread_resolutions(api, config, review, threads)

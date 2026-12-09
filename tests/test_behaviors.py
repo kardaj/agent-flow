@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -182,8 +181,8 @@ def test_review_rejects_blank_assessment_text(setup_review, field: str) -> None:
 
 def test_review_change_during_independent_pass_leaves_stale_record(setup_review) -> None:
     world, provider, author = setup_review
-    changing = provider.directory / "during"
-    changing.write_text(f"printf '%s\\n' 'Concurrent edit.' >> {shlex.quote(str(world.source / TOPIC))}\n")
+    topic = world.source / TOPIC
+    provider.change_during_review(topic, topic.read_text() + "Concurrent edit.\n")
     provider.complete(report())
     result = world.json(*REVIEW, "--author-report", str(author))
     assert result["state"] == "stale"
@@ -234,12 +233,12 @@ def test_ready_depends_on_references_outside_reviewed_pages(setup_review) -> Non
     source = world.source / "README.md"
     source.write_text("[Runbook](docs/run.md)\n")
     commit = "c" * 40
-    world.checkouts[str(world.source)].update(
-        refs={"origin/develop": commit},
-        trees={commit: {"README.md": source.read_text(), "docs/run.md": "# Recovery\n"}},
-        files=["README.md", INDEX, TOPIC, "docs/run.md"],
+    world.docs_baseline(
+        "origin/develop",
+        commit,
+        {"README.md": source.read_text(), "docs/run.md": "# Recovery\n"},
+        ["README.md", INDEX, TOPIC, "docs/run.md"],
     )
-    world.save()
     provider.complete(report())
     reviewed = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
     assert reviewed["state"] == "references_blocked"

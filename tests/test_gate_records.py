@@ -36,6 +36,13 @@ def legacy(record: dict) -> dict:
     return updated
 
 
+def expected_migration(old: dict, *, stealth: bool = False) -> dict:
+    files = {path: {"sha256": digest} for path, digest in old["workspace_files"].items()}
+    if stealth:
+        files["@head"] = {"git_commit": old["workspace_files"]["@head"]}
+    return {**old, "schema_version": 2, "workspace_files": files}
+
+
 def snapshot(root: Path) -> dict:
     return {
         str(path.relative_to(root)): (
@@ -66,10 +73,6 @@ class GateProject(WorkflowWorkspace):
 
     def gate(self) -> dict:
         return self.json("agent", "gate", "status", "--gate", "implementation-review", "--target", str(self.target))
-
-    def set_files(self, *paths: str) -> None:
-        self.checkouts[str(self.source)]["files"] = list(paths)
-        self.save()
 
 
 def change_workspace(p: GateProject, change: str, link: Path, active: Path) -> None:
@@ -283,7 +286,7 @@ def test_sync_preview_covers_all_existing_maintenance_without_touching_the_files
         assert label in preview.stdout
     p.run("agent", "sync")
     for path in stores:
-        assert json.loads(path.read_bytes()) == {**versioned_record(old)}
+        assert json.loads(path.read_bytes()) == expected_migration(old)
     assert unrelated.read_bytes() == json_bytes(old)
     assert not (p.source / ".agent-flow").exists()
     assert (p.source / "AGENTS.md").read_text() == "before\n\nafter\n"
@@ -390,7 +393,7 @@ def test_migration_cannot_overwrite_a_writer_arriving_between_comparison_and_ren
     )
     replacement.finish_waiting_writer()
     assert replacement.blocked
-    assert json.loads(path.read_bytes()) == versioned_record(newer)
+    assert json.loads(path.read_bytes()) == {**newer, "schema_version": 2}
     assert list(path.parent.iterdir()) == [path]
 
 
@@ -403,7 +406,7 @@ def test_sync_warns_for_a_busy_record_and_retries_after_the_writer_releases_it(t
         assert "Warning:" in result.stderr and "coverage=partial" in result.stdout
         assert p.record.read_bytes() == json_bytes(old)
     p.run("agent", "sync")
-    assert json.loads(p.record.read_bytes()) == versioned_record(old)
+    assert json.loads(p.record.read_bytes()) == expected_migration(old)
 
 
 def test_deeply_nested_record_warns_and_does_not_abort_other_migrations(tmp_path: Path) -> None:
@@ -417,7 +420,7 @@ def test_deeply_nested_record_warns_and_does_not_abort_other_migrations(tmp_path
     result = p.run("agent", "sync")
     assert "Warning:" in result.stderr and "coverage=partial" in result.stdout
     assert p.record.read_bytes() == deep
-    assert json.loads(valid.read_bytes()) == versioned_record(old)
+    assert json.loads(valid.read_bytes()) == expected_migration(old)
 
 
 def test_deeply_nested_gate_evidence_fails_closed_with_a_diagnostic(tmp_path: Path) -> None:
@@ -527,7 +530,7 @@ def test_looping_gate_paths_warn_without_blocking_other_records_or_sync_maintena
     assert "Warning:" in result.stderr and "loop" in result.stderr.lower()
     assert "coverage=partial" in result.stdout
     assert loop.is_symlink()
-    assert valid.read_bytes() == (json_bytes(old) if dry_run else json_bytes(versioned_record(old)))
+    assert valid.read_bytes() == (json_bytes(old) if dry_run else json_bytes(expected_migration(old)))
     assert (p.source / ".gitignore").exists() is not dry_run
 
 
@@ -683,7 +686,7 @@ def test_migrating_historical_evidence_stales_a_later_review_without_refreshing_
     p.run("agent", "sync")
     converted = json.loads(p.record.read_bytes())
     assert converted["workspace_fingerprint"] == old["workspace_fingerprint"]
-    assert converted == versioned_record(old)
+    assert converted == expected_migration(old)
     result = p.gate()
     assert result["reason"] == "workspace_changed"
     assert result["workspace_changes"]["changed"] == [str(historical.relative_to(p.source))]
@@ -716,7 +719,7 @@ def test_stealth_sync_reaches_all_local_stores_and_preserves_portable_and_other_
     p.run("agent", "sync")
     assert snapshot(p.source) == source_before
     for path in stores:
-        assert json.loads(path.read_bytes()) == versioned_record(old, stealth=True)
+        assert json.loads(path.read_bytes()) == expected_migration(old, stealth=True)
     assert portable.read_bytes() == other.read_bytes() == json_bytes(old)
     after = snapshot(tmp_path)
     p.run("agent", "sync")

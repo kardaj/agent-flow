@@ -10,13 +10,12 @@ import json
 import os
 import shlex
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
-from fakes import FakeClock, FakeCodex, FakeGitHub, WorkflowWorkspace
+from fakes import FailingActivityFile, FakeClock, FakeCodex, FakeGitHub, WorkflowWorkspace
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.watch import github_repository
@@ -70,13 +69,18 @@ class WatchWorld:
         self.push(REPO, branch, head)
         return self.github.open_pull_request(REPO, number, f"example:{branch}", head=head)
 
-    def watch(self, clock: FakeClock, **environment: str) -> Result:
+    def watch(self, clock: FakeClock, *, activity_file=None, **environment: str) -> Result:
         """Run `agent watch` in-process with simulated time; every other outside system is a real subprocess."""
         previous = Path.cwd()
         os.chdir(self.source)
         try:
             return CliRunner().invoke(
-                cli, ["agent", "watch"], obj=CliAdapters(clock=clock), env={**self.world.env, **environment}
+                cli,
+                ["agent", "watch"],
+                obj=CliAdapters(clock=clock, activity_opener=activity_file.open)
+                if activity_file
+                else CliAdapters(clock=clock),
+                env={**self.world.env, **environment},
             )
         finally:
             os.chdir(previous)
@@ -1322,32 +1326,10 @@ def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(wo
 
 
 @pytest.mark.parametrize("fail_at", ["append", "close"])
-def test_watch_delivers_completed_report_after_activity_io_failure(world, monkeypatch, fail_at):
+def test_watch_delivers_completed_report_after_activity_io_failure(world, fail_at):
     world.run("agent", "implement", str(world.world.reviewed_brief()))
-
-    @contextmanager
-    def failing_writer(path):
-        with path.open("a") as file:
-
-            class Writer:
-                writes = 0
-
-                def write(self, message):
-                    self.writes += 1
-                    if fail_at == "append" and self.writes == 2:
-                        raise OSError("test log write failed")
-                    return file.write(message)
-
-                def flush(self):
-                    file.flush()
-
-            yield Writer()
-        if fail_at == "close":
-            raise OSError("test log close failed")
-
-    monkeypatch.setattr("agent_flow.activity._open_activity", failing_writer)
     world.pushed_pull_request()
-    result = world.watch(FakeClock(), CODEX_THREAD_ID="test-thread")
+    result = world.watch(FakeClock(), activity_file=FailingActivityFile(fail_at), CODEX_THREAD_ID="test-thread")
     assert result.exit_code == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["status"] == "checks_finished" and report["head"] == H1

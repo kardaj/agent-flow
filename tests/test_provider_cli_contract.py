@@ -48,6 +48,7 @@ def test_real_provider_cli_lists_every_flag_agent_flow_passes(provider: str, tmp
     ]
     if provider == "codex":
         invocations += [
+            ["queue", "--thread", "test-thread", "--message", "test-message", "--resume"],
             subject_args(tmp_path / "subject.schema.json", tmp_path / "response.json"),
             spec.review_args(["--skip-git-repo-check"], "contract-check-model", "high"),
         ]
