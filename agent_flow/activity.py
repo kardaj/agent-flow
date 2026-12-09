@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ContextManager, TextIO
@@ -21,11 +21,7 @@ def open_activity(path: Path) -> TextIO:
     return path.open("a", encoding="utf-8")
 
 
-@contextmanager
-def activity(
-    config: ProjectConfig, command: str, target: Path | None, opener: ActivityOpener = open_activity
-) -> Iterator[Callable[[str], None]]:
-    """Keep the original file open so a background watch cannot append to a replacement brief."""
+def _destination(config: ProjectConfig, target: Path | None) -> Path | None:
     directory = config.paths.current
     brief = directory / "CHANGE.md"
     if target is not None and target.resolve() != brief.resolve():
@@ -35,23 +31,47 @@ def activity(
         destination = target.with_name(target.name + ".activity.md")
     elif brief.is_file():
         require_execution_branch(config)
-        destination = _ensure_workbook(config)
+        destination = directory / "WORKBOOK.md"
     elif target is None:
-        yield lambda _: None
-        return
+        return None
     else:
         raise ValueError("managed activity target is missing")
 
     check_write_paths(config.paths, destination)
     if destination.is_symlink():
         raise ValueError("activity destination cannot be a symbolic link")
+    return destination
+
+
+@contextmanager
+def activity(
+    config: ProjectConfig, command: str, target: Path | None, opener: ActivityOpener, warn: Callable[[str], None]
+) -> Iterator[Callable[[str], None]]:
+    """Keep the original file open so a background watch cannot append to a replacement brief."""
+    destination = _destination(config, target)
+    if destination is None:
+        yield lambda _: None
+        return
     run = uuid4().hex[:12]
-    with opener(destination) as file:
+    stack = ExitStack()
+    try:
+        try:
+            if destination == config.paths.current / "WORKBOOK.md":
+                _ensure_workbook(config)
+            file = stack.enter_context(opener(destination))
+        except OSError as exc:
+            warn(f"Could not open {command} activity: {exc}")
+            file = None
 
         def record(message: str) -> None:
+            if file is None:
+                return
             stamp = datetime.now().astimezone().isoformat(timespec="seconds")
-            file.write(f"\n### {stamp} - activity: {command} ({run})\n\n{' '.join(message.splitlines())}\n")
-            file.flush()
+            try:
+                file.write(f"\n### {stamp} - activity: {command} ({run})\n\n{' '.join(message.splitlines())}\n")
+                file.flush()
+            except OSError as exc:
+                warn(f"Could not record {command} activity: {exc}")
 
         record("Started.")
         try:
@@ -60,6 +80,11 @@ def activity(
             # External program diagnostics can contain authenticated remote URLs.
             record(str(exc) if isinstance(exc, ValueError) else f"Failed ({type(exc).__name__}); see command output.")
             raise
+    finally:
+        try:
+            stack.close()
+        except OSError as exc:
+            warn(f"Could not close {command} activity: {exc}")
 
 
 def watch_result(report: dict[str, Any]) -> str:

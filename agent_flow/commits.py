@@ -207,7 +207,7 @@ def _commit_members(
             subject = make_commit(target, writer, generator)
             if subject is not None:
                 committed.add(name)
-                outcomes[name].append(_publication_step("committed", target, subject))
+                outcomes[name].append(publication_step("committed", target, subject))
             else:
                 outcomes[name].append(PublicationStep("nothing to commit"))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -216,7 +216,7 @@ def _commit_members(
     return committed, failed
 
 
-def _publication_step(status: str, target: CommitTarget, subject: str = "") -> PublicationStep:
+def publication_step(status: str, target: CommitTarget, subject: str = "") -> PublicationStep:
     try:
         sha = SubprocessGitAdapter(target.checkout.root).branch_tip(target.checkout.branch)
     except (OSError, ValueError, RuntimeError) as exc:
@@ -237,7 +237,7 @@ def _push_members(
         try:
             git = SubprocessGitAdapter(checkout.root)
             if name in committed or git.has_unpushed(checkout.branch, target.remote):
-                step = _publication_step("pushed", target)
+                step = publication_step("pushed", target)
                 push_commit(target, writer)
                 outcomes[name].append(step)
         except (OSError, ValueError, RuntimeError) as exc:

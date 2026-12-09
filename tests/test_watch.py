@@ -69,14 +69,14 @@ class WatchWorld:
         self.push(REPO, branch, head)
         return self.github.open_pull_request(REPO, number, f"example:{branch}", head=head)
 
-    def watch(self, clock: FakeClock, *, activity_file=None, **environment: str) -> Result:
+    def watch(self, clock: FakeClock, *, target=None, activity_file=None, **environment: str) -> Result:
         """Run `agent watch` in-process with simulated time; every other outside system is a real subprocess."""
         previous = Path.cwd()
         os.chdir(self.source)
         try:
             return CliRunner().invoke(
                 cli,
-                ["agent", "watch"],
+                ["agent", "watch", *(["--target", str(target)] if target else [])],
                 obj=CliAdapters(clock=clock, activity_opener=activity_file.open)
                 if activity_file
                 else CliAdapters(clock=clock),
@@ -943,6 +943,15 @@ def test_a_missing_gh_fails_the_watch_but_not_other_commands(world: WatchWorld) 
     assert world.run("agent", "status", path=world.path_without("gh")).returncode == 0
 
 
+def test_failure_to_journal_a_watch_error_preserves_its_diagnostic(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.github.fail("HTTP 401: Bad credentials")
+    result = world.watch(FakeClock(), activity_file=FailingActivityFile("append"))
+    assert result.exit_code == 1
+    assert "Bad credentials" in json.loads(result.stdout)["error"]["message"]
+    assert "test log write failed" in result.stderr
+
+
 def test_a_failed_watch_still_wakes_the_codex_session(world: WatchWorld) -> None:
     world.github.fail("HTTP 401: Bad credentials")
 
@@ -1341,7 +1350,23 @@ def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(wo
     assert "Mode: ad hoc implementation" in prompt
 
 
-@pytest.mark.parametrize("fail_at", ["append", "close"])
+def test_watch_records_ad_hoc_target_while_a_managed_brief_is_active(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    current = Path(world.paths["current"])
+    workbook = current / "WORKBOOK.md"
+    original = workbook.read_bytes()
+    objective = current / "objective.md"
+    objective.write_bytes(b"Ad hoc investigation\n")
+    world.pushed_pull_request()
+    result = world.watch(FakeClock(), target=objective)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["head"] == H1
+    log = (current / "objective.md.activity.md").read_text()
+    assert "Started." in log and f"checks_finished, head {H1}" in log
+    assert workbook.read_bytes() == original and objective.read_bytes() == b"Ad hoc investigation\n"
+
+
+@pytest.mark.parametrize("fail_at", ["open", "start", "append", "close"])
 def test_watch_delivers_completed_report_after_activity_io_failure(world, fail_at):
     world.run("agent", "implement", str(world.world.reviewed_brief()))
     world.pushed_pull_request()

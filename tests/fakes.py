@@ -28,6 +28,8 @@ class FailingActivityFile:
 
     @contextmanager
     def open(self, path):
+        if self.fail_at == "open":
+            raise OSError("test log open failed")
         with path.open("a") as stream:
             self.stream = stream
             self.writes = 0
@@ -37,7 +39,7 @@ class FailingActivityFile:
 
     def write(self, text):
         self.writes += 1
-        if self.fail_at == "append" and self.writes == 2:
+        if (self.fail_at == "start" and self.writes == 1) or (self.fail_at == "append" and self.writes == 2):
             raise OSError("test log write failed")
         return self.stream.write(text)
 
@@ -64,6 +66,10 @@ class ReviewGitHub:
 
     def rest(self, method, path, payload=None):
         self.writes.append((method, path, payload))
+        if method == "POST" and path.endswith("/comments/11/replies"):
+            self.thread["comments"]["nodes"].append(
+                {"author": {"login": self.login}, "body": payload["body"], "databaseId": 12}
+            )
         return {}
 
     def graphql(self, query, variables):

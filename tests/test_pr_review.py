@@ -17,6 +17,7 @@ from agent_flow.adapters import kardaj_review, personal_review, pr_preview
 from agent_flow.diff_review import snapshot
 from agent_flow.pr_review import PASSES
 from agent_flow.pr_review_finalization import save_decisions
+from agent_flow.workspace_records import workspace_location
 
 
 @pytest.mark.parametrize("ids", [[], [0, 0], [1]])
@@ -32,29 +33,33 @@ def test_invalid_finalizer_partition_stops_publication(tmp_path, ids):
 
 
 def test_manual_resolution_posts_once_and_keeps_thread_open():
-    thread = {"isResolved": False, "viewerCanResolve": False, "comments": {"nodes": [{"databaseId": 11}]}}
-    replies = []
-    client = SimpleNamespace(rest=lambda method, path, payload: replies.append(payload["body"]))
+    client = ReviewGitHub()
+    client.thread["viewerCanResolve"] = False
     publisher = SimpleNamespace(
-        fetch_thread=lambda api, thread_id: thread,
+        fetch_thread=lambda api, thread_id: api.graphql("query Thread", {"id": thread_id})["node"],
         verify_thread_ownership=lambda *args: None,
-        has_addressed_reply=lambda *args: bool(replies),
+        current_range_comment_concerns=lambda comments, config: comments,
         require_current_range=lambda *args: None,
-        signed_addressed_body=lambda body, **kwargs: body,
         resolve_thread=lambda *args, **kwargs: pytest.fail("Unexpected resolution attempt"),
     )
+    personal_review.configure(
+        SimpleNamespace(comment_nodes=lambda thread: thread["comments"]["nodes"]), publisher, client.login
+    )
     config = SimpleNamespace(
-        repository="owner/repo",
+        repository="test-org/test-project",
         pull_request_number=11,
-        head_sha="123456789",
-        base_sha="base",
+        head_sha="1" * 40,
+        base_sha="2" * 40,
         review_key="code",
         signing_private_key="",
     )
     pr_preview.allow_manual_resolution(publisher)
     for _ in range(2):
-        assert not publisher.resolve_thread(client, config, "thread", reason="Fixed.", post_reply=True)
-    assert replies == ["Addressed in `1234567`.\n\nFixed."]
+        assert not publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
+    ((method, path, payload),) = client.writes
+    assert method == "POST" and path.endswith("/comments/11/replies")
+    assert publisher.unsigned_comment_body(payload["body"]) == "Addressed in `1111111`.\n\nFixed."
+    assert not client.thread["isResolved"]
 
 
 @pytest.mark.parametrize("login", ["test-user", "test-app[bot]"])
@@ -371,8 +376,10 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case, isol
         assert head == base
 
 
-@pytest.mark.parametrize("branch", [False, True])
-def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch, isolated_git_config):
+@pytest.mark.parametrize("selection", ["working", "workspace", "external"])
+def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated_git_config, monkeypatch):
+    branch = selection != "working"
+    options = []
     repo = tmp_path / "source"
     repo.mkdir()
 
@@ -388,9 +395,44 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch, isolated_gi
     merge_base = git("rev-parse", "HEAD").decode().strip()
     git("switch", "-qc", "feature")
     if branch:
+        options = ["--workspace", "unrelated"]
+        home = tmp_path / "work-home"
+        monkeypatch.setenv("AGENT_FLOW_HOME", str(home))
+        monkeypatch.setenv("AGENT_FLOW_STATE_HOME", str(tmp_path / "state"))
+        unrelated = workspace_location("unrelated", home)
+        unrelated.store.mkdir(parents=True)
+        unrelated.state.mkdir(parents=True)
+        clones = unrelated.store / "clones"
+        clones.mkdir()
+        unrelated.binding.write_text(json.dumps({"path": str(clones)}))
+        unrelated.record.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "id": "unrelated",
+                    "branch": "feature/unrelated",
+                    "members": [{"repository": "example/other", "role": "changed"}],
+                }
+            )
+        )
+        catalog = home / "config/repos.toml"
+        catalog.parent.mkdir()
+        catalog.write_text('schema_version = 1\n[repos."example/other"]\ntrunk = "main"\n')
+        monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
         with (repo / "agent-flow.config").open("a") as stream:
             stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
         (repo / "guide.md").write_text("Feature testing rules")
+        if selection == "external":
+            external = tmp_path / "external.config"
+            (repo / "agent-flow.config").rename(external)
+            options = ["--config", str(external)]
+    else:
+        (repo / "integration").touch()
+        git("add", "integration")
+        git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "integration base")
+        merge_base = git("rev-parse", "HEAD").decode().strip()
+        git("update-ref", "refs/remotes/origin/integration", merge_base)
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/integration")
     (repo / "feature").write_text("committed")
     git("add", ".")
     git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "feature")
@@ -502,7 +544,12 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
         "PR_NUMBER": "99",
     }
     result = subprocess.run(
-        ["agent-flow", "diff-review", *(["feature"] if branch else []), "--base", "main"],
+        [
+            "agent-flow",
+            *options,
+            "diff-review",
+            *(["feature", "--base", "main"] if branch else []),
+        ],
         cwd=repo,
         env=env,
         capture_output=True,
@@ -523,6 +570,34 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
     assert git("status", "--porcelain=v1") == before
     assert git("show", ":feature") == b"staged"
+
+
+def test_unresolved_index_refuses_working_tree_review(tmp_path, isolated_git_config):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args], cwd=tmp_path
+        )
+
+    git("init", "-q", "-b", "main")
+    path = tmp_path / "guide"
+    for branch in ("base", "feature", "main"):
+        if branch == "feature":
+            git("switch", "-qc", branch)
+        elif branch == "main":
+            git("switch", "-q", branch)
+        path.write_text(branch + "\n")
+        git("add", "guide")
+        git("commit", "-qm", branch)
+    with pytest.raises(subprocess.CalledProcessError):
+        git("merge", "feature")
+    index = tmp_path / ".git/index"
+    assert git("ls-files", "-u") and b"<<<<<<<" in path.read_bytes()
+    before = index.read_bytes(), path.read_bytes()
+    result = subprocess.run(
+        ["agent-flow", "diff-review", "--base", "main"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode and "Resolve index conflicts" in result.stderr
+    assert (index.read_bytes(), path.read_bytes()) == before
 
 
 def test_snapshot_materializes_selected_submodule_revision(tmp_path, isolated_git_config):

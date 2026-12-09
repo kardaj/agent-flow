@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -292,6 +293,30 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     assert f"Committed {reviewed}" in workbook
     assert f"Pushed {reviewed} to origin/feature" in workbook
     assert "Failed" in workbook
+
+    # A Git read used only to describe the newly created commit can fail.
+    monkeypatch.setenv("TEST_REAL_GIT", shutil.which("git"))
+    wrapper = operator.parent / "bin/git"
+    wrapper.write_text("""#!/bin/sh
+if [ "$1" = commit ]; then
+    "$TEST_REAL_GIT" "$@" || exit $?
+    touch "$TEST_OPERATOR_DIRECTORY/after-commit"
+    exit 0
+fi
+if [ -f "$TEST_OPERATOR_DIRECTORY/after-commit" ]; then
+    case "$*" in
+        "rev-parse --verify --quiet --end-of-options HEAD"|"rev-parse --verify --quiet --end-of-options refs/heads/feature")
+            echo "test metadata failure" >&2
+            exit 2 ;;
+    esac
+fi
+exec "$TEST_REAL_GIT" "$@"
+""")
+    wrapper.chmod(0o755)
+    (repo / "tracked").write_text("publish despite metadata failure")
+    result = flow(repo, "agent", command)
+    assert "could not record commit SHA" in result.stderr
+    assert git(remotes[0], "show", "feature:tracked") == "publish despite metadata failure"
 
 
 def test_listed_publish_validates_its_named_destination(repo: Path, operator: Path) -> None:

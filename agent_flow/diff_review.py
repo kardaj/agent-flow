@@ -3,10 +3,14 @@
 import json
 import os
 import subprocess
+import tomllib
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent_flow.config import load_config, validate_source_containment
+from agent_flow.adapters.git import SubprocessGitAdapter
+from agent_flow.config import config_from_data, validate_source_containment
+from agent_flow.models import ProjectConfig
 from agent_flow.pr_review import (
     PASSES,
     bridge_command,
@@ -16,6 +20,7 @@ from agent_flow.pr_review import (
     review_temp_root,
     run_passes,
 )
+from agent_flow.storage import OPTIONS, match_project, registered_config, work_home
 
 
 def isolated_environment() -> dict[str, str]:
@@ -143,6 +148,25 @@ def materialize_submodules(root: Path, checkout: Path) -> None:
             raise ValueError(f"Cannot materialize submodule {path} at {sha}: {exc}") from exc
 
 
+def snapshot_config(checkout: Path) -> ProjectConfig:
+    options = OPTIONS.get()
+    embedded = validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
+    path = options.config.expanduser() if options.config else None
+    if path is None and (options.mode == "embedded" or (embedded.exists() and options.mode != "stealth")):
+        path = embedded if embedded.exists() else None
+    elif path is None:
+        info = SubprocessGitAdapter(checkout).checkout_info()
+        match = match_project(work_home(), info.remotes) if info else None
+        if match:
+            path = registered_config(match[0])
+        elif options.mode == "stealth":
+            raise ValueError("repository is not registered; run agent-flow init --mode stealth")
+    if path is None:
+        return config_from_data(checkout, {})
+    config = config_from_data(checkout, tomllib.loads(path.read_text(encoding="utf-8")))
+    return replace(config, paths=replace(config.paths, config=path.resolve()))
+
+
 def review_local(target: str | None, base: str | None, output: Path) -> None:
     if output.exists():
         raise ValueError(f"Preview directory already exists: {output}")
@@ -153,8 +177,7 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
         ancestor, head = snapshot(root, checkout, target, base)
         if git(checkout, "rev-parse", ancestor + "^{tree}") == git(checkout, "rev-parse", head + "^{tree}"):
             raise ValueError("No changes to review against the selected base.")
-        validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
-        config = load_config(checkout)
+        config = snapshot_config(checkout)
         docs = review_documents(config, checkout)
         env = isolated_environment()
         env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)

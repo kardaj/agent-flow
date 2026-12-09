@@ -377,7 +377,7 @@ def _commit_checkout(
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git import SubprocessGitAdapter
     from agent_flow.adapters.git_write import SubprocessGitWriter
-    from agent_flow.commits import make_commit, preflight, push_commit, require_checkout
+    from agent_flow.commits import make_commit, preflight, publication_step, push_commit, require_checkout
 
     writer = SubprocessGitWriter()
     checkout = require_checkout(root)
@@ -397,8 +397,11 @@ def _commit_checkout(
         click.echo("Publishing existing local commits.")
     if publish:
         if record:
-            head = SubprocessGitAdapter(checkout.root).ref("HEAD")
-            record(f"{'Committed' if subject else 'Reusing local commit'} {head}. Pushing to {target.remote}.")
+            step = publication_step("Committed" if subject else "Reusing local commit", target)
+            if step.diagnostic:
+                _activity_warning(step.diagnostic)
+            head = step.sha or "(SHA unavailable)"
+            record(f"{step.status} {head}. Pushing to {target.remote}.")
         push_commit(target, writer)
         if record:
             record(f"Pushed {head} to {target.remote}/{checkout.branch}.")
@@ -770,22 +773,12 @@ agent.add_command(agent_workspace_commands)
 def agent_commit_and_publish(target: Path | None) -> None:
     """Commit and push an eligible catalog branch."""
     config = _config()
-    completed = False
-    try:
-        with activity(config, "commit-and-publish", target, _adapters().activity_opener) as record:
+    with activity(config, "commit-and-publish", target, _adapters().activity_opener, _activity_warning) as record:
+        _commit_changes(force=False, publish=True, agent_operation=True, config=config, record=record)
 
-            def log(message: str) -> None:
-                try:
-                    record(message)
-                except OSError as exc:
-                    click.echo(f"Could not record publication activity: {exc}", err=True)
 
-            _commit_changes(force=False, publish=True, agent_operation=True, config=config, record=log)
-            completed = True
-    except OSError as exc:
-        if not completed:
-            raise
-        click.echo(f"Publication completed, but its activity could not be closed: {exc}", err=True)
+def _activity_warning(message: str) -> None:
+    click.echo(message, err=True)
 
 
 @cli.command("lockdown")
@@ -1876,14 +1869,11 @@ def agent_watch(target: Path | None) -> None:
     def progress(message: str | WaitingForPush) -> None:
         click.echo(str(message), err=True)
         if isinstance(message, WaitingForPush):
-            try:
-                record(str(message))
-            except OSError as exc:
-                click.echo(f"Could not record watch activity: {exc}", err=True)
+            record(str(message))
 
     try:
         config = _config()
-        with activity(config, "watch", target, _adapters().activity_opener) as record:
+        with activity(config, "watch", target, adapters.activity_opener, _activity_warning) as record:
             if config.workspace:
                 schema = WORKSPACE_SCHEMA_VERSION
                 report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
@@ -1897,11 +1887,8 @@ def agent_watch(target: Path | None) -> None:
                 ).run()
             record(watch_result(report))
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
-        if isinstance(exc, OSError) and report is not None:
-            click.echo(f"Watch completed, but its activity could not be recorded: {exc}", err=True)
-        else:
-            message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
-            report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
+        message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
+        report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
     assert report is not None
     summary = json.dumps(report, indent=2, sort_keys=True)
     thread = os.environ.get(THREAD_VARIABLE)
