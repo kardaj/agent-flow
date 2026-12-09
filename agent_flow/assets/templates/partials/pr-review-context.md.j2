@@ -3,6 +3,13 @@ The CLI publishes inline findings and thread resolutions under the reviewing use
 {% if config.test_review %}
 The project's testing checklist is {{ config.test_review.checklist_path }}{% if config.test_review.checklist_section %}, section {{ config.test_review.checklist_section }}{% endif %}.
 {% endif %}
+{% if standard == "architecture" %}
+Trace a representative changed operation from its producer through its callers to the observable result. Compare that path with the test harness. Establish which component guarantees each relevant input and which inputs supported producers can actually emit. If the guarantee is external and the repository does not establish it, identify the missing evidence before proposing a change to the consumer.
+
+Find the nearest comparable implementation or working caller in this repository. For a proposed simplification, name the affected callers, the existing owner or convention they could use, and the code or coordination that would disappear. Check which real behavior, external format, or historical regression the simpler design must preserve. In tests, examine whether shared setup models the production contract and whether assertions exercise the behavior a consumer relies on.
+
+If one unresolved contract determines the recommendation, ask the specific question that would settle it and explain why the answer matters to this change. Report it only when the observed conflict or cost warrants the assigned priority.
+{% endif %}
 {% if standard %}
 Use the following {{ standard }} guidance for the changed behavior and boundaries.
 

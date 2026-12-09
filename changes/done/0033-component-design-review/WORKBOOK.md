@@ -35,7 +35,7 @@ agent_flow_cli_version: "0.2.0"
 - Prompt: names the component and path and scopes judgment to it; defect definition covers unreadable images.
 - Implementation workflow: removed `design_review_loop` context and the `## Design Review Loop` partial block (`agent_flow/workflow.py`, `implementation-workflow.md.j2`).
 - Recommendation partial and configure prompt point at component tables.
-- Docs: `design-review.md` (component tables, screenshots directories, `--component` selection, report `component`, unreadable-image defects, standalone loop replacing the implementation loop), `monorepos.md`, `storage-modes.md`, `contact-surfaces.md`, `harness-integration.md`, `architecture-review.md`.
+- The [design review guide](../../../docs/design-review.md) covers component tables, screenshot directories, `--component` selection, the report’s `component` field, unreadable-image defects, and the standalone loop. Related guides cover [monorepos](../../../docs/monorepos.md), [storage modes](../../../docs/storage-modes.md), [contact surfaces](../../../docs/contact-surfaces.md), [harness integration](../../../docs/harness-integration.md), and [architecture review](../../../docs/architecture-review.md).
 
 #### Canonical And Brief Alignment
 
@@ -52,7 +52,7 @@ Behavioral Test Scenarios mapped (`tests/test_component_design_review.py` unless
 - Two component tables without `--component`, unknown ID, component without table, `--component` without components, no table anywhere: `test_scope_selection_failures_list_the_scopes_before_capture` (asserts no capture, no launch, JSON and human errors).
 - Unsafe IDs `..`, `a/b`, `.hidden` rejected; same IDs without a table load: `test_invalid_component_tables_fail_configuration_loading_naming_the_component`, `test_unsafe_ids_load_without_a_design_review_table`.
 - `python-lib` table and component-qualified root validation cases: same parametrized test plus `test_an_invalid_component_table_fails_the_command`.
-- Component docs listed and missing doc fails before capture: `test_a_component_review_captures...` (prompt lists `web/DESIGN.md`), `test_a_missing_component_document_fails_before_capture`.
+- Component docs listed and missing doc fails before capture: `test_a_component_review_captures...` (prompt lists `<project-root>/web/DESIGN.md`), `test_a_missing_component_document_fails_before_capture`.
 - `agent prompt design-review --component web` without capture: `test_the_component_prompt_renders_its_scope_without_capture`.
 - `--no-capture --component web`: `test_no_capture_reviews_only_the_components_existing_screenshots`.
 - Scope isolation both ways: `test_root_and_component_scopes_never_touch_each_others_screenshots`.

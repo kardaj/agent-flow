@@ -36,7 +36,7 @@ Purely mechanical drafting and cleanup remains allowed without another user roun
 ### configuration
 
 - `agent_flow/assets/templates/prompts/clarify.md.j2`
-  - location: durable clarify owner prompt template that renders to project-local `prompts/agent-flow-clarify.md`.
+  - location: durable clarify owner prompt template that renders to project-local `<project-root>/prompts/agent-flow-clarify.md`.
   - behavior: update the clarification loop instructions so material ambiguity in the initial user request requires user-facing understanding questions with recommended answers before behavior-changing brief edits.
   - behavior: update the brief quality-gate loop instructions so material reviewer findings require user-facing understanding questions with recommended answers before behavior-changing brief edits.
   - approval contract: explicit user approval is interpreted by the clarify agent from the conversation; no fixed approval phrase is required.
@@ -44,7 +44,7 @@ Purely mechanical drafting and cleanup remains allowed without another user roun
   - mechanical-cleanup exception: prompt may still allow clear-intent drafting and no-behavior-change structural or formatting fixes without asking another question.
   - compatibility: keep existing independent read-only reviewer requirements, configured canned prompt path, configured model/reasoning effort, validation commands, gate mark-clean flow, and `Clarification Complete` rules.
 
-- `prompts/agent-flow-clarify.md`
+- `<project-root>/prompts/agent-flow-clarify.md`
   - location: generated project-local prompt refreshed by `agent-flow sync`.
   - behavior: after sync, rendered instructions match the durable template contract for user approval before behavior-changing edits from material ambiguity.
   - compatibility: remains derivable generated output; do not treat it as the durable source of prompt behavior.
@@ -128,7 +128,7 @@ None.
 
 ## High-Level Implementation Notes
 
-- Update `agent_flow/assets/templates/prompts/clarify.md.j2`, then run `.agent-flow/cli.sh sync` so the generated `prompts/agent-flow-clarify.md` stays in sync.
+- Update `agent_flow/assets/templates/prompts/clarify.md.j2`, then run `.agent-flow/cli.sh sync` so the generated `<project-root>/prompts/agent-flow-clarify.md` stays in sync.
 - Adjust existing prompt rendering tests around the initial clarification and brief quality-gate loops, especially tests that currently expect material findings to become "focused clarification questions or explicit accepted assumptions."
 - Prefer a concise prompt rule that makes the control boundary obvious: material ambiguity goes to the user as understanding questions with recommended answers before behavior-changing edits.
 - Keep the existing mechanical validation and gate commands unchanged.

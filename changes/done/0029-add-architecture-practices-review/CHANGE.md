@@ -21,7 +21,7 @@ Add an architecture counterpart to the testing-practices review. The owner build
 
 ## Desired Behavior
 
-A user can run a read-only architecture review of any repository and get an evidence-backed assessment against a bundled, versioned architecture standard for its flavor. The review lists every layer and boundary, records each checklist item's outcome, and proposes concrete changes to `ARCHITECTURE.md` and the automatic boundary checks the repository should adopt. This mirrors `testing-review`: the review proposes repository architecture documentation, an owner task adopts it and registers it in `canonical_docs`, and from then on the existing alignment review keeps the code aligned with that document.
+A user can run a read-only architecture review of any repository and get an evidence-backed assessment against a bundled, versioned architecture standard for its flavor. The review lists every layer and boundary, records each checklist item's outcome, and proposes concrete changes to `<project-root>/ARCHITECTURE.md` and the automatic boundary checks the repository should adopt. This mirrors `testing-review`: the review proposes repository architecture documentation, an owner task adopts it and registers it in `canonical_docs`, and from then on the existing alignment review keeps the code aligned with that document.
 
 Each standard consists of one hexagonal core shared by every flavor plus a flavor-specific overlay:
 
@@ -126,7 +126,7 @@ A single-project JSON report has these fields:
   - `preserve`: behavior or structure the correction must keep.
   - `verification`: how to confirm the correction worked.
 - `documentation`: proposals in the testing-review form, not complete drafts.
-  - `path`: a repository-relative Markdown path, such as `ARCHITECTURE.md`.
+  - `path`: a repository-relative Markdown path, such as `"ARCHITECTURE.md"`.
   - `purpose`: what the document is for.
   - `changes`: the concrete changes to make. When the architecture document is not listed in the applicable root or component `canonical_docs` settings, the changes also recommend registering it there, because alignment review only reads configured documents.
 - `enforcement`: proposed automatic boundary checks. None of them is installed or run by the review.
@@ -213,7 +213,7 @@ The kardaj templates repository already defines the hexagonal Python and Swift C
 ## Non-Goals
 
 - Running or installing boundary checks in reviewed repositories, or editing their documentation. Adoption is a separate owner task.
-- Changes to the kardaj templates repository, qucit shared libraries or CI, or the `kardaj-hq/github-actions` architecture audit workflow. Follow-ups may add swift-app, web-app and python-backend templates whose `ARCHITECTURE.md` and boundary checks satisfy these standards, and may align the CI audit prompt with them.
+- Changes to the kardaj templates repository, qucit shared libraries or CI, or the `kardaj-hq/github-actions` architecture audit workflow. Follow-ups may add swift-app, web-app and python-backend templates whose `<project-root>/ARCHITECTURE.md` and boundary checks satisfy these standards, and may align the CI audit prompt with them.
 - Bundled architecture standards for `swift-lib` and `python-cli` in this first version.
 - New `agent-flow.config` settings, or architecture enforcement inside the implementation-review gate beyond the existing canonical-document alignment.
 
@@ -237,7 +237,7 @@ None currently; independent brief review may identify further material choices.
 
 ## High-Level Implementation Notes
 
-- Generalize `agent_flow/testing_review.py` and `monorepo_review.py` into a practice-review mechanism parameterized by kind (testing or architecture): the standards registry, checklist sizes, prompt template, schema extras and error code. Do not copy the module. Keep testing-review behavior and output byte-compatible.
+- Generalize [agent_flow/testing_review.py before the refactor](https://github.com/kardaj/agent-flow/blob/2bc4cc42eecfb3197af6386b3546f61439266192/agent_flow/testing_review.py) and `monorepo_review.py` into a practice-review mechanism parameterized by kind (testing or architecture): the standards registry, checklist sizes, prompt template, schema extras and error code. Do not copy the module. Keep testing-review behavior and output byte-compatible.
 - Add `standards/<flavor>-architecture.md.j2` per supported flavor. Compose the shared core from a partial so the core text exists once, while each flavor standard keeps its own id and version.
 - Add `ARCHITECTURE_REVIEW` to `agent_flow/defaults.py`, with its environment control, and document it in the central review policy table.
 - Add `docs/architecture-review.md`, update `docs/contact-surfaces.md`, `docs/harness-integration.md` and agent help, and keep the prompts under `agent_flow/assets/templates` in sync with the CLI.

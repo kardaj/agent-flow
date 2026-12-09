@@ -162,7 +162,7 @@ The existing gate wrapper already reads its prompt and sends it to Codex without
 
 The sampled session used separate Codex processes with local folder access and canned prompts, then inspected redirected logs. The repository's prompt philosophy likewise delegates judgment and exploration to an independent reviewer and prefers mechanical CLI invocation over repeated shell construction. Tests exercise installed workflow behavior through disposable projects and fake outside-world processes.
 
-Configured `ARCHITECTURE.md` and `docs/behaviors.md` are absent in this checkout; available canonical guidance includes `docs/testing.md`, `docs/prompt-workflow-philosophy.md`, and `docs/contact-surfaces.md`.
+Configured `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` are absent in this checkout; available canonical guidance includes `docs/testing.md`, `docs/prompt-workflow-philosophy.md`, and `docs/contact-surfaces.md`.
 
 ## Edge Cases
 

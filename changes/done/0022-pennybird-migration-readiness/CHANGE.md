@@ -16,7 +16,7 @@ contact_surfaces:
 
 ## Request
 
-Give agent-flow everything PennyBird's own brief-and-implement process relies on, so PennyBird can move onto agent-flow without its workflow getting weaker. After this change, PennyBird migrates by running `configure`, and deletes `prompts/*-feature-brief.md`, `prompts/review-feature-implementation.md`, and `tools/feature-workflow`.
+Give agent-flow everything PennyBird's own brief-and-implement process relies on, so PennyBird can move onto agent-flow without its workflow getting weaker. After this change, PennyBird migrates by running `configure`, and deletes `prompts/*-feature-brief.md`, `<PennyBird>/prompts/review-feature-implementation.md`, and `tools/feature-workflow`.
 
 ## Desired Behavior
 
@@ -180,13 +180,13 @@ Gate freshness:
 - Given a fresh implementation gate and a fresh brief-review gate, when the user runs `agent status`, then both gate objects have `reason: null` and `workspace_changes: null`.
 - Given a clean gate, when an untracked, non-ignored file is created or a tracked file is deleted, then the gate is required and the file is listed as added or removed.
 - Given a clean gate, when the executable bit of a tracked script is set without changing its content, then the gate is required with `workspace_changed` and lists that file as changed.
-- Given a clean gate, when an untracked, Git-ignored file outside `.agent-flow/templates/` changes, a workbook entry is appended, a non-target file such as `changes/current/notes.md` is added or edited in the current change directory, or `sync` rebuilds `.agent-flow/agent-flow.pyz` and `.agent-flow/cli.sh`, then the gate stays fresh.
+- Given a clean gate, when an untracked, Git-ignored file outside `.agent-flow/templates/` changes, a workbook entry is appended, a non-target file such as `<project-root>/changes/current/notes.md` is added or edited in the current change directory, or `sync` rebuilds `<project-root>/.agent-flow/agent-flow.pyz` and `<project-root>/.agent-flow/cli.sh`, then the gate stays fresh.
 - Given a clean gate and a tracked file that matches a `.gitignore` pattern, when that file is edited, then the gate is required and the file is listed as changed.
 - Given a clean gate and a Git-ignored `.agent-flow/`, when a file under `.agent-flow/templates/` is added, edited, or removed, then the gate is required and the file is listed.
 - Given a clean gate recorded with `--target changes/current/CHANGE.md`, when the active brief is edited, then the gate is required with `target_changed`.
-- Given a clean gate whose explicit target is a workbook, another file under `changes/current/`, or `.agent-flow/cli.sh`, when that target changes, then the gate is required with `target_changed` even though the file is excluded from the workspace fingerprint.
+- Given a clean gate whose explicit target is a workbook, another file under `changes/current/`, or `<project-root>/.agent-flow/cli.sh`, when that target changes, then the gate is required with `target_changed` even though the file is excluded from the workspace fingerprint.
 - Given a clean gate recorded with `--target source.py` where `source.py` is fingerprinted, when that file is edited, then status reports `workspace_changed` with `source.py` in `workspace_changes.changed`, even though the target hash also changed.
-- Given a clean gate recorded with `--target source.py` while `changes/current/CHANGE.md` exists, when only that active brief is edited, then status reports `target_changed` with `workspace_changes: null`.
+- Given a clean gate recorded with `--target source.py` while `<project-root>/changes/current/CHANGE.md` exists, when only that active brief is edited, then status reports `target_changed` with `workspace_changes: null`.
 - Given a clean gate, when the user runs `agent status` before and after a source edit, then `checks.implementation_review_gate.state` goes from `QUALITY_GATE_FRESH` to `QUALITY_GATE_REQUIRED`.
 - Given no gate record, when the user runs `gate status`, then the gate is required with `reason: "no_record"`; given a record whose readiness is not `ready`, it is required with `reason: "not_ready"`.
 - Given a directory that is not a Git repository, or a Git repository where the `git` command fails, when the owner runs `mark-clean` for the implementation gate, then it fails with `workspace_unfingerprintable` naming the cause and writes no record; `gate status` in the same situation reports `QUALITY_GATE_REQUIRED` with `workspace_unfingerprintable`.
@@ -195,9 +195,9 @@ Gate freshness:
 - Given a gate record from the previous version, when the user runs `gate status`, then it reports `record_outdated`.
 
 Layout and numbering:
-- Given `workflow.sequence_digits = 3` and queued briefs `001-a.md` and `0003-b.md`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/004-<slug>.md`.
+- Given `workflow.sequence_digits = 3` and queued briefs `<brief-directory>/001-a.md` and `<brief-directory>/0003-b.md`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/004-<slug>.md`.
 - Given `workflow.sequence_digits = 3` and an archived folder `changes/done/0007-old-change/`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/008-<slug>.md`.
-- Given `workflow.sequence_digits = 3` and an existing brief file `changes/briefs/0008-next-feature.md` whose frontmatter sequence is `8` and id is `0008-next-feature`, when the user runs `validate brief`, then it passes the identity checks despite the four-digit filename prefix.
+- Given `workflow.sequence_digits = 3` and an existing brief file `<project-root>/changes/briefs/0008-next-feature.md` whose frontmatter sequence is `8` and id is `0008-next-feature`, when the user runs `validate brief`, then it passes the identity checks despite the four-digit filename prefix.
 - Given a PennyBird-shaped project whose config sets `workflow.done_dir = "docs/features"` and whose `docs/features/` holds folders `001-…` to `030-…`, when the user runs `agent-flow new`, then the new brief is `changes/briefs/0001-<slug>.md`, and `agent doctor` reports `ok: true` with a `setting_retired` warning naming `workflow.done_dir` and `docs/features`.
 - Given non-default retired `workflow.briefs_dir` and `workflow.current_dir` settings with a queued brief and active `CHANGE.md` in those old directories, when the maintainer runs `agent current` and `agent-flow new`, then no old active change is detected, numbering uses only `changes/`, the new brief appears under `changes/briefs/`, and the old files remain untouched.
 - Given that project with a started change, when the owner runs `finish`, then the change is archived under `changes/done/<id>/` and `docs/features/` is untouched.
@@ -264,9 +264,9 @@ State the fingerprint boundary in `docs/prompt-workflow-philosophy.md` beside th
 
 Make sequence parsing accept any digit width in one shared helper used by allocation and validation. Make the three change paths constants, drop the retired settings from the config model and help, and report them as `setting_retired` through the mechanism `0021` adds for retired surfaces.
 
-Add `current_behavior` to the app flavors' required slots and to the app branch of `briefs/change.md.j2`. Add the optional `[visual_moments].instruction` setting to the config model, help, and validation, pass it to templates, and guard every visual-moment passage with it. Share one `Visual moments:` parser between brief and artifact validation.
+Add `current_behavior` to the app flavors' required slots and to the app branch of [briefs/change.md.j2](../../../agent_flow/assets/templates/briefs/change.md.j2). Add the optional `[visual_moments].instruction` setting to the config model, help, and validation, pass it to templates, and guard every visual-moment passage with it. Share one `Visual moments:` parser between brief and artifact validation.
 
-Keep workbook section lists by kind in one table used by both `append` and `validate`. Put the completion rules, scenario accounting, reproducer rule, and PR-comment intake in `partials/implementation-workflow.md.j2`, the `Test Gaps` section and scope-note labels in `partials/review-output.md.j2`, the `### ui` rule in the app-flavor part of the contact-surface partial, and the swift-app build rule in the implement prompt's swift-app branch.
+Keep workbook section lists by kind in one table used by both `append` and `validate`. Put the completion rules, scenario accounting, reproducer rule, and PR-comment intake in [partials/implementation-workflow.md.j2](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2), the `Test Gaps` section and scope-note labels in [partials/review-output.md.j2](../../../agent_flow/assets/templates/partials/review-output.md.j2), the `### ui` rule in the app-flavor part of the contact-surface partial, and the swift-app build rule in the implement prompt's swift-app branch.
 
 Dependencies, entrypoints, and wheel and sdist targets stay unchanged. Edited prompt templates live under `agent_flow/assets/templates/`, which the wheel already ships, and `sync` rebuilds the embedded CLI without adding another generated asset.
 

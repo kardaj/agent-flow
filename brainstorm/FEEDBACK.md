@@ -201,7 +201,7 @@ The workbook should not just be a transcript. It should generate reusable workfl
 - Suggested prompt improvement:
 ```
 
-Then `agent-flow finish` can extract those into `.agent-flow/inbox/improvements.md` or open a follow-up change.
+Then `agent-flow finish` can extract those into `<project-root>/.agent-flow/inbox/improvements.md` or open a follow-up change.
 
 ## The CLI shape is good, but I’d tweak the verbs
 

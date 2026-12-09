@@ -121,7 +121,7 @@ Each finding has a unique `id`, `kind` (`defect`, `missing state`, `guidance con
 - `defect` and `pattern` findings cite screenshots.
 - A `missing state` finding either cites the images where the state exists and lists the variants lacking it, or cites a configured document section requiring the state.
 - A `guidance conflict` is a configured document rule conflicting with the rubric or another configured document. Its authority must be a configured document section, and it cites screenshots when the conflict is visible.
-- An authority names an exact configured path followed by its section, such as `docs/DESIGN.md#Tokens`.
+- An authority names an exact configured path followed by its section, such as `"docs/DESIGN.md#Tokens"`.
 - A screenshot marked `unreadable` must be cited by a `defect` finding, with the failure as evidence and a correction to the capture; only such a defect may cite it.
 - No finding may rest on a document that the report marks `unreadable` or a reference it marks `inaccessible`.
 

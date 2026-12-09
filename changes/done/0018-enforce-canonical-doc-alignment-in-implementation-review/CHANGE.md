@@ -48,7 +48,7 @@ Findings about canonical alignment should be actionable and traceable. Each such
   - behavior: prohibit `ready` when a material canonical mismatch or unresolved brief-to-canonical-doc conflict exists.
   - compatibility: preserve the read-only reviewer role, current readiness vocabulary, enabled-surface rendering, test-review checklist behavior, and configured review prompt path.
 
-- `prompts/agent-flow-review.md`
+- `<project-root>/prompts/agent-flow-review.md`
   - purpose: remain the visible generated implementation-review prompt for this repository.
   - generation: refresh through `.agent-flow/cli.sh sync`; do not edit the generated prompt directly.
   - compatibility: keep the rendered prompt concise and directly actionable in accordance with `docs/prompt-workflow-philosophy.md`.
@@ -129,7 +129,7 @@ None.
 
 - Update the package-owned `review.md.j2` template to render `canonical_docs` using the existing prompt context.
 - Keep the inventory readable for multiple groups and paths and keep the accompanying review instructions short and operational.
-- Run `.agent-flow/cli.sh sync` to regenerate `prompts/agent-flow-review.md`; do not hand-edit the generated prompt.
+- Run `.agent-flow/cli.sh sync` to regenerate `<project-root>/prompts/agent-flow-review.md`; do not hand-edit the generated prompt.
 - Add focused disposable-project tests near the existing review-prompt rendering tests.
 - Run the relevant `uv run --active` test command and apply `uv run --active black` plus `uv run --active ruff check --fix` for edited Python files.
 

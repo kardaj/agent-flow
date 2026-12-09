@@ -1,6 +1,6 @@
 # Repository catalog and workspaces
 
-Agent-flow reads the repository catalog at `config/repos.toml` in the selected work home. If that file is absent, it reads an existing `~/.config/agent-flow/repos.toml`. Set `AGENT_FLOW_REPOS_CONFIG` to select a file explicitly. Dotfiles can select the work home on each machine.
+Agent-flow reads the repository catalog at `<work-home>/config/repos.toml` in the selected work home. If that file is absent, it reads an existing `~/.config/agent-flow/repos.toml`. Set `AGENT_FLOW_REPOS_CONFIG` to select a file explicitly. Dotfiles can select the work home on each machine.
 
 ```toml
 schema_version = 1

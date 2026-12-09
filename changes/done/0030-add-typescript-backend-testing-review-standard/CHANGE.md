@@ -76,7 +76,7 @@ None currently; independent brief review may identify further material choices.
 
 ## High-Level Implementation Notes
 
-- Add `agent_flow/assets/templates/standards/typescript-backend-testing.md.j2`, and register it in `STANDARDS` and `CHECKLIST_SIZES` in `agent_flow/testing_review.py` with 14 items.
+- Add `agent_flow/assets/templates/standards/typescript-backend-testing.md.j2`, and register it in `STANDARDS` and `CHECKLIST_SIZES` in [agent_flow/testing_review.py before the refactor](https://github.com/kardaj/agent-flow/blob/2bc4cc42eecfb3197af6386b3546f61439266192/agent_flow/testing_review.py) with 14 items.
 - Update `docs/testing-review.md` and the flavor lists in `docs/contact-surfaces.md` and `docs/harness-integration.md`, following the web-app standard commit. Update the monorepo tests that currently use `typescript-backend` as the example of a missing standard so they use a flavor that remains unsupported.
 - If brief 0029 lands first and generalizes the review mechanism, register the standard through the generalized registry instead.
 

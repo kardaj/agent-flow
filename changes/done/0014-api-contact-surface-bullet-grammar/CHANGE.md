@@ -69,7 +69,7 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
 ### configuration
 
 - API contact-surface authoring rules
-  - location: durable package templates and generated project prompts, including `agent_flow/assets/templates/prompts/clarify.md.j2`, `agent_flow/assets/templates/prompts/review-brief.md.j2`, and synced `prompts/agent-flow-clarify.md` / `prompts/agent-flow-review-brief.md`.
+  - location: durable package templates and generated project prompts, including `agent_flow/assets/templates/prompts/clarify.md.j2`, `agent_flow/assets/templates/prompts/review-brief.md.j2`, and synced `<project-root>/prompts/agent-flow-clarify.md` / `<project-root>/prompts/agent-flow-review-brief.md`.
   - format rules:
     - `### api` must contain strict Markdown bullets, not API Blueprint, not OpenAPI, not a fenced code block, and not arbitrary Markdown outside `notes:`.
     - Indentation must be exactly two spaces per nesting level; tabs are invalid; indentation may increase by only one level at a time; dedentation may return to any previous ancestor level.
@@ -108,7 +108,7 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
     - Future clarify and review prompts must no longer instruct agents to write embedded API Blueprint in `### api`.
     - API Blueprint examples and validator references should be removed or explicitly marked as obsolete where they would otherwise guide new brief authors.
 - Brief review scoping rules
-  - location: durable package templates and generated project prompts, especially `agent_flow/assets/templates/prompts/review-brief.md.j2` and synced `prompts/agent-flow-review-brief.md`.
+  - location: durable package templates and generated project prompts, especially `agent_flow/assets/templates/prompts/review-brief.md.j2` and synced `<project-root>/prompts/agent-flow-review-brief.md`.
   - behavior:
     - Brief-review contradiction detection should focus on contradictions inside the brief, contradictions against configured canonical docs, and contradictions among contact surfaces the brief actually touches.
     - Current structured-surface authoring rules should be enforced only when the brief includes that contact surface in frontmatter or contains that structured subsection under `## Critical Contact Surfaces`.
@@ -165,7 +165,7 @@ PipelineCTL's data indexation brief is the motivating stress case. It contains a
 
 The repository's durable testing guidance favors workflow tests through throwaway project directories and compact fakes at outside-world boundaries. Because the API grammar has no outside-world parser dependency, most coverage can be ordinary Python unit tests plus focused CLI/workflow integration tests.
 
-Configured canonical docs `ARCHITECTURE.md` and `docs/behaviors.md` were not present when this brief was clarified on July 8, 2026. Available docs were `docs/testing.md` and `docs/prompt-workflow-philosophy.md`.
+Configured canonical docs `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` were not present when this brief was clarified on July 8, 2026. Available docs were `docs/testing.md` and `docs/prompt-workflow-philosophy.md`.
 
 ## Edge Cases
 

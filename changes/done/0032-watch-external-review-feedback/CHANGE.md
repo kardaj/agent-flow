@@ -162,7 +162,7 @@ A developer who installs agent-flow needs `gh` on `PATH`, authenticated for the 
 - Put GitHub behind a small interface (remote head, PR for branch, checks for commit, comments since a time) with a `gh`-backed adapter and a stateful fake modeling a missing branch, a late PR, late or missing checks, merge, close and API failures. Put the clock and sleep behind an injected interface so timeouts are tested in-process. Put the Codex wake-up behind its own small interface.
 - Read the branch, upstream remote and remote URL through the existing read-only Git adapter; parse `owner/name` from HTTPS and SSH GitHub URLs.
 - Store the previous report per branch in a small JSON file under the resolved workflow state: `changes/current/` in embedded mode, which Git ignores and the gate fingerprint excludes, and machine-local state in stealth mode.
-- Add the `External Feedback` section to `partials/implementation-workflow.md.j2` after the completion rule, kept to the four steps above.
+- Add the `External Feedback` section to [partials/implementation-workflow.md.j2](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) after the completion rule, kept to the four steps above.
 - Document the command in `docs/contact-surfaces.md` and `docs/harness-integration.md`, and note the external review phase in `docs/prompt-workflow-philosophy.md`.
 
 ## Acceptance Criteria

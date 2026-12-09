@@ -31,7 +31,7 @@ The brief review prompt should keep rejecting underspecified briefs, but it shou
 
 ### Public API
 
-- Generated `prompts/agent-flow-clarify.md`
+- Generated `<project-root>/prompts/agent-flow-clarify.md`
   - purpose: guide clarification agents to write BLUF-style, human-readable briefs before contact-surface contract detail.
   - inputs: unchanged user request, pointed-at brief when present, workflow state, canonical docs, enabled contact surfaces, and relevant code/tests.
   - outputs: unchanged prompt path and response headings; prompt text now says `Desired Behavior` should begin with plain-English bottom-line sentences grounded in project concepts.
@@ -39,7 +39,7 @@ The brief review prompt should keep rejecting underspecified briefs, but it shou
   - compatibility: no command shape, prompt path, or response heading changes.
   - side effects: future clarification sessions should produce briefs with less scattered explanation and clearer separation between narrative and contracts.
 
-- Generated `prompts/agent-flow-review-brief.md`
+- Generated `<project-root>/prompts/agent-flow-review-brief.md`
   - purpose: guide the independent read-only reviewer to evaluate readability, brevity, and repetition as part of implementation clarity.
   - inputs: unchanged brief path and mechanical validation command.
   - outputs: unchanged `Brief Findings`, `Clarification Questions To Ask`, and `Readiness` headings; findings may now cite hard-to-scan repetition when it obscures the material contract.
@@ -52,7 +52,7 @@ The brief review prompt should keep rejecting underspecified briefs, but it shou
 - `agent_flow/assets/templates/prompts/clarify.md.j2`
   - dependencies: no new runtime or packaging dependencies.
   - entrypoints/scripts: consumed by existing prompt rendering and `.agent-flow/cli.sh sync`; no new CLI entrypoint.
-  - generated assets: refreshed `prompts/agent-flow-clarify.md` after sync.
+  - generated assets: refreshed `<project-root>/prompts/agent-flow-clarify.md` after sync.
   - compatibility constraints: preserve authoritative mechanics, contact-surface notation, clarification-loop headings, and the configured independent brief-review gate.
   - release/backward-compatibility expectations: generated prompt wording changes future clarification behavior only; existing briefs remain readable.
   - contract: add guidance that the first sentences of `Desired Behavior` should be BLUF-style plain English and that narrative sections should explain the change without duplicating contact-surface contract detail.
@@ -60,7 +60,7 @@ The brief review prompt should keep rejecting underspecified briefs, but it shou
 - `agent_flow/assets/templates/prompts/review-brief.md.j2`
   - dependencies: no new runtime or packaging dependencies.
   - entrypoints/scripts: consumed by existing prompt rendering and `.agent-flow/cli.sh sync`; no new CLI entrypoint.
-  - generated assets: refreshed `prompts/agent-flow-review-brief.md` after sync.
+  - generated assets: refreshed `<project-root>/prompts/agent-flow-review-brief.md` after sync.
   - compatibility constraints: preserve read-only reviewer rules, mechanical validation instruction, output headings, and readiness values.
   - release/backward-compatibility expectations: stricter readability review applies to future brief gates only.
   - contract: instruct reviewers to flag material repetition, duplicated narrative, and missing BLUF when those issues make the change or contact-surface contract hard to understand.

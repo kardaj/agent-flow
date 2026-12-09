@@ -134,7 +134,7 @@ Independent Codex implementation review, iteration 2 (session 01a1c497-8690-75a1
 
 1. High: an explicit ad hoc implementation inherited the active brief's design review loop (workflow.py read surfaces from current CHANGE.md regardless of target).
 2. High: the validator accepted material findings citing screenshots or documents the report marked unreadable.
-3. Medium: authority matching used a bare prefix, accepting `docs/DESIGN.md-forged#Tokens`.
+3. Medium: authority matching used a bare prefix, accepting `"docs/DESIGN.md-forged#Tokens"`.
 4. Low: two tests edited brief frontmatter inline instead of through a named helper.
 Test gaps: ad hoc prompt with an active ui brief; unreadable-evidence findings; prefix-sharing authority.
 
@@ -274,7 +274,7 @@ Three findings and two test gaps fixed; live Codex access remains bounded.
 #### Dispositions
 
 - 1 confirmed, fixed: `_check_contained` refuses a symlinked `design-review` or `screenshots` directory and a resolved path outside the storage base before cleanup; test_capture_refuses_symlinked_screenshot_storage_without_deleting_the_target (both links, both modes) proves the outside target survives and nothing launches.
-- 2 confirmed, fixed: config loading requires `.md`/`.markdown` docs; non-Markdown case added; the directory-document scenario now uses `docs/folder.md`.
+- 2 confirmed, fixed: config loading requires `.md`/`.markdown` docs; non-Markdown case added; the directory-document scenario now uses `<project-root>/docs/folder.md`.
 - 3 confirmed, fixed: policy text and table list the design review default and variable.
 - Duplicates: report cases repeating a screenshot and a document now trigger repair then failure.
 - Live Codex image access: still explicitly bounded (cannot run here; documented; user follow-up).

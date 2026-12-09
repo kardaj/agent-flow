@@ -18,19 +18,19 @@ contact_surfaces:
 # Change Brief
 
 ## Request
-Support two installation modes for agent-flow: a management CLI invoked through `uvx agent-flow`, and a committed embedded project-local CLI invoked through `.agent-flow/cli.sh`. The management CLI owns installation, sync, migration-style maintenance, and future management workflows such as feedback collection from archived workbooks. The embedded CLI owns the normal project workflow commands used by humans and agents inside an initialized project.
+Support two installation modes for agent-flow: a management CLI invoked through `uvx agent-flow`, and a committed embedded project-local CLI invoked through `<project-root>/.agent-flow/cli.sh`. The management CLI owns installation, sync, migration-style maintenance, and future management workflows such as feedback collection from archived workbooks. The embedded CLI owns the normal project workflow commands used by humans and agents inside an initialized project.
 
 ## Current Behavior
-The package exposes one `agent-flow` console script from `pyproject.toml`. `agent-flow init` writes `.agent-flow/config.toml`, copies templates into `.agent-flow/templates`, renders root `prompts/`, creates `changes/briefs`, `changes/current`, and `changes/done`, updates `.gitignore`, and can update `AGENTS.md`. `agent-flow upgrade` re-renders prompts from the project-local templates. There is no `sync` command, no `.agent-flow/cli.sh`, no embedded offline CLI artifact, no management/local CLI contract, and generated workbooks do not record which agent-flow CLI version created them.
+The package exposes one `agent-flow` console script from `pyproject.toml`. `agent-flow init` writes `<project-root>/.agent-flow/config.toml`, copies templates into `.agent-flow/templates`, renders root `prompts/`, creates `changes/briefs`, `changes/current`, and `changes/done`, updates `.gitignore`, and can update `AGENTS.md`. `agent-flow upgrade` re-renders prompts from the project-local templates. There is no `sync` command, no `<project-root>/.agent-flow/cli.sh`, no embedded offline CLI artifact, no management/local CLI contract, and generated workbooks do not record which agent-flow CLI version created them.
 
 ## Desired Behavior
 `uvx agent-flow` is the management CLI. It must initialize and sync projects without requiring agent-flow to be installed into the target project environment. `agent-flow init` must be able to create a project-local embedded installation that works independently after the `uvx` process exits.
 
-The embedded installation must be committed to the host project and must be fully usable offline. The canonical embedded command is `.agent-flow/cli.sh`; no separate root wrapper such as `bin/agent-flow` is required. `.agent-flow/cli.sh` must execute a committed zipapp-style artifact such as `.agent-flow/agent-flow.pyz` that contains the agent-flow workflow CLI and its runtime dependencies needed for project-local operation.
+The embedded installation must be committed to the host project and must be fully usable offline. The canonical embedded command is `<project-root>/.agent-flow/cli.sh`; no separate root wrapper such as `bin/agent-flow` is required. `<project-root>/.agent-flow/cli.sh` must execute a committed zipapp-style artifact such as `<project-root>/.agent-flow/agent-flow.pyz` that contains the agent-flow workflow CLI and its runtime dependencies needed for project-local operation.
 
 The embedded CLI must expose the user workflow and agent workflow commands for an initialized project, including durable brief creation, clarification handoff, start/implement/finish workflow commands, status/path/current inspection, validation commands, workbook commands, artifact commands, and quality-gate commands. The management CLI must own `init`, `sync`, install/migration maintenance, and future management-only workflows such as collecting feedback from workbooks to generate feature requests for the agent-flow project.
 
-`agent-flow sync` must be the authoritative mechanism that updates local embedded files. It must overwrite the whole `.agent-flow/` directory content, then write the refreshed embedded artifact, `.agent-flow/cli.sh`, templates, config, and any other managed assets for the configured project flavor. Before overwriting, `sync` must read existing `.agent-flow/config.toml`, preserve existing user/project config values, and merge in newly introduced default config keys when the package adds them.
+`agent-flow sync` must be the authoritative mechanism that updates local embedded files. It must overwrite the whole `.agent-flow/` directory content, then write the refreshed embedded artifact, `<project-root>/.agent-flow/cli.sh`, templates, config, and any other managed assets for the configured project flavor. Before overwriting, `sync` must read existing `<project-root>/.agent-flow/config.toml`, preserve existing user/project config values, and merge in newly introduced default config keys when the package adds them.
 
 Only assets relevant to the configured project flavor should be installed. The implementation does not need to enforce flavor immutability; if a project flavor changes in config, `sync` may install the assets for the currently configured flavor.
 
@@ -44,7 +44,7 @@ This is a Python library change with public CLI, packaging, configuration, obser
 The current repo has compact workflow code in `agent_flow/cli.py`, `agent_flow/workflow.py`, `agent_flow/config.py`, `agent_flow/project.py`, and `agent_flow/brief.py`, with templates under `agent_flow/assets/templates`. Existing tests in `tests/test_workflow.py` cover init, prompts/templates, brief lifecycle, gates, and clarification launch behavior.
 
 ## Edge Cases
-If `.agent-flow/config.toml` exists before `sync`, config values must be preserved even though the directory is otherwise overwritten. New default config keys must be added without dropping existing project-specific values.
+If `<project-root>/.agent-flow/config.toml` exists before `sync`, config values must be preserved even though the directory is otherwise overwritten. New default config keys must be added without dropping existing project-specific values.
 
 If `.agent-flow/` contains stale embedded artifacts, `sync` must replace them with the current package's embedded artifact and templates.
 
@@ -59,15 +59,15 @@ If the configured flavor changes, sync should install assets for the current con
 If the embedded zipapp cannot be built with all required runtime dependencies, the implementation must fail sync with a clear error instead of writing a partial offline installation.
 
 ## Behavioral Test Scenarios
-`agent-flow init --flavor python-lib` creates `.agent-flow/cli.sh`, a committed-style embedded zipapp artifact, `.agent-flow/config.toml`, flavor-relevant templates/assets, workflow directories, rendered prompts, and the existing AGENTS.md/gitignore updates expected today.
+`agent-flow init --flavor python-lib` creates `<project-root>/.agent-flow/cli.sh`, a committed-style embedded zipapp artifact, `<project-root>/.agent-flow/config.toml`, flavor-relevant templates/assets, workflow directories, rendered prompts, and the existing AGENTS.md/gitignore updates expected today.
 
 After init, invoking `.agent-flow/cli.sh agent status` in the initialized project returns the same machine-readable project status shape expected from the workflow CLI.
 
-`agent-flow sync` reads existing `.agent-flow/config.toml`, overwrites stale `.agent-flow/` content, preserves existing config values, adds new default config keys, and writes a fresh `.agent-flow/cli.sh` plus embedded zipapp artifact.
+`agent-flow sync` reads existing `<project-root>/.agent-flow/config.toml`, overwrites stale `.agent-flow/` content, preserves existing config values, adds new default config keys, and writes a fresh `<project-root>/.agent-flow/cli.sh` plus embedded zipapp artifact.
 
 For a Python project with `pyproject.toml`, sync writes or updates `[tool.agent-flow]` metadata with `mode = "embedded"` and `local_cli = ".agent-flow/cli.sh"` while preserving unrelated pyproject content and without adding `[project.scripts]`.
 
-For non-Python flavors such as Swift app or web/Bun app, sync still writes `.agent-flow/cli.sh` and the embedded zipapp artifact, but does not require a Python project entry point or a root wrapper.
+For non-Python flavors such as Swift app or web/Bun app, sync still writes `<project-root>/.agent-flow/cli.sh` and the embedded zipapp artifact, but does not require a Python project entry point or a root wrapper.
 
 Sync installs only flavor-relevant assets for the configured flavor and replaces stale assets from a previously synced flavor when `.agent-flow/` is overwritten.
 
@@ -94,7 +94,7 @@ None after clarification.
 ## Accepted Assumptions / Risks
 Accepted: the embedded CLI artifact should be zipapp-style and committed under `.agent-flow/`.
 
-Accepted: `.agent-flow/cli.sh` is the canonical local command and no wrapper is needed.
+Accepted: `<project-root>/.agent-flow/cli.sh` is the canonical local command and no wrapper is needed.
 
 Accepted: `agent-flow sync` overwrites `.agent-flow/` content while preserving and migrating config values.
 
@@ -107,7 +107,7 @@ Risk: overwriting all of `.agent-flow/` can remove local gate records or other s
 Risk: separating management and embedded CLI responsibilities may require compatibility shims so existing users are not surprised by command movement.
 
 ## High-Level Implementation Notes
-Introduce a sync/install abstraction that can build or copy a zipapp-style embedded artifact containing the workflow CLI and required dependencies, then write `.agent-flow/cli.sh` to execute it.
+Introduce a sync/install abstraction that can build or copy a zipapp-style embedded artifact containing the workflow CLI and required dependencies, then write `<project-root>/.agent-flow/cli.sh` to execute it.
 
 Split CLI responsibilities in code so the management entry point exposed by the package can own `init`, `sync`, and management-only commands, while the embedded artifact exposes project workflow commands. Shared workflow functions should remain importable and tested rather than duplicated.
 
@@ -122,9 +122,9 @@ A developer can run `uvx agent-flow init` in a target project, commit `.agent-fl
 
 `agent-flow sync` fully refreshes `.agent-flow/` from the management package while preserving existing config values and adding newly introduced defaults.
 
-Python projects receive `[tool.agent-flow]` metadata pointing to `.agent-flow/cli.sh`, with no generated wrapper and no forced `[project.scripts]` entry.
+Python projects receive `[tool.agent-flow]` metadata pointing to `<project-root>/.agent-flow/cli.sh`, with no generated wrapper and no forced `[project.scripts]` entry.
 
-Swift and Bun/web projects use the same `.agent-flow/cli.sh` embedded command without Python-specific entry point requirements.
+Swift and Bun/web projects use the same `<project-root>/.agent-flow/cli.sh` embedded command without Python-specific entry point requirements.
 
 Embedded assets are scoped to the configured flavor.
 

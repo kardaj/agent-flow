@@ -57,12 +57,12 @@ Existing projects may contain intentional overrides under `.agent-flow/templates
 
 Projects may configure a non-default rendered prompts directory. The no-default-template-copy behavior should not affect rendered prompt output paths.
 
-Embedded `.agent-flow/agent-flow.pyz` must still include enough package resources to render prompts after `.agent-flow/templates` has been removed.
+Embedded `<project-root>/.agent-flow/agent-flow.pyz` must still include enough package resources to render prompts after `.agent-flow/templates` has been removed.
 
 CLI guidance and generated prompts that currently instruct agents to read `.agent-flow/templates` must be updated to reference the new CLI-provided source information or rendered prompts instead.
 
 ## Behavioral Test Scenarios
-1. In a freshly initialized temporary project, `.agent-flow/templates` is not created solely from package defaults, while rendered prompt files such as `prompts/agent-flow-implement.md` still exist.
+1. In a freshly initialized temporary project, `.agent-flow/templates` is not created solely from package defaults, while rendered prompt files such as `<project-root>/prompts/agent-flow-implement.md` still exist.
 
 2. In a synced temporary project with an existing `.agent-flow/templates` tree containing files that match package defaults from a prior sync, sync removes those default-copy templates and keeps rendering prompts successfully.
 

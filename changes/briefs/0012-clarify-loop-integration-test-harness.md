@@ -88,7 +88,7 @@ None.
 
 - Add a new test folder such as `tests/clarify_loop_harness/` for the harness, scenario fixtures, fake agent scripts, and clarify-loop integration tests.
 - Use existing Python, pytest, subprocess, and agent-flow test utilities where practical. Let the normal `uv run --active` test command discover the new tests, and create dummy project files, fake scripts, prompt captures, and gate records under pytest temporary directories.
-- Prefer subprocess calls against the embedded `.agent-flow/cli.sh` from dummy project roots so installed assets, rendered prompts, adapter config, and gate files are exercised as users and agents see them.
+- Prefer subprocess calls against the embedded `<project-root>/.agent-flow/cli.sh` from dummy project roots so installed assets, rendered prompts, adapter config, and gate files are exercised as users and agents see them.
 - Reuse existing project initialization and gate helper APIs where they keep the harness compact, but keep scenario assets and expected fixture files inside the new folder.
 - Configure the dummy project adapter through project config or `PATH` so the clarify command launches the fake agent without requiring real external tools.
 - Make the fake agent deterministic and scenario-driven: it records the complete rendered prompt, edits only declared dummy project files, and creates a clean gate only after the required guidance and brief effects are observed. Check representative source, test, packaging, and config file fingerprints to enforce the brief-only boundary.

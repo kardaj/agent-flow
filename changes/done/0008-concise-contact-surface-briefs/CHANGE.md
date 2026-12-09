@@ -37,7 +37,7 @@ The review-brief prompt should reject underspecified briefs and may flag over-sp
 
 ### Public API
 
-- Generated `prompts/agent-flow-clarify.md`
+- Generated `<project-root>/prompts/agent-flow-clarify.md`
   - purpose: guide clarification agents toward proportional, concise contact-surface contracts.
   - inputs: unchanged project config, enabled surfaces, canonical docs, current user request, and pointed-at brief.
   - outputs: unchanged prompt file path and response headings; prompt text now prefers compact contract bullets for simple auth/permissions/configuration cases and makes the final gate mark-clean/status check explicit.
@@ -45,7 +45,7 @@ The review-brief prompt should reject underspecified briefs and may flag over-sp
   - compatibility: no command or prompt path changes; existing briefs remain readable.
   - side effects: future clarification sessions produce less boilerplate when detail is not material and leave ready briefs mechanically fresh.
 
-- Generated `prompts/agent-flow-review-brief.md`
+- Generated `<project-root>/prompts/agent-flow-review-brief.md`
   - purpose: guide the read-only brief reviewer to evaluate both implementation sufficiency and scanability.
   - inputs: unchanged brief path and mechanical validation command.
   - outputs: unchanged `Brief Findings`, `Clarification Questions To Ask`, and `Readiness` headings.
@@ -59,7 +59,7 @@ The review-brief prompt should reject underspecified briefs and may flag over-sp
   - dependencies: no new runtime or packaging dependencies.
   - entrypoints/scripts: consumed by existing prompt rendering and `.agent-flow/cli.sh sync`; no new CLI entrypoint.
   - contract: replace rigid auth/permissions/configuration checklist wording with proportional guidance that prefers compact bullets unless the details change behavior, tests, operations, or compatibility.
-  - generated assets: refreshed `prompts/agent-flow-clarify.md` after `.agent-flow/cli.sh sync`.
+  - generated assets: refreshed `<project-root>/prompts/agent-flow-clarify.md` after `.agent-flow/cli.sh sync`.
   - compatibility constraints: preserve authoritative mechanics, enabled-surface rendering, notation guide, clarification-loop headings, reviewer read-only boundary, and the single independent brief-review gate requirement.
   - release/backward-compatibility expectations: prompt path and response headings remain unchanged; behavior changes only future clarification guidance.
   - side effects: future owner agents should call `agent gate mark-clean` and `agent gate status` after a ready review.
@@ -68,7 +68,7 @@ The review-brief prompt should reject underspecified briefs and may flag over-sp
   - dependencies: no new runtime or packaging dependencies.
   - entrypoints/scripts: consumed by existing prompt rendering and `.agent-flow/cli.sh sync`; no new CLI entrypoint.
   - contract: review touched surfaces for material sufficiency without requiring boilerplate labels for simple auth/permissions/configuration; allow over-specification findings when minutia makes the actionable contract harder to find.
-  - generated assets: refreshed `prompts/agent-flow-review-brief.md` after `.agent-flow/cli.sh sync`.
+  - generated assets: refreshed `<project-root>/prompts/agent-flow-review-brief.md` after `.agent-flow/cli.sh sync`.
   - compatibility constraints: preserve read-only gate rules, mechanical validation instruction, output headings, and readiness values.
   - release/backward-compatibility expectations: prompt path, output headings, and readiness values remain unchanged; stricter over-specification guidance affects future brief reviews only.
   - side effects: none beyond generated prompt text.

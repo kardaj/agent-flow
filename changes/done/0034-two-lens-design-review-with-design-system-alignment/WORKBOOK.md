@@ -30,7 +30,7 @@ agent_flow_cli_version: "0.2.0"
 
 Implemented brief 0034. Taste and alignment lenses run concurrently (ThreadPoolExecutor, adapters resolved on the main thread) on one inventory whose sha256 fingerprint of images and context files is rechecked after both lenses. The report is schema 2 with an aggregate status and per-lens reports. Each lens's references are validated against links extracted from its docs. Alignment families (`aligned`, `drift`, `unreferenced`, `unassessed`) carry source and backing-defect rules. `[design_review.taste]` and `[design_review.alignment]` doc buckets work at the root and on components. Per-lens transcripts are written to `<stem>.taste<suffix>` and `<stem>.alignment<suffix>`, verbose lines carry `[taste] `/`[alignment] ` prefixes, and `agent prompt design-review --lens` renders either lens. A provider start failure is written into the lens transcript.
 
-Files: `agent_flow/models.py`, `config.py`, `design_review.py`, `cli.py`, `adapters/structured_review.py`, `assets/templates/prompts/design-review.md.j2`, `configure.md.j2`, `docs/design-review.md`, `docs/contact-surfaces.md`, `docs/harness-integration.md`, `docs/monorepos.md`, `tests/fakes.py`, `tests/test_design_review.py`, `tests/test_component_design_review.py`, new `tests/test_design_review_lenses.py`.
+Files: `agent_flow/models.py`, `config.py`, `design_review.py`, `cli.py`, [adapters/structured_review.py](../../../agent_flow/adapters/structured_review.py), [assets/templates/prompts/design-review.md.j2](../../../agent_flow/assets/templates/prompts/design-review.md.j2), `configure.md.j2`, `docs/design-review.md`, `docs/contact-surfaces.md`, `docs/harness-integration.md`, `docs/monorepos.md`, `tests/fakes.py`, `tests/test_design_review.py`, `tests/test_component_design_review.py`, new `tests/test_design_review_lenses.py`.
 
 #### Canonical And Brief Alignment
 
@@ -82,7 +82,7 @@ None.
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `needs work`.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `needs work`.
 
 #### Findings
 
@@ -119,7 +119,7 @@ The review followed the explicit target. It found no canonical mismatch, and bri
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `needs work` with test gaps only.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `needs work` with test gaps only.
 
 #### Findings
 
@@ -155,7 +155,7 @@ The 190 design-review tests pass, and `ruff format --check`, `ruff check` and `m
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `needs work` with test gaps and one test-practice finding.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `needs work` with test gaps and one test-practice finding.
 
 #### Findings
 
@@ -194,7 +194,7 @@ The 64 lens tests pass, and `ruff format --check`, `ruff check` and `mypy agent_
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `needs work`.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `needs work`.
 
 #### Findings
 
@@ -230,7 +230,7 @@ The 196 design-review tests pass, and `ruff format --check`, `ruff check` and `m
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `needs work`.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `needs work`.
 
 #### Findings
 
@@ -267,7 +267,7 @@ The 198 design-review tests pass, and `ruff format --check`, `ruff check` and `m
 
 #### Review
 
-The Codex implementation review (`gpt-6-luna`, xhigh), targeting `changes/current/CHANGE.md`, returned `ready`.
+The Codex implementation review (`gpt-6-luna`, xhigh), targeting [the active brief, now archived](CHANGE.md), returned `ready`.
 
 #### Findings
 

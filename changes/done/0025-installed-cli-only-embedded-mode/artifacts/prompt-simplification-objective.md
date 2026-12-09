@@ -4,12 +4,12 @@ Ad hoc change on top of `e755bfc`, requested after a prompt audit. Reviewers run
 
 Changes:
 
-- `partials/contact-surface-contract.md.j2` renders per-surface guidance, contract notation, and ownership cross-references only for enabled surfaces; the reviewer voice defers `### api` grammar to `agent validate brief`.
-- `clarify`, `review-brief`, `implement` (+ `partials/implementation-workflow.md.j2`), `review`, `alignment-review`, and `review-docs` state each rule once; all behavioral rules, commands, gate steps, readiness vocabularies, and output sections are kept.
-- `configure` and `init-config` share `partials/setup-reference.md.j2`, which also fixes the merged `...instructions.- If validation or sync fails` bullet.
+- [partials/contact-surface-contract.md.j2](../../../../agent_flow/assets/templates/partials/contact-surface-contract.md.j2) renders per-surface guidance, contract notation, and ownership cross-references only for enabled surfaces; the reviewer voice defers `### api` grammar to `agent validate brief`.
+- `clarify`, `review-brief`, `implement` (+ [partials/implementation-workflow.md.j2](../../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2)), `review`, `alignment-review`, and `review-docs` state each rule once; all behavioral rules, commands, gate steps, readiness vocabularies, and output sections are kept.
+- `configure` and `init-config` share [partials/setup-reference.md.j2](../../../../agent_flow/assets/templates/partials/setup-reference.md.j2), which also fixes the merged `...instructions.- If validation or sync fails` bullet.
 - `_prompt_context` exposes `enabled_surface_ids`.
 - `docs/prompt-workflow-philosophy.md` records the enabled-surface rule (brief prompts only; configuration prompts describe selectable surfaces) and the state-each-rule-once rule.
-- The embedded `.agent-flow/agent-flow.pyz` is refreshed by sync.
+- The embedded `<project-root>/.agent-flow/agent-flow.pyz` is refreshed by sync.
 
 Rendered size for this repository: 8,095 → about 5,100 words.
 

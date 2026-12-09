@@ -80,7 +80,7 @@ Independent implementation review 1 (`agent-flow agent review implementation`), 
 
 #### Scope Notes
 
-- No `changes/current/artifacts.json`; none is required.
+- No `<project-root>/changes/current/artifacts.json`; none is required.
 
 ### 2026-11-13T09:11:05+01:00 - review-resolution: Implementation review 1 resolution
 
@@ -119,7 +119,7 @@ Independent implementation review 2, readiness `needs work`. Log: scratchpad `re
 
 #### Scope Notes
 
-- No `changes/current/artifacts.json`; none is required.
+- No `<project-root>/changes/current/artifacts.json`; none is required.
 
 
 ### 2026-11-13T09:30:42+01:00 - review-resolution: Implementation review 2 resolution
@@ -157,7 +157,7 @@ Independent implementation review 3, readiness `needs work`. Log: scratchpad `re
 
 #### Scope Notes
 
-- No `changes/current/artifacts.json`; none is required.
+- No `<project-root>/changes/current/artifacts.json`; none is required.
 
 
 ### 2026-11-13T09:50:01+01:00 - review-resolution: Implementation review 3 resolution
@@ -208,7 +208,7 @@ Independent implementation review 4, readiness `needs work`. Log: scratchpad `re
 
 #### Changes
 
-- `changes/current/CHANGE.md`: the last acceptance criterion and the new accepted assumption. No code or test changes.
+- [the active brief, now archived](CHANGE.md): the last acceptance criterion and the new accepted assumption. No code or test changes.
 
 #### Verification
 
@@ -229,7 +229,7 @@ Independent implementation review 5, readiness `ready`. Session `01a1d422-4b77-7
 
 #### Scope Notes
 
-- No `changes/current/artifacts.json`; none is required.
+- No `<project-root>/changes/current/artifacts.json`; none is required.
 
 ### 2026-11-13T10:20:48+01:00 - review: External review 1
 

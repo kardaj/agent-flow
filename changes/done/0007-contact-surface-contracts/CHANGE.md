@@ -134,7 +134,7 @@ The current config help exposes surfaces as an extension point. The existing sur
   - migration/backward-compatibility: remove `current_behavior` from every flavor; add or require `contact_surfaces` if mechanical section presence is implemented without forcing empty boilerplate.
   - consumers: `agent_flow.brief._missing_required_slots`.
 
-- `briefs/change.md.j2`
+- [briefs/change.md.j2](../../../agent_flow/assets/templates/briefs/change.md.j2)
   - location: `agent_flow/assets/templates/briefs/change.md.j2`.
   - type: packaged Jinja Markdown template.
   - default: generated Change Brief body.
@@ -155,7 +155,7 @@ The current config help exposes surfaces as an extension point. The existing sur
 - `agent_flow/assets/templates/prompts/clarify.md.j2`
   - dependencies: no new runtime dependency expected.
   - entrypoints/scripts: consumed by `.agent-flow/cli.sh sync` and prompt rendering.
-  - generated assets: renders project-local `prompts/agent-flow-clarify.md`.
+  - generated assets: renders project-local `<project-root>/prompts/agent-flow-clarify.md`.
   - compatibility constraints: preserve existing authoritative mechanics and response section headings.
   - release/backward-compatibility: new prompt text changes future agent behavior only; existing briefs remain readable.
   - change: inject notation guide and instruct clarification agents to add nested-bullet contracts for touched enabled surfaces.
@@ -163,12 +163,12 @@ The current config help exposes surfaces as an extension point. The existing sur
 - `agent_flow/assets/templates/prompts/review-brief.md.j2`
   - dependencies: no new runtime dependency expected.
   - entrypoints/scripts: consumed by `.agent-flow/cli.sh sync` and prompt rendering.
-  - generated assets: renders project-local `prompts/agent-flow-review-brief.md`.
+  - generated assets: renders project-local `<project-root>/prompts/agent-flow-review-brief.md`.
   - compatibility constraints: preserve existing output headings `Brief Findings`, `Clarification Questions To Ask`, and `Readiness`.
   - release/backward-compatibility: stricter review expectations apply to future brief gates.
   - change: inject notation guide and require `needs clarification` when touched surfaces lack required labels or leave material semantics implicit.
 
-- Generated `prompts/agent-flow-clarify.md` and `prompts/agent-flow-review-brief.md`
+- Generated `<project-root>/prompts/agent-flow-clarify.md` and `<project-root>/prompts/agent-flow-review-brief.md`
   - dependencies: generated from packaged templates and project config.
   - entrypoints/scripts: `.agent-flow/cli.sh sync`.
   - generated assets: project-local prompt Markdown files under `prompts/`.

@@ -8,7 +8,7 @@ To inspect feedback before posting it, run:
 agent-flow pr-review https://github.com/qucit/datastore/pull/68 --dry-run --output ./review-68
 ```
 
-Open `review-68/preview.md` to see inline findings, thread resolutions, and replies. Preview uses read access and requires no signing key. Choose a new output directory for each preview. Keep its contents together, including the saved review bundles.
+Open `<output-directory>/preview.md` (here the output directory is `review-68`) to see inline findings, thread resolutions, and replies. Preview uses read access and requires no signing key. Choose a new output directory for each preview. Keep its contents together, including the saved review bundles.
 
 To post the reviewed feedback with your publishing credentials, run `agent-flow pr-review publish ./review-68`. This revalidates the saved bundles and compares the proposed writes against current GitHub state before posting. A changed revision, affected discussion, or edited preview requires a fresh dry run. Publishing a saved review runs no models and creates no checkout.
 

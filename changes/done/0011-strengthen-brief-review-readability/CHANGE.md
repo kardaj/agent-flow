@@ -43,7 +43,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
   - compatibility: do not change command arguments, adapter selection, readiness values, or gate status states.
   - side effects: may update the pointed-at brief during the clarify loop; if the independent reviewer returns `ready`, the loop overwrites or refreshes the `brief-review` gate record for the current target hash through the existing `mark-clean` flow.
 
-- Generated `prompts/agent-flow-clarify.md`
+- Generated `<project-root>/prompts/agent-flow-clarify.md`
   - purpose: instruct clarification agents how to fix readability defects and rerun review for pointed-at briefs.
   - inputs: current workflow state, pointed-at brief when present, configured review prompt path, enabled contact surfaces, and relevant code/docs.
   - outputs: same required response headings; additional guidance that a fresh gate record is evidence of a past review, not a reason to skip a user-requested clarification/re-review pass.
@@ -51,7 +51,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
   - compatibility: preserve existing `Clarification Complete`, `Remaining Clarifications`, and unanswered clarification headings.
   - side effects: future clarify loops move duplicated contract detail out of narrative sections and rewrite dense contact-surface field lists as nested bullets when those fixes are clear from existing brief content; persistence examples keep single-column storage facts on the relevant column bullet and reserve `constraints` for multi-column or table-level rules.
 
-- Generated `prompts/agent-flow-review-brief.md`
+- Generated `<project-root>/prompts/agent-flow-review-brief.md`
   - purpose: make the independent read-only reviewer flag the readability issues described in this brief as material implementation-clarity findings.
   - inputs: unchanged target brief and mechanical validation command.
   - outputs:
@@ -70,14 +70,14 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
 - `agent_flow/assets/templates/prompts/clarify.md.j2`
   - dependencies: no new runtime dependency.
   - entrypoints/scripts: consumed by `.agent-flow/cli.sh sync` and prompt rendering.
-  - generated assets: refreshes project-local `prompts/agent-flow-clarify.md`.
+  - generated assets: refreshes project-local `<project-root>/prompts/agent-flow-clarify.md`.
   - compatibility constraints: preserve configured brief-review prompt path, independent reviewer requirements, gate mark-clean/status commands, and existing response headings.
   - release/backward-compatibility expectations: affects future clarify sessions only; existing briefs remain valid until re-reviewed or edited.
 
 - `agent_flow/assets/templates/prompts/review-brief.md.j2`
   - dependencies: no new runtime dependency.
   - entrypoints/scripts: consumed by `.agent-flow/cli.sh sync` and prompt rendering.
-  - generated assets: refreshes project-local `prompts/agent-flow-review-brief.md`.
+  - generated assets: refreshes project-local `<project-root>/prompts/agent-flow-review-brief.md`.
   - compatibility constraints: preserve read-only review contract, readiness values, and output headings.
   - release/backward-compatibility expectations: stricter reviewer behavior applies when the review gate is next run; it does not invalidate gate records mechanically without a new review pass or target hash change.
 
@@ -86,7 +86,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
 - `[brief_review].prompt_path`
   - location: `agent-flow.config`.
   - type: project-relative path.
-  - default: `prompts/agent-flow-review-brief.md`.
+  - default: `<project-root>/prompts/agent-flow-review-brief.md`.
   - allowed values: existing supported prompt path values.
   - migration behavior: no config key or default changes.
   - ownership: durable prompt behavior remains in packaged templates and generated project prompts, not in ad hoc reviewer instructions.

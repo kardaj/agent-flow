@@ -18,7 +18,7 @@ contact_surfaces:
 
 ## Request
 
-Design review should cover two independent judgments from one command: design taste, and alignment with the repository's design system, wherever that design system lives (Figma or anything else its docs link to). platform-ui cannot yet replace its two parallel reviews (`prompts/design-review.md` and `prompts/design-system-review.md`) with `agent-flow agent design-review`: there is one reviewer, nothing enforces that the design system was inspected, and an unreachable Figma library never affects the status.
+Design review should cover two independent judgments from one command: design taste, and alignment with the repository's design system, wherever that design system lives (Figma or anything else its docs link to). platform-ui cannot yet replace its two parallel reviews (`<platform-ui>/prompts/design-review.md` and `<platform-ui>/prompts/design-system-review.md`) with `agent-flow agent design-review`: there is one reviewer, nothing enforces that the design system was inspected, and an unreachable Figma library never affects the status.
 
 ## Desired Behavior
 
@@ -48,7 +48,7 @@ Existing configurations keep working: their `docs` become shared docs and only t
   - `schema_version`: `2`.
   - `status`: the aggregate status, defined below.
   - `summary`: the aggregate summary.
-  - `component`: wrapper-owned, as today (`docs/design-review.md#Report`).
+  - `component`: wrapper-owned, as described in the [design review report](../../../docs/design-review.md#report).
   - `capture`: wrapper-owned, as today.
   - `variants`: wrapper-owned, as today.
   - `reviews`:

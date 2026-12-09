@@ -34,15 +34,15 @@ Recording a queued brief review does not invalidate a clean implementation revie
 
 - `agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <id> [--readiness <r>]`
   - purpose: the clarification owner records a ready review for one brief.
-  - inputs: unchanged. `<brief>` must be a queued brief, meaning a `.md` file directly inside `changes/briefs/`, or the current change's `changes/current/CHANGE.md`.
-  - outputs: for a queued brief, writes `changes/briefs/.gates/<name>.json`, where `<name>` is the brief's file name without `.md`. The file name, not the frontmatter `id`, keys the record, so the record path is always a single file inside `.gates/` whatever the frontmatter holds; for the current change, writes `changes/current/gates/brief-review.json` as today. The record's fields are unchanged. The command prints the record path as today.
+  - inputs: unchanged. `<brief>` must be a queued brief, meaning a `.md` file directly inside `changes/briefs/`, or the current change's `<project-root>/changes/current/CHANGE.md`.
+  - outputs: for a queued brief, writes `changes/briefs/.gates/<name>.json`, where `<name>` is the brief's file name without `.md`. The file name, not the frontmatter `id`, keys the record, so the record path is always a single file inside `.gates/` whatever the frontmatter holds; for the current change, writes `<project-root>/changes/current/gates/brief-review.json` as today. The record's fields are unchanged. The command prints the record path as today.
   - errors: any other target fails with `brief_review_target_invalid` naming it, and writes nothing.
   - compatibility: marking a queued brief clean does not stale the implementation gate unless that queued record is itself the gate's explicit target; the existing explicit-target hash rule continues.
   - side effects: creates `changes/briefs/.gates/` when needed.
 - `agent gate status --gate brief-review [--target <brief>]` and `agent validate brief-review <brief>`
   - purpose: anyone checking a brief learns whether its own review is fresh.
   - inputs: unchanged.
-  - outputs: with a queued-brief target, the state comes from that brief's record only. With the current change's brief as target, or with no target, it comes from `changes/current/gates/brief-review.json`, as today. The moved record remains unchanged: an explicit current-brief target compares the new current file with the queued brief's recorded hash and reports `target_changed` until the current brief is reviewed again; no-target status reports that the moved ready record is fresh, as today. Output keys are unchanged.
+  - outputs: with a queued-brief target, the state comes from that brief's record only. With the current change's brief as target, or with no target, it comes from `<project-root>/changes/current/gates/brief-review.json`, as today. The moved record remains unchanged: an explicit current-brief target compares the new current file with the queued brief's recorded hash and reports `target_changed` until the current brief is reviewed again; no-target status reports that the moved ready record is fresh, as today. Output keys are unchanged.
   - errors: unchanged; a queued brief without a record reports `QUALITY_GATE_REQUIRED`.
   - side effects: none.
 - `agent status`
@@ -55,13 +55,13 @@ Recording a queued brief review does not invalidate a clean implementation revie
   - errors: `brief_review_target_invalid` for any other target.
 - `agent-flow start <brief>`
   - purpose: a maintainer starts a brief whose own review is fresh.
-  - outputs: `start` checks the brief's record in `changes/briefs/.gates/`. After `changes/current/CHANGE.md` is written, the record moves unchanged to `changes/current/gates/brief-review.json`.
-  - errors: a brief with no fresh record fails as today, and nothing moves. If `changes/current/gates/brief-review.json` already exists, `start` fails before changing the queued brief or branch and preserves both records. A later failure restores workflow files and the queued brief while leaving any already completed Git branch creation or switch in place, as today.
+  - outputs: `start` checks the brief's record in `changes/briefs/.gates/`. After `<project-root>/changes/current/CHANGE.md` is written, the record moves unchanged to `<project-root>/changes/current/gates/brief-review.json`.
+  - errors: a brief with no fresh record fails as today, and nothing moves. If `<project-root>/changes/current/gates/brief-review.json` already exists, `start` fails before changing the queued brief or branch and preserves both records. A later failure restores workflow files and the queued brief while leaving any already completed Git branch creation or switch in place, as today.
   - compatibility: other queued briefs' records are untouched.
 - `agent-flow sync` and `agent-flow init`
   - purpose: a maintainer installs or refreshes local workflow files and preserves a queued brief's existing review.
   - outputs: with `.gitignore` management on, `.gitignore` gains `changes/briefs/.gates/` beside `changes/current/`.
-  - migration: when `changes/current/CHANGE.md` does not exist and `changes/current/gates/brief-review.json` names a queued brief as its `target`, `sync` moves that record to `changes/briefs/.gates/<name>.json` for that brief's file name, unchanged, unless a record already exists there. Any other legacy record is left alone.
+  - migration: when `<project-root>/changes/current/CHANGE.md` does not exist and `<project-root>/changes/current/gates/brief-review.json` names a queued brief as its `target`, `sync` moves that record to `changes/briefs/.gates/<name>.json` for that brief's file name, unchanged, unless a record already exists there. Any other legacy record is left alone.
   - errors: existing setup errors are unchanged; migration never overwrites an existing per-brief record.
   - side effects: as above; nothing else changes.
 - `agent doctor`
@@ -94,26 +94,26 @@ A brief deleted from the queue leaves its record behind, reported the same way; 
 
 Editing a queued brief after its review makes only that brief's record stale, through the existing hash check.
 
-If `start` fails after its checks, the record stays in `changes/briefs/.gates/`. If failure occurs after writing `changes/current/CHANGE.md` but before moving the record, `start` removes the current brief and any workbook it created, restores the queued brief's prior content, and preserves any files already present in `changes/current/`. A Git branch created or selected before the failure remains in place; retrying `start` can reuse it.
+If `start` fails after its checks, the record stays in `changes/briefs/.gates/`. If failure occurs after writing `<project-root>/changes/current/CHANGE.md` but before moving the record, `start` removes the current brief and any workbook it created, restores the queued brief's prior content, and preserves any files already present in `changes/current/`. A Git branch created or selected before the failure remains in place; retrying `start` can reuse it.
 
 ## Behavioral Test Scenarios
 
 - Given two queued briefs A and B, when the owner marks A clean and then B clean, then `gate status --target` reports `QUALITY_GATE_FRESH` for both and `start A` succeeds.
-- Given A has a fresh record, when the owner runs `start A`, then `changes/briefs/.gates/A.json` no longer exists, `changes/current/gates/brief-review.json` holds the same content, and `agent status` reports `checks.brief_review_gate` as fresh; B's record is untouched.
+- Given A has a fresh record, when the owner runs `start A`, then `<project-root>/changes/briefs/.gates/A.json` no longer exists, `<project-root>/changes/current/gates/brief-review.json` holds the same content, and `agent status` reports `checks.brief_review_gate` as fresh; B's record is untouched.
 - Given A has started with its unchanged moved record, when the owner runs `gate status --gate brief-review --target changes/current/CHANGE.md`, then it reports `QUALITY_GATE_REQUIRED` with `target_changed` until that current file is reviewed again, while no-target status remains fresh.
-- Given A has started with its moved review record, when the owner runs `finish`, then the archived change includes the same record under its `gates/brief-review.json`.
-- Given a started change, when the owner runs `mark-clean --gate brief-review --target changes/current/CHANGE.md`, then it writes `changes/current/gates/brief-review.json` as today.
+- Given A has started with its moved review record, when the owner runs `finish`, then the archived change includes the same record under its `changes/done/<change-id>/gates/brief-review.json`.
+- Given a started change, when the owner runs `mark-clean --gate brief-review --target changes/current/CHANGE.md`, then it writes `<project-root>/changes/current/gates/brief-review.json` as today.
 - Given a queued brief without a record, when the owner runs `start`, then it fails as today and no file moves.
-- Given A has a fresh record and the Git fake fails the branch step, when the owner runs `start A`, then it fails, `changes/briefs/.gates/A.json` is unchanged, and no `changes/current/gates/brief-review.json` is created.
-- Given A has a fresh record, Git creates A's branch, and workbook creation fails after `changes/current/CHANGE.md` is written, when the owner runs `start A`, then the queued brief and its review record are byte-for-byte unchanged, the new current brief and workbook are absent, files already present in `changes/current/` remain, and A's branch remains created and selected.
-- Given A has a fresh queued record and `changes/current/gates/brief-review.json` already exists without a current brief, when the owner runs `start A`, then it fails before the branch step, preserves the queued brief and both records byte-for-byte, and creates no current brief.
+- Given A has a fresh record and the Git fake fails the branch step, when the owner runs `start A`, then it fails, `<project-root>/changes/briefs/.gates/A.json` is unchanged, and no `<project-root>/changes/current/gates/brief-review.json` is created.
+- Given A has a fresh record, Git creates A's branch, and workbook creation fails after `<project-root>/changes/current/CHANGE.md` is written, when the owner runs `start A`, then the queued brief and its review record are byte-for-byte unchanged, the new current brief and workbook are absent, files already present in `changes/current/` remain, and A's branch remains created and selected.
+- Given A has a fresh queued record and `<project-root>/changes/current/gates/brief-review.json` already exists without a current brief, when the owner runs `start A`, then it fails before the branch step, preserves the queued brief and both records byte-for-byte, and creates no current brief.
 - Given A and B are marked clean, when A is edited, then A reports `QUALITY_GATE_REQUIRED` and B stays fresh.
 - Given A and B are marked clean, when the owner runs `agent validate brief-review` for each and then edits A, then validation initially reports both fresh and afterward reports A required with `target_changed` while B remains fresh.
 - Given A and B are marked clean, when the owner runs `gate invalidate --gate brief-review --target A --reason r`, then A reports required and B stays fresh.
 - Given a queued brief whose frontmatter `id` is `../escape`, when the owner marks it clean, then the record is written as `changes/briefs/.gates/<file name>.json` and nothing is written outside `.gates/`.
-- Given a target outside `changes/briefs/`, inside a subdirectory of it, or other than `changes/current/CHANGE.md`, when the owner runs `mark-clean` or `invalidate` for `brief-review`, then it fails with `brief_review_target_invalid` and writes nothing.
-- Given no current change and a legacy `changes/current/gates/brief-review.json` whose target is queued brief A, when the user runs `sync`, then the record moves to `changes/briefs/.gates/A.json` unchanged and `start A` succeeds; running `sync` again changes nothing.
-- Given no current change, a legacy record whose target is queued brief A, and an existing `changes/briefs/.gates/A.json`, when the user runs `sync`, then `A.json` is byte-for-byte unchanged and the legacy record stays where it is.
+- Given a target outside `changes/briefs/`, inside a subdirectory of it, or other than `<project-root>/changes/current/CHANGE.md`, when the owner runs `mark-clean` or `invalidate` for `brief-review`, then it fails with `brief_review_target_invalid` and writes nothing.
+- Given no current change and a legacy `<project-root>/changes/current/gates/brief-review.json` whose target is queued brief A, when the user runs `sync`, then the record moves to `<project-root>/changes/briefs/.gates/A.json` unchanged and `start A` succeeds; running `sync` again changes nothing.
+- Given no current change, a legacy record whose target is queued brief A, and an existing `<project-root>/changes/briefs/.gates/A.json`, when the user runs `sync`, then `A.json` is byte-for-byte unchanged and the legacy record stays where it is.
 - Given a current change and a legacy record, or a legacy record whose target is not a queued brief, when the user runs `sync`, then the record stays where it is.
 - Given `.gitignore` management on, when the user runs `init` or `sync`, then `.gitignore` lists `changes/briefs/.gates/`; given it off and the entry missing, `doctor` warns with `brief_gates_not_gitignored` and `ok` stays true.
 - Given a record in `changes/briefs/.gates/` for a name with no queued brief file, when the user runs `doctor`, then it warns with `brief_review_record_orphaned` naming the record and `ok` stays true.
@@ -143,7 +143,7 @@ None.
 
 ## High-Level Implementation Notes
 
-Replace `_gate_record_path` with a function that takes the gate and target: the brief-review gate maps a queued brief to `changes/briefs/.gates/<file stem>.json` and the current brief, or no target, to `changes/current/gates/brief-review.json`; every other gate keeps today's path. Use it in `mark_gate_clean`, `gate_status`, and `invalidate_gate`. Move the record at the end of `start_change`, after `CHANGE.md` is written. Put the legacy migration and the `.gitignore` entry in the same sync step that manages `changes/current/`, and add the two `doctor` warnings next to `current_not_gitignored`. Ensure the implementation fingerprint applies the documented `changes/briefs/.gates/` exclusion.
+Replace `_gate_record_path` with a function that takes the gate and target: the brief-review gate maps a queued brief to `changes/briefs/.gates/<file stem>.json` and the current brief, or no target, to `<project-root>/changes/current/gates/brief-review.json`; every other gate keeps today's path. Use it in `mark_gate_clean`, `gate_status`, and `invalidate_gate`. Move the record at the end of `start_change`, after `<current-change>/CHANGE.md` is written. Put the legacy migration and the `.gitignore` entry in the same sync step that manages `changes/current/`, and add the two `doctor` warnings next to `current_not_gitignored`. Ensure the implementation fingerprint applies the documented `changes/briefs/.gates/` exclusion.
 
 ## Acceptance Criteria
 

@@ -158,9 +158,9 @@ Prefer one current change at a time for the first version. Multiple current chan
 
 `changes/briefs/` should contain not-done durable briefs. `changes/done/` should contain completed archives. `finish` should move the durable brief out of `changes/briefs/` when it creates `changes/done/<seq>-<slug>/`, so the same sequence does not remain in both durable registries.
 
-After `start`, `changes/current/CHANGE.md` is the pointed-at brief for the current workspace unless a command is explicitly given another brief path. Clarification during current work updates `changes/current/CHANGE.md`; `finish` archives that final current brief and removes the original source brief from `changes/briefs/`.
+After `start`, `<project-root>/changes/current/CHANGE.md` is the pointed-at brief for the current workspace unless a command is explicitly given another brief path. Clarification during current work updates `<project-root>/changes/current/CHANGE.md`; `finish` archives that final current brief and removes the original source brief from `changes/briefs/`.
 
-`finish` should not blindly version every file under `changes/current`. It should create a normalized archive using the configured archive policy: final `CHANGE.md`, generated `SUMMARY.md`, registered artifacts, and `WORKBOOK.md` when present or required. Noisy scratch notes, raw logs, and unregistered temporary files should stay out of `changes/done/` by default.
+`finish` should not blindly version every file under `changes/current`. It should create a normalized archive using the configured archive policy: final `changes/done/<change-id>/CHANGE.md`, generated `changes/done/<change-id>/SUMMARY.md`, registered artifacts, and `changes/done/<change-id>/WORKBOOK.md` when present or required. Noisy scratch notes, raw logs, and unregistered temporary files should stay out of `changes/done/` by default.
 
 ### Sequence allocation
 
@@ -399,13 +399,13 @@ The agent namespace should expose `status`, `paths`, `current`, `validate`, `ren
 
 ### Human workflow commands
 
-- `init`: Create `.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
+- `init`: Create `<project-root>/.agent-flow/config.toml`, prompt templates, rendered `prompts/agent-flow-*.md`, `changes/`, and an AGENTS.md workflow instruction when requested.
 - `new`: Allocate the next four-digit sequence and create a todo brief at `changes/briefs/<seq>-<slug>.md`.
-- `start`: Prepare the current workspace for the brief. If Git integration is enabled, the branch does not exist, and the caller is allowed to mutate Git state, create it using the configured Git policy; otherwise report the intended branch metadata without changing Git. Copy the brief into `changes/current/CHANGE.md` if needed; enforce a fresh `ready` brief quality gate; set `started_at`; create `WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
+- `start`: Prepare the current workspace for the brief. If Git integration is enabled, the branch does not exist, and the caller is allowed to mutate Git state, create it using the configured Git policy; otherwise report the intended branch metadata without changing Git. Copy the brief into `<project-root>/changes/current/CHANGE.md` if needed; enforce a fresh `ready` brief quality gate; set `started_at`; create `<current-change>/WORKBOOK.md` when required; record branch metadata; and, when a Codex adapter is configured, start an interactive Codex chat/session in `implement <brief>` mode.
 - `clarify`: Run the clarify loop for the pointed-at brief or current change. If no brief is pointed at, create a new todo managed brief by default unless `--ad-hoc` is used. For an existing brief, the loop should read the brief and request, ask focused clarifying questions, then update that same brief from the answers rather than rewriting it immediately. It must run a read-only `review-brief` quality gate before declaring clarification complete. When a Codex adapter is configured, this should start an interactive Codex chat/session in clarify mode.
 - `implement`: Run the implementation loop for a brief or direct objective. If the loop changes anything other than its workbook, it must run an external read-only implementation quality gate before declaring completion. When a Codex adapter is configured, this should start an interactive Codex chat/session in implement mode.
 - `status`: Show the current change when present, durable brief status, brief validation, brief-review freshness, implementation-review freshness, verification status, and branch metadata when configured.
-- `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `SUMMARY.md`, and clear current. If Git integration is enabled and the caller is allowed to mutate Git/GitHub state, the archive changes must be recorded on the branch that will be merged. Then use `gh` to check for an open PR whose head branch is the current branch. If a PR exists, merge that PR after the archive artifacts are recorded. If no PR exists, merge the current branch into the configured trunk branch, such as `develop` or `main`. If there is no current change, fail with a clear message.
+- `finish`: Finish the single current managed change. Create `changes/done/<seq>-<slug>/` from `changes/current/` using the archive policy, write final `status: done` and `finished_at` into the archived `changes/done/<change-id>/CHANGE.md`, remove the durable source brief from `changes/briefs/`, write `changes/done/<change-id>/SUMMARY.md`, and clear current. If Git integration is enabled and the caller is allowed to mutate Git/GitHub state, the archive changes must be recorded on the branch that will be merged. Then use `gh` to check for an open PR whose head branch is the current branch. If a PR exists, merge that PR after the archive artifacts are recorded. If no PR exists, merge the current branch into the configured trunk branch, such as `develop` or `main`. If there is no current change, fail with a clear message.
 - `install`: Generate adapter files or repo skills for an agent tool using rendered project-local prompts and the configured adapter command; when configured, also add or update the short AGENTS.md workflow instruction. For Codex, this should not assume project-local slash commands exist.
 - `upgrade`: Refresh base templates from the installed agent-flow version, then re-render project prompts under `prompts/agent-flow-*.md` while preserving user config and local overrides.
 
@@ -446,7 +446,7 @@ Mechanical command responsibilities:
 
 - `agent status`: Report project flavor, current change when present, durable brief status, current prompt files, missing required sections, workflow checks, and whether a quality gate is required.
 - `agent paths`: Print configured paths for `changes/briefs`, `changes/current`, `changes/done`, rendered prompts, AGENTS.md, canonical docs, review checklist sources, artifact roots, and screenshot roots.
-- `agent current`: Print the current change id, sequence, slug, brief path, current `CHANGE.md`, workbook path, and done archive target.
+- `agent current`: Print the current change id, sequence, slug, brief path, current `<current-change>/CHANGE.md`, workbook path, and done archive target.
 - `agent validate brief`: Check filename, frontmatter coherence, unique sequence, required canonical slots, configured canonical docs, critical contact surfaces, testable acceptance criteria, behavioral test scenarios, open questions, accepted assumptions or risks, and visual moments when configured.
 - `agent validate brief-review`: Check whether a brief has passed the mandatory read-only brief quality gate, whether the review was run against the current brief contents, and whether any `needs clarification` or `conflicted` findings remain unresolved.
 - `agent workbook validate`: Check workbook existence when required, generated metadata when configured, changed behavior, verification, scenario coverage, screenshots, surprises, struggles, environment improvements, automation opportunities, follow-ups, acceptance criteria coverage, failed commands, and review-fix dispositions.
@@ -766,10 +766,10 @@ The template inputs should include project name, project flavor, canonical docs,
 
 Rendered prompts should be copied into the visible project `prompts/` directory, not hidden under `.agent-flow/`. The default rendered files are:
 
-- `prompts/agent-flow-clarify.md`
-- `prompts/agent-flow-review-brief.md`
-- `prompts/agent-flow-implement.md`
-- `prompts/agent-flow-review.md`
+- `<project-root>/prompts/agent-flow-clarify.md`
+- `<project-root>/prompts/agent-flow-review-brief.md`
+- `<project-root>/prompts/agent-flow-implement.md`
+- `<project-root>/prompts/agent-flow-review.md`
 
 These files are the model-facing prompt surface that AGENTS.md, Codex skills, Claude commands, direct invocations, and humans can reference. The source of truth is still config plus templates. If a project needs custom behavior, prefer explicit config overrides or a project-local template override rather than editing generated prompts directly.
 
@@ -1027,7 +1027,7 @@ Recommended snippet:
 - Before making implementation changes, checking PR state, addressing PR comments, or running PR checks, read and follow `prompts/agent-flow-implement.md`.
 ```
 
-The instruction should be short and stable. It should not paste the full implementation prompt into `AGENTS.md`; the prompt belongs in `prompts/agent-flow-implement.md` so it can be regenerated from templates and reviewed as a normal project artifact.
+The instruction should be short and stable. It should not paste the full implementation prompt into `AGENTS.md`; the prompt belongs in `<project-root>/prompts/agent-flow-implement.md` so it can be regenerated from templates and reviewed as a normal project artifact.
 
 This update should be idempotent: create the `## Agent Workflow` section if missing, update the known `agent-flow` bullet if present, and leave unrelated AGENTS.md content alone.
 
@@ -1054,8 +1054,8 @@ Build the smallest useful version:
 - `changes/current` is gitignored by default.
 - Managed changes use durable Change Brief artifacts; ad hoc tasks may use prompts and quality gates without a brief.
 - `finish` operates on the single current managed change only.
-- `start` copies the brief into `changes/current/CHANGE.md`; it does not move the source brief from `changes/briefs/`.
-- `finish` writes final done metadata to the archived `CHANGE.md`, then removes the source brief from `changes/briefs/`.
+- `start` copies the brief into `<project-root>/changes/current/CHANGE.md`; it does not move the source brief from `changes/briefs/`.
+- `finish` writes final done metadata to the archived `changes/done/<change-id>/CHANGE.md`, then removes the source brief from `changes/briefs/`.
 - Versioned durable artifacts live in `changes/briefs/` and `changes/done/`.
 - Change brief files and archived change folders use four-digit sequence prefixes.
 - Workbooks are required for managed changes when configured, not for ad hoc tasks by default.

@@ -175,8 +175,8 @@ Agents should begin work with one machine-readable context command. In direct-ac
 
 - embedded and installed CLI assets
   - dependencies: prefer the standard library and do not add a runtime dependency solely for host paths, identifiers, locking, or atomic writes unless repository-supported platforms cannot be handled correctly without one.
-  - entrypoints/scripts: the packaged `agent-flow` entrypoint and generated `.agent-flow/cli.sh` expose the same external-store and agent subcommands.
-  - generated assets: prompt templates and rendered prompts use `agent context` and selected-change commands instead of hard-coded `changes/current/CHANGE.md` instructions.
+  - entrypoints/scripts: the packaged `agent-flow` entrypoint and generated `<project-root>/.agent-flow/cli.sh` expose the same external-store and agent subcommands.
+  - generated assets: prompt templates and rendered prompts use `agent context` and selected-change commands instead of hard-coded `<project-root>/changes/current/CHANGE.md` instructions.
   - compatibility constraints: embedded zipapp packaging must include every new module and continue working without a source checkout or project virtual environment.
   - release/backward-compatibility expectations: repository-backed projects and existing command names remain usable; the external format carries an explicit schema version for future migration.
 
@@ -198,9 +198,9 @@ Agents should begin work with one machine-readable context command. In direct-ac
 
 Agent-flow currently combines repository-owned assets and mutable workflow work inside one `ProjectPaths` model. Briefs, the single current workspace, completed archives, gate records, and the artifact registry are all resolved below the checkout root. Sync creates all of those directories and ensures `changes/current/` is ignored by Git.
 
-The lifecycle is consequently singleton-shaped: `start_change` refuses to start when `changes/current/CHANGE.md` exists, copies the selected brief into that directory, and `finish_change` archives and clears that one directory. Brief lookup, sequence allocation, workbook operations, gate records, artifacts, status, and doctor all consume the same global paths. Planned brief review records also share the current gate directory, so the path model does not naturally isolate multiple independently reviewed planned or active changes.
+The lifecycle is consequently singleton-shaped: `start_change` refuses to start when `<project-root>/changes/current/CHANGE.md` exists, copies the selected brief into that directory, and `finish_change` archives and clears that one directory. Brief lookup, sequence allocation, workbook operations, gate records, artifacts, status, and doctor all consume the same global paths. Planned brief review records also share the current gate directory, so the path model does not naturally isolate multiple independently reviewed planned or active changes.
 
-Generated implementation guidance currently tells agents to read `changes/current/CHANGE.md`, even though it also advertises machine-readable path/current commands. Moving work outside the checkout therefore requires changing the authoritative CLI/context abstraction, not only accepting absolute or parent-relative values for `briefs_dir`, `current_dir`, and `done_dir`.
+Generated implementation guidance currently tells agents to read `<project-root>/changes/current/CHANGE.md`, even though it also advertises machine-readable path/current commands. Moving work outside the checkout therefore requires changing the authoritative CLI/context abstraction, not only accepting absolute or parent-relative values for `briefs_dir`, `current_dir`, and `done_dir`.
 
 The repository design philosophy treats `agent-flow.config` as the durable contract from which local workflow installation can be restored and keeps `.agent-flow/` regenerable. A committed stable project id and host-local store selection preserve that split: checkouts share identity through configuration while their mutable work and checkout bindings remain derivable host state.
 
@@ -299,7 +299,7 @@ None.
 - External mutations are path-safe, use atomic managed writes, enforce per-project lifecycle/sequence locking, and report unavailable or inconsistent stores without falling back to the checkout.
 - Host-specific roots and access modes stay out of committed repository configuration; committed `project.id` and `workflow.work_store` remain sufficient durable repository policy.
 - Migration supports dry-run, idempotent equivalent content, conflict detection without overwrite, recoverable failure, source retention by default, and explicit verified pruning.
-- Sync and generated prompts no longer assume `changes/current/CHANGE.md` in external mode and do not recreate or newly gitignore mutable repository work directories.
+- Sync and generated prompts no longer assume `<project-root>/changes/current/CHANGE.md` in external mode and do not recreate or newly gitignore mutable repository work directories.
 - Production outside-world boundaries have compact fakes, and subprocess integration tests prove two throwaway checkouts share one project namespace with independent active work.
 - The embedded CLI includes and exercises the new functionality, focused and full tests pass, and all edited Python and Markdown files satisfy repository formatting requirements.
 

@@ -42,7 +42,7 @@ Scope remains bounded by the active Change Brief or ad hoc objective. Valid find
   - compatibility: preserve current PR discovery behavior, current quality-gate loop mechanics, current prompt paths, and current review-agent requirements.
   - side effects: future generated implementation prompts instruct agents to continue from validated PR/reviewer findings into fixes and verification instead of stopping at a summary.
 
-- `prompts/agent-flow-implement.md`
+- `<project-root>/prompts/agent-flow-implement.md`
   - purpose: generated model-facing implementation prompt for this repository.
   - generation: refresh through `.agent-flow/cli.sh sync`; do not hand-edit generated prompt output.
   - compatibility: keep the prompt concise and aligned with `docs/prompt-workflow-philosophy.md`; avoid duplicating reviewer-specific policy that already belongs in repository instructions such as `AGENTS.md`.
@@ -58,7 +58,7 @@ Scope remains bounded by the active Change Brief or ad hoc objective. Valid find
 
 ## Context
 
-`prompts/agent-flow-implement.md` already has a `Finding Resolution Rule` for findings from the user, a PR review, or the quality gate. It requires investigation before deciding whether code changes are needed, and it requires the smallest scoped fix when a finding is confirmed. In practice, an implementation agent can still interpret a user request such as “check PR comments” as read-only triage, summarize unresolved valid comments, and stop before making the valid in-scope fixes.
+`<project-root>/prompts/agent-flow-implement.md` already has a `Finding Resolution Rule` for findings from the user, a PR review, or the quality gate. It requires investigation before deciding whether code changes are needed, and it requires the smallest scoped fix when a finding is confirmed. In practice, an implementation agent can still interpret a user request such as “check PR comments” as read-only triage, summarize unresolved valid comments, and stop before making the valid in-scope fixes.
 
 The durable prompt source is the shared implementation-workflow partial, not the rendered prompt file. `docs/prompt-workflow-philosophy.md` says generated prompts should stay simple and directly actionable, with durable behavior in templates/configuration and generated prompts refreshed through sync. The brief therefore asks for a concise behavioral correction in the shared implementation prompt guidance rather than a long PR-comment-specific procedure.
 
@@ -103,7 +103,7 @@ None.
 
 ## High-Level Implementation Notes
 
-- Update the shared implementation-workflow template partial and run `.agent-flow/cli.sh sync` so `prompts/agent-flow-implement.md` is regenerated.
+- Update the shared implementation-workflow template partial and run `.agent-flow/cli.sh sync` so `<project-root>/prompts/agent-flow-implement.md` is regenerated.
 - Keep the added prompt text short and operational, consistent with `docs/prompt-workflow-philosophy.md`.
 - Add or adjust focused tests near existing prompt rendering tests to protect the behavior without introducing brittle prompt snapshots.
 - Use existing prompt rendering or sync helpers rather than a real GitHub PR or model. Protect the general request type and decision path with durable guidance cues, including explicit read-only and out-of-scope cases, rather than one literal user phrase.

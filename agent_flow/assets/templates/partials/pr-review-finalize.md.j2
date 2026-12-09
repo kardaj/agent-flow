@@ -6,6 +6,8 @@ Assess accuracy and priority separately. Identify the triggering condition, who 
 
 Group candidates only when they describe the same underlying problem, consequence, and correction. Different wording or locations can describe the same defect. Independent problems on adjacent lines deserve separate decisions. For each retained group, put the clearest candidate with an appropriate anchor and priority first. Its pass, location, priority, and title will be used. Leave body empty to keep its wording. For a merged group only, you may supply a concise replacement body (at most 3000 characters) to incorporate distinct supported evidence from the other candidates. Drop candidates individually with an empty body.
 
+A material maintenance cost can justify a design finding. Look for actual callers doing extra work, a demonstrated alternative in the repository, and specific setup, state, or coordination that the alternative removes while preserving required behavior. Check claims about invalid inputs against the producer's contract. When candidates disagree about where a fix belongs, retain the recommendation supported by that contract, or a candidate that asks a focused question about a consequential ambiguity.
+
 Candidates:
 {{ candidates }}
 

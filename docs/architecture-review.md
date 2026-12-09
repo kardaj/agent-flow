@@ -1,6 +1,6 @@
 # Architecture review
 
-`agent-flow architecture-review` assesses a repository's architecture against a bundled hexagonal standard and proposes `ARCHITECTURE.md` changes, automatic boundary checks and a finite improvement backlog. It works before agent-flow initialization. Bundled standards support `python-lib`, `python-backend`, `swift-app`, `web-app`, and `typescript-backend`; monorepo assessment also inspects components without a bundled standard and reports that coverage limit.
+`agent-flow architecture-review` assesses a repository's architecture against a bundled hexagonal standard and proposes `<project-root>/ARCHITECTURE.md` changes, automatic boundary checks and a finite improvement backlog. It works before agent-flow initialization. Bundled standards support `python-lib`, `python-backend`, `swift-app`, `web-app`, and `typescript-backend`; monorepo assessment also inspects components without a bundled standard and reports that coverage limit.
 
 The review is the first step of a three-part loop. The review proposes architecture documentation and checks. A separate owner task adopts them and registers the document under `canonical_docs`. From then on, [alignment review](contact-surfaces.md#installed-review-providers-external_integrations) keeps the code aligned with that document, and the adopted checks run in the repository's normal verification path. Repository templates are the complement for new projects.
 

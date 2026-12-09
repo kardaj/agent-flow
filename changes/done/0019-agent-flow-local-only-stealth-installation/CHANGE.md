@@ -25,9 +25,9 @@ Add an opt-in local-only installation mode for agent-flow. A developer should be
 
 `agent-flow init --local` should install a complete working agent-flow workflow whose files are clone-local and effectively ignored through Git's per-clone exclude file. Existing shared installation remains the default, so current users and downstream repositories do not change behavior unless they explicitly choose local mode.
 
-Local synchronization should refresh the embedded installation, rendered prompts, normalized local configuration, and generated `AGENTS.override.md` while preserving intentional template overrides and local workflow state. It must never edit tracked `AGENTS.md`, `.gitignore`, `pyproject.toml`, or another tracked project file. This matters because the local installation is an individual developer tool rather than repository integration: agent-flow capabilities remain available without producing content that teammates, CI, or hosted Codex must commit or consume.
+Local synchronization should refresh the embedded installation, rendered prompts, normalized local configuration, and generated `<project-root>/AGENTS.override.md` while preserving intentional template overrides and local workflow state. It must never edit tracked `AGENTS.md`, `.gitignore`, `pyproject.toml`, or another tracked project file. This matters because the local installation is an individual developer tool rather than repository integration: agent-flow capabilities remain available without producing content that teammates, CI, or hosted Codex must commit or consume.
 
-The tracked `AGENTS.md`, when present, remains the canonical source of repository instructions. Because Codex selects `AGENTS.override.md` instead of `AGENTS.md` when both exist in one directory, agent-flow should generate the complete ignored override from the source instructions, optional future local inputs, and the current managed workflow block. When the source does not exist, it is treated as empty and the override contains the generated agent-flow block without a placeholder source section.
+The tracked `AGENTS.md`, when present, remains the canonical source of repository instructions. Because Codex selects `<project-root>/AGENTS.override.md` instead of `AGENTS.md` when both exist in one directory, agent-flow should generate the complete ignored override from the source instructions, optional future local inputs, and the current managed workflow block. When the source does not exist, it is treated as empty and the override contains the generated agent-flow block without a placeholder source section.
 
 Users remain responsible for running sync before launching Codex. Existing configure, clarify, start, and implement launch behavior should not automatically synchronize, reject a stale installation, or otherwise change. Status and doctor diagnostics should make local-installation freshness and safety visible without becoming launch guards.
 
@@ -46,7 +46,7 @@ Local mode should support a safe lifecycle: initialization owns clone-local excl
   - outputs:
     - ignored local configuration and embedded CLI.
     - rendered prompts and workflow directories.
-    - generated `AGENTS.override.md`.
+    - generated `<project-root>/AGENTS.override.md`.
     - agent-flow-owned entries in the worktree's Git exclude file.
     - a success message only after local safety verification passes.
   - errors:
@@ -202,7 +202,7 @@ Local mode should support a safe lifecycle: initialization owns clone-local excl
 
 - local installation assets
   - dependencies: no new Python runtime dependency is required; a usable Git CLI/worktree becomes a local-mode prerequisite.
-  - entrypoints/scripts: retain the `agent-flow` management entrypoint and `.agent-flow/cli.sh`; add the `init --local` option and local-only `uninstall` command without adding a host-project script.
+  - entrypoints/scripts: retain the `agent-flow` management entrypoint and `<project-root>/.agent-flow/cli.sh`; add the `init --local` option and local-only `uninstall` command without adding a host-project script.
   - generated assets: embedded zipapp, wrapper, prompts, normalized config, generated override, verification metadata, and workflow directories remain available but ignored in local mode.
   - compatibility constraints: the embedded artifact must contain all local-mode sync/status/doctor behavior and continue working without agent-flow installed in the downstream project environment.
   - release/backward compatibility: configurations without `[installation]` remain shared; shared install/sync behavior and existing CLI invocations remain compatible.
@@ -251,7 +251,7 @@ Agent-flow currently has a management CLI and committed-style embedded CLI. `syn
 
 The existing `agent doctor` checks config and prompt presence and warns when `changes/current/` is absent from `.gitignore`. Existing status reports project/workflow state and quality gates. Both are natural places to expose the stronger local-mode invariants without adding launch-time policy.
 
-Official Codex discovery rules select at most one instruction file per directory, checking `AGENTS.override.md` before `AGENTS.md`, and load instructions once per run. The complete generated override is therefore necessary to keep repository guidance active, while synchronization timing can remain an explicit user responsibility.
+Official Codex discovery rules select at most one instruction file per directory, checking `<project-root>/AGENTS.override.md` before `AGENTS.md`, and load instructions once per run. The complete generated override is therefore necessary to keep repository guidance active, while synchronization timing can remain an explicit user responsibility.
 
 The repository's test philosophy already requires CLI install/sync behavior to run against throwaway projects through subprocesses and places Git behind a dedicated outside-world boundary. Local mode extends that boundary from branch operations to ignore, tracking, and cleanliness inspection.
 
@@ -259,7 +259,7 @@ The repository's test philosophy already requires CLI install/sync behavior to r
 
 - A repository with no `AGENTS.md` produces an override containing only the generated agent-flow block and remains diagnostically healthy.
 - A source `AGENTS.md` with a legacy well-formed managed block contributes all non-managed content exactly once; sync does not duplicate the block.
-- A tracked `AGENTS.override.md`, config, prompt, workflow directory, or embedded artifact makes local sync fail with cleanup guidance because ignore rules cannot make a tracked file untracked.
+- A tracked `<project-root>/AGENTS.override.md`, config, prompt, workflow directory, or embedded artifact makes local sync fail with cleanup guidance because ignore rules cannot make a tracked file untracked.
 - A broader local or global Git exclude rule is sufficient. Verification must not require the literal default entry or any tracked `.gitignore` change.
 - Pre-existing tracked, staged, or untracked work does not inherently block local sync. Sync must preserve it and report actual repository cleanliness separately.
 - A linked Git worktree may not have a root `.git/` directory; exclude-file discovery must use Git's resolved path.
@@ -273,7 +273,7 @@ The repository's test philosophy already requires CLI install/sync behavior to r
 
 - In a clean disposable Git repository with tracked project files, `agent-flow init --local --no-agent` creates the configured local installation, populates the clone-local exclude section, leaves all generated outputs untracked and effectively ignored, and leaves `git status` clean.
 - In a repository with pre-existing tracked and untracked changes, local sync preserves the complete tracked/index state, introduces no visible generated files, reports `repository_clean: false`, and records `last_sync_tracked_state_unchanged: true`.
-- Local sync refreshes `.agent-flow/agent-flow.pyz`, `.agent-flow/cli.sh`, all six rendered prompts, normalized config, and `AGENTS.override.md`, preserves workflow history and intentional template overrides, and is a write-level no-op when content is current.
+- Local sync refreshes `<project-root>/.agent-flow/agent-flow.pyz`, `<project-root>/.agent-flow/cli.sh`, all six rendered prompts, normalized config, and `<project-root>/AGENTS.override.md`, preserves workflow history and intentional template overrides, and is a write-level no-op when content is current.
 - With tracked `AGENTS.md`, the generated override contains the cleaned source instructions followed by one current managed block. With no source file, the override contains only the managed block.
 - A non-default implementation prompt path appears in the generated managed block after sync.
 - A tracked or non-ignored generated target causes local init/sync to fail and name the target without editing `.gitignore`, `pyproject.toml`, tracked instructions, or Git index state.
@@ -332,7 +332,7 @@ None after clarification.
 - `agent-flow init --local` creates a usable ignored embedded workflow, records explicit local mode, owns the required worktree exclude patterns, and leaves a previously clean repository clean.
 - Local sync refreshes all regenerable agent-flow capabilities without modifying tracked files, staged state, or Git index entries and without losing local workflow state or intentional template overrides.
 - Local sync never writes tracked `AGENTS.md`, `.gitignore`, `pyproject.toml`, or another tracked project file.
-- Generated `AGENTS.override.md` deterministically contains cleaned source instructions when present followed by one current agent-flow block; a missing source yields only the generated block.
+- Generated `<project-root>/AGENTS.override.md` deterministically contains cleaned source instructions when present followed by one current agent-flow block; a missing source yields only the generated block.
 - Every resolved generated output is untracked and effectively ignored according to Git, with precise remediation when the invariant fails.
 - Status and doctor expose local mode, override freshness, ignore/tracking state, actual repository cleanliness, embedded CLI/prompt health, and last-sync tracked-state preservation.
 - Existing configure, clarify, start, and implement launch timing remains unchanged; no command auto-syncs or rejects staleness.

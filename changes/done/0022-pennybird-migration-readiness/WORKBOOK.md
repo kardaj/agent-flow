@@ -30,7 +30,7 @@ agent_flow_cli_version: "0.1.0"
 
 #### What Changed
 
-Implemented the 0022 migration contract in the Git adapter, workflow/config/brief models, prompt templates, canonical prompt policy, and subprocess tests. The implementation gate now fingerprints Git-visible files and prompt overrides, records an independent active-brief hash, and explains stale or unfingerprintable state. Change paths are fixed under `changes/`; retired path settings warn without moving old files; app briefs require `Current Behavior`; visual moments are opt-in; workbook entries have kind-specific sections; and implementation/review prompts include the PennyBird completion and review rules. `sync` rebuilt `.agent-flow/agent-flow.pyz`. The completed 0021 change was archived through `finish` before 0022 started; start used the workflow API with branch creation disabled, so Git state was not mutated.
+Implemented the 0022 migration contract in the Git adapter, workflow/config/brief models, prompt templates, canonical prompt policy, and subprocess tests. The implementation gate now fingerprints Git-visible files and prompt overrides, records an independent active-brief hash, and explains stale or unfingerprintable state. Change paths are fixed under `changes/`; retired path settings warn without moving old files; app briefs require `Current Behavior`; visual moments are opt-in; workbook entries have kind-specific sections; and implementation/review prompts include the PennyBird completion and review rules. `sync` rebuilt `<project-root>/.agent-flow/agent-flow.pyz`. The completed 0021 change was archived through `finish` before 0022 started; start used the workflow API with branch creation disabled, so Git state was not mutated.
 
 #### Canonical And Brief Alignment
 
@@ -94,7 +94,7 @@ Configured read-only implementation reviewer `01a0e337-9583-7862-8f87-4842f558cd
 
 #### Findings
 
-P2: an executable-bit-only change to an excluded explicit target such as `.agent-flow/cli.sh` can leave the implementation gate fresh because the separate target hash currently uses content-only `hash_file()`. The reviewer also identified missing regression coverage for that case.
+P2: an executable-bit-only change to an excluded explicit target such as `<project-root>/.agent-flow/cli.sh` can leave the implementation gate fresh because the separate target hash currently uses content-only `hash_file()`. The reviewer also identified missing regression coverage for that case.
 
 #### Scope Notes
 
@@ -112,7 +112,7 @@ Confirmed the P2 finding against active brief part 1 and its file-hash contract.
 
 #### Changes
 
-`agent_flow/workflow.py` now hashes implementation-gate targets and the active brief through the content, executable-bit, and symlink-aware file path used by the workspace fingerprint; brief-review target hashing stays unchanged. `tests/test_migration_readiness.py` adds an excluded embedded-CLI target mode regression and active-brief mode coverage. `sync` rebuilt `.agent-flow/agent-flow.pyz`.
+`agent_flow/workflow.py` now hashes implementation-gate targets and the active brief through the content, executable-bit, and symlink-aware file path used by the workspace fingerprint; brief-review target hashing stays unchanged. `tests/test_migration_readiness.py` adds an excluded embedded-CLI target mode regression and active-brief mode coverage. `sync` rebuilt `<project-root>/.agent-flow/agent-flow.pyz`.
 
 #### Verification
 
@@ -148,7 +148,7 @@ Confirmed the P2 finding against the active brief's rule that other permission b
 
 #### Changes
 
-`agent_flow/workflow.py` now hashes only the owner execute bit for regular files, matching Git's executable mode. `tests/test_migration_readiness.py` checks that group/other-only execute changes keep the gate fresh and a later owner-execute change makes it required. `sync` rebuilt `.agent-flow/agent-flow.pyz`.
+`agent_flow/workflow.py` now hashes only the owner execute bit for regular files, matching Git's executable mode. `tests/test_migration_readiness.py` checks that group/other-only execute changes keep the gate fresh and a later owner-execute change makes it required. `sync` rebuilt `<project-root>/.agent-flow/agent-flow.pyz`.
 
 #### Verification
 
@@ -184,7 +184,7 @@ Confirmed both P2 findings against the active brief and old `mark_gate_clean` be
 
 #### Changes
 
-`agent_flow/workflow.py` now preserves the original target spelling in gate records while resolving a separate path for hashing, and raises template-tree walk errors so mark-clean cannot record an incomplete fingerprint. `tests/test_migration_readiness.py` adds both regressions and the configured visual-moments assertions. `sync` rebuilt `.agent-flow/agent-flow.pyz`.
+`agent_flow/workflow.py` now preserves the original target spelling in gate records while resolving a separate path for hashing, and raises template-tree walk errors so mark-clean cannot record an incomplete fingerprint. `tests/test_migration_readiness.py` adds both regressions and the configured visual-moments assertions. `sync` rebuilt `<project-root>/.agent-flow/agent-flow.pyz`.
 
 #### Verification
 

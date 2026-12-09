@@ -90,7 +90,7 @@ Other contact surfaces may benefit from structured formats, but they should not 
   - migration behavior: no migration of existing brief files; future prompts guide agents to use the structured blocks when those surfaces are touched.
 
 - Prompt/template guidance
-  - location: `agent_flow/assets/templates/prompts/clarify.md.j2`, `agent_flow/assets/templates/prompts/review-brief.md.j2`, and rendered `prompts/agent-flow-clarify.md` / `prompts/agent-flow-review-brief.md` after sync.
+  - location: `agent_flow/assets/templates/prompts/clarify.md.j2`, `agent_flow/assets/templates/prompts/review-brief.md.j2`, and rendered `<project-root>/prompts/agent-flow-clarify.md` / `<project-root>/prompts/agent-flow-review-brief.md` after sync.
   - behavior: prompt text should replace the current prose-only `persistence` and `api` contract shapes with structured-format guidance while keeping proportional-detail guidance for other surfaces.
   - compatibility: keep existing BLUF/readability guidance, independent read-only review gate requirements, and concise contact-surface proportionality rules.
 
