@@ -31,7 +31,7 @@ Outside a workspace, the operator command in an unlisted repository uses the sam
 
 ## Local clones
 
-Set `workspace_root` in the user settings file or export `AGENT_FLOW_WORKSPACE_ROOT` to an absolute directory outside the work home and any checkout. The environment variable takes precedence. The portable workspace record lives under `workspaces/<id>` in the work home. Clone paths and other local state live in the machine-local state directory.
+Set `workspace_root` in the user settings file or export `AGENT_FLOW_WORKSPACE_ROOT`. The environment variable takes precedence. To keep checkouts in the work home, use the absolute path to its `workspaces/` directory. Each workspace then has its own `clones/<repository>/` directories and a generated `.gitignore` containing `/clones/`. The workspace record, briefs, and execution history sit alongside `clones/` and can be versioned. Deletion and garbage collection remove the clones and preserve those records. You can also use an absolute clone root outside the work home and any Git checkout; that layout stores clones at `<root>/<id>/<repository>/`. Existing workspaces continue using their machine-local clone bindings.
 
 ```sh
 agent-flow workspace create password-verification --repo example/api --reference example/library

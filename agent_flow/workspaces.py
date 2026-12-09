@@ -74,7 +74,8 @@ def create(
     branch = f"feature/{workspace_id}" if branch is None else branch
     if not valid_branch(branch):
         raise ValueError(f"invalid workspace branch: {branch!r}")
-    directory = workspace_root(home) / workspace_id
+    root = workspace_root(home)
+    directory = location.store / "clones" if root == location.store.parent else root / workspace_id
     if home.is_relative_to(directory):
         raise ValueError(f"workspace directory would contain the work home: {directory}")
     workspace = replace(location, branch=branch, members=members, directory=directory)
@@ -85,8 +86,7 @@ def create(
         if directory.exists() or directory.is_symlink() or workspace.binding.exists():
             raise ValueError(f"{workspace_id}: workspace directory or binding already exists: {directory}")
         try:
-            directory.parent.mkdir(parents=True, exist_ok=True)
-            directory.mkdir()
+            _create_clone_directory(workspace, directory)
         except PermissionError as exc:
             raise ValueError(f"{exc}; set AGENT_FLOW_WORKSPACE_ROOT to a writable clone directory") from exc
         try:
@@ -102,10 +102,29 @@ def create(
     return workspace
 
 
+def _create_clone_directory(workspace: Workspace, directory: Path) -> None:
+    if directory.parent != workspace.store:
+        directory.mkdir(parents=True)
+        return
+    workspace.store.parent.mkdir(parents=True, exist_ok=True)
+    # Take ownership only of a new directory; existing records or user files are preserved.
+    workspace.store.mkdir()
+    try:
+        directory.mkdir()
+        (workspace.store / ".gitignore").write_text("/clones/\n")
+    except OSError:
+        _undo_create(workspace, directory)
+        raise
+
+
 def _undo_create(workspace: Workspace, directory: Path) -> None:
     if directory.is_dir():
         shutil.rmtree(directory)
     workspace.binding.unlink(missing_ok=True)
+    if directory.parent == workspace.store:
+        (workspace.store / ".gitignore").unlink(missing_ok=True)
+        if not any(workspace.store.iterdir()):
+            workspace.store.rmdir()
 
 
 def _clone(workspace: Workspace, member: Member, repository: Repository, writer: GitWriter) -> None:

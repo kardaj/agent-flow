@@ -1303,6 +1303,31 @@ def test_workspace_root_precedence_and_checkout_boundaries(
     assert not (link / "uncreated").exists()
 
 
+def test_work_home_workspace_ignores_only_clones_and_preserves_records(workspace_root, monkeypatch):
+    home = Path(os.environ["AGENT_FLOW_HOME"])
+    home.mkdir(exist_ok=True)
+    git(home, "init", "-q")
+    (home / "agent-flow.config").write_text("[project]\n")
+    configured = home / "workspaces"
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(configured))
+    result = create_workspace(workspace_root)
+    store = configured / result["id"]
+    clones = store / "clones"
+    assert Path(result["path"]) == clones
+    for cwd in (clones, clones / "library"):
+        assert Path(json.loads(flow(cwd, "agent", "paths").stdout)["root"]) == clones
+    brief = store / "briefs/example.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text("# Keep me\n")
+    assert git(home, "check-ignore", str(clones / "library"))
+    visible = git(home, "ls-files", "--others", "--exclude-standard")
+    for entry in (brief, store / "workspace.json", store / ".gitignore"):
+        assert str(entry.relative_to(home)) in visible.splitlines()
+    flow(home, "workspace", "delete", result["id"])
+    assert not clones.exists()
+    assert brief.is_file() and (store / "workspace.json").is_file()
+
+
 def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     hook = workspace_root.parent / "library.git" / "hooks" / "pre-receive"

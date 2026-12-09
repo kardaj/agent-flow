@@ -477,6 +477,10 @@ def explain(paths: ProjectPaths) -> dict:
         from agent_flow.catalog import catalog_path
 
         result.update(
-            workspace_id=paths.workspace_id, workspace_root=str(paths.root.parent), catalog=str(catalog_path())
+            workspace_id=paths.workspace_id,
+            workspace_root=str(
+                paths.root.parent.parent if paths.root.parent == paths.project_store else paths.root.parent
+            ),
+            catalog=str(catalog_path()),
         )
     return result
