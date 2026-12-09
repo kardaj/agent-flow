@@ -323,7 +323,7 @@ def preview_markdown(meta: dict, plan: dict) -> str:
                 lines.extend(
                     [
                         "",
-                        f"### Resolve [thread]({meta['url']}#discussion_r{change['root']})",
+                        f"### Attempt to resolve [thread]({meta['url']}#discussion_r{change['root']})",
                         "",
                         change["reply"] or "Resolve the thread with its existing explanatory reply.",
                     ]

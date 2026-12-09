@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -74,9 +75,6 @@ class PreviewAPI:
 
 
 def resolution_action(publisher: Any, config: Any, thread: dict, thread_id: str, reason: str, post_reply: bool) -> dict:
-    allowed = thread.get("viewerCanResolve")
-    if type(allowed) is not bool:
-        raise ValueError(f"Missing GitHub resolution capability for thread {thread_id}")
     root = thread["comments"]["nodes"][0]["databaseId"]
     if type(root) is not int or root <= 0:
         raise ValueError(f"Invalid root comment ID for thread {thread_id}")
@@ -84,10 +82,9 @@ def resolution_action(publisher: Any, config: Any, thread: dict, thread_id: str,
     if post_reply and not publisher.has_addressed_reply(
         thread, config.repository, config.pull_request_number, config.review_key
     ):
-        prefix = "✅ Resolved" if allowed else "Addressed"
-        reply = f"{prefix} in `{config.head_sha[:7]}`.\n\n{reason}"
+        reply = f"Addressed in `{config.head_sha[:7]}`.\n\n{reason}"
     return {
-        "kind": "resolve" if allowed else "manual",
+        "kind": "resolve",
         "thread": thread_id,
         "root": root,
         "reply": reply,
@@ -95,28 +92,46 @@ def resolution_action(publisher: Any, config: Any, thread: dict, thread_id: str,
     }
 
 
-def allow_manual_resolution(publisher: Any, approved: dict | None = None) -> None:
-    original = publisher.resolve_thread
+def _try_thread_resolution(
+    publisher: Any, api: Any, config: Any, thread_id: str, link: str, transport_errors: tuple[type[Exception], ...]
+) -> bool:
+    # Installation tokens can resolve even when GitHub reports viewerCanResolve=false.
+    try:
+        publisher.require_current_range(api, config)
+        api.graphql(publisher.RESOLVE_THREAD_MUTATION, {"threadID": thread_id})
+    except transport_errors as error:
+        print(f"Could not confirm resolution: {link} ({error})", flush=True)
+    read_errors = transport_errors + (ValueError, TypeError)
+    try:
+        if publisher.fetch_thread(api, thread_id).get("isResolved") is True:
+            return True
+    except read_errors as error:
+        print(f"Could not verify thread resolution: {link} ({error})", flush=True)
+        return False
+    print(f"Manual resolution needed: {link}", flush=True)
+    return False
 
+
+def allow_manual_resolution(publisher: Any, approved: dict | None = None) -> None:
     def resolve(api: Any, config: Any, thread_id: str, *, reason: str, post_reply: bool) -> bool:
-        thread = publisher.fetch_thread(api, thread_id)
-        if approved is not None:
-            if thread["isResolved"]:
-                return False
-            expected = approved.get(thread_id, {})
-            if discussion_digest(thread) != expected.get("digest") or thread.get("viewerCanResolve") is not (
-                expected.get("kind") == "resolve"
-            ):
-                raise ValueError("The thread changed. Generate a fresh preview.")
-        if thread.get("viewerCanResolve") is not False:
-            if type(thread.get("viewerCanResolve")) is not bool:
-                raise ValueError(f"Missing GitHub resolution capability for thread {thread_id}")
-            return original(api, config, thread_id, reason=reason, post_reply=post_reply)
+        transport_errors = (publisher.GitHubAPIError, OSError, subprocess.SubprocessError, json.JSONDecodeError)
+        read_errors = transport_errors + (ValueError, TypeError)
+        url = f"https://github.com/{config.repository}/pull/{config.pull_request_number}"
+        try:
+            thread = publisher.fetch_thread(api, thread_id)
+        except read_errors as error:
+            print(f"Could not read thread {thread_id} on {url}: {error}", flush=True)
+            return False
         publisher.verify_thread_ownership(thread, config)
         if thread["isResolved"]:
             return False
+        if approved is not None:
+            expected = approved.get(thread_id, {})
+            if expected.get("kind") != "resolve" or discussion_digest(thread) != expected.get("digest"):
+                raise ValueError("The thread changed. Generate a fresh preview.")
         change = resolution_action(publisher, config, thread, thread_id, reason, post_reply)
         root = change["root"]
+        link = f"{url}#discussion_r{root}"
         if change["reply"]:
             body = publisher.signed_addressed_body(
                 change["reply"],
@@ -129,17 +144,17 @@ def allow_manual_resolution(publisher: Any, approved: dict | None = None) -> Non
                 root_comment_id=root,
                 private_key_text=config.signing_private_key,
             )
-            publisher.require_current_range(api, config)
-            api.rest(
-                "POST",
-                f"/repos/{config.repository}/pulls/{config.pull_request_number}/comments/{root}/replies",
-                payload={"body": body},
-            )
-        print(
-            f"Manual resolution needed: https://github.com/{config.repository}/pull/{config.pull_request_number}#discussion_r{root}",
-            flush=True,
-        )
-        return False
+            try:
+                publisher.require_current_range(api, config)
+                api.rest(
+                    "POST",
+                    f"/repos/{config.repository}/pulls/{config.pull_request_number}/comments/{root}/replies",
+                    payload={"body": body},
+                )
+            except transport_errors as error:
+                print(f"Could not confirm addressed reply; manual resolution needed: {link} ({error})", flush=True)
+                return False
+        return _try_thread_resolution(publisher, api, config, thread_id, link, transport_errors)
 
     publisher.resolve_thread = resolve
 

@@ -56,6 +56,7 @@ class ReviewGitHub:
     def __init__(self, login="test-user"):
         self.login = login
         self.thread_reads = 0
+        self.resolution_error = None
         self.writes = []
         self.thread = {
             "id": "T",
@@ -79,8 +80,10 @@ class ReviewGitHub:
             self.thread_reads += 1
             return {"node": self.thread}
         self.writes.append(("graphql", query, variables))
+        if self.resolution_error:
+            raise self.resolution_error
         self.thread["isResolved"] = True
-        return {}
+        return {"resolveReviewThread": {"thread": {"isResolved": True}}}
 
 
 class ConcurrentGateReplacement:

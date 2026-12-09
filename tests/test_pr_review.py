@@ -32,15 +32,18 @@ def test_invalid_finalizer_partition_stops_publication(tmp_path, ids):
     assert not list(tmp_path.iterdir())
 
 
-def test_manual_resolution_posts_once_and_keeps_thread_open():
+@pytest.mark.parametrize("error", [RuntimeError("permission denied"), subprocess.TimeoutExpired("gh", 90)])
+def test_failed_resolution_posts_once_and_can_be_retried(error, capsys):
     client = ReviewGitHub()
     client.thread["viewerCanResolve"] = False
+    client.resolution_error = error
     publisher = SimpleNamespace(
+        GitHubAPIError=RuntimeError,
+        RESOLVE_THREAD_MUTATION="mutation ResolveReviewThread",
         fetch_thread=lambda api, thread_id: api.graphql("query Thread", {"id": thread_id})["node"],
         verify_thread_ownership=lambda *args: None,
         current_range_comment_concerns=lambda comments, config: comments,
         require_current_range=lambda *args: None,
-        resolve_thread=lambda *args, **kwargs: pytest.fail("Unexpected resolution attempt"),
     )
     personal_review.configure(
         SimpleNamespace(comment_nodes=lambda thread: thread["comments"]["nodes"]), publisher, client.login
@@ -56,10 +59,15 @@ def test_manual_resolution_posts_once_and_keeps_thread_open():
     pr_preview.allow_manual_resolution(publisher)
     for _ in range(2):
         assert not publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
-    ((method, path, payload),) = client.writes
+    ((method, path, payload),) = [write for write in client.writes if write[0] == "POST"]
     assert method == "POST" and path.endswith("/comments/11/replies")
     assert publisher.unsigned_comment_body(payload["body"]) == "Addressed in `1111111`.\n\nFixed."
     assert not client.thread["isResolved"]
+    assert "discussion_r11" in capsys.readouterr().out
+    client.resolution_error = None
+    assert publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
+    assert client.thread["isResolved"]
+    assert [write[0] for write in client.writes] == ["POST", "graphql", "graphql", "graphql"]
 
 
 @pytest.mark.parametrize("login", ["test-user", "test-app[bot]"])
@@ -99,21 +107,8 @@ def saved_publication(tmp_path, monkeypatch, request):
     github.thread["viewerCanResolve"] = getattr(request, "param", True)
     mutation = "mutation ResolveReviewThread"
 
-    def resolve(api, cfg, thread_id, *, reason, post_reply):
-        body = publisher.signed_addressed_body(
-            f"✅ Resolved in `{cfg.head_sha[:7]}`.\n\n{reason}",
-            repository=cfg.repository,
-            pull_request=11,
-            review_key=cfg.review_key,
-            base_sha=cfg.base_sha,
-            head_sha=cfg.head_sha,
-            thread_id=thread_id,
-            root_comment_id=11,
-        )
-        api.rest("POST", "/repos/test-org/test-project/pulls/11/comments/11/replies", {"body": body})
-        return api.graphql(mutation, {"threadID": thread_id})
-
     publisher = SimpleNamespace(
+        GitHubAPIError=RuntimeError,
         render_finding_body=str,
         current_range_comment_concerns=lambda comments, config: comments,
         unsigned_comment_body=str,
@@ -121,7 +116,6 @@ def saved_publication(tmp_path, monkeypatch, request):
         fetch_thread=lambda api, thread_id: api.graphql("query ReviewThread", {"id": thread_id})["node"],
         verify_thread_ownership=lambda thread, config: None,
         has_addressed_reply=lambda *args: False,
-        resolve_thread=resolve,
         require_current_range=lambda api, cfg: None,
     )
     config = SimpleNamespace(
@@ -169,8 +163,6 @@ def saved_publication(tmp_path, monkeypatch, request):
 def test_saved_publication_sends_approved_comment_reply_and_resolution(saved_publication):
     github, config, publish = saved_publication
     comments = {"comments": [{"path": "source.py", "side": "RIGHT", "line": 2, "body": "Original finding"}]}
-    allowed = github.thread["viewerCanResolve"]
-    reply = "✅ Resolved" if allowed else "Addressed"
     path = "/repos/test-org/test-project/pulls/11"
 
     def send(api, publisher):
@@ -196,10 +188,9 @@ def test_saved_publication_sends_approved_comment_reply_and_resolution(saved_pub
     assert addressed[:2] == ("POST", path + "/comments/11/replies")
     body = addressed[2]["body"]
     assert personal_review.MARKER.search(body)[1] == "addressed"
-    assert personal_review.MARKER.sub("", body) == f"{reply} in `1111111`.\n\nFixed."
-    assert mutations == ([("graphql", "mutation ResolveReviewThread", {"threadID": "T"})] if allowed else [])
-    assert github.thread["isResolved"] == allowed
-    assert github.thread_reads == 2  # Preview and publication.
+    assert personal_review.MARKER.sub("", body) == "Addressed in `1111111`.\n\nFixed."
+    assert mutations == [("graphql", "mutation ResolveReviewThread", {"threadID": "T"})]
+    assert github.thread["isResolved"]
 
 
 def test_saved_publication_refuses_unapproved_comment(saved_publication):
@@ -213,6 +204,23 @@ def test_saved_publication_refuses_unapproved_comment(saved_publication):
             )
         )
     assert github.writes == []
+
+
+def test_saved_publication_continues_with_approved_finding_after_resolution_denial(saved_publication):
+    github, config, publish = saved_publication
+    github.resolution_error = RuntimeError("Resource not accessible by integration")
+
+    def send(api, publisher):
+        assert not publisher.resolve_thread(api, config, "T", reason="Fixed.", post_reply=True)
+        api.rest(
+            "POST",
+            "/repos/test-org/test-project/pulls/11/reviews",
+            {"comments": [{"path": "source.py", "side": "RIGHT", "line": 2, "body": "Original finding"}]},
+        )
+
+    publish(send)
+    assert not github.thread["isResolved"]
+    assert github.writes[-1][1].endswith("/reviews")
 
 
 def test_saved_publication_preserves_changed_discussion(saved_publication):
