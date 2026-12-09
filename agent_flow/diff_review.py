@@ -115,8 +115,32 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
         "--index",
         env=env,
     )
+    materialize_submodules(root, checkout)
     git(checkout, "update-ref", "--no-deref", "HEAD", head)
     return ancestor, head
+
+
+def materialize_submodules(root: Path, checkout: Path) -> None:
+    for entry in git(checkout, "ls-files", "--stage", "-z").split(b"\0"):
+        if not entry.startswith(b"160000 "):
+            continue
+        metadata, raw_path = entry.split(b"\t", 1)
+        path = os.fsdecode(raw_path)
+        module = root / path
+        sha = metadata.split()[1].decode()
+        try:
+            if not (module / ".git").exists() or module.resolve() != root.resolve() / path:
+                raise ValueError("local checkout unavailable")
+            if (
+                Path(os.fsdecode(source_git(module, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve()
+                != module.resolve()
+            ):
+                raise ValueError("local submodule checkout could not be selected")
+            destination = checkout / path
+            destination.rmdir()  # checkout-index creates an empty gitlink directory.
+            snapshot(module, destination, sha, sha)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"Cannot materialize submodule {path} at {sha}: {exc}") from exc
 
 
 def review_local(target: str | None, base: str | None, output: Path) -> None:

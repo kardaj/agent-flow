@@ -64,6 +64,19 @@ def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> N
     assert w.json(*command)["findings"] == []
 
 
+def test_existing_comment_reference_and_incomplete_scan(tmp_path):
+    w = WorkflowWorkspace(tmp_path)
+    source = "module.py"
+    comment = "# docs/old.md: see details\n"
+    (w.source / source).write_text(comment + "if True:\n    pass\n  pass\n# docs/later.md\n")
+    w.docs_baseline("HEAD", "b" * 40, {source: comment}, [source])
+    report = json.loads(w.run("agent", "validate", "docs", "--base", "HEAD", ok=False).stdout)
+    assert [(f["kind"], f["introduced"], f["blocking"]) for f in report["findings"]] == [
+        ("comment", False, True),
+        ("scan_error", True, True),
+    ]
+
+
 def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -> None:
     w = WorkflowWorkspace(tmp_path)
     old = {

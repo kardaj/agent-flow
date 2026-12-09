@@ -712,6 +712,42 @@ def test_a_first_watch_waits_for_a_push_when_the_remote_head_lacks_the_local_wor
     assert f"Found new head {H1}" not in result.stderr
 
 
+def test_watch_waits_for_push_after_activity_append_failure(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.pushed_pull_request()
+    world.checkout["status"] = [" M source.txt"]
+    world.world.save()
+    clock = FakeClock()
+    clock.at(1, lambda: world.push(REPO, "feature", H2))
+    result = world.watch(clock, activity_file=FailingActivityFile("append"))
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["head"] == H2
+    assert "test log write failed" in result.stderr
+
+
+def test_watch_logs_to_original_workbook_after_brief_is_archived(world):
+    previous = world.world.reviewed_brief("previous")
+    world.run("agent", "implement", str(previous))
+    replacement = world.world.reviewed_brief("replacement")
+    current = Path(world.paths["current"]) / "WORKBOOK.md"
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    new_contents = []
+
+    def replace_brief():
+        world.run("agent", "implement", str(replacement), "--archive-current")
+        new_contents.append(current.read_bytes() if current.exists() else None)
+
+    clock.at(1, replace_brief)
+    clock.at(2, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="success"))
+    assert world.report(clock)["head"] == H1
+    assert [current.read_bytes() if current.exists() else None] == new_contents
+    (archived,) = (Path(world.paths["done"]).parent / "archived" / previous.stem).glob("*/WORKBOOK.md")
+    assert "Started." in archived.read_text()
+    assert f"checks_finished, head {H1}" in archived.read_text()
+
+
 def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_report(world: WatchWorld) -> None:
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")

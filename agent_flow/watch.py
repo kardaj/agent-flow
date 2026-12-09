@@ -28,6 +28,15 @@ from agent_flow.storage import digest, local_lock, normalize_remote, read_json, 
 if TYPE_CHECKING:
     from agent_flow.workspace_context import WorkspaceContext
 
+
+@dataclass(frozen=True)
+class WaitingForPush:
+    head: str
+
+    def __str__(self) -> str:
+        return f"Waiting for a push: local work is not in {self.head}"
+
+
 SCHEMA_VERSION = 2
 WORKSPACE_SCHEMA_VERSION = 3
 ERROR_CODE = "watch_failed"
@@ -245,7 +254,7 @@ class Watch:
         git: SubprocessGitAdapter,
         github: GitHubAdapter,
         clock: Clock,
-        progress: Callable[[str], None],
+        progress: Callable[[str | WaitingForPush], None],
     ) -> None:
         self.paths = paths
         self.git = git
@@ -322,7 +331,7 @@ class Watch:
             raise WatchError(str(exc)) from exc
         if adopted:
             return None
-        self.progress(f"Waiting for a push: local work is not in {remote}")
+        self.progress(WaitingForPush(remote))
         return remote
 
     def _poll(
@@ -539,7 +548,7 @@ class WorkspaceWatch:
         workspace: WorkspaceContext,
         github: GitHubAdapter,
         clock: Clock,
-        progress: Callable[[str], None],
+        progress: Callable[[str | WaitingForPush], None],
     ) -> None:
         self.paths = paths
         self.workspace = workspace

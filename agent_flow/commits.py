@@ -20,6 +20,7 @@ from agent_flow.workspaces import require_member_checkout
 class CommitTarget:
     checkout: CheckoutInfo
     remote: str | None
+    authorized_repository: Repository | None = None
 
 
 @dataclass(frozen=True)
@@ -68,10 +69,13 @@ def preflight(
         raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
     if not publish:
         return CommitTarget(checkout, None)
-    return CommitTarget(checkout, _publish_remote(checkout, repository, agent_operation=agent_operation))
+    remote = _publish_remote(checkout, repository)
+    target = CommitTarget(checkout, remote, repository if agent_operation else None)
+    verify_push_destination(target)
+    return target
 
 
-def _publish_remote(checkout: CheckoutInfo, repository: Repository, *, agent_operation: bool) -> str:
+def _publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
     branch = checkout.branch
     name = repository.key
     git = SubprocessGitAdapter(checkout.root)
@@ -83,11 +87,22 @@ def _publish_remote(checkout: CheckoutInfo, repository: Repository, *, agent_ope
         remote = next(iter(checkout.remotes))
     if remote is None or remote not in checkout.remotes:
         raise ValueError(f"{name}: branch {branch!r} has no usable configured remote or sole remote")
-    if agent_operation:
-        urls = git.push_urls(remote)
-        if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
-            raise ValueError(f"{name}: push destination for {remote!r} must match the catalog repository")
     return remote
+
+
+def verify_push_destination(target: CommitTarget) -> None:
+    if repository := target.authorized_repository:
+        assert target.remote is not None
+        urls = SubprocessGitAdapter(target.checkout.root).push_urls(target.remote)
+        if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
+            raise ValueError(
+                f"{repository.key}: push destination for {target.remote!r} must match the catalog repository"
+            )
+
+
+def push_commit(target: CommitTarget, writer: GitWriter) -> None:
+    verify_push_destination(target)
+    writer.push(target.checkout.root, target.checkout.branch, target.remote)
 
 
 def make_commit(
@@ -223,7 +238,7 @@ def _push_members(
             git = SubprocessGitAdapter(checkout.root)
             if name in committed or git.has_unpushed(checkout.branch, target.remote):
                 step = _publication_step("pushed", target)
-                writer.push(checkout.root, checkout.branch, target.remote)
+                push_commit(target, writer)
                 outcomes[name].append(step)
         except (OSError, ValueError, RuntimeError) as exc:
             outcomes[name].append(PublicationStep("push failed", diagnostic=str(exc)))

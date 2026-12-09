@@ -53,8 +53,10 @@ class ReviewGitHub:
 
     def __init__(self, login="test-user"):
         self.login = login
+        self.thread_reads = 0
         self.writes = []
         self.thread = {
+            "id": "T",
             "isResolved": False,
             "viewerCanResolve": True,
             "comments": {"nodes": [{"databaseId": 11, "body": "Original discussion"}]},
@@ -68,6 +70,7 @@ class ReviewGitHub:
         if query.startswith("query ReviewPublisher"):
             return {"viewer": {"login": self.login}}
         if query.startswith("query "):
+            self.thread_reads += 1
             return {"node": self.thread}
         self.writes.append(("graphql", query, variables))
         self.thread["isResolved"] = True

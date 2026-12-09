@@ -299,18 +299,23 @@ agent_workspace_commands.add_command(workspace_add)
 @click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
 def commit_command(force: bool) -> None:
     """Commit staged changes with a generated subject, staging all if needed."""
-    _commit_changes(force=force, publish=False)
+    _commit_changes(force=force, publish=False, agent_operation=False)
 
 
 @cli.command("commit-and-publish")
 @click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
 def commit_and_publish(force: bool) -> None:
     """Commit changes and push the branch without force."""
-    _commit_changes(force=force, publish=True)
+    _commit_changes(force=force, publish=True, agent_operation=False)
 
 
 def _commit_changes(
-    *, force: bool, publish: bool, config: ProjectConfig | None = None, record: Callable[[str], None] | None = None
+    *,
+    force: bool,
+    publish: bool,
+    agent_operation: bool,
+    config: ProjectConfig | None = None,
+    record: Callable[[str], None] | None = None,
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git_write import SubprocessGitWriter
@@ -320,7 +325,6 @@ def _commit_changes(
     from agent_flow.workspace_records import select_workspace
     from agent_flow.workspaces import locked_workspace
 
-    agent_operation = record is not None
     catalog = require_catalog() if agent_operation else load_catalog()
     if config is None:
         workspace = select_workspace(Path.cwd(), OPTIONS.get().workspace)
@@ -351,19 +355,31 @@ def _commit_changes(
         if not outcomes:
             click.echo("Nothing to commit.")
         return
-    _commit_checkout(config.paths.root if config else Path.cwd(), catalog, force=force, publish=publish, record=record)
+    _commit_checkout(
+        config.paths.root if config else Path.cwd(),
+        catalog,
+        force=force,
+        publish=publish,
+        agent_operation=agent_operation,
+        record=record,
+    )
 
 
 def _commit_checkout(
-    root: Path, catalog: Catalog | None, *, force: bool, publish: bool, record: Callable[[str], None] | None
+    root: Path,
+    catalog: Catalog | None,
+    *,
+    force: bool,
+    publish: bool,
+    agent_operation: bool,
+    record: Callable[[str], None] | None,
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git import SubprocessGitAdapter
     from agent_flow.adapters.git_write import SubprocessGitWriter
-    from agent_flow.commits import make_commit, preflight, require_checkout
+    from agent_flow.commits import make_commit, preflight, push_commit, require_checkout
 
     writer = SubprocessGitWriter()
-    agent_operation = record is not None
     checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
     if record:
@@ -383,7 +399,7 @@ def _commit_checkout(
         if record:
             head = SubprocessGitAdapter(checkout.root).ref("HEAD")
             record(f"{'Committed' if subject else 'Reusing local commit'} {head}. Pushing to {target.remote}.")
-        writer.push(checkout.root, checkout.branch, target.remote)
+        push_commit(target, writer)
         if record:
             record(f"Pushed {head} to {target.remote}/{checkout.branch}.")
 
@@ -764,7 +780,7 @@ def agent_commit_and_publish(target: Path | None) -> None:
                 except OSError as exc:
                     click.echo(f"Could not record publication activity: {exc}", err=True)
 
-            _commit_changes(force=False, publish=True, config=config, record=log)
+            _commit_changes(force=False, publish=True, agent_operation=True, config=config, record=log)
             completed = True
     except OSError as exc:
         if not completed:
@@ -1844,16 +1860,26 @@ def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> N
 def agent_watch(target: Path | None) -> None:
     """Wait for checks on a newly pushed head, new PR comments, or a merge or close, then print one JSON summary."""
     from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.watch import ERROR_CODE, SCHEMA_VERSION, WORKSPACE_SCHEMA_VERSION, Watch, WorkspaceWatch
+    from agent_flow.watch import (
+        ERROR_CODE,
+        SCHEMA_VERSION,
+        WORKSPACE_SCHEMA_VERSION,
+        WaitingForPush,
+        Watch,
+        WorkspaceWatch,
+    )
 
     adapters = _adapters()
     schema = SCHEMA_VERSION
     report: dict[str, Any] | None = None
 
-    def progress(message: str) -> None:
-        click.echo(message, err=True)
-        if message.startswith("Waiting for a push:"):
-            record(message)
+    def progress(message: str | WaitingForPush) -> None:
+        click.echo(str(message), err=True)
+        if isinstance(message, WaitingForPush):
+            try:
+                record(str(message))
+            except OSError as exc:
+                click.echo(f"Could not record watch activity: {exc}", err=True)
 
     try:
         config = _config()

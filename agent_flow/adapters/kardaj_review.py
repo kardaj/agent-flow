@@ -176,9 +176,10 @@ def run_github_mode(
             publisher.github_api = lambda repository: client
             # The shared CI publisher also maintains a PR-body note. Local reviews only manage threads.
             publisher.publish_code_review_note = lambda api, configuration, review: False
-            preview.allow_manual_resolution(publisher)
             if "APPROVED_PLAN" in os.environ:
                 preview.guard(publisher, client, json.loads(Path(os.environ["APPROVED_PLAN"]).read_text()))
+            else:
+                preview.allow_manual_resolution(publisher)
             publisher.main()
         return
     if mode != "review":

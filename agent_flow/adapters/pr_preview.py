@@ -95,11 +95,19 @@ def resolution_action(publisher: Any, config: Any, thread: dict, thread_id: str,
     }
 
 
-def allow_manual_resolution(publisher: Any) -> None:
+def allow_manual_resolution(publisher: Any, approved: dict | None = None) -> None:
     original = publisher.resolve_thread
 
     def resolve(api: Any, config: Any, thread_id: str, *, reason: str, post_reply: bool) -> bool:
         thread = publisher.fetch_thread(api, thread_id)
+        if approved is not None:
+            if thread["isResolved"]:
+                return False
+            expected = approved.get(thread_id, {})
+            if discussion_digest(thread) != expected.get("digest") or thread.get("viewerCanResolve") is not (
+                expected.get("kind") == "resolve"
+            ):
+                raise ValueError("The thread changed. Generate a fresh preview.")
         if thread.get("viewerCanResolve") is not False:
             if type(thread.get("viewerCanResolve")) is not bool:
                 raise ValueError(f"Missing GitHub resolution capability for thread {thread_id}")
@@ -226,18 +234,5 @@ def guard(publisher: Any, client: Any, changes: list[dict]) -> None:
             raise ValueError("Unexpected thread resolution. Generate a fresh preview.")
         return graphql(query, variables)
 
-    original = publisher.resolve_thread
-
-    def checked_resolution(api: Any, config: Any, thread_id: str, **kwargs: Any) -> bool:
-        current = publisher.fetch_thread(api, thread_id)
-        if current["isResolved"]:
-            return False
-        expected = resolutions.get(thread_id, {})
-        if discussion_digest(current) != expected.get("digest") or current.get("viewerCanResolve") is not (
-            expected.get("kind") == "resolve"
-        ):
-            raise ValueError("The thread changed. Generate a fresh preview.")
-        return original(api, config, thread_id, **kwargs)
-
     client.rest, client.graphql = checked_rest, checked_graphql
-    publisher.resolve_thread = checked_resolution
+    allow_manual_resolution(publisher, resolutions)

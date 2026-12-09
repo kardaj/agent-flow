@@ -89,9 +89,25 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
 
 
 @pytest.fixture
-def saved_publication(tmp_path, monkeypatch):
+def saved_publication(tmp_path, monkeypatch, request):
     github = ReviewGitHub()
+    github.thread["viewerCanResolve"] = getattr(request, "param", True)
     mutation = "mutation ResolveReviewThread"
+
+    def resolve(api, cfg, thread_id, *, reason, post_reply):
+        body = publisher.signed_addressed_body(
+            f"✅ Resolved in `{cfg.head_sha[:7]}`.\n\n{reason}",
+            repository=cfg.repository,
+            pull_request=11,
+            review_key=cfg.review_key,
+            base_sha=cfg.base_sha,
+            head_sha=cfg.head_sha,
+            thread_id=thread_id,
+            root_comment_id=11,
+        )
+        api.rest("POST", "/repos/test-org/test-project/pulls/11/comments/11/replies", {"body": body})
+        return api.graphql(mutation, {"threadID": thread_id})
+
     publisher = SimpleNamespace(
         render_finding_body=str,
         current_range_comment_concerns=lambda comments, config: comments,
@@ -100,10 +116,16 @@ def saved_publication(tmp_path, monkeypatch):
         fetch_thread=lambda api, thread_id: api.graphql("query ReviewThread", {"id": thread_id})["node"],
         verify_thread_ownership=lambda thread, config: None,
         has_addressed_reply=lambda *args: False,
-        resolve_thread=lambda api, cfg, thread_id, **kwargs: api.graphql(mutation, {"threadID": thread_id}),
+        resolve_thread=resolve,
+        require_current_range=lambda api, cfg: None,
     )
     config = SimpleNamespace(
-        head_sha="123456789", review_key="code", repository="test-org/test-project", pull_request_number=11
+        head_sha="1" * 40,
+        base_sha="2" * 40,
+        signing_private_key="",
+        review_key="code",
+        repository="test-org/test-project",
+        pull_request_number=11,
     )
     preview = pr_preview.PreviewAPI(github, config, [])
     review_path = "/repos/test-org/test-project/pulls/11/reviews"
@@ -126,30 +148,53 @@ def saved_publication(tmp_path, monkeypatch):
     def publish(operation):
         publisher.main = lambda: operation(publisher.github_api(config.repository), publisher)
         kardaj_review.run_github_mode(
-            "publish", config.repository, SimpleNamespace(), publisher, github, personal_review, pr_preview
+            "publish",
+            config.repository,
+            SimpleNamespace(comment_nodes=lambda thread: thread["comments"]["nodes"]),
+            publisher,
+            github,
+            personal_review,
+            pr_preview,
         )
 
     return github, config, publish
 
 
+@pytest.mark.parametrize("saved_publication", [True, False], indirect=True)
 def test_saved_publication_sends_approved_comment_reply_and_resolution(saved_publication):
     github, config, publish = saved_publication
     comments = {"comments": [{"path": "source.py", "side": "RIGHT", "line": 2, "body": "Original finding"}]}
-    reply = {"body": "✅ Resolved in `1234567`.\n\nFixed."}
+    allowed = github.thread["viewerCanResolve"]
+    reply = "✅ Resolved" if allowed else "Addressed"
     path = "/repos/test-org/test-project/pulls/11"
 
     def send(api, publisher):
+        finding = comments["comments"][0]
+        finding["body"] = publisher.signed_finding_body(
+            finding["body"],
+            repository=config.repository,
+            pull_request=11,
+            review_key=config.review_key,
+            base_sha=config.base_sha,
+            head_sha=config.head_sha,
+            path=finding["path"],
+            side=finding["side"],
+            line=finding["line"],
+        )
         api.rest("POST", path + "/reviews", comments)
-        api.rest("POST", path + "/comments/11/replies", reply)
         publisher.resolve_thread(api, config, "T", reason="Fixed.", post_reply=True)
 
     publish(send)
-    assert github.writes == [
-        ("POST", path + "/reviews", comments),
-        ("POST", path + "/comments/11/replies", reply),
-        ("graphql", "mutation ResolveReviewThread", {"threadID": "T"}),
-    ]
-    assert github.thread["isResolved"]
+    comment, addressed, *mutations = github.writes
+    assert comment == ("POST", path + "/reviews", comments)
+    assert personal_review.MARKER.search(comment[2]["comments"][0]["body"])[1] == "finding"
+    assert addressed[:2] == ("POST", path + "/comments/11/replies")
+    body = addressed[2]["body"]
+    assert personal_review.MARKER.search(body)[1] == "addressed"
+    assert personal_review.MARKER.sub("", body) == f"{reply} in `1111111`.\n\nFixed."
+    assert mutations == ([("graphql", "mutation ResolveReviewThread", {"threadID": "T"})] if allowed else [])
+    assert github.thread["isResolved"] == allowed
+    assert github.thread_reads == 2  # Preview and publication.
 
 
 def test_saved_publication_refuses_unapproved_comment(saved_publication):
@@ -340,13 +385,21 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch, isolated_gi
     (repo / "deleted").touch()
     git("add", ".")
     git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "base")
+    merge_base = git("rev-parse", "HEAD").decode().strip()
     git("switch", "-qc", "feature")
+    if branch:
+        with (repo / "agent-flow.config").open("a") as stream:
+            stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
+        (repo / "guide.md").write_text("Feature testing rules")
     (repo / "feature").write_text("committed")
-    git("add", "feature")
+    git("add", ".")
     git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "feature")
     requested_head = git("rev-parse", "feature").decode().strip()
     if branch:
         git("switch", "-q", "main")
+        (repo / "base-only").touch()
+        git("add", "base-only")
+        git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "advance base")
     (repo / "feature").write_text("staged")
     git("add", "feature")
     (repo / "feature").write_text("working")
@@ -374,6 +427,9 @@ def prompt_file_for_review(key):
     return key
 def prepare_review(config):
     assert config.pull_request_number == 0
+    if config.review_key == "codex-test-design-review":
+        assert config.canonical_docs == ("guide.md",)
+        assert (config.repository_root / "guide.md").read_text() == "Feature testing rules"
     if os.environ["TARGET_KIND"] == "branch":
         assert config.head_sha == os.environ["REQUESTED_HEAD"]
     assert config.base_sha == os.environ["REQUESTED_BASE"]
@@ -385,7 +441,12 @@ def prepare_review(config):
     assert json.loads((root / "threads.json").read_text()) == {"threads": [], "resolved_threads": []}
     diff = subprocess.check_output(["git", "diff", config.base_sha, config.head_sha], cwd=config.repository_root)
     assert (b"+committed" if os.environ["TARGET_KIND"] == "branch" else b"+working") in diff
+    assert b"base-only" not in diff
+    if config.review_key == "codex-test-design-review":
+        assert json.loads((root / "metadata.json").read_text())["canonical_documents"] == ["guide.md"]
     (root / "review.diff").write_bytes(diff)
+def parse_canonical_docs(value, key):
+    return tuple(value.splitlines())
 def finalize_review(config):
     pass
 """)
@@ -437,7 +498,7 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "TARGET_KIND": "branch" if branch else "working",
         "REQUESTED_HEAD": requested_head,
-        "REQUESTED_BASE": git("rev-parse", "main").decode().strip(),
+        "REQUESTED_BASE": merge_base,
         "PR_NUMBER": "99",
     }
     result = subprocess.run(
@@ -455,13 +516,38 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
     saved = Path(shutil.move(str(preview.parent), tmp_path / "saved"))
     assert saved.stat().st_mode & 0o077 == 0
     preview_text = (saved / "preview.md").read_text()
-    assert preview_text.count("No findings.") == 2
+    assert preview_text.count("No findings.") == (3 if branch else 2)
     assert "[P2] Feature issue" in preview_text
     expected_path = "feature" if branch else "fresh file"
     assert f"`{expected_path}` · RIGHT line 1" in preview_text
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
     assert git("status", "--porcelain=v1") == before
     assert git("show", ":feature") == b"staged"
+
+
+def test_snapshot_materializes_selected_submodule_revision(tmp_path, isolated_git_config):
+    def git(root, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args], cwd=root
+        )
+
+    repo, module = tmp_path / "source", tmp_path / "module"
+    for path in (repo, module):
+        path.mkdir()
+        git(path, "init", "-q")
+    (module / "guide.md").write_text("selected")
+    git(module, "add", ".")
+    git(module, "commit", "-qm", "guide")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(module), "docs")
+    git(repo, "commit", "-qm", "record gitlink")
+    (repo / "docs/guide.md").write_text("later")
+    git(repo / "docs", "commit", "-qam", "later guide")
+    snapshot(repo, tmp_path / "review", "HEAD", "HEAD")
+    assert (tmp_path / "review/docs/guide.md").read_text() == "selected"
+    assert (repo / "docs/guide.md").read_text() == "later"
+    git(repo, "submodule", "deinit", "-f", "--", "docs")
+    with pytest.raises(ValueError, match="submodule.*docs"):
+        snapshot(repo, tmp_path / "unavailable", "HEAD", "HEAD")
 
 
 def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):

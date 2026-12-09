@@ -28,7 +28,7 @@ DOC_TYPES = {".md", ".markdown", ".rst"}
 LITERAL = re.compile(r"(?:[\w./-]+/[\w./-]+\.[\w-]+|[\w.-]+\.(?:md|rst|markdown))(?:#[\w-]+)?", re.I)
 COMMENT_DOC = re.compile(
     r"""(?<![^\s`"'(\[<])docs/(?:[\w.-]+/)*[\w.-]+\.(?i:markdown|md|rst)(?:#[\w-]+)?"""
-    r"""(?=$|[\s`"'\])>,;!?]|\.(?:\s|$))"""
+    r"""(?=$|[\s`"'\])>,:;!?]|\.(?:\s|$))"""
 )
 
 
@@ -36,7 +36,7 @@ COMMENT_DOC = re.compile(
 class Reference:
     line: int
     target: str
-    kind: Literal["explicit", "canonical", "literal", "comment"] = "explicit"
+    kind: Literal["explicit", "canonical", "literal", "comment", "scan_error"] = "explicit"
 
 
 @dataclass
@@ -131,9 +131,9 @@ def _python_comments(text: str) -> Page:
                 page.references.extend(
                     Reference(token.start[0], match[0], kind="comment") for match in COMMENT_DOC.finditer(token.string)
                 )
-    except (tokenize.TokenError, IndentationError, SyntaxError):
-        # A work-in-progress module may end mid-expression. Keep comments seen so far.
-        pass
+    except (tokenize.TokenError, SyntaxError) as exc:
+        line = exc.args[1][0] if isinstance(exc, tokenize.TokenError) else exc.lineno
+        page.references.append(Reference(line or 1, "", kind="scan_error"))
     return page
 
 
@@ -166,6 +166,8 @@ class Snapshot:
         return _rst(text) if name.lower().endswith(".rst") else _markdown(text)
 
     def issue(self, source: str, ref: Reference) -> str | None:
+        if ref.kind == "scan_error":
+            return "incomplete Python comment scan"
         url = urlsplit(ref.target)
         if url.scheme or url.netloc:
             return None

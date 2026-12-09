@@ -56,6 +56,9 @@ if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
   printf 'Error: test provider unavailable\n' >&2
   exit 2
 fi
+if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
+  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
+fi
 if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
   printf 'changed during generation\n' > tracked
   git add tracked
@@ -261,6 +264,20 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     assert [git(remote, "show-ref") for remote in remotes] == original_refs
     assert git(repo, "diff", "--cached") == ""
     git(repo, "config", "--unset-all", "remote.origin.pushurl")
+    fetch_url = git(repo, "config", "remote.origin.url")
+    other_url = "ssh://git@github.com/example/other.git"
+    rewrite = f"url.{other_url}.pushInsteadOf"
+    git(repo, "config", rewrite, fetch_url)
+    assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert git(repo, "diff", "--cached") == ""
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "config", "--unset", rewrite)
+    with monkeypatch.context() as generator:
+        generator.setenv("TEST_CHANGE_PUSH_URL", other_url)
+        assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "config", "--unset", "remote.origin.pushurl")
     # A failed transport leaves the reviewed commit local. Retry from a clean checkout.
     with monkeypatch.context() as failed_transport:
         failed_transport.setenv("GIT_SSH_COMMAND", "false")
@@ -414,8 +431,14 @@ def test_invalid_catalog_refuses_workspace_creation_before_writes(
     assert not (operator.parent / "personal-work").exists()
 
 
-def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(workspace_root: Path) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(
+    workspace_root: Path, nested, monkeypatch
+) -> None:
     parent = workspace_root.parent
+    if nested:
+        workspace_root = parent / "personal-work/workspaces"
+        monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(workspace_root))
     # Keep the second remote URL valid but make its catalog trunk unavailable.
     catalog = parent / "repos.toml"
     original = catalog.read_text()
@@ -428,6 +451,11 @@ def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(work
     git(parent / "api.git", "branch", "feature/rollback", "develop")
     assert "already exists on the remote" in flow(parent, *args, ok=False).stderr
     assert not (workspace_root / "rollback").exists()
+    assert not (parent / "personal-work/workspaces/rollback").exists()
+    git(parent / "api.git", "branch", "-D", "feature/rollback")
+    flow(parent, *args)
+    checkout = workspace_root / "rollback"
+    assert ((checkout / "clones" if nested else checkout) / "library/.git").exists()
 
 
 def test_add_promotes_reference_without_losing_edits_and_clones_members(workspace_root: Path) -> None:
