@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_flow.adapters import PROVIDERS
 from agent_flow.defaults import REVIEW
 from agent_flow.project import Project
 
@@ -1223,6 +1224,14 @@ PROTECTED_CASES += [
 
 
 @pytest.mark.parametrize(("provider", "extra_args"), PROTECTED_CASES)
+def test_provider_refuses_protected_review_arguments(provider: str, extra_args: list[str]) -> None:
+    with pytest.raises(ValueError, match="conflicts with the review invocation"):
+        PROVIDERS[provider].review_args(extra_args, "test-model", None)
+
+
+@pytest.mark.parametrize(
+    ("provider", "extra_args"), [("codex", ["--sandbox", "read-only"]), ("claude", ["--permission-mode=plan"])]
+)
 def test_protected_review_options_are_rejected_before_truncation(
     review_project: Path, provider: str, extra_args: list[str]
 ) -> None:

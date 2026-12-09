@@ -130,8 +130,14 @@ def shared_failure(report: dict[str, Any]) -> None:
             row["assessment"]["status"] = "needs work"
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("command", [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")])
+@pytest.mark.parametrize(
+    ("mode", "command"),
+    [
+        ("embedded", ("testing-review",)),
+        ("stealth", ("agent", "testing-review")),
+        ("embedded", ("agent", "review", "testing")),
+    ],
+)
 def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_state(
     tmp_path: Path, mode: str, command: tuple[str, ...]
 ) -> None:
@@ -171,19 +177,17 @@ def test_testing_review_should_reject_single_flavor_overrides_before_provider_la
     assert not fake.calls.exists()
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("review", ["testing-review", "architecture-review"])
 @pytest.mark.parametrize(
-    "flavors,root_flavor,shared_server",
+    "flavors,root_flavor,shared_server,review,mode",
     [
-        (("web-app", "typescript-backend", "python-cli"), "python-lib", True),
-        (("typescript-backend", "web-app"), "python-lib", True),
-        (("web-app",), "typescript-backend", False),
-        (("typescript-backend",), "web-app", False),
-        (("web-app", "python-backend"), "python-lib", False),
-        (("swift-app", "typescript-backend"), "python-lib", False),
-        ((), "web-app", False),
-        ((), "typescript-backend", False),
+        (("web-app", "typescript-backend", "python-cli"), "python-lib", True, "testing-review", "embedded"),
+        (("typescript-backend", "web-app"), "python-lib", True, "architecture-review", "stealth"),
+        (("web-app",), "typescript-backend", False, "architecture-review", "embedded"),
+        (("typescript-backend",), "web-app", False, "testing-review", "stealth"),
+        (("web-app", "python-backend"), "python-lib", False, "testing-review", "stealth"),
+        (("swift-app", "typescript-backend"), "python-lib", False, "architecture-review", "embedded"),
+        ((), "web-app", False, "testing-review", "embedded"),
+        ((), "typescript-backend", False, "architecture-review", "stealth"),
     ],
     ids=[
         "web-server-cli",

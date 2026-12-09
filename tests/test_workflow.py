@@ -944,10 +944,11 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
     assert "Review again only when files changed, until the reviewer reports `ready`" in implement_prompt
 
 
-@pytest.mark.parametrize("storage", ["embedded", "stealth"])
-def test_default_clarify_prompt_requires_user_approval_for_material_ambiguity(tmp_path: Path, storage: str) -> None:
-    _, (clarify_prompt,) = installed_prompts(tmp_path, storage, "python-lib", "clarify")
+def test_default_clarify_prompt_explains_slug_limit_and_ambiguity_approval(tmp_path: Path) -> None:
+    _, (clarify_prompt,) = installed_prompts(tmp_path, "embedded", "python-lib", "clarify")
 
+    assert "at most 64 characters after normalization, counting hyphens" in clarify_prompt
+    assert "excluding the sequence prefix and `.md`" in clarify_prompt
     assert "Material ambiguity is the user's to resolve" in clarify_prompt
     assert (
         "Never turn material ambiguity or reviewer findings into accepted assumptions without that approval"

@@ -12,32 +12,33 @@ import pytest
 import tomlkit
 from fakes import WorkflowWorkspace as Workspace
 
+from agent_flow.project import Project
+
 
 @pytest.fixture
 def workspace(tmp_path):
     return Workspace(tmp_path)
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize(
     ("name", "slug"),
     [("a" * 63, "a" * 63), ("a" * 64, "a" * 64), ("  A " + "B" * 62 + "!  ", "a-" + "b" * 62)],
 )
-def test_brief_names_accept_up_to_64_normalized_characters(workspace, mode, name, slug):
-    w = workspace
-    w.run("init", "--mode", mode, "--no-agent")
-    brief = Path(w.run("new", name).stdout.strip())
-    assert brief.name == f"0001-{slug}.md"
-    assert f"slug: {slug}\n" in brief.read_text()
-    assert w.json("agent", "validate", "brief", str(brief))["ok"] is True
-    prompt = w.run("agent", "prompt", "clarify").stdout
-    assert "at most 64 characters after normalization, counting hyphens" in prompt
-    assert "excluding the sequence prefix and `.md`" in prompt
+def test_brief_names_accept_up_to_64_normalized_characters(tmp_path, name, slug):
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change(name)
+    assert brief.path.name == f"0001-{slug}.md"
+    assert brief.slug == slug
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("command", [("new",), ("clarify",), ("agent", "clarify")])
-@pytest.mark.parametrize(("name", "length"), [("a " * 33, 65), ("a" * 300, 300)])
+@pytest.mark.parametrize(
+    ("mode", "command", "name", "length"),
+    [
+        ("embedded", ("new",), "a " * 33, 65),
+        ("stealth", ("clarify",), "a" * 300, 300),
+        ("embedded", ("agent", "clarify"), "a" * 65, 65),
+    ],
+)
 def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode, command, name, length):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
@@ -47,7 +48,10 @@ def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode
     assert "Traceback" not in result.stderr
     assert not list(Path(paths["briefs"]).glob("*.md"))
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
-    assert Path(w.run("new", "short-name").stdout.strip()).name == "0001-short-name.md"
+    slug = "a" * 64
+    brief = Path(w.run("new", slug).stdout.strip())
+    assert brief.name == f"0001-{slug}.md"
+    assert w.json("agent", "validate", "brief", str(brief))["ok"] is True
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

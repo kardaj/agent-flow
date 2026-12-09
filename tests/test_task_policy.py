@@ -13,6 +13,8 @@ from test_architecture_review import assessment as architecture_assessment
 from test_reviews import alignment_report
 from test_testing_review import assessment
 
+from agent_flow.defaults import ModelDefaults, codex_task_selection
+
 TASKS = {
     "BRIEF": [("agent", "review", "brief"), ("agent", "gate", "review", "--gate", "brief-review")],
     "IMPLEMENTATION": [
@@ -123,20 +125,27 @@ def test_task_aliases_use_fixed_alignment_or_complete_overrides_and_unset_restor
             assert rendered.returncode == 0 and rendered.stdout.rstrip() in prompt
 
 
-@pytest.mark.parametrize("task", OVERRIDES)
 @pytest.mark.parametrize(
     "value",
     ["", " ", "gpt-6-luna", ":high", "model:", "model:high:", "model:high:fast:extra", "model:unknown", "model::fast"],
 )
+def test_model_selection_rejects_malformed_overrides(value: str) -> None:
+    with pytest.raises(ValueError, match=r"AGENT_FLOW_CODEX_TESTING_REVIEW: expected model:effort"):
+        codex_task_selection("testing-review", {"AGENT_FLOW_CODEX_TESTING_REVIEW": value})
+
+
+@pytest.mark.parametrize("task", OVERRIDES)
 def test_invalid_task_selection_fails_before_launch_or_input_and_transcript_changes(
-    policy_project: tuple[Path, StructuredReviewProvider], tmp_path: Path, task: str, value: str
+    policy_project: tuple[Path, StructuredReviewProvider], tmp_path: Path, task: str
 ) -> None:
     root, provider = policy_project
     transcript = tmp_path / "transcript.log"
     transcript.write_text("previous transcript")
     config = (root / "agent-flow.config").read_bytes()
     variable = f"AGENT_FLOW_CODEX_{task}_REVIEW"
-    result = invoke(root, *command_arguments(task, TASKS[task][1]), "-o", str(transcript), **{variable: value})
+    result = invoke(
+        root, *command_arguments(task, TASKS[task][1]), "-o", str(transcript), **{variable: "model:unknown"}
+    )
     assert result.returncode != 0
     assert variable in result.stderr and "model:effort[:tier]" in result.stderr
     assert not provider.args.exists()
@@ -200,8 +209,15 @@ def test_owner_launch_ignores_malformed_codex_task_environment(
 
 
 @pytest.mark.parametrize("effort", ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
+def test_model_selection_accepts_supported_efforts(effort: str) -> None:
+    selection = codex_task_selection(
+        "testing-review", {"AGENT_FLOW_CODEX_TESTING_REVIEW": f" future-model : {effort} : fast "}
+    )
+    assert selection == ModelDefaults("future-model", effort, "fast")
+
+
 def test_uninitialized_testing_accepts_effort_and_whitespace_without_creating_files(
-    policy_project: tuple[Path, StructuredReviewProvider], tmp_path: Path, effort: str
+    policy_project: tuple[Path, StructuredReviewProvider], tmp_path: Path
 ) -> None:
     _, provider = policy_project
     root = tmp_path / "uninitialized"
@@ -213,10 +229,10 @@ def test_uninitialized_testing_accepts_effort_and_whitespace_without_creating_fi
         "testing-review",
         "--flavor",
         "python-lib",
-        AGENT_FLOW_CODEX_TESTING_REVIEW=f" future-model : {effort} : fast ",
+        AGENT_FLOW_CODEX_TESTING_REVIEW=" future-model : persistent : fast ",
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert_selection(provider, "future-model", effort, "fast")
+    assert_selection(provider, "future-model", "persistent", "fast")
     assert json.loads(result.stdout)["reviewer"]["model"] == "future-model"
     assert list(root.iterdir()) == []
 
