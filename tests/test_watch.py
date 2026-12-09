@@ -150,6 +150,8 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
     validation = world.world.json("agent", "workbook", "validate")
     assert not validation["ok"]
     assert "workbook_entry_incomplete" in {error["code"] for error in validation["errors"]}
+    assert any("Follow-Ups" in error["message"] for error in validation["errors"])
+    assert any("Follow-Ups" in error["message"] for error in validation["errors"])
     assert json.loads(result.stdout) == {
         "schema_version": 2,
         "status": "checks_finished",
@@ -1321,21 +1323,35 @@ def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(wo
 
 @pytest.mark.parametrize("fail_at", ["append", "close"])
 def test_watch_delivers_completed_report_after_activity_io_failure(world, monkeypatch, fail_at):
-    @contextmanager
-    def failing_activity(*args):
-        def append(message):
-            if fail_at == "append" and "checks_finished" in message:
-                raise OSError("test log write failed")
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
 
-        yield append
+    @contextmanager
+    def failing_writer(path):
+        with path.open("a") as file:
+
+            class Writer:
+                writes = 0
+
+                def write(self, message):
+                    self.writes += 1
+                    if fail_at == "append" and self.writes == 2:
+                        raise OSError("test log write failed")
+                    return file.write(message)
+
+                def flush(self):
+                    file.flush()
+
+            yield Writer()
         if fail_at == "close":
             raise OSError("test log close failed")
 
-    monkeypatch.setattr("agent_flow.cli.activity", failing_activity)
+    monkeypatch.setattr("agent_flow.activity._open_activity", failing_writer)
     world.pushed_pull_request()
     result = world.watch(FakeClock(), CODEX_THREAD_ID="test-thread")
     assert result.exit_code == 0, result.stderr
     report = json.loads(result.stdout)
     assert report["status"] == "checks_finished" and report["head"] == H1
     assert "activity" in result.stderr.lower() and "test log" in result.stderr
-    assert "Queued the summary" in result.stderr
+    assert world.codex.calls() == [
+        ["queue", "--thread", "test-thread", "--message", result.stdout.rstrip("\n"), "--resume"]
+    ]

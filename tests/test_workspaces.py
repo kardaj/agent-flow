@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -478,6 +479,61 @@ def test_agent_workspace_checks_all_writable_members_before_staging(workspace_ro
     assert "does not match" in flow(root, "agent", "commit-and-publish", ok=False).stderr
     assert git(library, "diff", "--cached") == ""
     assert not (operator.parent / "test-attempts").exists()
+
+
+@pytest.mark.parametrize("member_scope,log_failure", [(True, False), (False, False), (False, True)])
+def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member_scope, log_failure):
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    branch = git(library, "branch", "--show-current")
+    for member in (library, api):
+        git(
+            member,
+            "config",
+            "--global",
+            "--unset-all",
+            f"url.{workspace_root.parent / (member.name + '.git')}.insteadOf",
+        )
+        (member / "tracked").write_text(member.name)
+    ssh = workspace_root.parent / "test-ssh"
+    ssh.write_text(
+        '#!/bin/sh\ncase "$*" in\n*example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n*example/api.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/api.git" ;;\n*) exit 1 ;;\nesac\n'
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    git(api, "add", "tracked")
+    sibling = (
+        git(api, "rev-parse", "HEAD"),
+        git(api, "diff", "--cached"),
+        remote_branches(workspace_root.parent / "api.git"),
+    )
+    if log_failure:
+
+        @contextmanager
+        def faulty_activity(*args):
+            def record(message):
+                raise OSError("test log write failed")
+
+            yield record
+
+        monkeypatch.setattr("agent_flow.cli.activity", faulty_activity)
+        monkeypatch.chdir(library)
+        result = CliRunner().invoke(cli, ["agent", "commit-and-publish"])
+        assert result.exit_code == 0, result.exception
+        assert "test log write failed" in result.stderr
+        assert "pushed" in result.stdout
+    else:
+        flow(library, "agent", *(["--mode", "embedded"] if member_scope else []), "commit-and-publish")
+    assert remote_branches(workspace_root.parent / "library.git")[branch] == git(library, "rev-parse", "HEAD")
+    if member_scope:
+        assert (
+            git(api, "rev-parse", "HEAD"),
+            git(api, "diff", "--cached"),
+            remote_branches(workspace_root.parent / "api.git"),
+        ) == sibling
+    else:
+        assert remote_branches(workspace_root.parent / "api.git")[branch] == git(api, "rev-parse", "HEAD")
 
 
 def test_workspace_publish_refuses_unpublishable_member_before_staging_any_member(workspace_root: Path) -> None:

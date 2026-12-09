@@ -6,13 +6,17 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 from uuid import uuid4
 
 from agent_flow.executions import require_execution_branch
 from agent_flow.models import ProjectConfig
 from agent_flow.storage import check_write_paths
 from agent_flow.workflow import _ensure_workbook
+
+
+def _open_activity(path: Path) -> TextIO:
+    return path.open("a", encoding="utf-8")
 
 
 @contextmanager
@@ -38,7 +42,7 @@ def activity(config: ProjectConfig, command: str, target: Path | None) -> Iterat
     if destination.is_symlink():
         raise ValueError("activity destination cannot be a symbolic link")
     run = uuid4().hex[:12]
-    with destination.open("a", encoding="utf-8") as file:
+    with _open_activity(destination) as file:
 
         def record(message: str) -> None:
             stamp = datetime.now().astimezone().isoformat(timespec="seconds")

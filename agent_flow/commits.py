@@ -22,6 +22,18 @@ class CommitTarget:
     remote: str | None
 
 
+@dataclass(frozen=True)
+class PublicationStep:
+    status: str
+    subject: str = ""
+    sha: str | None = None
+    diagnostic: str = ""
+
+    def describe(self, *, journal: bool = False) -> str:
+        message = " ".join(filter(None, (self.status, self.subject, self.sha if journal else None)))
+        return f"{message}: {self.diagnostic}" if self.diagnostic and not journal else message
+
+
 def require_checkout(directory: Path) -> CheckoutInfo:
     checkout = SubprocessGitAdapter(directory).checkout_info()
     if checkout is None:
@@ -116,14 +128,14 @@ def workspace_commit(
     force: bool,
     publish: bool,
     agent_operation: bool = False,
-) -> tuple[dict[str, list[str]], bool]:
+) -> tuple[dict[str, list[PublicationStep]], bool]:
     targets, outcomes = _workspace_targets(
         workspace, catalog, force=force, publish=publish, agent_operation=agent_operation
     )
     committed, failed = _commit_members(targets, outcomes, writer, generator)
     if publish and failed:
         for name in targets:
-            outcomes[name].append("push skipped after commit failure")
+            outcomes[name].append(PublicationStep("push skipped after commit failure"))
     elif publish:
         failed = _push_members(targets, outcomes, committed, writer)
     return outcomes, failed
@@ -136,14 +148,14 @@ def _workspace_targets(
     force: bool,
     publish: bool,
     agent_operation: bool,
-) -> tuple[dict[str, CommitTarget], dict[str, list[str]]]:
+) -> tuple[dict[str, CommitTarget], dict[str, list[PublicationStep]]]:
     targets: dict[str, CommitTarget] = {}
-    outcomes: dict[str, list[str]] = {}
+    outcomes: dict[str, list[PublicationStep]] = {}
     for member in workspace.members:
         checkout = require_member_checkout(workspace, member)
         if member.role == "reference":
             if SubprocessGitAdapter(checkout.root).has_changes():
-                outcomes[member.name] = ["reference member has local changes, skipped"]
+                outcomes[member.name] = [PublicationStep("reference member has local changes, skipped")]
             continue
         repository = catalog.repositories.get(member.repository)
         if repository is None:
@@ -166,7 +178,7 @@ def _workspace_targets(
 
 def _commit_members(
     targets: dict[str, CommitTarget],
-    outcomes: dict[str, list[str]],
+    outcomes: dict[str, list[PublicationStep]],
     writer: GitWriter,
     generator: SubjectGenerator,
 ) -> tuple[set[str], bool]:
@@ -174,24 +186,32 @@ def _commit_members(
     failed = False
     for name, target in targets.items():
         if failed:
-            outcomes[name].append("commit skipped after earlier failure")
+            outcomes[name].append(PublicationStep("commit skipped after earlier failure"))
             continue
         try:
             subject = make_commit(target, writer, generator)
             if subject is not None:
                 committed.add(name)
-                outcomes[name].append(f"committed {subject}")
+                outcomes[name].append(_publication_step("committed", target, subject))
             else:
-                outcomes[name].append("nothing to commit")
+                outcomes[name].append(PublicationStep("nothing to commit"))
         except (OSError, ValueError, RuntimeError) as exc:
-            outcomes[name].append(f"commit failed: {exc}")
+            outcomes[name].append(PublicationStep("commit failed", diagnostic=str(exc)))
             failed = True
     return committed, failed
 
 
+def _publication_step(status: str, target: CommitTarget, subject: str = "") -> PublicationStep:
+    try:
+        sha = SubprocessGitAdapter(target.checkout.root).branch_tip(target.checkout.branch)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return PublicationStep(status, subject, diagnostic=f"could not record commit SHA: {exc}")
+    return PublicationStep(status, subject, sha)
+
+
 def _push_members(
     targets: dict[str, CommitTarget],
-    outcomes: dict[str, list[str]],
+    outcomes: dict[str, list[PublicationStep]],
     committed: set[str],
     writer: GitWriter,
 ) -> bool:
@@ -202,10 +222,11 @@ def _push_members(
         try:
             git = SubprocessGitAdapter(checkout.root)
             if name in committed or git.has_unpushed(checkout.branch, target.remote):
+                step = _publication_step("pushed", target)
                 writer.push(checkout.root, checkout.branch, target.remote)
-                outcomes[name].append("pushed")
+                outcomes[name].append(step)
         except (OSError, ValueError, RuntimeError) as exc:
-            outcomes[name].append(f"push failed: {exc}")
+            outcomes[name].append(PublicationStep("push failed", diagnostic=str(exc)))
             failed = True
     return failed
 

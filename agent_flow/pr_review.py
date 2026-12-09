@@ -310,6 +310,15 @@ def preview_markdown(meta: dict, plan: dict) -> str:
                         change["body"],
                     ]
                 )
+            elif change["kind"] == "manual":
+                lines.extend(
+                    [
+                        "",
+                        f"### Manual resolution needed for [thread]({meta['url']}#discussion_r{change['root']})",
+                        "",
+                        change["reply"] or "Leave the thread open without posting another reply.",
+                    ]
+                )
             elif change["kind"] == "resolve":
                 lines.extend(
                     [

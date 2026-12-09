@@ -60,6 +60,69 @@ class PreviewAPI:
         return {}
 
 
+def resolution_action(publisher: Any, config: Any, thread: dict, thread_id: str, reason: str, post_reply: bool) -> dict:
+    allowed = thread.get("viewerCanResolve")
+    if type(allowed) is not bool:
+        raise ValueError(f"Missing GitHub resolution capability for thread {thread_id}")
+    root = thread["comments"]["nodes"][0]["databaseId"]
+    if type(root) is not int or root <= 0:
+        raise ValueError(f"Invalid root comment ID for thread {thread_id}")
+    reply = None
+    if post_reply and not publisher.has_addressed_reply(
+        thread, config.repository, config.pull_request_number, config.review_key
+    ):
+        prefix = "✅ Resolved" if allowed else "Addressed"
+        reply = f"{prefix} in `{config.head_sha[:7]}`.\n\n{reason}"
+    return {
+        "kind": "resolve" if allowed else "manual",
+        "thread": thread_id,
+        "root": root,
+        "reply": reply,
+        "digest": discussion_digest(thread),
+    }
+
+
+def allow_manual_resolution(publisher: Any) -> None:
+    original = publisher.resolve_thread
+
+    def resolve(api: Any, config: Any, thread_id: str, *, reason: str, post_reply: bool) -> bool:
+        thread = publisher.fetch_thread(api, thread_id)
+        if thread.get("viewerCanResolve") is not False:
+            if type(thread.get("viewerCanResolve")) is not bool:
+                raise ValueError(f"Missing GitHub resolution capability for thread {thread_id}")
+            return original(api, config, thread_id, reason=reason, post_reply=post_reply)
+        publisher.verify_thread_ownership(thread, config)
+        if thread["isResolved"]:
+            return False
+        change = resolution_action(publisher, config, thread, thread_id, reason, post_reply)
+        root = change["root"]
+        if change["reply"]:
+            body = publisher.signed_addressed_body(
+                change["reply"],
+                repository=config.repository,
+                pull_request=config.pull_request_number,
+                review_key=config.review_key,
+                base_sha=config.base_sha,
+                head_sha=config.head_sha,
+                thread_id=thread_id,
+                root_comment_id=root,
+                private_key_text=config.signing_private_key,
+            )
+            publisher.require_current_range(api, config)
+            api.rest(
+                "POST",
+                f"/repos/{config.repository}/pulls/{config.pull_request_number}/comments/{root}/replies",
+                payload={"body": body},
+            )
+        print(
+            f"Manual resolution needed: https://github.com/{config.repository}/pull/{config.pull_request_number}#discussion_r{root}",
+            flush=True,
+        )
+        return False
+
+    publisher.resolve_thread = resolve
+
+
 def plan_pass(publisher: Any, client: Any, config: Any, prior: list[dict]) -> list[dict]:
     publisher.validate_bundle(config)
     review = publisher.read_json_object(config.bundle_root / "review.json", "review")
@@ -86,15 +149,9 @@ def plan_pass(publisher: Any, client: Any, config: Any, prior: list[dict]) -> li
             return False
         if post_reply:
             require_reviewed_discussion(next(item for item in active if item["id"] == thread_id), thread)
-        root = thread["comments"]["nodes"][0]["databaseId"]
-        addressed = publisher.has_addressed_reply(
-            thread, config.repository, config.pull_request_number, config.review_key
-        )
-        reply = f"✅ Resolved in `{config.head_sha[:7]}`.\n\n{reason}" if post_reply and not addressed else None
-        api.changes.append(
-            {"kind": "resolve", "thread": thread_id, "root": root, "reply": reply, "digest": discussion_digest(thread)}
-        )
-        return True
+        change = resolution_action(publisher, config, thread, thread_id, reason, post_reply)
+        api.changes.append(change)
+        return change["kind"] == "resolve"
 
     publisher.resolve_thread = resolve
     result = publisher.apply_thread_resolutions(api, config, review, threads)
@@ -143,7 +200,7 @@ def approved_write(
 def guard(publisher: Any, client: Any, changes: list[dict]) -> None:
     """Constrain actual GitHub writes to the approved visible content."""
     rest, graphql = client.rest, client.graphql
-    resolutions = {change["thread"]: change for change in changes if change["kind"] == "resolve"}
+    resolutions = {change["thread"]: change for change in changes if change["kind"] in {"resolve", "manual"}}
     findings = [(c["path"], c["side"], c["line"], c["body"]) for c in changes if c["kind"] == "comment"]
 
     def checked_rest(method: str, path: str, payload: dict | None = None, **kwargs: Any) -> Any:
@@ -158,7 +215,8 @@ def guard(publisher: Any, client: Any, changes: list[dict]) -> None:
 
     def checked_graphql(query: str, variables: dict) -> dict:
         if not query.lstrip().startswith("query ") and not (
-            query == publisher.RESOLVE_THREAD_MUTATION and variables.get("threadID") in resolutions
+            query == publisher.RESOLVE_THREAD_MUTATION
+            and resolutions.get(variables.get("threadID"), {}).get("kind") == "resolve"
         ):
             raise ValueError("Unexpected thread resolution. Generate a fresh preview.")
         return graphql(query, variables)
@@ -169,7 +227,10 @@ def guard(publisher: Any, client: Any, changes: list[dict]) -> None:
         current = publisher.fetch_thread(api, thread_id)
         if current["isResolved"]:
             return False
-        if thread_id not in resolutions or discussion_digest(current) != resolutions[thread_id]["digest"]:
+        expected = resolutions.get(thread_id, {})
+        if discussion_digest(current) != expected.get("digest") or current.get("viewerCanResolve") is not (
+            expected.get("kind") == "resolve"
+        ):
             raise ValueError("The thread changed. Generate a fresh preview.")
         return original(api, config, thread_id, **kwargs)
 

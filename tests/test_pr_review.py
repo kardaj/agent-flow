@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_flow.adapters import kardaj_review, personal_review
+from agent_flow.adapters import kardaj_review, personal_review, pr_preview
 from agent_flow.diff_review import snapshot
 from agent_flow.pr_review import PASSES
 from agent_flow.pr_review_finalization import save_decisions
@@ -30,6 +30,32 @@ def test_invalid_finalizer_partition_stops_publication(tmp_path, ids):
     assert not list(tmp_path.iterdir())
 
 
+def test_manual_resolution_posts_once_and_keeps_thread_open():
+    thread = {"isResolved": False, "viewerCanResolve": False, "comments": {"nodes": [{"databaseId": 11}]}}
+    replies = []
+    client = SimpleNamespace(rest=lambda method, path, payload: replies.append(payload["body"]))
+    publisher = SimpleNamespace(
+        fetch_thread=lambda api, thread_id: thread,
+        verify_thread_ownership=lambda *args: None,
+        has_addressed_reply=lambda *args: bool(replies),
+        require_current_range=lambda *args: None,
+        signed_addressed_body=lambda body, **kwargs: body,
+        resolve_thread=lambda *args, **kwargs: pytest.fail("Unexpected resolution attempt"),
+    )
+    config = SimpleNamespace(
+        repository="owner/repo",
+        pull_request_number=11,
+        head_sha="123456789",
+        base_sha="base",
+        review_key="code",
+        signing_private_key="",
+    )
+    pr_preview.allow_manual_resolution(publisher)
+    for _ in range(2):
+        assert not publisher.resolve_thread(client, config, "thread", reason="Fixed.", post_reply=True)
+    assert replies == ["Addressed in `1234567`.\n\nFixed."]
+
+
 @pytest.mark.parametrize("login", ["test-user", "test-app[bot]"])
 def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
     publisher = SimpleNamespace(
@@ -37,13 +63,14 @@ def test_local_publisher_skips_shared_pr_description_update(monkeypatch, login):
         current_range_comment_concerns=lambda comments, config: comments,
         render_finding_body=str,
         publish_code_review_note=lambda *args: pytest.fail("Unexpected PR description update"),
+        resolve_thread=lambda *args: None,
     )
     client = SimpleNamespace(graphql=lambda query, variables: {"viewer": {"login": login}})
     publisher.main = lambda: publisher.publish_code_review_note(client, None, {})
     review = SimpleNamespace(
         PR_REVIEW_KEYS=(), PROMPT_FILES={}, CANONICAL_DOC_REVIEW_KEYS=frozenset(), THREADS_QUERY="author { login }"
     )
-    modules = {"review": review, "publish": publisher, "personal_review": personal_review}
+    modules = {"review": review, "publish": publisher, "personal_review": personal_review, "pr_preview": pr_preview}
     monkeypatch.setattr(kardaj_review, "import_module", modules.__getitem__)
     monkeypatch.setattr(kardaj_review, "github_client", lambda repo: client)
     monkeypatch.setattr(sys, "path", sys.path.copy())
@@ -95,10 +122,15 @@ def test_personal_thread_ownership():
 
     review.THREADS_QUERY = publisher.THREAD_QUERY = "author { login }"
     personal_review.configure(review, publisher, "test-app[bot]")
-    root["author"] = {"login": "test-app", "__typename": "Bot"}
-    assert review.is_owned_thread(thread, *args)
-    root["author"]["__typename"] = "User"
-    assert not review.is_owned_thread(thread, *args)
+    for query, owns in (
+        (review.THREADS_QUERY, review.is_owned_thread),
+        (publisher.THREAD_QUERY, publisher.is_owned_thread),
+    ):
+        for author_type in ("Bot", "User"):
+            root["author"] = {"login": "test-app"}
+            if "__typename" in query.partition("author {")[2].partition("}")[0]:
+                root["author"]["__typename"] = author_type
+            assert owns(thread, *args) == (author_type == "Bot")
 
 
 def executable(path: Path, source: str) -> None:
@@ -119,6 +151,7 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case):
         git("config", "core.autocrlf", "true")
     if case == "filter":
         git("config", "filter.upper.clean", "tr a-z A-Z")
+        git("config", "filter.upper.smudge", "tr A-Z a-z")
         (repo / ".gitattributes").write_text("data filter=upper\n")
     (repo / "data").write_bytes(b"hello\r\n" if case == "crlf" else b"hello\n")
     (repo / ".gitignore").write_text("alt-only\n")
@@ -134,6 +167,7 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case):
     checkout = tmp_path / "snapshot"
     base, head = snapshot(repo, checkout, None, "main")
     assert git("ls-files", "--stage") == before
+    assert (checkout / "data").read_bytes() == (repo / "data").read_bytes()
     if case == "alternate-index":
         assert (checkout / "alt-only").read_text() == "staged only in alternate index"
     else:

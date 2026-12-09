@@ -309,9 +309,10 @@ def commit_and_publish(force: bool) -> None:
     _commit_changes(force=force, publish=True)
 
 
-def _commit_changes(*, force: bool, publish: bool, record: Callable[[str], None] | None = None) -> None:
+def _commit_changes(
+    *, force: bool, publish: bool, config: ProjectConfig | None = None, record: Callable[[str], None] | None = None
+) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
-    from agent_flow.adapters.git import SubprocessGitAdapter
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import load_catalog, require_catalog
     from agent_flow.commits import workspace_commit
@@ -321,7 +322,11 @@ def _commit_changes(*, force: bool, publish: bool, record: Callable[[str], None]
 
     agent_operation = record is not None
     catalog = require_catalog() if agent_operation else load_catalog()
-    if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
+    if config is None:
+        workspace = select_workspace(Path.cwd(), OPTIONS.get().workspace)
+    else:
+        workspace = config.workspace.record if config.workspace else None
+    if workspace:
         with locked_workspace(workspace.id, work_home()) as workspace:
             outcomes, failed = workspace_commit(
                 workspace,
@@ -332,27 +337,25 @@ def _commit_changes(*, force: bool, publish: bool, record: Callable[[str], None]
                 publish=publish,
                 agent_operation=agent_operation,
             )
-            if record:
-                for member in workspace.members:
-                    if member.role != "reference":
-                        head = SubprocessGitAdapter(workspace.member_path(member)).ref("HEAD")
-                        messages = [
-                            message.split(" failed:", 1)[0] + " failed" if " failed:" in message else message
-                            for message in outcomes[member.name]
-                        ]
-                        record(f"{member.repository} {workspace.branch} at {head}: " + "; ".join(messages))
-        for name, messages in outcomes.items():
-            click.echo(f"{name}: " + "; ".join(messages))
+        for member in workspace.members:
+            if member.name in outcomes:
+                steps = outcomes[member.name]
+                click.echo(f"{member.name}: " + "; ".join(step.describe() for step in steps))
+                if record and member.role != "reference":
+                    record(
+                        f"{member.repository} {workspace.branch}: "
+                        + "; ".join(step.describe(journal=True) for step in steps)
+                    )
         if failed:
             raise click.exceptions.Exit(1)
         if not outcomes:
             click.echo("Nothing to commit.")
         return
-    _commit_checkout(catalog, force=force, publish=publish, record=record)
+    _commit_checkout(config.paths.root if config else Path.cwd(), catalog, force=force, publish=publish, record=record)
 
 
 def _commit_checkout(
-    catalog: Catalog | None, *, force: bool, publish: bool, record: Callable[[str], None] | None
+    root: Path, catalog: Catalog | None, *, force: bool, publish: bool, record: Callable[[str], None] | None
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git import SubprocessGitAdapter
@@ -361,7 +364,7 @@ def _commit_checkout(
 
     writer = SubprocessGitWriter()
     agent_operation = record is not None
-    checkout = require_checkout(Path.cwd())
+    checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
     if record:
         record(f"Checkout: {repository.key if repository else checkout.root} on {checkout.branch or 'detached HEAD'}.")
@@ -750,8 +753,23 @@ agent.add_command(agent_workspace_commands)
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
     """Commit and push an eligible catalog branch."""
-    with activity(_config(), "commit-and-publish", target) as record:
-        _commit_changes(force=False, publish=True, record=record)
+    config = _config()
+    completed = False
+    try:
+        with activity(config, "commit-and-publish", target) as record:
+
+            def log(message: str) -> None:
+                try:
+                    record(message)
+                except OSError as exc:
+                    click.echo(f"Could not record publication activity: {exc}", err=True)
+
+            _commit_changes(force=False, publish=True, config=config, record=log)
+            completed = True
+    except OSError as exc:
+        if not completed:
+            raise
+        click.echo(f"Publication completed, but its activity could not be closed: {exc}", err=True)
 
 
 @cli.command("lockdown")

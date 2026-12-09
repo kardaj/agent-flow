@@ -63,6 +63,11 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
     for remote in source_git(root, "remote").decode().splitlines():
         url = source_git(root, "remote", "get-url", remote).decode().strip()
         git(checkout, "remote", "add", "--", remote, url)
+    env = {
+        **os.environ,
+        "GIT_INDEX_FILE": str(checkout / ".git/index"),
+        "GIT_OBJECT_DIRECTORY": str(checkout / ".git/objects"),
+    }
     if target is None:
         if source_git(root, "ls-files", "-u"):
             raise ValueError("Resolve index conflicts before reviewing the working tree.")
@@ -72,11 +77,6 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
         git(checkout, "update-index", "-z", "--index-info", data=source_git(root, "ls-files", "--stage", "-z"))
         # Apply the source checkout's attributes, clean filters and ignore rules.
         # Direct all index and object writes to the disposable repository.
-        env = {
-            **os.environ,
-            "GIT_INDEX_FILE": str(checkout / ".git/index"),
-            "GIT_OBJECT_DIRECTORY": str(checkout / ".git/objects"),
-        }
         git(root, "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "add", "-A", "--", ".", env=env)
         tree = git(checkout, "write-tree").decode().strip()
         if tree != source_git(root, "rev-parse", head + "^{tree}").decode().strip():
@@ -97,7 +97,25 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
                 .decode()
                 .strip()
             )
-    git(checkout, "checkout", "-q", "--force", "--detach", head)
+    git(checkout, "read-tree", "--reset", head)
+    # Materialize the selected tree using the source's checkout filters and local
+    # object stores (including LFS), with writes confined to the review checkout.
+    git_dir = source_git(root, "rev-parse", "--absolute-git-dir").decode().strip()
+    git(
+        checkout,
+        f"--git-dir={git_dir}",
+        f"--work-tree={checkout}",
+        "-c",
+        "core.splitIndex=false",
+        "-c",
+        "core.fsmonitor=false",
+        "checkout-index",
+        "--all",
+        "--force",
+        "--index",
+        env=env,
+    )
+    git(checkout, "update-ref", "--no-deref", "HEAD", head)
     return ancestor, head
 
 
