@@ -11,6 +11,7 @@ from agent_flow.adapters.commit_subject import SubjectGenerator
 from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
 from agent_flow.adapters.git_write import GitWriter
 from agent_flow.catalog import Catalog, Repository
+from agent_flow.storage import normalize_remote
 from agent_flow.workspace_records import Workspace
 from agent_flow.workspaces import require_member_checkout
 
@@ -35,9 +36,15 @@ def preflight(
     force: bool,
     publish: bool,
     expected_branch: str | None = None,
+    agent_operation: bool = False,
 ) -> CommitTarget:
     branch = checkout.branch
     name = repository.key if repository else str(checkout.root)
+    if agent_operation:
+        if repository is None:
+            raise ValueError(f"{name}: repository is not listed in the repository catalog")
+        if not repository.agent_commit:
+            raise ValueError(f"{name}: agent commits and publishing are disabled by the repository catalog")
     if not branch:
         raise ValueError(f"{name}: detached HEAD")
     if expected_branch is not None and branch != expected_branch:
@@ -45,9 +52,16 @@ def preflight(
     if repository is None:
         return CommitTarget(checkout, None)
     if (rule := repository.protection(branch)) and not force:
-        raise ValueError(f"{name}: branch {branch!r} is protected by {rule}; use --force to override")
+        hint = "" if agent_operation else "; use --force to override"
+        raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
     if not publish:
         return CommitTarget(checkout, None)
+    return CommitTarget(checkout, _publish_remote(checkout, repository, agent_operation=agent_operation))
+
+
+def _publish_remote(checkout: CheckoutInfo, repository: Repository, *, agent_operation: bool) -> str:
+    branch = checkout.branch
+    name = repository.key
     git = SubprocessGitAdapter(checkout.root)
     upstream = git.upstream(branch)
     if upstream is not None and upstream[1] != branch:
@@ -57,7 +71,11 @@ def preflight(
         remote = next(iter(checkout.remotes))
     if remote is None or remote not in checkout.remotes:
         raise ValueError(f"{name}: branch {branch!r} has no usable configured remote or sole remote")
-    return CommitTarget(checkout, remote)
+    if agent_operation:
+        urls = git.push_urls(remote)
+        if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
+            raise ValueError(f"{name}: push destination for {remote!r} must match the catalog repository")
+    return remote
 
 
 def make_commit(
@@ -97,8 +115,11 @@ def workspace_commit(
     *,
     force: bool,
     publish: bool,
+    agent_operation: bool = False,
 ) -> tuple[dict[str, list[str]], bool]:
-    targets, outcomes = _workspace_targets(workspace, catalog, force=force, publish=publish)
+    targets, outcomes = _workspace_targets(
+        workspace, catalog, force=force, publish=publish, agent_operation=agent_operation
+    )
     committed, failed = _commit_members(targets, outcomes, writer, generator)
     if publish and failed:
         for name in targets:
@@ -114,6 +135,7 @@ def _workspace_targets(
     *,
     force: bool,
     publish: bool,
+    agent_operation: bool,
 ) -> tuple[dict[str, CommitTarget], dict[str, list[str]]]:
     targets: dict[str, CommitTarget] = {}
     outcomes: dict[str, list[str]] = {}
@@ -128,12 +150,15 @@ def _workspace_targets(
             raise ValueError(
                 f"{member.repository}: branch {checkout.branch!r} cannot be checked because the repository is absent from {catalog.path}"
             )
+        if agent_operation and catalog.match(SubprocessGitAdapter(checkout.root), checkout) != repository:
+            raise ValueError(f"{member.repository}: checkout does not match the workspace's catalog repository")
         targets[member.name] = preflight(
             checkout,
             repository,
             force=force,
             publish=publish,
             expected_branch=workspace.branch,
+            agent_operation=agent_operation,
         )
         outcomes[member.name] = []
     return targets, outcomes

@@ -1,0 +1,155 @@
+"""Prepare and review an immutable local Git diff in a disposable repository."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from agent_flow.config import load_config, validate_source_containment
+from agent_flow.pr_review import (
+    PASSES,
+    bridge_command,
+    install_action,
+    review_documents,
+    review_jobs,
+    review_temp_root,
+    run_passes,
+)
+
+
+def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    result = subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *args],
+        cwd=root,
+        env={**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"},
+        input=data,
+        capture_output=True,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
+    return result.stdout
+
+
+def revision(root: Path, ref: str) -> str:
+    return git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
+
+
+def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -> tuple[str, str]:
+    if base is None:
+        try:
+            base = git(root, "symbolic-ref", "refs/remotes/origin/HEAD").decode().strip()
+        except ValueError as exc:
+            raise ValueError("Cannot determine the default branch. Supply --base REF.") from exc
+    head = revision(root, target or "HEAD")
+    ancestor = git(root, "merge-base", revision(root, base), head).decode().strip()
+    checkout.mkdir()
+    git(checkout, "init", "-q", "--template=")
+    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    (checkout / ".git/objects/info/alternates").write_bytes(objects)
+    for remote in git(root, "remote").decode().splitlines():
+        url = git(root, "remote", "get-url", remote).decode().strip()
+        git(checkout, "remote", "add", "--", remote, url)
+    if target is None:
+        if git(root, "ls-files", "-u"):
+            raise ValueError("Resolve index conflicts before reviewing the working tree.")
+        if any(entry.startswith(b"S ") for entry in git(root, "ls-files", "-t", "-z").split(b"\0")):
+            raise ValueError("Working-tree review requires a full checkout. Select a committed branch instead.")
+        # Seed the disposable index from the real index (including staged additions and deletions).
+        git(checkout, "update-index", "-z", "--index-info", data=git(root, "ls-files", "--stage", "-z"))
+        worktree = f"--work-tree={root}"
+        git(checkout, worktree, "add", "-u", "--", ".")
+        # Use the caller's ignore rules, including global excludes and .git/info/exclude.
+        untracked = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root, capture_output=True, check=True
+        ).stdout
+        if untracked:
+            git(
+                checkout,
+                worktree,
+                "--literal-pathspecs",
+                "add",
+                "-f",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                data=untracked,
+            )
+        tree = git(checkout, "write-tree").decode().strip()
+        if tree != git(root, "rev-parse", head + "^{tree}").decode().strip():
+            head = (
+                git(
+                    checkout,
+                    "-c",
+                    "user.name=Local review",
+                    "-c",
+                    "user.email=review@localhost",
+                    "commit-tree",
+                    tree,
+                    "-p",
+                    head,
+                    "-m",
+                    "Working-tree review snapshot",
+                )
+                .decode()
+                .strip()
+            )
+    git(checkout, "checkout", "-q", "--force", "--detach", head)
+    return ancestor, head
+
+
+def review_local(target: str | None, base: str | None, output: Path) -> None:
+    if output.exists():
+        raise ValueError(f"Preview directory already exists: {output}")
+    root = Path(os.fsdecode(git(Path.cwd(), "rev-parse", "--show-toplevel")).rstrip("\n"))
+    with TemporaryDirectory(prefix="agent-flow-diff-review-", dir=review_temp_root()) as directory:
+        work = Path(directory).resolve()
+        checkout = work / "source"
+        ancestor, head = snapshot(root, checkout, target, base)
+        if git(checkout, "rev-parse", ancestor + "^{tree}") == git(checkout, "rev-parse", head + "^{tree}"):
+            raise ValueError("No changes to review against the selected base.")
+        validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
+        config = load_config(checkout)
+        docs = review_documents(config, checkout)
+        env = dict(os.environ)
+        env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
+        action = install_action(work, env)
+        command = bridge_command(action, env)
+        runtime = {
+            **env,
+            "GITHUB_REPOSITORY": root.name,
+            "BASE_SHA": ancestor,
+            "HEAD_SHA": head,
+            "REPOSITORY_ROOT": str(checkout),
+            "RUNNER_TEMP": str(work),
+            "REASONING_EFFORT": "high",
+        }
+        jobs = review_jobs(config, docs, action, work, runtime)
+        run_passes(work, action, command, runtime, jobs, "local-review")
+        lines = [
+            "# Local diff review",
+            "",
+            f"Target: {target or 'working tree'} · Base `{ancestor}` · Snapshot `{head}`",
+        ]
+        for key in jobs:
+            bundle = work / key / "bundle"
+            selected = json.loads((bundle / "selected-findings.json").read_text())
+            findings = json.loads((bundle / "review.json").read_text())["findings"]
+            lines.extend(["", f"## {PASSES[key][0]}"])
+            if not selected:
+                lines.extend(["", "No findings."])
+            for index, body in selected.items():
+                item = findings[int(index)]
+                lines.extend(
+                    [
+                        "",
+                        f"### [{item['priority']}] {item['title']}",
+                        "",
+                        f"`{item['path']}` · {item['side']} line {item['line']}",
+                        "",
+                        body or item["body"],
+                    ]
+                )
+        output.mkdir(mode=0o700, parents=True)
+        (output / "preview.md").write_text("\n".join(lines) + "\n")
+        print(f"Preview saved to {output.resolve() / 'preview.md'}")

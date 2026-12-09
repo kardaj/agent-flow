@@ -1,6 +1,7 @@
 ## agent-flow Project Maintenance
 
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
+- Use the default system temporary location for review runs (`/private/tmp` on macOS). For a preview that should survive temporary-file cleanup, explicitly select a fresh directory under the Git-ignored `experiments/reviews/`.
 
 ## Local Verification
 

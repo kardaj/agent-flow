@@ -97,6 +97,12 @@ class SubprocessGitAdapter:
         """Return the stored fetch URL before Git applies URL rewrites."""
         return self._config_value(f"remote.{remote}.url")
 
+    def push_urls(self, remote: str) -> list[str]:
+        result = self._run(["remote", "get-url", "--push", "--all", "--", remote])
+        if result.returncode:
+            raise GitWorkspaceError(f"cannot resolve push destination for {remote!r}")
+        return result.stdout.splitlines()
+
     def _config_value(self, key: str) -> str | None:
         result = self._run(["config", "--get", key])
         if result.returncode == 1:

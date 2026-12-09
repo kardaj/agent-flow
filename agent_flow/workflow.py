@@ -921,6 +921,8 @@ def validate_workbook(config: ProjectConfig) -> ValidationResult:
         return ValidationResult(ok=True)
     text = workbook.read_text()
     entries = list(re.finditer(r"^### (?P<title>.+?) - (?P<kind>[\w-]+): (?P<name>.+)$", text, re.MULTILINE))
+    while entries and entries[-1]["kind"] == "activity":
+        text = text[: entries.pop().start()]
     if not entries:
         return ValidationResult(ok=True)
     entry = entries[-1]

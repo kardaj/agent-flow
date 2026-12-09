@@ -2,10 +2,12 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
+from tempfile import gettempdir
 from types import SimpleNamespace
 
 import pytest
@@ -92,6 +94,82 @@ def executable(path: Path, source: str) -> None:
     path.chmod(0o755)
 
 
+@pytest.mark.parametrize("branch", [False, True])
+def test_local_diff_preview_uses_isolated_snapshot(tmp_path, branch):
+    repo = tmp_path / "source"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo)
+
+    git("init", "-q", "-b", "main")
+    (repo / "agent-flow.config").write_text('[project]\nflavor = "python-lib"\n')
+    (repo / ".gitignore").write_text("ignored\n" + ("experiments/\n" if not branch else ""))
+    (repo / "deleted").touch()
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "base")
+    git("switch", "-qc", "feature")
+    (repo / "feature").write_text("committed")
+    git("add", "feature")
+    git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "feature")
+    (repo / "feature").write_text("staged")
+    git("add", "feature")
+    (repo / "feature").write_text("working")
+    (repo / "deleted").unlink()
+    (repo / "fresh file").touch()
+    (repo / "ignored").touch()
+    before = git("status", "--porcelain=v1")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    prompts = tmp_path / "action/.github/prompts"
+    prompts.mkdir(parents=True)
+    for _, filename, _ in PASSES.values():
+        (prompts / filename).write_text("test prompt")
+    archive = tmp_path / "action.tar.gz"
+    with tarfile.open(archive, "w:gz") as stream:
+        stream.add(tmp_path / "action", arcname="pinned")
+    executable(
+        bin_dir / "gh",
+        f"import sys\nassert 'tarball' in sys.argv[-1]\nsys.stdout.buffer.write(open({str(archive)!r},'rb').read())",
+    )
+    executable(
+        bin_dir / "uv",
+        """
+import os, sys
+from pathlib import Path
+assert sys.argv[-1] == "local-review"
+root = Path(os.environ["REPOSITORY_ROOT"])
+branch = os.environ["TARGET_KIND"] == "branch"
+assert (root / "feature").read_text() == ("committed" if branch else "working")
+assert (root / "fresh file").exists() != branch
+assert (root / "deleted").exists() == branch
+assert not (root / "ignored").exists()
+out = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
+out.mkdir(parents=True)
+(out / "review.json").write_text('{"findings": []}')
+""",
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TARGET_KIND": "branch" if branch else "working"}
+    result = subprocess.run(
+        ["agent-flow", "diff-review", *(["feature"] if branch else []), "--base", "main"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    preview = Path(result.stdout.strip().split("Preview saved to ")[-1])
+    expected_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else Path(gettempdir()).resolve()
+    assert preview.parent.parent == expected_root
+    assert preview.parent.name.startswith("agent-flow-review-diff-")
+    saved = Path(shutil.move(str(preview.parent), tmp_path / "saved"))
+    assert saved.stat().st_mode & 0o077 == 0
+    assert (saved / "preview.md").read_text().count("No findings.") == 3
+    assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
+    assert git("status", "--porcelain=v1") == before
+    assert git("show", ":feature") == b"staged"
+
+
 def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
     config = SimpleNamespace(bundle_root=tmp_path)
     publisher = SimpleNamespace(publish_findings=lambda api, config, report, scope, threads: report)
@@ -106,16 +184,17 @@ def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("flavor", "fail", "preview"),
+    ("flavor", "fail", "preview", "guidance"),
     [
-        ("python-lib", False, False),
-        ("python-backend", False, False),
-        ("python-lib", True, False),
-        ("python-backend", False, True),
+        ("python-lib", False, False, "none"),
+        ("python-backend", False, False, "canonical"),
+        ("python-lib", True, False, "none"),
+        ("python-backend", False, True, "both"),
+        ("python-lib", False, True, "checklist"),
     ],
 )
-def test_configured_pass_publication(tmp_path, flavor, fail, preview):
-    keys = [key for key in PASSES if key != "codex-test-design-review" or flavor == "python-backend"]
+def test_configured_pass_publication(tmp_path, flavor, fail, preview, guidance):
+    keys = [key for key in PASSES if key != "codex-test-design-review" or guidance != "none"]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     trusted = tmp_path / "action/.github/prompts"
@@ -150,9 +229,12 @@ if "remote" in sys.argv:
     assert sys.argv[-3:] == ["add", "origin", "git@github.com:test-org/test-project.git"]
 if "checkout" in sys.argv:
     Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
-    if os.environ["FLAVOR"] == "python-backend":
-        with Path("agent-flow.config").open("a") as out:
+    with Path("agent-flow.config").open("a") as out:
+        if os.environ["GUIDANCE"] in ("canonical", "both"):
+            out.write('\\n[canonical_docs.testing]\\npaths = ["guide.md", "tests.md"]')
+        if os.environ["GUIDANCE"] in ("checklist", "both"):
             out.write('\\n[test_review]\\nchecklist_path = "tests.md"\\nchecklist_section = "Testing principles"')
+        Path("guide.md").write_text("# Test design")
         Path("tests.md").write_text("# Testing principles")
 """,
     )
@@ -165,11 +247,14 @@ mode = sys.argv[-1]
 key = os.environ.get("REVIEW_KEY")
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    docs = "README.md" if os.environ["FLAVOR"] == "python-lib" else "README.md\\ntests.md"
-    assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":"tests.md"}.get(key, docs)
+    test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md"}[os.environ["GUIDANCE"]]
+    docs = "README.md" + ("\\n" + test_docs if test_docs else "")
+    assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":
         prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
-        assert "Testing principles" in prompt and "{{CANONICAL_DOCS}}" in prompt
+        assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both"))
+        assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both"))
+        assert "{{CANONICAL_DOCS}}" in prompt
     if os.environ["FAIL"] == key:
         sys.exit(1)
     bundle = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
@@ -185,7 +270,7 @@ elif mode == "finalize":
     prompt = (root / "input/prompt.md").read_text()
     assert "test diff" in prompt and "A later refusal" in prompt
     groups = [{"ids": [0,2], "keep": True, "body": "Combined evidence"}, {"ids":[1], "keep":True, "body":""}, {"ids":[3], "keep":False, "body":""}]
-    if os.environ["FLAVOR"] == "python-backend":
+    if os.environ["GUIDANCE"] != "none":
         assert "A test bypasses the production writer" in prompt
         groups.append({"ids":[4],"keep":True,"body":""})
     (root / "bundle/review.json").write_text(json.dumps({"groups": groups}))
@@ -212,12 +297,15 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         "ARCHIVE": str(archive),
         "CODEX_REVIEW_SIGNING_PRIVATE_KEY": "test-key",
         "FLAVOR": flavor,
+        "GUIDANCE": guidance,
         "EVENTS": str(events),
         "FAIL": "codex-review" if fail else "",
     }
 
     def invoke(*args):
-        return subprocess.run(["agent-flow", "pr-review", *args], cwd=tmp_path, env=env, capture_output=True, text=True)
+        return subprocess.run(
+            ["agent-flow", "diff-review", *args], cwd=tmp_path, env=env, capture_output=True, text=True
+        )
 
     url = "https://github.com/test-org/test-project/pull/68"
     if preview:

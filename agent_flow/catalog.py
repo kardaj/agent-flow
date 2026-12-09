@@ -21,6 +21,7 @@ class Repository:
     protected: tuple[str, ...]
     depends_on: tuple[str, ...]
     deploys: tuple[str, ...]
+    agent_commit: bool
 
     @property
     def name(self) -> str:
@@ -169,7 +170,10 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             raise _error(path, name, "expected a GitHub owner/name")
         if parts[0] not in defaults:
             raise _error(path, name, f"missing orgs.{parts[0]}")
-        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys"})
+        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys", "agent_commit"})
+        agent_commit = repo.get("agent_commit", True)
+        if not isinstance(agent_commit, bool):
+            raise _error(path, f"{name}.agent_commit", "expected a boolean")
         trunk, protected = defaults[parts[0]]
         repositories[key] = Repository(
             key,
@@ -177,6 +181,7 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             _strings(path, f"{name}.protected", repo["protected"]) if "protected" in repo else protected,
             _strings(path, f"{name}.depends_on", repo.get("depends_on", [])),
             _strings(path, f"{name}.deploys", repo.get("deploys", [])),
+            agent_commit,
         )
     catalog = Catalog(path, repositories)
     _validate_edges(catalog)

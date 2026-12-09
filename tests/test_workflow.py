@@ -2408,7 +2408,8 @@ def test_agent_config_help_describes_config_extension_points(tmp_path: Path, mon
     test_review_help = next(entry for entry in data["extension_points"] if entry["table"] == "test_review")
     assert "checklist_path" in test_review_help["fields"]
     assert "checklist_section" in test_review_help["fields"]
-    assert "alignment review applies to all existing tests across the repository" in test_review_help["use"]
+    assert "each applicable item to every new or edited test scenario" in test_review_help["use"]
+    assert "all existing tests in scope" in test_review_help["use"]
     alignment_help = next(entry for entry in data["extension_points"] if entry["table"] == "alignment_review")
     assert alignment_help["fields"] == {
         "model": "legacy; ignored and removed on sync",

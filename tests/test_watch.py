@@ -122,6 +122,9 @@ def world(tmp_path: Path) -> WatchWorld:
 
 
 def test_finished_checks_report_the_head_pull_request_every_check_and_every_comment_kind(world: WatchWorld) -> None:
+    directory = Path(world.paths["current"])
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "CHANGE.md").write_text("# Active brief\n")
     url = world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     world.github.status(REPO, H1, "lint", "pending")
@@ -139,6 +142,9 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
     result = world.watch(clock)
 
     assert result.exit_code == 0, result.stderr
+    workbook = (directory / "WORKBOOK.md").read_text()
+    assert "activity: watch" in workbook and "Started." in workbook
+    assert f"{REPO} feature: checks_finished, head {H1} PR #7" in workbook
     assert json.loads(result.stdout) == {
         "schema_version": 2,
         "status": "checks_finished",
@@ -1259,9 +1265,13 @@ EXTERNAL_FEEDBACK = [
     "separate Markdown file next to its review target",
     "When nothing is actionable",
     "watch again without changing code",
-    "The watch waits for the push of your local work",
+    "publish the reviewed changes with",
+    "manual-push watch",
+    "On trunk or a protected branch, leave the commit and push to the user on every round",
+    "start the watch before their push",
     "on the default branch without a PR it carries `pull_request: null`",
-    "the new watch waits for the fix to be pushed",
+    "repeat the independent local review",
+    "publish the reviewed fix with",
     "when the summary has a PR, watch again",
     "With a PR, keep watching until the PR is merged or closed",
     "A `checks_finished` summary with `pull_request: null` and nothing actionable ends the watching",

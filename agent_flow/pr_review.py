@@ -8,7 +8,8 @@ import subprocess
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
+from uuid import uuid4
 
 from agent_flow.config import load_config, validate_source_containment
 from agent_flow.models import ProjectConfig
@@ -24,6 +25,15 @@ PASSES = {
     "codex-canonical-docs-review": ("Canonical docs review", "canonical-docs-review-prompt.md", None),
     "codex-test-design-review": ("Test design review", "test-design-review-prompt.md", None),
 }
+
+
+def review_temp_root() -> Path:
+    root = Path("/private/tmp")
+    return root if root.is_dir() else Path(gettempdir())
+
+
+def default_preview(label: str) -> Path:
+    return review_temp_root() / f"agent-flow-review-{label}-{uuid4().hex}"
 
 
 def saved_keys(meta: dict) -> list[str]:
@@ -115,14 +125,18 @@ def review_jobs(
         path = action / ".github" / "prompts" / filename
         documents = docs
         if key == "codex-test-design-review":
-            if not config.test_review:
+            documents = list(config.canonical_docs.get("testing", ()))
+            if config.test_review:
+                documents.append(config.test_review.checklist_path)
+            documents = list(dict.fromkeys(documents))
+            if not documents:
                 continue
             path.write_text(render_template("partials/pr-test-design.md.j2", {"config": config}))
-            documents = [config.test_review.checklist_path]
         context = render_template(
             "partials/pr-review-context.md.j2",
             {
                 "config": config,
+                "local_diff": "PR_NUMBER" not in runtime,
                 "standard": standard,
                 "guidance": render_template(f"standards/{config.flavor}-{standard}.md.j2", {}) if standard else "",
             },
@@ -163,12 +177,12 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
     env = dict(os.environ)
     env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
     if dry_run:
-        output = output or Path(f"review-{repository.replace('/', '-')}-{number}")
+        output = output or default_preview(f"{repository.replace('/', '-')}-{number}")
         if output.exists():
             raise ValueError(f"Preview directory already exists: {output}")
     env["GH_REPO"] = repository
     lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
-    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-pr-review-") as name:
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-pr-review-", dir=review_temp_root()) as name:
         work = Path(name).resolve()
         repository, base, head = pull_request_range(repository, number, work, env)
         env["GH_REPO"] = repository
@@ -205,28 +219,8 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
         if not dry_run:
             run([*command, "preflight"], action, runtime)
         jobs = review_jobs(config, docs, action, work, runtime)
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            results = [pool.submit(run, [*command, "review"], action, job) for job in jobs.values()]
-            for result in results:
-                result.result()
         keys = list(jobs)
-        candidates = prepare(work, keys)
-        decisions: dict = {"groups": []}
-        if candidates:
-            root = work / "finalizer"
-            run(
-                [*command, "finalize"],
-                action,
-                {
-                    **runtime,
-                    "OUTPUT_ROOT": str(root),
-                    "REVIEW_KEY": "finalizer",
-                    "CODEX_MODEL": "gpt-6.2-sol",
-                    "REASONING_EFFORT": "medium",
-                },
-            )
-            decisions = json.loads((root / "bundle/review.json").read_text())
-        save_decisions(work, keys, candidates, decisions)
+        run_passes(work, action, command, runtime, jobs, "review")
         if dry_run:
             assert output is not None
             save_preview(work, output, command, action, runtime, keys)
@@ -243,13 +237,40 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
             )
 
 
+def run_passes(
+    work: Path, action: Path, command: list[str], runtime: dict[str, str], jobs: dict[str, dict[str, str]], mode: str
+) -> None:
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        results = [pool.submit(run, [*command, mode], action, job) for job in jobs.values()]
+        for result in results:
+            result.result()
+    keys = list(jobs)
+    candidates = prepare(work, keys)
+    decisions: dict = {"groups": []}
+    if candidates:
+        root = work / "finalizer"
+        run(
+            [*command, "finalize"],
+            action,
+            {
+                **runtime,
+                "OUTPUT_ROOT": str(root),
+                "REVIEW_KEY": "finalizer",
+                "CODEX_MODEL": "gpt-6.2-sol",
+                "REASONING_EFFORT": "medium",
+            },
+        )
+        decisions = json.loads((root / "bundle/review.json").read_text())
+    save_decisions(work, keys, candidates, decisions)
+
+
 def save_preview(
     work: Path, output: Path, command: list[str], action: Path, runtime: dict[str, str], keys: list[str]
 ) -> None:
     repository, number = runtime["GITHUB_REPOSITORY"], runtime["PR_NUMBER"]
     base, head = runtime["BASE_SHA"], runtime["HEAD_SHA"]
     packet = work / "packet"
-    packet.mkdir()
+    packet.mkdir(mode=0o700)
     for key in keys:
         shutil.copytree(work / key / "bundle", packet / key)
     metadata = {
@@ -330,7 +351,7 @@ def publish_saved(directory: Path) -> None:
         GH_REPO=repository, GITHUB_REPOSITORY=repository, PR_NUMBER=number, BASE_SHA=meta["base"], HEAD_SHA=meta["head"]
     )
     lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
-    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-publish-") as name:
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-publish-", dir=review_temp_root()) as name:
         work = Path(name).resolve()
         action = install_action(work, env)
         command = bridge_command(action, env)

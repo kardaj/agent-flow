@@ -13,6 +13,7 @@ protected = ["release/*"]
 
 [repos."example/api"]
 trunk = "develop"
+agent_commit = false
 depends_on = ["example/library"]
 ```
 
@@ -20,11 +21,13 @@ Each organization declares a default trunk and can declare protected patterns. A
 
 ## Commit and publish
 
+`agent-flow agent commit-and-publish` requires a matching repository entry. Listed repositories allow it by default. Set `agent_commit = false` in a repository's table to disable it. The agent command always refuses the trunk and protected branches, and accepts no `--force`. Publishing checks that every push URL for the selected remote identifies the same catalog repository. In a workspace, all writable members must pass preflight before staging begins. Standalone commits are an operator action.
+
 `agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.
 
 `agent-flow commit-and-publish` then pushes. For a listed repository, both commands refuse a protected branch before staging or committing. Pass `--force` to override branch protection. Publishing uses the branch's configured remote or the sole remote, and sets the upstream to the same-named branch. A differently named upstream or an ambiguous remote prevents publishing and committing.
 
-Outside a workspace, an unlisted repository uses the same push as `dot-commit-and-publish`, `git -c push.autoSetupRemote=true push`. This applies when the catalog is missing or omits the repository. Git applies its configured remote and refspecs, including force, deletion and mirror settings. The command's `--force` option has no effect in this mode.
+Outside a workspace, the operator command in an unlisted repository uses the same push as `dot-commit-and-publish`, `git -c push.autoSetupRemote=true push`. This applies when the catalog is missing or omits the repository. Git applies its configured remote and refspecs, including force, deletion and mirror settings. The command's `--force` option has no effect in this mode.
 
 ## Local clones
 

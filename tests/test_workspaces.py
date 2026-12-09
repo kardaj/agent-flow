@@ -203,6 +203,70 @@ def test_branch_patterns_match_the_whole_name_case_sensitively(repo: Path, opera
     assert git(repo, "show", "HEAD:tracked") == "edit"
 
 
+def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = "commit-and-publish"
+    assert "No such command" in flow(repo, "agent", "commit", ok=False).stderr
+    (repo / "tracked").write_text("edit")
+
+    def refused(message: str, *args: str) -> None:
+        assert message in flow(repo, "agent", command, *args, ok=False).stderr
+        assert git(repo, "diff", "--cached") == ""
+        assert not (operator.parent / "test-attempts").exists()
+
+    refused("catalog is missing")
+    write_catalog(operator, '[repos."example/other"]\n')
+    refused("not listed")
+    write_catalog(operator)
+    refused("protected by catalog trunk")
+    refused("No such option", "--force")
+    git(repo, "switch", "-c", "release/1")
+    refused("protected pattern")
+    git(repo, "switch", "-c", "feature")
+    write_catalog(operator, '[repos."example/library"]\nagent_commit = false\n')
+    refused("disabled")
+    flow(repo, "commit")
+    (repo / "tracked").write_text("agent edit")
+    current = repo / "changes/current"
+    current.mkdir(parents=True)
+    (current / "CHANGE.md").write_text("# Active brief\n")
+    (repo / ".git/info/exclude").write_text("changes/current/\n")
+    write_catalog(operator, '[repos."example/library"]\nagent_commit = "false"\n')
+    assert "agent_commit: expected a boolean" in flow(repo, "agent", command, ok=False).stderr
+    write_catalog(operator)
+    git(repo, "remote", "set-url", "--push", "origin", "https://github.com/example/other.git")
+    assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    workbook_path = current / "WORKBOOK.md"
+    managed_history = workbook_path.read_bytes()
+    objective = current / "objective.md"
+    objective.write_text("An independent request.\n")
+    assert "push destination" in flow(repo, "agent", command, "--target", str(objective), ok=False).stderr
+    assert "push destination" in (current / "objective.md.activity.md").read_text()
+    assert workbook_path.read_bytes() == managed_history
+    assert git(repo, "diff", "--cached") == ""
+    git(repo, "config", "--unset-all", "remote.origin.pushurl")
+    git(repo, "config", "--global", "--unset-all", f"url.{repo.parent / 'library.git'}.insteadOf")
+    # Serve the catalog URL through a local transport stand-in.
+    ssh = operator.parent / "test-ssh"
+    ssh.write_text('#!/bin/sh\nexec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git"\n')
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    # A failed transport leaves the reviewed commit local. Retry from a clean checkout.
+    with monkeypatch.context() as failed_transport:
+        failed_transport.setenv("GIT_SSH_COMMAND", "false")
+        flow(repo, "agent", command, ok=False)
+    reviewed = git(repo, "rev-parse", "HEAD")
+    assert git(repo, "show", "HEAD:tracked") == "agent edit"
+    flow(repo, "agent", command)
+    assert git(repo, "show", "HEAD:tracked") == "agent edit"
+    assert git(repo, "rev-parse", "HEAD") == reviewed
+    assert git(repo.parent / "library.git", "show", "feature:tracked") == "agent edit"
+    workbook = (current / "WORKBOOK.md").read_text()
+    assert f"Committed {reviewed}" in workbook
+    assert f"Pushed {reviewed} to origin/feature" in workbook
+    assert "Failed" in workbook
+
+
 def test_listed_publish_validates_its_named_destination(repo: Path, operator: Path) -> None:
     write_catalog(operator)
     git(repo, "switch", "-c", "topic", "--track", "origin/main")
@@ -384,6 +448,24 @@ def remote_branches(remote: Path) -> dict[str, str]:
     """Every branch the origin accepted, mapped to its commit."""
     refs = git(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
     return dict(line.split(" ", 1) for line in refs.splitlines())
+
+
+def test_agent_workspace_checks_all_writable_members_before_staging(workspace_root: Path, operator: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    (library / "tracked").write_text("edit")
+    catalog = operator.read_text()
+    git(library, "config", "--global", "--unset-all", f"url.{workspace_root.parent / 'library.git'}.insteadOf")
+    operator.write_text(catalog.replace('[repos."example/api"]', '[repos."example/api"]\nagent_commit = false'))
+    assert (
+        "example/api: agent commits and publishing are disabled"
+        in flow(root, "agent", "commit-and-publish", ok=False).stderr
+    )
+    operator.write_text(catalog)
+    git(api, "remote", "set-url", "origin", "https://github.com/example/library.git")
+    assert "does not match" in flow(root, "agent", "commit-and-publish", ok=False).stderr
+    assert git(library, "diff", "--cached") == ""
+    assert not (operator.parent / "test-attempts").exists()
 
 
 def test_workspace_publish_refuses_unpublishable_member_before_staging_any_member(workspace_root: Path) -> None:

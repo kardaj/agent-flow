@@ -101,6 +101,27 @@ def main(mode: str) -> None:
     review: Any = import_module("review")
     publisher: Any = import_module("publish")
     register_test_design_pass(review, publisher)
+    if mode == "local-review":
+        key = os.environ["REVIEW_KEY"]
+        docs = os.environ["CANONICAL_DOCS"]
+        config = review.Configuration(
+            base_sha=os.environ["BASE_SHA"],
+            head_sha=os.environ["HEAD_SHA"],
+            pull_request_number=0,
+            review_key=key,
+            review_title=os.environ["REVIEW_TITLE"],
+            canonical_docs=review.parse_canonical_docs(docs, key) if docs else (),
+            prompt_file=review.prompt_file_for_review(key),
+            repository_root=Path(os.environ["REPOSITORY_ROOT"]),
+            output_root=Path(os.environ["OUTPUT_ROOT"]),
+            model=os.environ["CODEX_MODEL"],
+            reasoning_effort=os.environ["REASONING_EFFORT"],
+        )
+        review.github_api = lambda: None
+        review.snapshot_metadata = local_metadata
+        review.snapshot_threads = local_threads
+        execute_review(review, config)
+        return
     repository = os.environ["GITHUB_REPOSITORY"]
     render = publisher.render_finding_body
     publisher.render_finding_body = lambda finding: render(finding) + "\n\n_Automated review_"
@@ -161,6 +182,28 @@ def run_review(review: Any, client: Any) -> None:
         review.parse_canonical_docs = lambda value, key: parse_docs(value, key) if value.strip() else ()
     config = review.load_configuration()
     review.github_api = lambda: client
+    execute_review(review, config)
+
+
+def local_metadata(unused: Any, config: Any, output: Path) -> None:
+    output.write_text(
+        json.dumps(
+            {
+                "scope": "local diff",
+                "base_sha": config.base_sha,
+                "head_sha": config.head_sha,
+                "canonical_documents": list(config.canonical_docs),
+            }
+        )
+    )
+
+
+def local_threads(unused: Any, config: Any, output: Path) -> list[str]:
+    output.write_text(json.dumps({"threads": [], "resolved_threads": []}))
+    return []
+
+
+def execute_review(review: Any, config: Any) -> None:
     review.prepare_review(config)
     execute_candidate(config.output_root, correction=False)
     try:
