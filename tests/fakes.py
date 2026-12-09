@@ -57,6 +57,9 @@ class ReviewGitHub:
         self.login = login
         self.thread_reads = 0
         self.resolution_error = None
+        self.resolve_before_error = False
+        self.head = "1" * 40
+        self.head_after_reply = None
         self.writes = []
         self.thread = {
             "id": "T",
@@ -68,6 +71,8 @@ class ReviewGitHub:
     def rest(self, method, path, payload=None):
         self.writes.append((method, path, payload))
         if method == "POST" and path.endswith("/comments/11/replies"):
+            if self.head_after_reply:
+                self.head = self.head_after_reply
             self.thread["comments"]["nodes"].append(
                 {"author": {"login": self.login}, "body": payload["body"], "databaseId": 12}
             )
@@ -81,6 +86,7 @@ class ReviewGitHub:
             return {"node": self.thread}
         self.writes.append(("graphql", query, variables))
         if self.resolution_error:
+            self.thread["isResolved"] = self.resolve_before_error
             raise self.resolution_error
         self.thread["isResolved"] = True
         return {"resolveReviewThread": {"thread": {"isResolved": True}}}

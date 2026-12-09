@@ -2,7 +2,7 @@
 
 ## Reviewing local changes
 
-Run `agent-flow diff-review` in the checkout to review the current working tree from its merge base with the local `origin/HEAD`. The snapshot includes committed changes, staged and unstaged edits as they appear on disk, deletions, and non-ignored untracked files. Review workspaces and saved previews use `/private/tmp` when available and the system temporary directory elsewhere. Each preview has a fresh owner-only directory, and the command prints its `preview.md` path. To retain a preview beyond system temporary-file cleanup, choose a new directory with `--output`.
+Run `agent-flow diff-review` in the checkout to review the current working tree from its merge base with the local `origin/HEAD`. The snapshot includes committed changes, staged and unstaged edits as they appear on disk, deletions, and non-ignored untracked files. Working-tree review requires clean submodule checkouts. Commit pending submodule edits or select a committed branch to review its recorded submodule revisions. Review workspaces and saved previews use `/private/tmp` when available and the system temporary directory elsewhere. Each preview has a fresh owner-only directory, and the command prints its `preview.md` path. To retain a preview beyond system temporary-file cleanup, choose a new directory with `--output`.
 
 Use `agent-flow diff-review feature-x --base main` to review only committed changes on a branch. Supply `--base REF` when the default remote branch is unavailable or the branch targets another base. Local review uses existing refs, the configured review passes, and the same finalizer as PR review. Access to the pinned shared review action and a signed-in Codex CLI are required.
 

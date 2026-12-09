@@ -32,11 +32,19 @@ def test_invalid_finalizer_partition_stops_publication(tmp_path, ids):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("error", [RuntimeError("permission denied"), subprocess.TimeoutExpired("gh", 90)])
-def test_failed_resolution_posts_once_and_can_be_retried(error, capsys):
+@pytest.mark.parametrize(
+    ("error", "accepted"),
+    [
+        (RuntimeError("permission denied"), False),
+        (subprocess.TimeoutExpired("gh", 90), False),
+        (subprocess.TimeoutExpired("gh", 90), True),
+    ],
+)
+def test_failed_resolution_posts_once_and_can_be_retried(error, accepted, capsys):
     client = ReviewGitHub()
     client.thread["viewerCanResolve"] = False
     client.resolution_error = error
+    client.resolve_before_error = accepted
 
     def verify_ownership(thread, config):
         if not publisher.is_owned_thread(thread, config.repository, config.pull_request_number, config.review_key):
@@ -80,6 +88,11 @@ def test_failed_resolution_posts_once_and_can_be_retried(error, capsys):
         publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
     assert client.writes == []
     root["author"]["login"] = client.login
+    if accepted:
+        assert publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
+        assert client.thread["isResolved"]
+        assert [write[0] for write in client.writes] == ["POST", "graphql"]
+        return
     for _ in range(2):
         assert not publisher.resolve_thread(client, config, "T", reason="Fixed.", post_reply=True)
     ((method, path, payload),) = [write for write in client.writes if write[0] == "POST"]
@@ -130,6 +143,10 @@ def saved_publication(tmp_path, monkeypatch, request):
     github.thread["viewerCanResolve"] = getattr(request, "param", True)
     mutation = "mutation ResolveReviewThread"
 
+    def require_current_range(api, cfg):
+        if github.head != cfg.head_sha:
+            raise ValueError("PR head changed")
+
     publisher = SimpleNamespace(
         GitHubAPIError=RuntimeError,
         render_finding_body=str,
@@ -139,7 +156,7 @@ def saved_publication(tmp_path, monkeypatch, request):
         fetch_thread=lambda api, thread_id: api.graphql("query ReviewThread", {"id": thread_id})["node"],
         verify_thread_ownership=lambda thread, config: None,
         has_addressed_reply=lambda *args: False,
-        require_current_range=lambda api, cfg: None,
+        require_current_range=require_current_range,
     )
     config = SimpleNamespace(
         head_sha="1" * 40,
@@ -214,6 +231,17 @@ def test_saved_publication_sends_approved_comment_reply_and_resolution(saved_pub
     assert personal_review.MARKER.sub("", body) == "Addressed in `1111111`.\n\nFixed."
     assert mutations == [("graphql", "mutation ResolveReviewThread", {"threadID": "T"})]
     assert github.thread["isResolved"]
+
+
+def test_saved_publication_refuses_resolution_if_reply_is_followed_by_a_new_head(saved_publication):
+    github, config, publish = saved_publication
+    github.head_after_reply = "3" * 40
+    with pytest.raises(ValueError, match="PR head changed"):
+        publish(lambda api, publisher: publisher.resolve_thread(api, config, "T", reason="Fixed.", post_reply=True))
+    assert [(method, path) for method, path, _ in github.writes] == [
+        ("POST", "/repos/test-org/test-project/pulls/11/comments/11/replies")
+    ]
+    assert not github.thread["isResolved"]
 
 
 def test_saved_publication_refuses_unapproved_comment(saved_publication):
@@ -407,7 +435,7 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case, isol
         assert head == base
 
 
-@pytest.mark.parametrize("selection", ["working", "workspace", "external"])
+@pytest.mark.parametrize("selection", ["working", "workspace", "external", "registered"])
 def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated_git_config, monkeypatch):
     branch = selection != "working"
     options = []
@@ -457,6 +485,17 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
             external = tmp_path / "external.config"
             (repo / "agent-flow.config").rename(external)
             options = ["--config", str(external)]
+        elif selection == "registered":
+            registration = home / "projects/test-repo"
+            registration.mkdir(parents=True)
+            registration.joinpath("project.json").write_text(
+                json.dumps({"schema_version": 1, "id": "test-repo", "remotes": ["github.com/example/library"]})
+            )
+            (repo / "agent-flow.config").rename(registration / "agent-flow.config")
+            git("remote", "add", "origin", "test-alias:library")
+            git("config", "--global", "url.https://github.com/example/.insteadOf", "test-alias:")
+            git("config", "--global", "url.https://github.com/other/.insteadOf", "https://github.com/example/")
+            options = ["--mode", "stealth"]
     else:
         (repo / "integration").touch()
         git("add", "integration")
@@ -480,6 +519,13 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
     (repo / "fresh file").write_text("only in the working tree\n")
     (repo / "ignored").touch()
     before = git("status", "--porcelain=v1")
+    blob = git("hash-object", "fresh file").decode().strip()
+
+    def assert_blob_absent():
+        probe = subprocess.run(["git", "cat-file", "-e", blob], cwd=repo, capture_output=True)
+        assert probe.returncode != 0
+
+    assert_blob_absent()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     prompts = tmp_path / "action/.github/prompts"
@@ -599,6 +645,7 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
     expected_path = "feature" if branch else "fresh file"
     assert f"`{expected_path}` · RIGHT line 1" in preview_text
     assert b"preview.md" not in git("ls-files", "--others", "--exclude-standard")
+    assert_blob_absent()
     assert git("status", "--porcelain=v1") == before
     assert git("show", ":feature") == b"staged"
 
@@ -646,6 +693,18 @@ def test_snapshot_materializes_selected_submodule_revision(tmp_path, isolated_gi
     git(module, "commit", "-qm", "guide")
     git(repo, "-c", "protocol.file.allow=always", "submodule", "add", str(module), "docs")
     git(repo, "commit", "-qm", "record gitlink")
+    git(repo, "config", "submodule.docs.ignore", "all")
+    untracked = repo / "docs/notes"
+    untracked.write_text("pending")
+    guide = repo / "docs/guide.md"
+    for state in ("untracked", "unstaged", "staged"):
+        if state == "unstaged":
+            untracked.unlink()
+            guide.write_text("pending")
+        elif state == "staged":
+            git(repo / "docs", "add", "guide.md")
+        with pytest.raises(ValueError, match="submodule docs.*uncommitted"):
+            snapshot(repo, tmp_path / state, None, "HEAD")
     (repo / "docs/guide.md").write_text("later")
     git(repo / "docs", "commit", "-qam", "later guide")
     snapshot(repo, tmp_path / "review", "HEAD", "HEAD")

@@ -21,7 +21,7 @@ Each organization declares a default trunk and can declare protected patterns. A
 
 ## Commit and publish
 
-`agent-flow agent commit-and-publish` requires a matching repository entry. Listed repositories allow it by default. Set `agent_commit = false` in a repository's table to disable it. The agent command always refuses the trunk and protected branches, and accepts no `--force`. Publishing checks that every push URL for the selected remote identifies the same catalog repository. In a workspace, all writable members must pass preflight before staging begins. Standalone commits are an operator action.
+`agent-flow agent commit-and-publish` requires a matching repository entry. Listed repositories allow it by default. Set `agent_commit = false` in a repository's table to disable it. The agent command always refuses the trunk and protected branches, and accepts no `--force`. Publishing requires the selected remote’s effective fetch URL and every push URL to identify the catalog repository. This keeps retries and the follow-up watch on the published branch. In a workspace, all writable members must pass preflight before staging begins. Standalone commits are an operator action.
 
 `agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.
 

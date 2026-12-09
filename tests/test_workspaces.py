@@ -251,6 +251,14 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
     original_refs = [git(remote, "show-ref") for remote in remotes]
     original_head = git(repo, "rev-parse", "HEAD")
+    git(repo, "remote", "add", "split", "ssh://git@github.com/example/other.git")
+    git(repo, "remote", "set-url", "--push", "split", "ssh://git@github.com/example/library.git")
+    git(repo, "config", "branch.feature.remote", "split")
+    assert "fetch" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert not git(repo, "diff", "--cached")
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "remote", "remove", "split")
     git(repo, "remote", "set-url", "--push", "origin", "ssh://git@github.com/example/library.git")
     git(repo, "remote", "set-url", "--add", "--push", "origin", "ssh://git@github.com/example/other.git")
     assert "push destination" in flow(repo, "agent", command, ok=False).stderr
@@ -596,6 +604,9 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
         assert result.exit_code == 0, result.exception
         assert "test log write failed" in result.stderr
         assert "pushed" in result.stdout
+        remote_head = remote_branches(workspace_root.parent / "api.git")[branch]
+        journal = objective.with_name("objective.md.activity.md").read_text()
+        assert f"example/api {branch}: committed Update api {remote_head}; pushed {remote_head}" in journal
     else:
         flow(library, "agent", *(["--mode", "embedded"] if member_scope else []), "commit-and-publish")
     assert remote_branches(workspace_root.parent / "library.git")[branch] == git(library, "rev-parse", "HEAD")
@@ -607,6 +618,24 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
         ) == sibling
     else:
         assert remote_branches(workspace_root.parent / "api.git")[branch] == git(api, "rev-parse", "HEAD")
+
+
+def test_agent_publication_refuses_workspace_promoted_after_resolution(workspace_root, monkeypatch):
+    from agent_flow.cli import _config
+
+    root = Path(create_workspace(workspace_root)["path"])
+    monkeypatch.chdir(root)
+    config = _config()
+    objective = config.paths.current / "objective.md"
+    objective.parent.mkdir(parents=True, exist_ok=True)
+    objective.write_text("Publish reviewed members")
+    (root / "infra/tracked").write_text("reference edit")
+    flow(root, "workspace", "add", "feature-work", "--repo", "example/infra")
+    monkeypatch.setattr("agent_flow.cli._config", lambda: config)
+    result = CliRunner().invoke(cli, ["agent", "commit-and-publish", "--target", str(objective)])
+    assert result.exit_code and "workspace changed" in str(result.exception)
+    assert not objective.with_name("objective.md.activity.md").exists()
+    assert not git(root / "infra", "diff", "--cached")
 
 
 def test_workspace_publish_refuses_unpublishable_member_before_staging_any_member(workspace_root: Path) -> None:
@@ -1512,7 +1541,7 @@ def test_create_refuses_invalid_members_before_creating_directories(workspace_ro
         assert not (parent / "personal-work").exists()
 
 
-def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(workspace_root: Path) -> None:
+def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(workspace_root: Path, monkeypatch) -> None:
     parent = workspace_root.parent
     create = ("agent", "workspace", "create", "--reference", "example/library", "--")
     for name in ("", "-leading", ".hidden", "../outside", "space here", "sub/dir", "a" * 65):
@@ -1526,6 +1555,16 @@ def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(works
     assert "directory or binding already exists" in flow(parent, *create, existing.name, ok=False).stderr
     assert set(existing.iterdir()) == {marker}
     assert marker.read_text() == "preexisting"
+    with monkeypatch.context() as nested:
+        stores = parent / "personal-work/workspaces"
+        nested.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(stores))
+        store = stores / existing.name
+        store.mkdir(parents=True)
+        ignore = store / ".gitignore"
+        ignore.write_bytes(b"personal files\r\n")
+        flow(parent, *create, store.name, ok=False)
+        assert set(store.iterdir()) == {ignore}
+        assert ignore.read_bytes() == b"personal files\r\n"
 
     name = "Good.ID_9-" + "a" * 54
     assert len(name) == 64

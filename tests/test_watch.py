@@ -17,8 +17,8 @@ import pytest
 from click.testing import CliRunner, Result
 from fakes import FailingActivityFile, FakeClock, FakeCodex, FakeGitHub, WorkflowWorkspace
 
+from agent_flow.adapters.git import github_repository
 from agent_flow.cli import CliAdapters, cli
-from agent_flow.watch import github_repository
 
 REPO = "example/project"
 H1, H2, H3 = "1" * 40, "2" * 40, "3" * 40

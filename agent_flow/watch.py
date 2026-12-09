@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agent_flow.adapters.clock import Clock
-from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter
+from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter, github_repository
 from agent_flow.adapters.github import (
     Check,
     CheckSnapshot,
@@ -43,10 +42,6 @@ ERROR_CODE = "watch_failed"
 POLL_SECONDS = 60
 SETTLE = timedelta(minutes=2)
 TIMEOUT = timedelta(hours=6)
-_GITHUB_REMOTE = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:|git://github\.com/)"
-    r"(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$"
-)
 
 
 class WatchError(RuntimeError):
@@ -102,12 +97,6 @@ class _Retry:
         if self.failures == 5:
             raise WatchError(f"{self.label}: five consecutive transient GitHub failures: {exc}") from exc
         self.progress(f"{self.label}: transient GitHub failure ({self.failures}/5): {exc}")
-
-
-def github_repository(url: str) -> str | None:
-    """Return `owner/name` for a GitHub remote URL, or None for another host."""
-    match = _GITHUB_REMOTE.match(url.strip())
-    return f"{match['owner']}/{match['name']}" if match else None
 
 
 def read_target(git: SubprocessGitAdapter) -> Target:
@@ -660,8 +649,7 @@ def _workspace_target(git: SubprocessGitAdapter, branch: str) -> Target:
         remote = next(iter(checkout.remotes))
     if remote is None or remote not in checkout.remotes:
         raise WatchError(f"workspace branch {branch!r} has no usable configured remote or sole remote")
-    url = git.remote_url(remote)
-    identity = github_repository(url or checkout.remotes[remote])
+    identity = github_repository(checkout.remotes[remote]) or github_repository(git.remote_url(remote) or "")
     if identity is None:
         raise WatchError(f"remote {remote} is not a GitHub repository")
     return Target(branch, remote, branch, identity)

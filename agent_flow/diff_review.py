@@ -65,9 +65,6 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
     git(checkout, "init", "-q", "--template=", f"--object-format={object_format}")
     objects = source_git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     (checkout / ".git/objects/info/alternates").write_bytes(objects)
-    for remote in source_git(root, "remote").decode().splitlines():
-        url = source_git(root, "remote", "get-url", remote).decode().strip()
-        git(checkout, "remote", "add", "--", remote, url)
     env = {
         **os.environ,
         "GIT_INDEX_FILE": str(checkout / ".git/index"),
@@ -120,12 +117,12 @@ def snapshot(root: Path, checkout: Path, target: str | None, base: str | None) -
         "--index",
         env=env,
     )
-    materialize_submodules(root, checkout)
+    materialize_submodules(root, checkout, working_tree=target is None)
     git(checkout, "update-ref", "--no-deref", "HEAD", head)
     return ancestor, head
 
 
-def materialize_submodules(root: Path, checkout: Path) -> None:
+def materialize_submodules(root: Path, checkout: Path, *, working_tree: bool) -> None:
     for entry in git(checkout, "ls-files", "--stage", "-z").split(b"\0"):
         if not entry.startswith(b"160000 "):
             continue
@@ -141,6 +138,12 @@ def materialize_submodules(root: Path, checkout: Path) -> None:
                 != module.resolve()
             ):
                 raise ValueError("local submodule checkout could not be selected")
+            if working_tree and source_git(
+                module, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"
+            ):
+                raise ValueError(
+                    f"submodule {path} has uncommitted changes; commit them or select a committed review target"
+                )
             destination = checkout / path
             destination.rmdir()  # checkout-index creates an empty gitlink directory.
             snapshot(module, destination, sha, sha)
@@ -148,14 +151,14 @@ def materialize_submodules(root: Path, checkout: Path) -> None:
             raise ValueError(f"Cannot materialize submodule {path} at {sha}: {exc}") from exc
 
 
-def snapshot_config(checkout: Path) -> ProjectConfig:
+def snapshot_config(root: Path, checkout: Path) -> ProjectConfig:
     options = OPTIONS.get()
     embedded = validate_source_containment(checkout, "agent-flow.config", "agent-flow.config")
     path = options.config.expanduser() if options.config else None
     if path is None and (options.mode == "embedded" or (embedded.exists() and options.mode != "stealth")):
         path = embedded if embedded.exists() else None
     elif path is None:
-        info = SubprocessGitAdapter(checkout).checkout_info()
+        info = SubprocessGitAdapter(root).checkout_info()
         match = match_project(work_home(), info.remotes) if info else None
         if match:
             path = registered_config(match[0])
@@ -177,7 +180,7 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
         ancestor, head = snapshot(root, checkout, target, base)
         if git(checkout, "rev-parse", ancestor + "^{tree}") == git(checkout, "rev-parse", head + "^{tree}"):
             raise ValueError("No changes to review against the selected base.")
-        config = snapshot_config(checkout)
+        config = snapshot_config(root, checkout)
         docs = review_documents(config, checkout)
         env = isolated_environment()
         env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)

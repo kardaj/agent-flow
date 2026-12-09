@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_flow.adapters.commit_subject import SubjectGenerator
-from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
+from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter, github_repository
 from agent_flow.adapters.git_write import GitWriter
 from agent_flow.catalog import Catalog, Repository
 from agent_flow.storage import normalize_remote
@@ -93,10 +93,15 @@ def _publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
 def verify_push_destination(target: CommitTarget) -> None:
     if repository := target.authorized_repository:
         assert target.remote is not None
-        urls = SubprocessGitAdapter(target.checkout.root).push_urls(target.remote)
+        git = SubprocessGitAdapter(target.checkout.root)
+        urls = git.push_urls(target.remote)
         if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
             raise ValueError(
                 f"{repository.key}: push destination for {target.remote!r} must match the catalog repository"
+            )
+        if github_repository(git.fetch_url(target.remote)) != repository.key:
+            raise ValueError(
+                f"{repository.key}: fetch destination for {target.remote!r} must match the catalog repository"
             )
 
 

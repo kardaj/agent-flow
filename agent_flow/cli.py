@@ -8,6 +8,7 @@ import shlex
 import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,7 @@ from agent_flow.workflow import (
     validate_workbook,
     workbook_append,
 )
+from agent_flow.workspace_records import Workspace
 
 
 def main() -> None:
@@ -299,70 +301,67 @@ agent_workspace_commands.add_command(workspace_add)
 @click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
 def commit_command(force: bool) -> None:
     """Commit staged changes with a generated subject, staging all if needed."""
-    _commit_changes(force=force, publish=False, agent_operation=False)
+    _commit_changes(force=force, publish=False)
 
 
 @cli.command("commit-and-publish")
 @click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
 def commit_and_publish(force: bool) -> None:
     """Commit changes and push the branch without force."""
-    _commit_changes(force=force, publish=True, agent_operation=False)
+    _commit_changes(force=force, publish=True)
 
 
-def _commit_changes(
-    *,
-    force: bool,
-    publish: bool,
-    agent_operation: bool,
-    config: ProjectConfig | None = None,
-    record: Callable[[str], None] | None = None,
-) -> None:
-    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
-    from agent_flow.adapters.git_write import SubprocessGitWriter
+def _commit_changes(*, force: bool, publish: bool) -> None:
     from agent_flow.catalog import load_catalog, require_catalog
-    from agent_flow.commits import workspace_commit
     from agent_flow.storage import OPTIONS, work_home
     from agent_flow.workspace_records import select_workspace
     from agent_flow.workspaces import locked_workspace
 
-    catalog = require_catalog() if agent_operation else load_catalog()
-    if config is None:
-        workspace = select_workspace(Path.cwd(), OPTIONS.get().workspace)
-    else:
-        workspace = config.workspace.record if config.workspace else None
-    if workspace:
-        with locked_workspace(workspace.id, work_home()) as workspace:
-            outcomes, failed = workspace_commit(
-                workspace,
-                catalog or require_catalog(),
-                SubprocessGitWriter(),
-                CodexSubjectGenerator(),
-                force=force,
-                publish=publish,
-                agent_operation=agent_operation,
+    catalog = load_catalog()
+    if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
+        with locked_workspace(workspace.id, work_home()) as current:
+            _commit_workspace(
+                current, catalog or require_catalog(), force=force, publish=publish, agent_operation=False
             )
-        for member in workspace.members:
-            if member.name in outcomes:
-                steps = outcomes[member.name]
-                click.echo(f"{member.name}: " + "; ".join(step.describe() for step in steps))
-                if record and member.role != "reference":
-                    record(
-                        f"{member.repository} {workspace.branch}: "
-                        + "; ".join(step.describe(journal=True) for step in steps)
-                    )
-        if failed:
-            raise click.exceptions.Exit(1)
-        if not outcomes:
-            click.echo("Nothing to commit.")
-        return
-    _commit_checkout(
-        config.paths.root if config else Path.cwd(),
+    else:
+        _commit_checkout(Path.cwd(), catalog, force=force, publish=publish, agent_operation=False, record=None)
+
+
+def _commit_workspace(
+    workspace: Workspace,
+    catalog: Catalog,
+    *,
+    force: bool,
+    publish: bool,
+    agent_operation: bool,
+    record: Callable[[str], None] | None = None,
+) -> None:
+    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.commits import workspace_commit
+
+    outcomes, failed = workspace_commit(
+        workspace,
         catalog,
+        SubprocessGitWriter(),
+        CodexSubjectGenerator(),
         force=force,
         publish=publish,
         agent_operation=agent_operation,
-        record=record,
     )
+    for member in workspace.members:
+        if member.name in outcomes:
+            steps = outcomes[member.name]
+            click.echo(f"{member.name}: " + "; ".join(step.describe() for step in steps))
+            if record and member.role != "reference":
+                record(
+                    f"{member.repository} {workspace.branch}: "
+                    + "; ".join(step.describe(journal=True) for step in steps)
+                )
+    if failed:
+        raise click.exceptions.Exit(1)
+    if not outcomes:
+        click.echo("Nothing to commit.")
 
 
 def _commit_checkout(
@@ -772,9 +771,20 @@ agent.add_command(agent_workspace_commands)
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
     """Commit and push an eligible catalog branch."""
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import workflow_lock
+
     config = _config()
-    with activity(config, "commit-and-publish", target, _adapters().activity_opener, _activity_warning) as record:
-        _commit_changes(force=False, publish=True, agent_operation=True, config=config, record=record)
+    workspace = config.workspace
+    with (
+        workflow_lock(config, "publish") if workspace else nullcontext(),
+        activity(config, "commit-and-publish", target, _adapters().activity_opener, _activity_warning) as record,
+    ):
+        catalog = require_catalog()
+        if workspace:
+            _commit_workspace(workspace.record, catalog, force=False, publish=True, agent_operation=True, record=record)
+        else:
+            _commit_checkout(config.paths.root, catalog, force=False, publish=True, agent_operation=True, record=record)
 
 
 def _activity_warning(message: str) -> None:
