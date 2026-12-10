@@ -407,7 +407,8 @@ elif args[:2] == ["cat-file", "blob"]:
     sys.stdout.write(content)
 elif args[:5] == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
     excluded = args[7].removeprefix(":(top,exclude,literal)") if args[5:7] == ["--", "."] else None
-    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded))
+    only = args[6].removeprefix(":(top,literal)") if args[5:6] == ["--"] and len(args) == 7 else None
+    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded and (only is None or entry[3:] == only)))
 elif args[:2] == ["config", "--get"]:
     value = data.get("config", {}).get(args[2])
     if value is None: sys.exit(1)

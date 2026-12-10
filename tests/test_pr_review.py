@@ -628,9 +628,10 @@ def execute(key):
             finding["path"] = "fresh file"
     dropped = {**finding, "title": "Discarded candidate", "body": "Discard this explanation."}
     related = {**finding, "title": "Related candidate"}
-    result = {"findings": [finding, dropped, related] if key == "codex-review" else []}
+    independent = {**finding, "title": "Independent issue", "body": "Separate concern."}
+    result = {"findings": [finding, dropped, related, independent] if key == "codex-review" else []}
     if key == "finalizer":
-        result = {"groups": [{"ids": [0, 2], "keep": True, "body": "Finalized explanation."}, {"ids": [1], "keep": False, "body": ""}]}
+        result = {"groups": [{"ids": [3], "keep": True, "body": ""}, {"ids": [0, 2], "keep": True, "body": "Finalized explanation."}, {"ids": [1], "keep": False, "body": ""}]}
     Path(os.environ["OUTPUT_LAST_MESSAGE"]).write_text(json.dumps(result))
     return SimpleNamespace(status="success")
 """)
@@ -703,6 +704,7 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
     preview_text = (saved / "preview.md").read_text()
     assert preview_text.count("No findings.") == (3 if branch else 2)
     assert "[P2] Feature issue" in preview_text and "Finalized explanation." in preview_text
+    assert preview_text.index("[P2] Feature issue") < preview_text.index("[P2] Independent issue")
     assert "Discarded candidate" not in preview_text and "Check the new line." not in preview_text
     expected_path = "feature" if branch else "fresh file"
     assert f"`{expected_path}` · RIGHT line 1" in preview_text
@@ -738,6 +740,30 @@ def test_unresolved_index_refuses_working_tree_review(tmp_path, isolated_git_con
     )
     assert result.returncode and "Resolve index conflicts" in result.stderr
     assert (index.read_bytes(), path.read_bytes()) == before
+
+
+def test_working_tree_review_refuses_omitted_tracked_path(tmp_path, isolated_git_config):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path)
+
+    git("init", "-q", "-b", "main")
+    tracked = tmp_path / "guide"
+    tracked.write_text("Committed guidance\n")
+    git("add", "guide")
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+    git("update-index", "--skip-worktree", "guide")
+    tracked.unlink()
+    index = tmp_path / ".git/index"
+    before = index.read_bytes()
+    result = subprocess.run(
+        ["agent-flow", "diff-review", "--base", "main", "--output", "preview"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode and "requires a full checkout" in result.stderr
+    assert index.read_bytes() == before and not tracked.exists()
+    assert not (tmp_path / "preview").exists()
 
 
 def test_snapshot_materializes_selected_submodule_revision(tmp_path, isolated_git_config):
@@ -824,6 +850,42 @@ def test_configured_pass_publication(tmp_path, flavor, fail, preview, guidance):
     bin_dir.mkdir()
     trusted = tmp_path / "action/.github/prompts"
     trusted.mkdir(parents=True)
+    if preview and guidance == "both":
+        # Run the real preview bridge for the changed-head case, with a small
+        # stand-in for the upstream action and the existing fake gh transport.
+        modules = trusted.parent / "actions/codex-review"
+        modules.mkdir(parents=True)
+        (modules / "review.py").write_text(
+            "PROMPT_FILES = {}\nPR_REVIEW_KEYS = ()\nCANONICAL_DOC_REVIEW_KEYS = frozenset()\nTHREADS_QUERY = ''\n"
+        )
+        (modules / "common.py").write_text("""
+class GitHubAPI:
+    def __init__(self, token, repository):
+        self.owner, self.repository = repository.split("/")
+    def graphql(self, query, variables):
+        return self._request("POST", "graphql", {"query": query, "variables": variables})["data"]
+    def rest(self, method, path):
+        return self._request(method, path.lstrip("/"), None)
+""")
+        (modules / "publish.py").write_text("""
+import json
+from types import SimpleNamespace
+Configuration = SimpleNamespace
+THREAD_QUERY = ""
+render_finding_body = str
+current_range_comment_concerns = lambda comments, config: comments
+def read_json_object(path, label):
+    return json.loads(path.read_text())
+def validate_bundle(config): pass
+def validate_snapshot_owners(*args): pass
+def validate_review(*args, **kwargs): pass
+def validate_resolution_safety(*args): pass
+def publish_findings(*args): raise AssertionError("Unexpected findings after a head change")
+def require_current_range(api, config):
+    pr = api.rest("GET", f"/repos/{config.repository}/pulls/{config.pull_request_number}")
+    if pr["head"]["sha"] != config.head_sha:
+        raise ValueError("The live PR head differs from the saved review")
+""")
     for _, filename, _ in PASSES.values():
         (trusted / filename).write_text("Review the diff.\n")
     archive = tmp_path / "action.tar.gz"
@@ -837,12 +899,13 @@ from pathlib import Path
 if "tarball" in sys.argv[-1]:
     assert os.environ["GH_REPO"] == "kardaj-hq/github-actions"
     sys.stdout.buffer.write(Path(os.environ["ARCHIVE"]).read_bytes())
-elif sys.argv[2] == "graphql":
-    assert "viewer { login }" in sys.argv[-1]
+elif "graphql" in sys.argv:
+    query = json.load(sys.stdin)["query"] if "--input" in sys.argv else sys.argv[-1]
+    assert "viewer { login }" in query
     print(json.dumps({"data": {"viewer": {"login": os.environ["TEST_PUBLISHER"]}}}))
 else:
     assert sys.argv[-1] == "repos/test-org/test-project/pulls/68"
-    print(json.dumps({"state": "open", "base": {"sha": "a"*40, "repo": {"full_name":"test-org/test-project"}}, "head": {"sha": "b"*40}}))
+    print(json.dumps({"state": "open", "base": {"sha": "a"*40, "repo": {"full_name":"test-org/test-project"}}, "head": {"sha": os.environ.get("TEST_LIVE_HEAD", "b"*40)}}))
 """,
     )
     executable(
@@ -874,6 +937,8 @@ import json, os, sys
 from pathlib import Path
 mode = sys.argv[-1]
 key = os.environ.get("REVIEW_KEY")
+if mode == "preview" and "TEST_LIVE_HEAD" in os.environ:
+    os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
     test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[os.environ["GUIDANCE"]]
@@ -889,6 +954,8 @@ if mode == "review":
     bundle = Path(os.environ["OUTPUT_ROOT"]) / "bundle"
     (bundle / "inputs").mkdir(parents=True)
     (bundle / "inputs/review.diff").write_text("test diff")
+    (bundle / "inputs/threads.json").write_text('{"threads":[],"resolved_threads":[]}')
+    (bundle / "inputs/review-scope.json").write_text('{}')
     titles = {"codex-review": ["An accepted write can look rejected", "An independent error"], "codex-architecture-review": ["A later refusal hides an earlier write", "Speculative cleanup"], "codex-canonical-docs-review": []}
     titles["codex-test-design-review"] = ["A test bypasses the production writer"]
     findings = [{"title": title, "path": "src.py", "line": 10+i} for i, title in enumerate(titles[key])]
@@ -1007,6 +1074,11 @@ with Path(os.environ["EVENTS"]).open("a") as out:
             assert report.read_bytes() == old_bytes
             assert (tmp_path / "renewed/preview.md").read_text() == saved
             assert json.loads((tmp_path / "renewed/review.json").read_text())["version"] == 5
+            env["TEST_LIVE_HEAD"] = "c" * 40
+            stale = invoke("refresh", "renewed", "--output", "obsolete")
+            assert stale.returncode and "The live PR head differs from the saved review" in stale.stderr
+            assert not (tmp_path / "obsolete").exists()
+            del env["TEST_LIVE_HEAD"]
             to_publish = "renewed"
             events.write_text("")
         result = invoke("publish", to_publish)

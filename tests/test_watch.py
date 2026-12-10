@@ -752,7 +752,8 @@ def test_watch_logs_to_original_workbook_after_brief_is_archived(world):
     assert f"checks_finished, head {H1}" in archived.read_text()
 
 
-def test_first_watch_adopts_pushed_head_with_only_tracked_workbook_activity(world, isolated_git_config):
+@pytest.mark.parametrize("workbook_state", ["clean", "staged", "unstaged"])
+def test_first_watch_accounts_for_workbook_state_before_activity(world, isolated_git_config, workbook_state):
     world.run("agent", "implement", str(world.world.reviewed_brief()))
     real_git = shutil.which("git")
     tools = world.world.base / "real-git"
@@ -773,8 +774,24 @@ def test_first_watch_adopts_pushed_head_with_only_tracked_workbook_activity(worl
     world.pushed_pull_request(head)
     world.github.check_run(REPO, head, 1, "tests", conclusion="success")
     assert not git("status", "--porcelain")
-    report = world.report(FakeClock(limit_hours=0.1))
-    assert (report["status"], report["head"]) == ("checks_finished", head)
+    clock = FakeClock(limit_hours=0.2)
+    if workbook_state != "clean":
+        with workbook.open("a") as stream:
+            stream.write("Pending execution evidence.\n")
+        if workbook_state == "staged":
+            git("add", "-u")
+
+        def publish_edits():
+            git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qam", "Publish evidence")
+            pushed = git("rev-parse", "HEAD")
+            world.push(REPO, "feature", pushed)
+            world.github.check_run(REPO, pushed, 2, "tests", conclusion="success")
+
+        clock.at(5, publish_edits)
+    report = world.report(clock)
+    assert (report["status"], report["head"]) == ("checks_finished", git("rev-parse", "HEAD"))
+    if workbook_state != "clean":
+        assert report["head"] != head
     assert "Started." in workbook.read_text()
 
 

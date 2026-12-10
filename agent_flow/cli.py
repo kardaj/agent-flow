@@ -16,7 +16,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
-from agent_flow.activity import ActivityLog, ActivityOpener, activity, open_activity, watch_result
+from agent_flow.activity import ActivityLog, ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -790,7 +790,13 @@ def agent_commit_and_publish(target: Path | None) -> None:
     workspace = config.workspace
     with (
         workflow_lock(config, "publish", _adapters().acquire_lock) if workspace else nullcontext(),
-        activity(config, "commit-and-publish", target, _adapters().activity_opener, _activity_warning) as record,
+        activity(
+            config,
+            "commit-and-publish",
+            activity_destination(config, target),
+            _adapters().activity_opener,
+            _activity_warning,
+        ) as record,
     ):
         catalog = require_catalog()
         if workspace:
@@ -1899,7 +1905,12 @@ def agent_watch(target: Path | None) -> None:
 
     try:
         config = _config()
-        with activity(config, "watch", target, adapters.activity_opener, _activity_warning) as record:
+        git = SubprocessGitAdapter(config.paths.root)
+        destination = activity_destination(config, target)
+        clean_journal = None
+        if destination is not None and destination.is_relative_to(git.root) and not git.path_has_changes(destination):
+            clean_journal = destination
+        with activity(config, "watch", destination, adapters.activity_opener, _activity_warning) as record:
             managed = record.path == config.paths.current / "WORKBOOK.md"
             if config.workspace:
                 schema = WORKSPACE_SCHEMA_VERSION
@@ -1907,11 +1918,11 @@ def agent_watch(target: Path | None) -> None:
             else:
                 watch = Watch(
                     config.paths,
-                    SubprocessGitAdapter(config.paths.root),
+                    git,
                     adapters.github,
                     adapters.clock,
                     progress,
-                    journal=record.path,
+                    journal=clean_journal,
                 )
                 report = watch.run()
             if not managed or watch is None or watch.current_target == watch.starting_target:

@@ -22,7 +22,7 @@ def open_activity(path: Path) -> TextIO:
     return path.open("a", encoding="utf-8")
 
 
-def _destination(config: ProjectConfig, target: Path | None) -> Path | None:
+def activity_destination(config: ProjectConfig, target: Path | None) -> Path | None:
     directory = config.paths.current
     brief = directory / "CHANGE.md"
     if target is not None and target.resolve() != brief.resolve():
@@ -55,10 +55,9 @@ class ActivityLog:
 
 @contextmanager
 def activity(
-    config: ProjectConfig, command: str, target: Path | None, opener: ActivityOpener, warn: Callable[[str], None]
+    config: ProjectConfig, command: str, destination: Path | None, opener: ActivityOpener, warn: Callable[[str], None]
 ) -> Iterator[ActivityLog]:
     """Keep the original file open so a background watch cannot append to a replacement brief."""
-    destination = _destination(config, target)
     if destination is None:
         yield ActivityLog(None, lambda _: None)
         return

@@ -71,16 +71,22 @@ def execute_candidate(root: Path, *, correction: bool) -> None:
         raise RuntimeError(f"Codex {os.environ['REVIEW_KEY']} failed: {execution.error}")
 
 
+def read_selected_findings(bundle: Path, findings: list[dict], *, finalized: bool) -> list[dict]:
+    if not finalized:
+        return findings
+    selected = json.loads((bundle / "selected-findings.json").read_text())
+    return [
+        {**finding, "body": selected[str(i)]} if selected[str(i)] else finding
+        for i, finding in enumerate(findings)
+        if str(i) in selected
+    ]
+
+
 def use_selected_findings(publisher: Any) -> None:
     publish_findings = publisher.publish_findings
 
     def publish_selected(api: Any, config: Any, report: dict, scope: dict, threads: list) -> Any:
-        selected = json.loads((config.bundle_root / "selected-findings.json").read_text())
-        findings = [
-            {**finding, "body": selected[str(i)] or finding["body"]}
-            for i, finding in enumerate(report["findings"])
-            if str(i) in selected
-        ]
+        findings = read_selected_findings(config.bundle_root, report["findings"], finalized=True)
         if not findings:
             # Keep the action's scope/diff validation and evidence. Its two history
             # scans are used only to suppress duplicate inline candidates.

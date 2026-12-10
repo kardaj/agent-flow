@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from agent_flow.adapters.kardaj_review import read_selected_findings
 from agent_flow.config import config_from_data, validate_source_containment
 from agent_flow.models import ProjectConfig
 from agent_flow.pr_review import (
@@ -196,13 +197,12 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
         ]
         for key in jobs:
             bundle = work / key / "bundle"
-            selected = json.loads((bundle / "selected-findings.json").read_text())
             findings = json.loads((bundle / "review.json").read_text())["findings"]
+            selected = read_selected_findings(bundle, findings, finalized=True)
             lines.extend(["", f"## {PASSES[key][0]}"])
             if not selected:
                 lines.extend(["", "No findings."])
-            for index, body in selected.items():
-                item = findings[int(index)]
+            for item in selected:
                 lines.extend(
                     [
                         "",
@@ -210,7 +210,7 @@ def review_local(target: str | None, base: str | None, output: Path) -> None:
                         "",
                         f"`{item['path']}` · {item['side']} line {item['line']}",
                         "",
-                        body or item["body"],
+                        item["body"],
                     ]
                 )
         output.mkdir(mode=0o700, parents=True)

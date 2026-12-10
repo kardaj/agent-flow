@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory, gettempdir
 from time import monotonic
 from uuid import uuid4
 
+from agent_flow.adapters.kardaj_review import read_selected_findings
 from agent_flow.adapters.personal_review import VIEWER_QUERY, publisher_login
 from agent_flow.config import load_config, validate_source_containment
 from agent_flow.models import ProjectConfig
@@ -245,15 +246,9 @@ def publish_passes(jobs: dict[str, dict[str, str]], action: Path, command: list[
     for key, job in jobs.items():
         bundle = Path(job["OUTPUT_ROOT"])
         findings = json.loads((bundle / "review.json").read_text())["findings"]
-        selected = (
-            json.loads((bundle / "selected-findings.json").read_text()) if job["FINALIZED_FINDINGS"] == "1" else None
-        )
+        selected = read_selected_findings(bundle, findings, finalized=job["FINALIZED_FINDINGS"] == "1")
         # The pinned action's concern digest scopes duplicates to the NFKC, case-folded path.
-        paths_by_pass[key] = {
-            unicodedata.normalize("NFKC", finding["path"]).casefold()
-            for i, finding in enumerate(findings)
-            if selected is None or str(i) in selected
-        }
+        paths_by_pass[key] = {unicodedata.normalize("NFKC", finding["path"]).casefold() for finding in selected}
 
     def publish(job: dict[str, str], predecessors: list[Future[None]]) -> None:
         for predecessor in predecessors:

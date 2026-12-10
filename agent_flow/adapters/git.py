@@ -257,6 +257,22 @@ class SubprocessGitAdapter:
         _validate_object_id(commit, str(self.root))
         return commit
 
+    def path_has_changes(self, path: Path) -> bool:
+        relative = path.relative_to(self.root)
+        return bool(
+            self._workspace_result(
+                [
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain",
+                    "-z",
+                    "--untracked-files=normal",
+                    "--",
+                    f":(top,literal){relative}",
+                ]
+            ).stdout
+        )
+
     def has_changes(self, *, exclude: Path | None = None) -> bool:
         """Whether tracked or non-ignored untracked files have changes in scope."""
         args = ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]

@@ -292,16 +292,20 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
         assert "push destination" in flow(repo, "agent", command, ok=False).stderr
     assert [git(remote, "show-ref") for remote in remotes] == original_refs
     git(repo, "config", "--unset", "remote.origin.pushurl")
-    # A failed transport leaves the reviewed commit local. Retry from a clean checkout.
+    before_transport = git(repo, "rev-parse", "HEAD")
+    (repo / "tracked").write_text("fresh transport edit")
+    # The first push of this new commit fails. Retry the exact commit.
     with monkeypatch.context() as failed_transport:
         failed_transport.setenv("GIT_SSH_COMMAND", "false")
         flow(repo, "agent", command, ok=False)
     reviewed = git(repo, "rev-parse", "HEAD")
-    assert git(repo, "show", "HEAD:tracked") == "agent edit"
+    assert reviewed != before_transport and git(repo, "rev-parse", "HEAD^") == before_transport
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
     flow(repo, "agent", command)
-    assert git(repo, "show", "HEAD:tracked") == "agent edit"
+    assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
     assert git(repo, "rev-parse", "HEAD") == reviewed
-    assert git(repo.parent / "library.git", "show", "feature:tracked") == "agent edit"
+    assert git(remotes[0], "rev-parse", "feature") == reviewed
     workbook = (current / "WORKBOOK.md").read_text()
     assert f"Committed {reviewed}" in workbook
     assert f"Pushed {reviewed} to origin/feature" in workbook
