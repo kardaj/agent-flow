@@ -245,9 +245,11 @@ class Watch:
         github: GitHubAdapter,
         clock: Clock,
         progress: Callable[[str | WaitingForPush], None],
+        journal: Path | None = None,
     ) -> None:
         self.paths = paths
         self.git = git
+        self.journal = journal
         self.github = github
         self.clock = clock
         self.progress = progress
@@ -319,7 +321,7 @@ class Watch:
             return None
         try:
             local = self.git.branch_tip(target.branch) if workspace else self.git.head()
-            adopted = local == remote and not self.git.has_changes()
+            adopted = local == remote and not self.git.has_changes(exclude=self.journal)
         except GitWorkspaceError as exc:
             raise WatchError(str(exc)) from exc
         if adopted:

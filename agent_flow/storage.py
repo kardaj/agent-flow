@@ -219,9 +219,11 @@ def workflow_lock(config: ProjectConfig, purpose: str, acquire: LockOpener = loc
 
 
 def select_project_config(
-    root: Path, embedded: Path, options: StorageOptions
+    root: Path, embedded: Path, options: StorageOptions, *, require_identity: bool = False
 ) -> tuple[Path, CheckoutInfo | None, tuple[Path, dict, str] | None]:
     explicit = options.config.expanduser().resolve() if options.config else None
+    if explicit is not None and not require_identity:
+        return explicit, None, None
     if explicit is None and options.mode != "stealth" and (embedded.exists() or options.mode == "embedded"):
         return embedded, None, None
     checkout = SubprocessGitAdapter(root).checkout_info()
@@ -246,7 +248,7 @@ def resolve_paths(root: Path) -> ProjectPaths:
         if workspace := select_workspace(root, options.workspace):
             return _workspace_paths(workspace)
     local = root / "agent-flow.config"
-    config_path, checkout, matched = select_project_config(root, local, options)
+    config_path, checkout, matched = select_project_config(root, local, options, require_identity=True)
     if config_path == local and options.config is None:
         return ProjectPaths.from_root(root)
     home = work_home()

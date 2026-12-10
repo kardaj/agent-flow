@@ -139,6 +139,7 @@ def diff_review_command(
     """Preview local changes or review and publish feedback on a GitHub PR URL.
 
     Use 'diff-review publish DIRECTORY' to post a previously saved PR preview.
+    Use 'diff-review refresh DIRECTORY --output NEW_DIRECTORY' to renew it for review.
     """
     from agent_flow.diff_review import review_local
     from agent_flow.pr_review import default_preview, publish_saved, review_pull_request
@@ -147,8 +148,12 @@ def diff_review_command(
         if directory is None or base or dry_run or output:
             raise click.UsageError("Use diff-review publish DIRECTORY")
         publish_saved(directory)
+    elif target == "refresh" and directory is not None:
+        if base or dry_run or output is None:
+            raise click.UsageError("Use diff-review refresh DIRECTORY --output NEW_DIRECTORY")
+        publish_saved(directory, refresh_to=output)
     elif directory is not None:
-        raise click.UsageError("Only 'diff-review publish DIRECTORY' accepts a second argument.")
+        raise click.UsageError("Only diff-review publish and refresh accept a saved preview directory.")
     elif target and "://" in target:
         if base:
             raise click.UsageError("A PR URL already selects its base.")
@@ -1906,6 +1911,7 @@ def agent_watch(target: Path | None) -> None:
                     adapters.github,
                     adapters.clock,
                     progress,
+                    journal=record.path,
                 )
                 report = watch.run()
             if not managed or watch is None or watch.current_target == watch.starting_target:

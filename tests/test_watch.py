@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -748,6 +750,32 @@ def test_watch_logs_to_original_workbook_after_brief_is_archived(world):
     (archived,) = (Path(world.paths["done"]).parent / "archived" / previous.stem).glob("*/WORKBOOK.md")
     assert "Started." in archived.read_text()
     assert f"checks_finished, head {H1}" in archived.read_text()
+
+
+def test_first_watch_adopts_pushed_head_with_only_tracked_workbook_activity(world, isolated_git_config):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    real_git = shutil.which("git")
+    tools = world.world.base / "real-git"
+    tools.mkdir()
+    (tools / "git").symlink_to(real_git)
+    world.world.env["PATH"] = str(tools) + os.pathsep + world.world.env["PATH"]
+
+    def git(*args):
+        return subprocess.check_output([real_git, *args], cwd=world.source).decode().strip()
+
+    git("init", "-q", "-b", "feature")
+    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
+    git("add", ".")
+    workbook = Path(world.paths["current"]) / "WORKBOOK.md"
+    git("add", "-f", str(workbook))
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Published work")
+    head = git("rev-parse", "HEAD")
+    world.pushed_pull_request(head)
+    world.github.check_run(REPO, head, 1, "tests", conclusion="success")
+    assert not git("status", "--porcelain")
+    report = world.report(FakeClock(limit_hours=0.1))
+    assert (report["status"], report["head"]) == ("checks_finished", head)
+    assert "Started." in workbook.read_text()
 
 
 def test_watch_logs_completion_to_finished_brief(world):

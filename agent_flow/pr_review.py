@@ -39,6 +39,13 @@ def default_preview(label: str) -> Path:
     return review_temp_root() / f"agent-flow-review-{label}-{uuid4().hex}"
 
 
+PACKET_VERSION = 5
+
+
+def finalized_findings(meta: dict) -> str:
+    return "1" if meta["version"] >= 3 and meta.get("finalized_findings", True) else "0"
+
+
 def saved_keys(meta: dict) -> list[str]:
     original = [key for key in PASSES if key != "codex-test-design-review"]
     if meta["version"] < 4:
@@ -303,7 +310,7 @@ def save_preview(
     for key in keys:
         shutil.copytree(work / key / "bundle", packet / key)
     metadata = {
-        "version": 4,
+        "version": PACKET_VERSION,
         "passes": keys,
         "publisher": runtime["PERSONAL_REVIEW_LOGIN"],
         "action": ACTION_REVISION,
@@ -313,6 +320,10 @@ def save_preview(
     }
     (packet / "review.json").write_text(json.dumps(metadata, indent=2))
     render_preview(packet, command, action, runtime)
+    write_preview(packet, output)
+
+
+def write_preview(packet: Path, output: Path) -> None:
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     try:
         shutil.copytree(packet, output, dirs_exist_ok=True)
@@ -371,15 +382,17 @@ def render_preview(packet: Path, command: list[str], action: Path, env: dict[str
             "PACKET": str(packet),
             "PLAN_PATH": str(path),
             "PASS_KEYS": json.dumps(saved_keys(meta)),
-            "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
+            "FINALIZED_FINDINGS": finalized_findings(meta),
         },
     )
     (packet / "preview.md").write_text(preview_markdown(meta, json.loads(path.read_text())))
 
 
-def publish_saved(directory: Path) -> None:
+def publish_saved(directory: Path, *, refresh_to: Path | None = None) -> None:
+    if refresh_to is not None and refresh_to.resolve().is_relative_to(directory.resolve()):
+        raise ValueError("Choose a new preview directory outside the saved review.")
     meta = json.loads((directory / "review.json").read_text())
-    if meta["version"] not in (2, 3, 4) or meta["action"] != ACTION_REVISION:
+    if meta["version"] not in (2, 3, 4, PACKET_VERSION) or meta["action"] != ACTION_REVISION:
         raise ValueError("Incompatible saved review. Generate a fresh preview.")
     repository, number = target(meta["url"])
     env = dict(os.environ)
@@ -397,11 +410,23 @@ def publish_saved(directory: Path) -> None:
         packet.mkdir()
         for identity in saved_keys(meta):
             shutil.copytree(directory / identity, packet / identity)
+        if refresh_to is not None:
+            meta = {
+                **meta,
+                "passes": saved_keys(meta),
+                "finalized_findings": finalized_findings(meta) == "1",
+                "version": PACKET_VERSION,
+            }
         (packet / "review.json").write_text(json.dumps(meta))
         render_preview(packet, command, action, env)
+        if refresh_to is not None:
+            write_preview(packet, refresh_to)
+            return
         for filename in ("plan.json", "preview.md"):
             if (packet / filename).read_bytes() != (directory / filename).read_bytes():
-                raise ValueError("The preview or its GitHub context changed. Generate a fresh preview.")
+                raise ValueError(
+                    "The preview or its GitHub context changed. Run agent-flow diff-review refresh DIRECTORY --output NEW_DIRECTORY to review the saved bundles again."
+                )
         plan = json.loads((packet / "plan.json").read_text())
         run([*command, "preflight"], action, env)
         jobs = {}
@@ -411,7 +436,7 @@ def publish_saved(directory: Path) -> None:
             approved.write_text(json.dumps(plan[identity]))
             jobs[identity] = {
                 **env,
-                "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
+                "FINALIZED_FINDINGS": finalized_findings(meta),
                 "OUTPUT_ROOT": str(packet / identity),
                 "REVIEW_KEY": identity,
                 "REVIEW_TITLE": title,

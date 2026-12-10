@@ -257,14 +257,12 @@ class SubprocessGitAdapter:
         _validate_object_id(commit, str(self.root))
         return commit
 
-    def has_changes(self) -> bool:
-        """Whether tracked files differ from HEAD or untracked files Git does not ignore exist."""
-
-        return bool(
-            self._workspace_result(
-                ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]
-            ).stdout
-        )
+    def has_changes(self, *, exclude: Path | None = None) -> bool:
+        """Whether tracked or non-ignored untracked files have changes in scope."""
+        args = ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]
+        if exclude is not None and exclude.is_relative_to(self.root):
+            args.extend(["--", ".", f":(top,exclude,literal){exclude.relative_to(self.root)}"])
+        return bool(self._workspace_result(args).stdout)
 
     def workspace_head(self) -> str:
         """Require a real checkout rooted here before inspecting its HEAD."""

@@ -524,6 +524,9 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
             external = tmp_path / "external.config"
             (repo / "agent-flow.config").rename(external)
             options = ["--config", str(external)]
+            unrelated_project = home / "projects/broken-registration"
+            unrelated_project.mkdir(parents=True)
+            (unrelated_project / "project.json").write_text("{}")
         elif selection == "registered":
             registration = home / "projects/test-repo"
             registration.mkdir(parents=True)
@@ -537,7 +540,7 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
             options = ["--mode", "stealth"]
         if selection in {"registered", "external"}:
             (repo / "agent-flow.config").symlink_to(tmp_path / "outside.config")
-            (tmp_path / "outside.config").write_text("unselected")
+            (tmp_path / "outside.config").write_text('[project]\nflavor = "python-lib"\n')
     else:
         (repo / "integration").touch()
         git("add", "integration")
@@ -644,6 +647,7 @@ def execute(key):
 import os, sys
 from pathlib import Path
 assert sys.argv[-1] in ("local-review", "finalize")
+Path(os.environ["TEST_REVIEW_STARTED"]).touch()
 root = Path(os.environ["REPOSITORY_ROOT"])
 branch = os.environ["TARGET_KIND"] == "branch"
 if branch:
@@ -660,6 +664,7 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "TARGET_KIND": "branch" if branch else "working",
+        "TEST_REVIEW_STARTED": str(tmp_path / "review-started"),
         "REQUESTED_HEAD": requested_head,
         "REQUESTED_BASE": merge_base,
         "PR_NUMBER": "99",
@@ -677,6 +682,18 @@ os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
         text=True,
     )
     assert result.returncode == 0, result.stderr
+    if selection == "external":
+        started = Path(env["TEST_REVIEW_STARTED"])
+        started.unlink()
+        refused = subprocess.run(
+            ["agent-flow", "--mode", "embedded", "diff-review", "feature", "--base", "main"],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert refused.returncode and "agent-flow.config must resolve inside the source checkout" in refused.stderr
+        assert not started.exists()
     preview = Path(result.stdout.strip().split("Preview saved to ")[-1])
     expected_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else Path(gettempdir()).resolve()
     assert preview.parent.parent == expected_root
@@ -967,7 +984,32 @@ with Path(os.environ["EVENTS"]).open("a") as out:
         assert invoke("publish", "preview").returncode != 0
         report.write_text(saved)
         events.write_text("")
-        result = invoke("publish", "preview")
+        to_publish = "preview"
+        if guidance == "both":
+            metadata = report.with_name("review.json")
+            meta = json.loads(metadata.read_text())
+            assert meta["version"] == 5
+            metadata.write_text(json.dumps({**meta, "version": 4}))
+            plan_path = report.with_name("plan.json")
+            old_plan = json.loads(plan_path.read_text())
+            old_reply = "✅ Resolved in `bbbbbbb`.\n\nFixed."
+            old_plan["codex-review"][0]["reply"] = old_reply
+            plan_path.write_text(json.dumps(old_plan))
+            report.write_text(
+                saved.replace("Attempt to resolve", "Resolve").replace("Addressed in the reviewed change.", old_reply)
+            )
+            old_bytes = report.read_bytes()
+            assert invoke("publish", "preview").returncode != 0
+            events.write_text("")
+            renewed = invoke("refresh", "preview", "--output", "renewed")
+            assert renewed.returncode == 0, renewed.stderr
+            assert [json.loads(line)[0] for line in events.read_text().splitlines()] == ["preview"]
+            assert report.read_bytes() == old_bytes
+            assert (tmp_path / "renewed/preview.md").read_text() == saved
+            assert json.loads((tmp_path / "renewed/review.json").read_text())["version"] == 5
+            to_publish = "renewed"
+            events.write_text("")
+        result = invoke("publish", to_publish)
         assert result.returncode == 0, result.stderr
         calls = [json.loads(line)[0] for line in events.read_text().splitlines()]
         assert calls == ["preview", "preflight"] + ["publish"] * len(keys)

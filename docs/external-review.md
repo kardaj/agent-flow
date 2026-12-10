@@ -18,7 +18,7 @@ agent-flow diff-review https://github.com/qucit/datastore/pull/68 --dry-run
 
 Open the printed preview path to see inline findings, thread resolutions, and replies. Preview uses read access and requires no signing key. Keep the output directory's contents together, including the saved review bundles.
 
-To post the reviewed feedback with your publishing credentials, run `agent-flow diff-review publish <output-directory>`. This revalidates the saved bundles and compares the proposed writes against current GitHub state before posting. A changed revision, affected discussion, or edited preview requires a fresh dry run. Publishing a saved review runs no models and creates no checkout.
+To post reviewed feedback, run `agent-flow diff-review publish <output-directory>`. Publication revalidates the saved bundles against GitHub and checks that the proposed writes match the approved preview exactly. If the preview format changes, run `agent-flow diff-review refresh <output-directory> --output <new-directory>` to generate a new preview from the saved bundles. Read the new preview before publishing its directory. Refreshing leaves the original approval intact and runs no models. A changed PR revision requires a new review.
 
 `agent-flow diff-review https://github.com/OWNER/REPO/pull/NUMBER` runs the Kardaj code, architecture, and canonical-docs reviews concurrently for a configured `python-lib` or `python-backend` project. Run it from any directory. It fetches the PR’s base and head over SSH from `git@github.com:OWNER/REPO.git` into a temporary checkout. GitHub API calls use gh authentication. It loads the target's agent-flow configuration, Python standards, canonical documents, and test checklist.
 

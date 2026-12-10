@@ -569,6 +569,9 @@ def test_installed_configuration_prompts_explain_best_effort_sync_and_preview(tm
         assert "sync --dry-run" in result.stdout
         assert "best-effort" in result.stdout
         assert "0.2.0" in result.stdout
+        assert "[canonical_docs.testing]" in result.stdout
+        assert "select the per-scenario heading with `checklist_section`" in result.stdout
+        assert "keep the full guide as canonical testing guidance" in result.stdout
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

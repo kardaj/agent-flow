@@ -405,8 +405,9 @@ elif args[:2] == ["cat-file", "blob"]:
     content = next((v for tree in data.get("trees", {}).values() for v in tree.values() if hashlib.sha256(v.encode()).hexdigest() == args[2]), None)
     if content is None: sys.exit(1)
     sys.stdout.write(content)
-elif args == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
-    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", [])))
+elif args[:5] == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
+    excluded = args[7].removeprefix(":(top,exclude,literal)") if args[5:7] == ["--", "."] else None
+    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded))
 elif args[:2] == ["config", "--get"]:
     value = data.get("config", {}).get(args[2])
     if value is None: sys.exit(1)
