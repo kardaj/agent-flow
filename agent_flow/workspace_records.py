@@ -69,12 +69,14 @@ def workspace_root(home: Path) -> Path:
             f"set AGENT_FLOW_WORKSPACE_ROOT or workspace_root in {user_settings()} to an absolute clone directory"
         )
     root = Path(value).resolve()
-    if root.is_relative_to(home):
+    nested = root == home / "workspaces"
+    if root.is_relative_to(home) and not nested:
         raise ValueError(f"workspace_root must be separate from the work home: {root}")
     existing = next(path for path in (root, *root.parents) if path.exists())
     if not existing.is_dir():
         raise ValueError(f"workspace_root is not a directory: {existing}")
-    if SubprocessGitAdapter(existing).checkout_info() is not None:
+    checkout = SubprocessGitAdapter(existing).checkout_info()
+    if checkout is not None and not (nested and checkout.root == home):
         raise ValueError(f"workspace_root must be outside a Git checkout: {root}")
     return root
 
@@ -136,11 +138,11 @@ def _read_binding(location: Workspace, home: Path) -> Path | None:
         if not isinstance(path, str):
             raise ValueError(f"invalid workspace clone binding: {location.binding}")
         directory = Path(path)
+        nested = directory == location.store / "clones"
         if (
             not directory.is_absolute()
-            or directory.name != location.id
             or directory != directory.resolve()
-            or directory.is_relative_to(home)
+            or (not nested and (directory.name != location.id or directory.is_relative_to(home)))
             or home.is_relative_to(directory)
         ):
             raise ValueError(f"invalid workspace clone directory in {location.binding}: {directory}")

@@ -77,10 +77,16 @@ def test_implement_keeps_automatic_launch_and_ad_hoc_objective(tmp_path: Path) -
     assert "Fix the frobnicator" in prompt
 
 
-@pytest.mark.parametrize("automatic", [False, True])
 @pytest.mark.parametrize(
-    "reference",
-    ["0001", "0001-missing", "0001-missing.md", "./0001-missing.md", "changes/briefs/0001-missing.md", "absolute"],
+    ("reference", "automatic"),
+    [
+        ("0001", False),
+        ("0001-missing", True),
+        ("0001-missing.md", False),
+        ("./0001-missing.md", True),
+        ("changes/briefs/0001-missing.md", False),
+        ("absolute", True),
+    ],
 )
 def test_missing_numbered_brief_fails_without_launch_or_confirmation(
     tmp_path: Path, automatic: bool, reference: str

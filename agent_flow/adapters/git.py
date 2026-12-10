@@ -32,6 +32,18 @@ class GitAdapter(Protocol):
         """Inspect HEAD, requiring the adapter root to be the checkout root."""
 
 
+_GITHUB_REMOTE = re.compile(
+    r"^(?:https://(?:[^@/]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:|git://github\.com/)"
+    r"(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$"
+)
+
+
+def github_repository(url: str) -> str | None:
+    """Return `owner/name` for a GitHub remote URL, or None for another host."""
+    match = _GITHUB_REMOTE.match(url.strip())
+    return f"{match['owner']}/{match['name']}" if match else None
+
+
 class GitWorkspaceError(RuntimeError):
     """Git cannot inspect the state needed for a workspace fingerprint."""
 
@@ -96,6 +108,16 @@ class SubprocessGitAdapter:
     def remote_url(self, remote: str) -> str | None:
         """Return the stored fetch URL before Git applies URL rewrites."""
         return self._config_value(f"remote.{remote}.url")
+
+    def fetch_url(self, remote: str) -> str:
+        """Return the effective fetch URL used for remote-tracking refs."""
+        return self._workspace_result(["remote", "get-url", "--", remote]).stdout.strip()
+
+    def push_urls(self, remote: str) -> list[str]:
+        result = self._run(["remote", "get-url", "--push", "--all", "--", remote])
+        if result.returncode:
+            raise GitWorkspaceError(f"cannot resolve push destination for {remote!r}")
+        return result.stdout.splitlines()
 
     def _config_value(self, key: str) -> str | None:
         result = self._run(["config", "--get", key])
@@ -198,6 +220,14 @@ class SubprocessGitAdapter:
     def blob_text(self, oid: str) -> str:
         return self._workspace_result(["cat-file", "blob", oid]).stdout
 
+    def blob_bytes(self, oid: str) -> bytes:
+        result = subprocess.run(["git", "cat-file", "blob", oid], cwd=self.root, capture_output=True)
+        if result.returncode:
+            raise GitWorkspaceError(
+                f"{self.root}: {result.stderr.decode(errors='replace').strip() or 'cannot read Git blob'}"
+            )
+        return result.stdout
+
     def workspace_gitlinks(self) -> dict[str, str]:
         """Inspect gitlinks separately from regular files, rejecting conflicts."""
 
@@ -227,14 +257,28 @@ class SubprocessGitAdapter:
         _validate_object_id(commit, str(self.root))
         return commit
 
-    def has_changes(self) -> bool:
-        """Whether tracked files differ from HEAD or untracked files Git does not ignore exist."""
-
+    def path_has_changes(self, path: Path) -> bool:
+        relative = path.relative_to(self.root)
         return bool(
             self._workspace_result(
-                ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]
+                [
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain",
+                    "-z",
+                    "--untracked-files=normal",
+                    "--",
+                    f":(top,literal){relative}",
+                ]
             ).stdout
         )
+
+    def has_changes(self, *, exclude: Path | None = None) -> bool:
+        """Whether tracked or non-ignored untracked files have changes in scope."""
+        args = ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]
+        if exclude is not None and exclude.is_relative_to(self.root):
+            args.extend(["--", ".", f":(top,exclude,literal){exclude.relative_to(self.root)}"])
+        return bool(self._workspace_result(args).stdout)
 
     def workspace_head(self) -> str:
         """Require a real checkout rooted here before inspecting its HEAD."""

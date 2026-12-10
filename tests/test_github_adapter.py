@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import subprocess
 
-from agent_flow.adapters.github import GhGitHubAdapter, PullRequest
+import pytest
+from fakes import github_aggregate_response, invalid_github_aggregate_response
+
+from agent_flow.adapters.github import GhGitHubAdapter, GitHubError, PullRequest
 
 OPEN_HEAD = "a" * 40
 MERGED_HEAD = "b" * 40
 CLOSED_HEAD = "c" * 40
+REPO = "upstream/library"
 
 
 class RecordingGh:
@@ -88,3 +92,56 @@ def test_pull_request_lookup_requests_every_state_across_all_pages_of_the_routed
             "2026-11-30T12:00:00Z",
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("source", "state", "overall_state"),
+    [("runs", state, "PENDING") for state in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING")]
+    + [
+        ("runs", state, "FAILURE")
+        for state in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE")
+    ]
+    + [("runs", state, "SUCCESS") for state in ("SUCCESS", "NEUTRAL", "SKIPPED", "COMPLETED")]
+    + [("statuses", state, "PENDING") for state in ("PENDING", "EXPECTED")]
+    + [("statuses", state, "FAILURE") for state in ("FAILURE", "ERROR")]
+    + [("statuses", "SUCCESS", "SUCCESS")],
+)
+def test_aggregate_preserves_and_classifies_provider_states(source: str, state: str, overall_state: str) -> None:
+    runs = {state: 2} if source == "runs" else {}
+    statuses = {state: 2} if source == "statuses" else {}
+    response = github_aggregate_response(OPEN_HEAD, runs=runs, statuses=statuses, state=overall_state)
+    gh = RecordingGh(json.dumps(response))
+
+    snapshot = GhGitHubAdapter(runner=gh).check_snapshot(REPO, OPEN_HEAD)
+
+    assert snapshot.state == overall_state
+    assert (snapshot.check_runs, snapshot.commit_statuses) == (runs, statuses)
+    assert snapshot.total == 2
+    assert snapshot.pending == (2 if overall_state == "PENDING" else 0)
+    assert snapshot.failed == (2 if overall_state == "FAILURE" else 0)
+
+
+@pytest.mark.parametrize(
+    ("condition", "diagnostic"),
+    [
+        ("missing_commit", None),
+        ("missing_repository", None),
+        ("errors", "GraphQL errors"),
+        ("wrong_commit", "missing or mismatched commit"),
+        ("total", "inconsistent totalCount"),
+        ("negative", "invalid or duplicate state count"),
+        ("boolean", "inconsistent totalCount"),
+        ("unknown_state", "invalid or duplicate state count"),
+        ("duplicate", "invalid or duplicate state count"),
+        ("null_counts", "missing state counts"),
+        ("rollup_state", "unknown rollup state"),
+    ],
+)
+def test_invalid_aggregate_is_rejected(condition: str, diagnostic: str | None) -> None:
+    gh = RecordingGh(json.dumps(invalid_github_aggregate_response(OPEN_HEAD, condition)))
+
+    with pytest.raises(GitHubError, match=f"invalid/incomplete GitHub check summary for {REPO}@{OPEN_HEAD}") as error:
+        GhGitHubAdapter(runner=gh).check_snapshot(REPO, OPEN_HEAD)
+
+    if diagnostic is not None:
+        assert diagnostic in str(error.value)

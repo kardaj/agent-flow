@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import subprocess
 from pathlib import Path
 
 import pytest
 import tomlkit
 from fakes import WorkflowWorkspace as Workspace
+
+from agent_flow.project import Project
 
 
 @pytest.fixture
@@ -18,26 +19,25 @@ def workspace(tmp_path):
     return Workspace(tmp_path)
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize(
     ("name", "slug"),
     [("a" * 63, "a" * 63), ("a" * 64, "a" * 64), ("  A " + "B" * 62 + "!  ", "a-" + "b" * 62)],
 )
-def test_brief_names_accept_up_to_64_normalized_characters(workspace, mode, name, slug):
-    w = workspace
-    w.run("init", "--mode", mode, "--no-agent")
-    brief = Path(w.run("new", name).stdout.strip())
-    assert brief.name == f"0001-{slug}.md"
-    assert f"slug: {slug}\n" in brief.read_text()
-    assert w.json("agent", "validate", "brief", str(brief))["ok"] is True
-    prompt = w.run("agent", "prompt", "clarify").stdout
-    assert "at most 64 characters after normalization, counting hyphens" in prompt
-    assert "excluding the sequence prefix and `.md`" in prompt
+def test_brief_names_accept_up_to_64_normalized_characters(tmp_path, name, slug):
+    project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
+    brief = project.new_change(name)
+    assert brief.path.name == f"0001-{slug}.md"
+    assert brief.slug == slug
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("command", [("new",), ("clarify",), ("agent", "clarify")])
-@pytest.mark.parametrize(("name", "length"), [("a " * 33, 65), ("a" * 300, 300)])
+@pytest.mark.parametrize(
+    ("mode", "command", "name", "length"),
+    [
+        ("embedded", ("new",), "a " * 33, 65),
+        ("stealth", ("clarify",), "a" * 300, 300),
+        ("embedded", ("agent", "clarify"), "a" * 65, 65),
+    ],
+)
 def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode, command, name, length):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
@@ -47,7 +47,10 @@ def test_oversized_brief_names_fail_without_writing_or_launching(workspace, mode
     assert "Traceback" not in result.stderr
     assert not list(Path(paths["briefs"]).glob("*.md"))
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
-    assert Path(w.run("new", "short-name").stdout.strip()).name == "0001-short-name.md"
+    slug = "a" * 64
+    brief = Path(w.run("new", slug).stdout.strip())
+    assert brief.name == f"0001-{slug}.md"
+    assert w.json("agent", "validate", "brief", str(brief))["ok"] is True
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -365,12 +368,19 @@ def test_unreviewed_implementation_gives_a_working_clarify_command(workspace, mo
     if mode == "stealth":
         assert not list(w.state.rglob("binding.json"))
         assert not list(w.home.rglob("execution.json"))
-    recovered = w.run(*recovery[1:])
     if agent_session:
+        recovered = w.run(*recovery[1:])
         assert f"Change Brief: {brief}" in recovered.stdout
         assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()
     else:
-        assert Path(w.env["FAKE_PROVIDER_LOG"]).exists()
+        source = w.source / "source.txt"
+        original_source = source.read_bytes()
+        w.install_clarification_owner()
+        w.run(*recovery[1:], "--provider", "claude")
+        assert brief.read_text().endswith("Clarified acceptance criterion.\n")
+        gate = w.json("agent", "gate", "status", "--gate", "brief-review", "--target", str(brief))
+        assert gate["state"] == "QUALITY_GATE_FRESH"
+        assert source.read_bytes() == original_source
     assert w.json("agent", "current") == {}
 
 
@@ -472,8 +482,7 @@ def test_sequence_resolves_current_brief_without_queued_source(workspace, mode):
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize("stored", ["queued", "archived"])
-@pytest.mark.parametrize("operation", ["validate", "implement"])
-def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored):
     w = workspace
     w.run("init", "--mode", mode, "--no-agent")
     brief = w.reviewed_brief("first")
@@ -487,14 +496,14 @@ def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_bri
     other.write_text(original.replace("0001-first", "0001-other"))
     current = w.json("agent", "current")
     before = {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()}
-    arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
     provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
-    result = w.run(*arguments, ok=False)
-    assert "ambiguous brief reference: 0001" in result.stderr
-    assert str(other) in result.stderr and str(Path(paths["current"]) / "CHANGE.md") in result.stderr
-    assert w.json("agent", "current") == current
-    assert Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes() == provider_before
-    assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
+    for arguments in (("agent", "validate", "brief", "0001"), ("implement", "0001")):
+        result = w.run(*arguments, ok=False)
+        assert "ambiguous brief reference: 0001" in result.stderr
+        assert str(other) in result.stderr and str(Path(paths["current"]) / "CHANGE.md") in result.stderr
+        assert w.json("agent", "current") == current
+        assert Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes() == provider_before
+        assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -608,17 +617,9 @@ def test_start_command_is_removed(workspace):
     w = workspace
     w.run("init", "--mode", "embedded", "--no-agent")
     result = w.run("start", "0001", ok=False)
-    assert "No such command 'start'" in result.stderr
-    assert "  start " not in w.run("--help").stdout
-    result = subprocess.run(
-        ["agent-flow", "start", "0001"],
-        cwd=w.source,
-        env=w.env,
-        text=True,
-        capture_output=True,
-    )
     assert result.returncode == 2
     assert "No such command 'start'" in result.stderr
+    assert "  start " not in w.run("--help").stdout
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

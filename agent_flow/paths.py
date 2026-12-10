@@ -16,11 +16,22 @@ def discover_root(start: Path | None = None) -> Path:
     """
 
     from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.storage import work_home
 
     current = (start or Path.cwd()).resolve()
-    nearest = next((path for path in (current, *current.parents) if (path / CONFIG_NAME).exists()), None)
+    boundary = None
+    nearest = None
+    for path in (current, *current.parents):
+        if path.name == "clones" and path.parent.parent == work_home() / "workspaces":
+            boundary = path
+            break
+        if (path / CONFIG_NAME).exists():
+            nearest = path
+            break
     if nearest is None:
         checkout = SubprocessGitAdapter(current).checkout_info()
+        if boundary and (checkout is None or not checkout.root.is_relative_to(boundary)):
+            return boundary
         return checkout.root if checkout else current
     # Find the enclosing checkout from the filesystem, so ordinary discovery starts no Git process.
     root = next((path for path in (nearest, *nearest.parents) if (path / ".git").exists()), None)

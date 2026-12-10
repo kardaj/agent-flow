@@ -36,6 +36,13 @@ def legacy(record: dict) -> dict:
     return updated
 
 
+def expected_migration(old: dict, *, stealth: bool = False) -> dict:
+    files = {path: {"sha256": digest} for path, digest in old["workspace_files"].items()}
+    if stealth:
+        files["@head"] = {"git_commit": old["workspace_files"]["@head"]}
+    return {**old, "schema_version": 2, "workspace_files": files}
+
+
 def snapshot(root: Path) -> dict:
     return {
         str(path.relative_to(root)): (
@@ -66,10 +73,6 @@ class GateProject(WorkflowWorkspace):
 
     def gate(self) -> dict:
         return self.json("agent", "gate", "status", "--gate", "implementation-review", "--target", str(self.target))
-
-    def set_files(self, *paths: str) -> None:
-        self.checkouts[str(self.source)]["files"] = list(paths)
-        self.save()
 
 
 def change_workspace(p: GateProject, change: str, link: Path, active: Path) -> None:
@@ -130,8 +133,6 @@ def test_legacy_and_versioned_evidence_make_identical_freshness_decisions(
         before = p.record.read_bytes()
         result = p.gate()
         outcomes.append({key: value for key, value in result.items() if key != "record"})
-        p.json("agent", "status")
-        p.json("agent", "discover")
         assert p.record.read_bytes() == before
     assert outcomes[0] == outcomes[1]
     fresh = change == "none" or (change == "head" and mode == "embedded")
@@ -143,6 +144,25 @@ def test_legacy_and_versioned_evidence_make_identical_freshness_decisions(
         expected[key] = ["new.txt" if change == "added" else "link" if change == "symlink" else "source.txt"]
         assert changes == expected
     assert versioned_record(old, stealth=mode == "stealth") == current
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+@pytest.mark.parametrize("stale", [False, True], ids=["fresh", "stale"])
+def test_status_and_discover_preserve_gate_record_bytes(tmp_path: Path, mode: str, stale: bool) -> None:
+    p = GateProject(tmp_path, mode)
+    current = p.mark_gate()
+    if stale:
+        (p.source / "source.txt").write_text("modified\n")
+
+    expected_state = "QUALITY_GATE_REQUIRED" if stale else "QUALITY_GATE_FRESH"
+    for record in (legacy(current), current):
+        before = json.dumps(record, separators=(",", ":")).encode()
+        p.record.write_bytes(before)
+        status = p.json("agent", "status")
+        assert status["checks"]["implementation_review_gate"]["state"] == expected_state
+        assert p.record.read_bytes() == before
+        p.json("agent", "discover")
+        assert p.record.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -283,7 +303,7 @@ def test_sync_preview_covers_all_existing_maintenance_without_touching_the_files
         assert label in preview.stdout
     p.run("agent", "sync")
     for path in stores:
-        assert json.loads(path.read_bytes()) == {**versioned_record(old)}
+        assert json.loads(path.read_bytes()) == expected_migration(old)
     assert unrelated.read_bytes() == json_bytes(old)
     assert not (p.source / ".agent-flow").exists()
     assert (p.source / "AGENTS.md").read_text() == "before\n\nafter\n"
@@ -390,7 +410,7 @@ def test_migration_cannot_overwrite_a_writer_arriving_between_comparison_and_ren
     )
     replacement.finish_waiting_writer()
     assert replacement.blocked
-    assert json.loads(path.read_bytes()) == versioned_record(newer)
+    assert json.loads(path.read_bytes()) == {**newer, "schema_version": 2}
     assert list(path.parent.iterdir()) == [path]
 
 
@@ -403,10 +423,10 @@ def test_sync_warns_for_a_busy_record_and_retries_after_the_writer_releases_it(t
         assert "Warning:" in result.stderr and "coverage=partial" in result.stdout
         assert p.record.read_bytes() == json_bytes(old)
     p.run("agent", "sync")
-    assert json.loads(p.record.read_bytes()) == versioned_record(old)
+    assert json.loads(p.record.read_bytes()) == expected_migration(old)
 
 
-def test_deeply_nested_record_warns_and_does_not_abort_other_migrations(tmp_path: Path) -> None:
+def test_deeply_nested_record_blocks_the_gate_but_allows_other_migrations(tmp_path: Path) -> None:
     p = GateProject(tmp_path)
     old = legacy(p.mark_gate())
     deep = b'{"readiness":"ready","test-extra":' + b"[" * 1500 + b"0" + b"]" * 1500 + b"}"
@@ -414,19 +434,14 @@ def test_deeply_nested_record_warns_and_does_not_abort_other_migrations(tmp_path
     valid = p.source / "changes/done/test-valid/gates/implementation-review.json"
     valid.parent.mkdir(parents=True)
     valid.write_bytes(json_bytes(old))
+    status = p.gate()
+    assert status["state"] == "QUALITY_GATE_REQUIRED" and status["reason"] == "record_invalid"
+    assert str(p.record) in status["detail"]
+
     result = p.run("agent", "sync")
     assert "Warning:" in result.stderr and "coverage=partial" in result.stdout
     assert p.record.read_bytes() == deep
-    assert json.loads(valid.read_bytes()) == versioned_record(old)
-
-
-def test_deeply_nested_gate_evidence_fails_closed_with_a_diagnostic(tmp_path: Path) -> None:
-    p = GateProject(tmp_path)
-    p.mark_gate()
-    p.record.write_bytes(b'{"test-extra":' + b"[" * 1500 + b"0" + b"]" * 1500 + b"}")
-    result = p.gate()
-    assert result["state"] == "QUALITY_GATE_REQUIRED" and result["reason"] == "record_invalid"
-    assert str(p.record) in result["detail"]
+    assert json.loads(valid.read_bytes()) == expected_migration(old)
 
 
 @pytest.mark.parametrize("encoding", ["legacy", "versioned"])
@@ -527,7 +542,7 @@ def test_looping_gate_paths_warn_without_blocking_other_records_or_sync_maintena
     assert "Warning:" in result.stderr and "loop" in result.stderr.lower()
     assert "coverage=partial" in result.stdout
     assert loop.is_symlink()
-    assert valid.read_bytes() == (json_bytes(old) if dry_run else json_bytes(versioned_record(old)))
+    assert valid.read_bytes() == (json_bytes(old) if dry_run else json_bytes(expected_migration(old)))
     assert (p.source / ".gitignore").exists() is not dry_run
 
 
@@ -554,6 +569,9 @@ def test_installed_configuration_prompts_explain_best_effort_sync_and_preview(tm
         assert "sync --dry-run" in result.stdout
         assert "best-effort" in result.stdout
         assert "0.2.0" in result.stdout
+        assert "[canonical_docs.testing]" in result.stdout
+        assert "select the per-scenario heading with `checklist_section`" in result.stdout
+        assert "keep the full guide as canonical testing guidance" in result.stdout
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -683,7 +701,7 @@ def test_migrating_historical_evidence_stales_a_later_review_without_refreshing_
     p.run("agent", "sync")
     converted = json.loads(p.record.read_bytes())
     assert converted["workspace_fingerprint"] == old["workspace_fingerprint"]
-    assert converted == versioned_record(old)
+    assert converted == expected_migration(old)
     result = p.gate()
     assert result["reason"] == "workspace_changed"
     assert result["workspace_changes"]["changed"] == [str(historical.relative_to(p.source))]
@@ -716,7 +734,7 @@ def test_stealth_sync_reaches_all_local_stores_and_preserves_portable_and_other_
     p.run("agent", "sync")
     assert snapshot(p.source) == source_before
     for path in stores:
-        assert json.loads(path.read_bytes()) == versioned_record(old, stealth=True)
+        assert json.loads(path.read_bytes()) == expected_migration(old, stealth=True)
     assert portable.read_bytes() == other.read_bytes() == json_bytes(old)
     after = snapshot(tmp_path)
     p.run("agent", "sync")

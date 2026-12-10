@@ -1157,7 +1157,7 @@ def config_help() -> dict[str, Any]:
             },
             {
                 "table": "test_review",
-                "use": "Configure a checklist that implementation review applies to new or edited test scenarios and alignment review applies to all existing tests across the repository.",
+                "use": "Select per-scenario rules from a whole file or a heading and its subsections. PR and implementation reviews apply each applicable item to every new or edited test scenario. Alignment review applies it to all existing tests in scope. Register general testing guidance under canonical_docs.testing.",
                 "fields": {
                     "checklist_path": "required project-relative Markdown checklist file path",
                     "checklist_section": "optional Markdown heading text inside checklist_path",

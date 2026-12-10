@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_flow.adapters.commit_subject import SubjectGenerator
-from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter
+from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter, github_repository
 from agent_flow.adapters.git_write import GitWriter
 from agent_flow.catalog import Catalog, Repository
+from agent_flow.storage import normalize_remote
 from agent_flow.workspace_records import Workspace
 from agent_flow.workspaces import require_member_checkout
 
@@ -19,6 +20,19 @@ from agent_flow.workspaces import require_member_checkout
 class CommitTarget:
     checkout: CheckoutInfo
     remote: str | None
+    authorized_repository: Repository | None = None
+
+
+@dataclass(frozen=True)
+class PublicationStep:
+    status: str
+    subject: str = ""
+    sha: str | None = None
+    diagnostic: str = ""
+
+    def describe(self, *, journal: bool = False) -> str:
+        message = " ".join(filter(None, (self.status, self.subject, self.sha if journal else None)))
+        return f"{message}: {self.diagnostic}" if self.diagnostic and not journal else message
 
 
 def require_checkout(directory: Path) -> CheckoutInfo:
@@ -35,9 +49,15 @@ def preflight(
     force: bool,
     publish: bool,
     expected_branch: str | None = None,
+    agent_operation: bool = False,
 ) -> CommitTarget:
     branch = checkout.branch
     name = repository.key if repository else str(checkout.root)
+    if agent_operation:
+        if repository is None:
+            raise ValueError(f"{name}: repository is not listed in the repository catalog")
+        if not repository.agent_commit:
+            raise ValueError(f"{name}: agent commits and publishing are disabled by the repository catalog")
     if not branch:
         raise ValueError(f"{name}: detached HEAD")
     if expected_branch is not None and branch != expected_branch:
@@ -45,9 +65,19 @@ def preflight(
     if repository is None:
         return CommitTarget(checkout, None)
     if (rule := repository.protection(branch)) and not force:
-        raise ValueError(f"{name}: branch {branch!r} is protected by {rule}; use --force to override")
+        hint = "" if agent_operation else "; use --force to override"
+        raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
     if not publish:
         return CommitTarget(checkout, None)
+    remote = _publish_remote(checkout, repository)
+    target = CommitTarget(checkout, remote, repository if agent_operation else None)
+    verify_push_destination(target)
+    return target
+
+
+def _publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
+    branch = checkout.branch
+    name = repository.key
     git = SubprocessGitAdapter(checkout.root)
     upstream = git.upstream(branch)
     if upstream is not None and upstream[1] != branch:
@@ -57,7 +87,27 @@ def preflight(
         remote = next(iter(checkout.remotes))
     if remote is None or remote not in checkout.remotes:
         raise ValueError(f"{name}: branch {branch!r} has no usable configured remote or sole remote")
-    return CommitTarget(checkout, remote)
+    return remote
+
+
+def verify_push_destination(target: CommitTarget) -> None:
+    if repository := target.authorized_repository:
+        assert target.remote is not None
+        git = SubprocessGitAdapter(target.checkout.root)
+        urls = git.push_urls(target.remote)
+        if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
+            raise ValueError(
+                f"{repository.key}: push destination for {target.remote!r} must match the catalog repository"
+            )
+        if github_repository(git.fetch_url(target.remote)) != repository.key:
+            raise ValueError(
+                f"{repository.key}: fetch destination for {target.remote!r} must match the catalog repository"
+            )
+
+
+def push_commit(target: CommitTarget, writer: GitWriter) -> None:
+    verify_push_destination(target)
+    writer.push(target.checkout.root, target.checkout.branch, target.remote)
 
 
 def make_commit(
@@ -66,6 +116,7 @@ def make_commit(
     generator: SubjectGenerator,
     *,
     report_subject: Callable[[str], None] | None = None,
+    activity_path: Path | None = None,
 ) -> str | None:
     root = target.checkout.root
     git = SubprocessGitAdapter(root)
@@ -74,7 +125,7 @@ def make_commit(
     original_head = git.ref("HEAD")
     diff = git.staged_diff("--binary")
     if not diff and git.has_changes():
-        writer.stage_all(root)
+        writer.stage_all(root, activity_path)
         diff = git.staged_diff("--binary")
     if not diff:
         return None
@@ -97,12 +148,15 @@ def workspace_commit(
     *,
     force: bool,
     publish: bool,
-) -> tuple[dict[str, list[str]], bool]:
-    targets, outcomes = _workspace_targets(workspace, catalog, force=force, publish=publish)
+    agent_operation: bool = False,
+) -> tuple[dict[str, list[PublicationStep]], bool]:
+    targets, outcomes = _workspace_targets(
+        workspace, catalog, force=force, publish=publish, agent_operation=agent_operation
+    )
     committed, failed = _commit_members(targets, outcomes, writer, generator)
     if publish and failed:
         for name in targets:
-            outcomes[name].append("push skipped after commit failure")
+            outcomes[name].append(PublicationStep("push skipped after commit failure"))
     elif publish:
         failed = _push_members(targets, outcomes, committed, writer)
     return outcomes, failed
@@ -114,26 +168,30 @@ def _workspace_targets(
     *,
     force: bool,
     publish: bool,
-) -> tuple[dict[str, CommitTarget], dict[str, list[str]]]:
+    agent_operation: bool,
+) -> tuple[dict[str, CommitTarget], dict[str, list[PublicationStep]]]:
     targets: dict[str, CommitTarget] = {}
-    outcomes: dict[str, list[str]] = {}
+    outcomes: dict[str, list[PublicationStep]] = {}
     for member in workspace.members:
         checkout = require_member_checkout(workspace, member)
         if member.role == "reference":
             if SubprocessGitAdapter(checkout.root).has_changes():
-                outcomes[member.name] = ["reference member has local changes, skipped"]
+                outcomes[member.name] = [PublicationStep("reference member has local changes, skipped")]
             continue
         repository = catalog.repositories.get(member.repository)
         if repository is None:
             raise ValueError(
                 f"{member.repository}: branch {checkout.branch!r} cannot be checked because the repository is absent from {catalog.path}"
             )
+        if agent_operation and catalog.match(SubprocessGitAdapter(checkout.root), checkout) != repository:
+            raise ValueError(f"{member.repository}: checkout does not match the workspace's catalog repository")
         targets[member.name] = preflight(
             checkout,
             repository,
             force=force,
             publish=publish,
             expected_branch=workspace.branch,
+            agent_operation=agent_operation,
         )
         outcomes[member.name] = []
     return targets, outcomes
@@ -141,7 +199,7 @@ def _workspace_targets(
 
 def _commit_members(
     targets: dict[str, CommitTarget],
-    outcomes: dict[str, list[str]],
+    outcomes: dict[str, list[PublicationStep]],
     writer: GitWriter,
     generator: SubjectGenerator,
 ) -> tuple[set[str], bool]:
@@ -149,24 +207,32 @@ def _commit_members(
     failed = False
     for name, target in targets.items():
         if failed:
-            outcomes[name].append("commit skipped after earlier failure")
+            outcomes[name].append(PublicationStep("commit skipped after earlier failure"))
             continue
         try:
             subject = make_commit(target, writer, generator)
             if subject is not None:
                 committed.add(name)
-                outcomes[name].append(f"committed {subject}")
+                outcomes[name].append(publication_step("committed", target, subject))
             else:
-                outcomes[name].append("nothing to commit")
+                outcomes[name].append(PublicationStep("nothing to commit"))
         except (OSError, ValueError, RuntimeError) as exc:
-            outcomes[name].append(f"commit failed: {exc}")
+            outcomes[name].append(PublicationStep("commit failed", diagnostic=str(exc)))
             failed = True
     return committed, failed
 
 
+def publication_step(status: str, target: CommitTarget, subject: str = "") -> PublicationStep:
+    try:
+        sha = SubprocessGitAdapter(target.checkout.root).branch_tip(target.checkout.branch)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return PublicationStep(status, subject, diagnostic=f"could not record commit SHA: {exc}")
+    return PublicationStep(status, subject, sha)
+
+
 def _push_members(
     targets: dict[str, CommitTarget],
-    outcomes: dict[str, list[str]],
+    outcomes: dict[str, list[PublicationStep]],
     committed: set[str],
     writer: GitWriter,
 ) -> bool:
@@ -177,10 +243,11 @@ def _push_members(
         try:
             git = SubprocessGitAdapter(checkout.root)
             if name in committed or git.has_unpushed(checkout.branch, target.remote):
-                writer.push(checkout.root, checkout.branch, target.remote)
-                outcomes[name].append("pushed")
+                step = publication_step("pushed", target)
+                push_commit(target, writer)
+                outcomes[name].append(step)
         except (OSError, ValueError, RuntimeError) as exc:
-            outcomes[name].append(f"push failed: {exc}")
+            outcomes[name].append(PublicationStep("push failed", diagnostic=str(exc)))
             failed = True
     return failed
 

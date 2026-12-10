@@ -6,10 +6,15 @@ import re
 import shutil
 import subprocess
 import tarfile
-from concurrent.futures import ThreadPoolExecutor
+import unicodedata
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
+from time import monotonic
+from uuid import uuid4
 
+from agent_flow.adapters.kardaj_review import read_selected_findings
+from agent_flow.adapters.personal_review import VIEWER_QUERY, publisher_login
 from agent_flow.config import load_config, validate_source_containment
 from agent_flow.models import ProjectConfig
 from agent_flow.pr_review_finalization import prepare, save_decisions
@@ -24,6 +29,22 @@ PASSES = {
     "codex-canonical-docs-review": ("Canonical docs review", "canonical-docs-review-prompt.md", None),
     "codex-test-design-review": ("Test design review", "test-design-review-prompt.md", None),
 }
+
+
+def review_temp_root() -> Path:
+    root = Path("/private/tmp")
+    return root if root.is_dir() else Path(gettempdir())
+
+
+def default_preview(label: str) -> Path:
+    return review_temp_root() / f"agent-flow-review-{label}-{uuid4().hex}"
+
+
+PACKET_VERSION = 5
+
+
+def finalized_findings(meta: dict) -> str:
+    return "1" if meta["version"] >= 3 and meta.get("finalized_findings", True) else "0"
 
 
 def saved_keys(meta: dict) -> list[str]:
@@ -108,21 +129,25 @@ def bridge_command(action: Path, env: dict[str, str]) -> list[str]:
 
 
 def review_jobs(
-    config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str]
+    config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str], mode: str
 ) -> dict[str, dict[str, str]]:
     jobs = {}
     for key, (title, filename, standard) in PASSES.items():
         path = action / ".github" / "prompts" / filename
         documents = docs
         if key == "codex-test-design-review":
-            if not config.test_review:
+            documents = list(config.canonical_docs.get("testing", ()))
+            if config.test_review:
+                documents.append(config.test_review.checklist_path)
+            documents = list(dict.fromkeys(documents))
+            if not documents:
                 continue
             path.write_text(render_template("partials/pr-test-design.md.j2", {"config": config}))
-            documents = [config.test_review.checklist_path]
         context = render_template(
             "partials/pr-review-context.md.j2",
             {
                 "config": config,
+                "local_diff": mode == "local-review",
                 "standard": standard,
                 "guidance": render_template(f"standards/{config.flavor}-{standard}.md.j2", {}) if standard else "",
             },
@@ -163,19 +188,17 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
     env = dict(os.environ)
     env.pop("CODEX_REVIEW_SIGNING_PRIVATE_KEY", None)
     if dry_run:
-        output = output or Path(f"review-{repository.replace('/', '-')}-{number}")
+        output = output or default_preview(f"{repository.replace('/', '-')}-{number}")
         if output.exists():
             raise ValueError(f"Preview directory already exists: {output}")
     env["GH_REPO"] = repository
     lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
-    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-pr-review-") as name:
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-pr-review-", dir=review_temp_root()) as name:
         work = Path(name).resolve()
         repository, base, head = pull_request_range(repository, number, work, env)
         env["GH_REPO"] = repository
-        viewer = json.loads(run(["gh", "api", "user"], work, env, capture=True))
-        if viewer.get("type") != "User" or not viewer.get("login"):
-            raise ValueError("Authenticate gh as the user who will publish the review")
-        env["PERSONAL_REVIEW_LOGIN"] = viewer["login"]
+        response = run(["gh", "api", "graphql", "-f", f"query={VIEWER_QUERY}"], work, env, capture=True)
+        env["PERSONAL_REVIEW_LOGIN"] = publisher_login(json.loads(response)["data"])
         action = install_action(work, env)
         checkout = work / "source"
         checkout.mkdir()
@@ -204,43 +227,72 @@ def review_pull_request(url: str, *, dry_run: bool = False, output: Path | None 
         }
         if not dry_run:
             run([*command, "preflight"], action, runtime)
-        jobs = review_jobs(config, docs, action, work, runtime)
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            results = [pool.submit(run, [*command, "review"], action, job) for job in jobs.values()]
-            for result in results:
-                result.result()
+        mode = "review"
+        jobs = review_jobs(config, docs, action, work, runtime, mode)
         keys = list(jobs)
-        candidates = prepare(work, keys)
-        decisions: dict = {"groups": []}
-        if candidates:
-            root = work / "finalizer"
-            run(
-                [*command, "finalize"],
-                action,
-                {
-                    **runtime,
-                    "OUTPUT_ROOT": str(root),
-                    "REVIEW_KEY": "finalizer",
-                    "CODEX_MODEL": "gpt-6.2-sol",
-                    "REASONING_EFFORT": "medium",
-                },
-            )
-            decisions = json.loads((root / "bundle/review.json").read_text())
-        save_decisions(work, keys, candidates, decisions)
+        run_passes(work, action, command, runtime, jobs, mode)
         if dry_run:
             assert output is not None
             save_preview(work, output, command, action, runtime, keys)
             return
         for job in jobs.values():
-            run(
-                [*command, "publish"],
-                action,
-                {
-                    **job,
-                    "FINALIZED_FINDINGS": "1",
-                    "OUTPUT_ROOT": str(Path(job["OUTPUT_ROOT"]) / "bundle"),
-                },
-            )
+            job.update(FINALIZED_FINDINGS="1", OUTPUT_ROOT=str(Path(job["OUTPUT_ROOT"]) / "bundle"))
+        publish_passes(jobs, action, command)
+
+
+def publish_passes(jobs: dict[str, dict[str, str]], action: Path, command: list[str]) -> None:
+    """Keep publishers that can suppress each other's findings in preview order."""
+    paths_by_pass = {}
+    for key, job in jobs.items():
+        bundle = Path(job["OUTPUT_ROOT"])
+        findings = json.loads((bundle / "review.json").read_text())["findings"]
+        selected = read_selected_findings(bundle, findings, finalized=job["FINALIZED_FINDINGS"] == "1")
+        # The pinned action's concern digest scopes duplicates to the NFKC, case-folded path.
+        paths_by_pass[key] = {unicodedata.normalize("NFKC", finding["path"]).casefold() for finding in selected}
+
+    def publish(job: dict[str, str], predecessors: list[Future[None]]) -> None:
+        for predecessor in predecessors:
+            predecessor.result()
+        title = job["REVIEW_TITLE"]
+        start = monotonic()
+        print(f"Publishing {title}...", flush=True)
+        run([*command, "publish"], action, job)
+        print(f"Published {title} in {monotonic() - start:.1f}s", flush=True)
+
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        pending: dict[str, Future[None]] = {}
+        for key, job in jobs.items():
+            predecessors = [task for previous, task in pending.items() if paths_by_pass[key] & paths_by_pass[previous]]
+            pending[key] = pool.submit(publish, job, predecessors)
+        for task in pending.values():
+            task.result()
+
+
+def run_passes(
+    work: Path, action: Path, command: list[str], runtime: dict[str, str], jobs: dict[str, dict[str, str]], mode: str
+) -> None:
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        results = [pool.submit(run, [*command, mode], action, job) for job in jobs.values()]
+        for result in results:
+            result.result()
+    keys = list(jobs)
+    candidates = prepare(work, keys)
+    decisions: dict = {"groups": []}
+    if candidates:
+        root = work / "finalizer"
+        run(
+            [*command, "finalize"],
+            action,
+            {
+                **runtime,
+                "OUTPUT_ROOT": str(root),
+                "REVIEW_KEY": "finalizer",
+                "CODEX_MODEL": "gpt-6.2-sol",
+                "REASONING_EFFORT": "medium",
+            },
+        )
+        decisions = json.loads((root / "bundle/review.json").read_text())
+    save_decisions(work, keys, candidates, decisions)
 
 
 def save_preview(
@@ -249,11 +301,11 @@ def save_preview(
     repository, number = runtime["GITHUB_REPOSITORY"], runtime["PR_NUMBER"]
     base, head = runtime["BASE_SHA"], runtime["HEAD_SHA"]
     packet = work / "packet"
-    packet.mkdir()
+    packet.mkdir(mode=0o700)
     for key in keys:
         shutil.copytree(work / key / "bundle", packet / key)
     metadata = {
-        "version": 4,
+        "version": PACKET_VERSION,
         "passes": keys,
         "publisher": runtime["PERSONAL_REVIEW_LOGIN"],
         "action": ACTION_REVISION,
@@ -263,6 +315,10 @@ def save_preview(
     }
     (packet / "review.json").write_text(json.dumps(metadata, indent=2))
     render_preview(packet, command, action, runtime)
+    write_preview(packet, output)
+
+
+def write_preview(packet: Path, output: Path) -> None:
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     try:
         shutil.copytree(packet, output, dirs_exist_ok=True)
@@ -289,11 +345,20 @@ def preview_markdown(meta: dict, plan: dict) -> str:
                         change["body"],
                     ]
                 )
+            elif change["kind"] == "manual":
+                lines.extend(
+                    [
+                        "",
+                        f"### Manual resolution needed for [thread]({meta['url']}#discussion_r{change['root']})",
+                        "",
+                        change["reply"] or "Leave the thread open without posting another reply.",
+                    ]
+                )
             elif change["kind"] == "resolve":
                 lines.extend(
                     [
                         "",
-                        f"### Resolve [thread]({meta['url']}#discussion_r{change['root']})",
+                        f"### Attempt to resolve [thread]({meta['url']}#discussion_r{change['root']})",
                         "",
                         change["reply"] or "Resolve the thread with its existing explanatory reply.",
                     ]
@@ -312,15 +377,17 @@ def render_preview(packet: Path, command: list[str], action: Path, env: dict[str
             "PACKET": str(packet),
             "PLAN_PATH": str(path),
             "PASS_KEYS": json.dumps(saved_keys(meta)),
-            "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
+            "FINALIZED_FINDINGS": finalized_findings(meta),
         },
     )
     (packet / "preview.md").write_text(preview_markdown(meta, json.loads(path.read_text())))
 
 
-def publish_saved(directory: Path) -> None:
+def publish_saved(directory: Path, *, refresh_to: Path | None = None) -> None:
+    if refresh_to is not None and refresh_to.resolve().is_relative_to(directory.resolve()):
+        raise ValueError("Choose a new preview directory outside the saved review.")
     meta = json.loads((directory / "review.json").read_text())
-    if meta["version"] not in (2, 3, 4) or meta["action"] != ACTION_REVISION:
+    if meta["version"] not in (2, 3, 4, PACKET_VERSION) or meta["action"] != ACTION_REVISION:
         raise ValueError("Incompatible saved review. Generate a fresh preview.")
     repository, number = target(meta["url"])
     env = dict(os.environ)
@@ -330,7 +397,7 @@ def publish_saved(directory: Path) -> None:
         GH_REPO=repository, GITHUB_REPOSITORY=repository, PR_NUMBER=number, BASE_SHA=meta["base"], HEAD_SHA=meta["head"]
     )
     lock = state_home() / "pr-review" / repository.lower() / f"{number}.lock"
-    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-publish-") as name:
+    with local_lock(lock), TemporaryDirectory(prefix="agent-flow-publish-", dir=review_temp_root()) as name:
         work = Path(name).resolve()
         action = install_action(work, env)
         command = bridge_command(action, env)
@@ -338,26 +405,36 @@ def publish_saved(directory: Path) -> None:
         packet.mkdir()
         for identity in saved_keys(meta):
             shutil.copytree(directory / identity, packet / identity)
+        if refresh_to is not None:
+            meta = {
+                **meta,
+                "passes": saved_keys(meta),
+                "finalized_findings": finalized_findings(meta) == "1",
+                "version": PACKET_VERSION,
+            }
         (packet / "review.json").write_text(json.dumps(meta))
         render_preview(packet, command, action, env)
+        if refresh_to is not None:
+            write_preview(packet, refresh_to)
+            return
         for filename in ("plan.json", "preview.md"):
             if (packet / filename).read_bytes() != (directory / filename).read_bytes():
-                raise ValueError("The preview or its GitHub context changed. Generate a fresh preview.")
+                raise ValueError(
+                    "The preview or its GitHub context changed. Run agent-flow diff-review refresh DIRECTORY --output NEW_DIRECTORY to review the saved bundles again."
+                )
         plan = json.loads((packet / "plan.json").read_text())
         run([*command, "preflight"], action, env)
+        jobs = {}
         for identity in saved_keys(meta):
             title = PASSES[identity][0]
             approved = packet / f"{identity}.json"
             approved.write_text(json.dumps(plan[identity]))
-            run(
-                [*command, "publish"],
-                action,
-                {
-                    **env,
-                    "FINALIZED_FINDINGS": "1" if meta["version"] >= 3 else "0",
-                    "OUTPUT_ROOT": str(packet / identity),
-                    "REVIEW_KEY": identity,
-                    "REVIEW_TITLE": title,
-                    "APPROVED_PLAN": str(approved),
-                },
-            )
+            jobs[identity] = {
+                **env,
+                "FINALIZED_FINDINGS": finalized_findings(meta),
+                "OUTPUT_ROOT": str(packet / identity),
+                "REVIEW_KEY": identity,
+                "REVIEW_TITLE": title,
+                "APPROVED_PLAN": str(approved),
+            }
+        publish_passes(jobs, action, command)

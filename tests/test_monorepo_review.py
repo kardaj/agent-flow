@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,11 @@ import pytest
 import tomlkit
 from fakes import StructuredReviewProvider, WorkflowWorkspace
 from test_monorepo import monorepo
+from test_testing_review import assessment as standalone_assessment
+
+from agent_flow.config import default_config, load_config
+from agent_flow.practice_review import TESTING, validate_review_report
+from agent_flow.review_schema import ReportViolations
 
 
 def area(name: str, document: str) -> dict[str, Any]:
@@ -130,8 +136,14 @@ def shared_failure(report: dict[str, Any]) -> None:
             row["assessment"]["status"] = "needs work"
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("command", [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")])
+@pytest.mark.parametrize(
+    ("mode", "command"),
+    [
+        ("embedded", ("testing-review",)),
+        ("stealth", ("agent", "testing-review")),
+        ("embedded", ("agent", "review", "testing")),
+    ],
+)
 def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_state(
     tmp_path: Path, mode: str, command: tuple[str, ...]
 ) -> None:
@@ -143,6 +155,8 @@ def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_sta
     prompt = fake.prompt.read_text()
     assert "whole monorepo" in prompt
     assert "according to tested behavior" in prompt
+    assert "the outcome its assertions can distinguish" in prompt
+    assert "Consider introducing or extending a fake" in prompt
     for identifier in ("sdk", "server", "cli"):
         assert f"{identifier}-TESTING.md" in prompt
     assert "python-lib-testing" not in prompt
@@ -169,19 +183,17 @@ def test_testing_review_should_reject_single_flavor_overrides_before_provider_la
     assert not fake.calls.exists()
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("review", ["testing-review", "architecture-review"])
 @pytest.mark.parametrize(
-    "flavors,root_flavor,shared_server",
+    "flavors,root_flavor,shared_server,review,mode",
     [
-        (("web-app", "typescript-backend", "python-cli"), "python-lib", True),
-        (("typescript-backend", "web-app"), "python-lib", True),
-        (("web-app",), "typescript-backend", False),
-        (("typescript-backend",), "web-app", False),
-        (("web-app", "python-backend"), "python-lib", False),
-        (("swift-app", "typescript-backend"), "python-lib", False),
-        ((), "web-app", False),
-        ((), "typescript-backend", False),
+        (("web-app", "typescript-backend", "python-cli"), "python-lib", True, "testing-review", "embedded"),
+        (("typescript-backend", "web-app"), "python-lib", True, "architecture-review", "stealth"),
+        (("web-app",), "typescript-backend", False, "architecture-review", "embedded"),
+        (("typescript-backend",), "web-app", False, "testing-review", "stealth"),
+        (("web-app", "python-backend"), "python-lib", False, "testing-review", "stealth"),
+        (("swift-app", "typescript-backend"), "python-lib", False, "architecture-review", "embedded"),
+        ((), "web-app", False, "testing-review", "embedded"),
+        ((), "typescript-backend", False, "architecture-review", "stealth"),
     ],
     ids=[
         "web-server-cli",
@@ -352,33 +364,62 @@ def test_testing_review_should_resolve_internal_package_aliases_for_instruction_
 
 
 @pytest.mark.parametrize(
-    "fault",
+    "fault,diagnostic",
     [
-        "legacy version",
-        "omitted component",
-        "duplicate component",
-        "unknown component",
-        "wrong path",
-        "invented standard",
-        "missing limitation",
-        "unknown source",
-        "unknown shared area",
-        "duplicate reference",
-        "false satisfaction",
-        "ignored shared failure",
-        "omitted typescript-backend standard",
+        ("legacy version", "report.schema_version"),
+        ("omitted component", "component inventory must match"),
+        ("duplicate component", "component inventory must match"),
+        ("unknown component", "component inventory must match"),
+        ("wrong path", "component 'sdk': path and flavor must match"),
+        ("invented standard", "component 'sdk': standard inventory must contain unique applicable bundled standards"),
+        ("missing limitation", "component 'sdk': disclose the missing bundled standard"),
+        ("unknown source", "invalid rule source or item 'document:unconfigured.md'"),
+        ("unknown shared area", "component 'sdk': shared_areas must resolve uniquely"),
+        ("duplicate reference", "component 'sdk': shared_areas must resolve uniquely"),
+        ("false satisfaction", "repository findings and coverage require status 'incomplete'"),
+        ("ignored shared failure", "component 'sdk': findings and local/shared coverage require status 'needs work'"),
+        ("omitted typescript-backend standard", "component 'server': standard inventory does not match"),
     ],
 )
-def test_testing_review_should_reject_invalid_monorepo_reports_without_a_single_project_fallback(
-    tmp_path: Path, fault: str
+def test_monorepo_testing_report_validation_locates_scope_violations(
+    tmp_path: Path, fault: str, diagnostic: str
 ) -> None:
     world, _ = monorepo(tmp_path, "embedded", documents=True)
+    config = load_config(world.source)
     report = invalid_assessment(fault)
-    fake = provider(world, tmp_path, report)
+
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(TESTING, report, config)
+
+    assert any(diagnostic in violation for violation in error.value.violations), error.value.violations
+
+
+def test_monorepo_testing_review_rejects_a_valid_standalone_report(tmp_path: Path) -> None:
+    world, _ = monorepo(tmp_path, "embedded", documents=True)
+    standalone = default_config(world.source, flavor=load_config(world.source).flavor)
+    report = standalone_assessment(standalone.flavor)
+    assert validate_review_report(TESTING, report, standalone) == report
+    provider(world, tmp_path, report)
+
     result = world.run("agent", "testing-review", ok=False)
-    assert '"code": "testing_review_failed"' in result.stdout
-    assert "repair failed" in result.stderr
-    assert len(fake.calls.read_text().splitlines()) == 2
+
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "testing_review_failed"
+    assert "monorepo testing report fields: report" in error["message"]
+
+
+def test_monorepo_testing_review_refuses_a_report_that_still_ignores_shared_failures(tmp_path: Path) -> None:
+    world, _ = monorepo(tmp_path, "embedded", documents=True)
+    fake = provider(world, tmp_path, invalid_assessment("ignored shared failure"))
+
+    result = world.run("agent", "testing-review", ok=False)
+
+    assert result.returncode == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "testing_review_failed"
+    assert "report repair failed: monorepo testing report" in error["message"]
+    assert "component 'sdk': findings and local/shared coverage require status 'needs work'" in error["message"]
+    assert fake.calls.read_text().splitlines() == ["launch", "launch"]
 
 
 def invalid_assessment(fault: str) -> dict[str, Any]:

@@ -11,8 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from agent_flow.adapters import PROVIDERS
+from agent_flow.config import validate_config
 from agent_flow.defaults import REVIEW
 from agent_flow.project import Project
+from agent_flow.user_settings import load_user_settings
 
 
 def toml_text(data: dict[str, object]) -> str:
@@ -274,22 +277,29 @@ def test_inherited_provider_home_wins_even_when_empty(
 
 
 @pytest.mark.parametrize(
-    ("mode", "content"),
+    ("content", "problem"),
     [
-        ("review", "[broken"),
-        ("review", "adapters = []"),
-        ("review", "[adapters.codex]\nenv = []"),
-        ("review", "[adapters.codex.env]\nCODEX_HOME = 3"),
-        ("review", '[adapters.codex.env]\n"BAD=NAME" = "value"'),
-        ("review", '[adapters.codex.env]\nCODEX_HOME = "bad\\u0000value"'),
-        ("implement", "[broken"),
-        ("alignment", "[broken"),
+        ("adapters = []", "invalid adapters table"),
+        ("[adapters.codex]\nenv = []", "invalid adapters.codex.env table"),
+        ("[adapters.codex.env]\nCODEX_HOME = 3", "invalid environment entry"),
+        ('[adapters.codex.env]\n"BAD=NAME" = "value"', "invalid environment entry"),
+        ('[adapters.codex.env]\nCODEX_HOME = "bad\\u0000value"', "invalid environment entry"),
     ],
 )
-def test_invalid_user_settings_prevent_launch_with_clear_error(review_project: Path, content: str, mode: str) -> None:
-    root = review_project
+def test_invalid_provider_settings_identify_the_problem_and_file(content: str, problem: str) -> None:
     settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
     settings.write_text(content)
+    with pytest.raises(ValueError) as error:
+        load_user_settings()
+    assert problem in str(error.value)
+    assert str(settings) in str(error.value)
+
+
+@pytest.mark.parametrize("mode", ["review", "implement", "alignment"])
+def test_invalid_user_settings_prevent_launch_with_clear_error(review_project: Path, mode: str) -> None:
+    root = review_project
+    settings = Path(os.environ["AGENT_FLOW_USER_CONFIG"])
+    settings.write_text("[broken")
     if mode == "implement":
         data = tomllib.loads((root / "agent-flow.config").read_text())
         data.setdefault("workflow", {})["start_launches_agent"] = True
@@ -1223,6 +1233,14 @@ PROTECTED_CASES += [
 
 
 @pytest.mark.parametrize(("provider", "extra_args"), PROTECTED_CASES)
+def test_provider_refuses_protected_review_arguments(provider: str, extra_args: list[str]) -> None:
+    with pytest.raises(ValueError, match="conflicts with the review invocation"):
+        PROVIDERS[provider].review_args(extra_args, "test-model", None)
+
+
+@pytest.mark.parametrize(
+    ("provider", "extra_args"), [("codex", ["--sandbox", "read-only"]), ("claude", ["--permission-mode=plan"])]
+)
 def test_protected_review_options_are_rejected_before_truncation(
     review_project: Path, provider: str, extra_args: list[str]
 ) -> None:
@@ -1324,33 +1342,36 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
 
 
 @pytest.mark.parametrize(
-    ("table", "field", "value"),
+    ("invalid_settings", "field"),
     [
-        ("review", "provider", "other"),
-        ("review.claude", "model", ""),
-        ("review.claude", "effort", "unsupported"),
-        ("adapters", "default", "gemini"),
-        ("adapters.claude", "mode", "batch"),
-        ("adapters.claude", "command", ""),
-        ("adapters.claude", "args", [3]),
+        ({"review": {"provider": "other"}}, "review.provider"),
+        ({"review": {"claude": {"model": ""}}}, "review.claude.model"),
+        ({"review": {"claude": {"effort": "unsupported"}}}, "review.claude.effort"),
+        ({"adapters": {"default": "gemini"}}, "adapters.default"),
+        ({"adapters": {"claude": {"mode": "batch"}}}, "adapters.claude.mode"),
+        ({"adapters": {"claude": {"command": ""}}}, "adapters.claude.command"),
+        ({"adapters": {"claude": {"args": [3]}}}, "adapters.claude.args"),
     ],
 )
-def test_new_settings_are_validated_without_rewriting_configuration(
-    review_project: Path, table: str, field: str, value: object
+def test_invalid_review_setting_identifies_its_field(
+    tmp_path: Path, invalid_settings: dict[str, object], field: str
 ) -> None:
+    intended = tmp_path / "intended.config"
+    write_config_text(intended, {"project": {"flavor": "python-lib"}, **invalid_settings})
+    result = validate_config(tmp_path, intended)
+    assert not result.ok
+    assert field in [error.path for error in result.errors]
+
+
+def test_invalid_proposed_provider_leaves_installed_configuration_untouched(review_project: Path) -> None:
     root = review_project
-    data = tomllib.loads((root / "agent-flow.config").read_text())
-    settings = data
-    for key in table.split("."):
-        settings = settings.setdefault(key, {})
-    settings[field] = value
     intended = root / "intended.config"
-    write_config_text(intended, data)
+    intended.write_text('[project]\nflavor = "python-lib"\n[review]\nprovider = "other"\n')
     before = (root / "agent-flow.config").read_bytes()
     result = invoke(root, "agent", "validate", "config", "--intended", str(intended))
     validation = json.loads(result.stdout)
     assert not validation["ok"]
-    assert any(error["path"] == f"{table}.{field}" for error in validation["errors"])
+    assert any(error["path"] == "review.provider" for error in validation["errors"])
     assert (root / "agent-flow.config").read_bytes() == before
 
 

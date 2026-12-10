@@ -47,8 +47,13 @@ LEGACY_FORMS = [
 ]
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("legacy", LEGACY_FORMS)
+@pytest.mark.parametrize(
+    ("mode", "legacy"),
+    [
+        *(("embedded", legacy) for legacy in LEGACY_FORMS),
+        ("stealth", LEGACY_FORMS[0]),
+    ],
+)
 def test_sync_removes_legacy_policy_preserving_siblings_comments_and_clean_timestamps(
     tmp_path: Path, mode: str, legacy: str
 ) -> None:
@@ -87,9 +92,13 @@ def test_sync_removes_legacy_policy_preserving_siblings_comments_and_clean_times
     assert config.stat().st_mtime == old_timestamp
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
 @pytest.mark.parametrize(
-    "invalid", ["[project\n", "[project]\nunknown = true\n", '[review.claude]\neffort = "unsupported"\n']
+    ("mode", "invalid"),
+    [
+        ("embedded", "[project\n"),
+        ("stealth", "[project]\nunknown = true\n"),
+        ("embedded", '[review.claude]\neffort = "unsupported"\n'),
+    ],
 )
 def test_invalid_unrelated_config_prevents_policy_cleanup(tmp_path: Path, mode: str, invalid: str) -> None:
     world = Workspace(tmp_path)

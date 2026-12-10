@@ -5,6 +5,16 @@ import json
 import re
 from typing import Any
 
+VIEWER_QUERY = "query ReviewPublisher { viewer { login } }"
+
+
+def publisher_login(data: dict) -> str:
+    login = (data.get("viewer") or {}).get("login")
+    if not isinstance(login, str) or not login.strip():
+        raise ValueError("GitHub did not identify the authenticated review publisher")
+    return login
+
+
 MARKER = re.compile(
     r"\n\n<!-- personal-pr-review:v1 (finding|addressed) ([\w-]+) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{64}) -->\Z"
 )
@@ -35,9 +45,18 @@ def finding_payload(
 
 
 def configure(review: Any, publisher: Any, login: str) -> None:
+    if login.endswith("[bot]"):
+        # GraphQL Bot.login may omit the REST [bot] suffix. Retain the actor type
+        # so a user with the app slug as their login cannot match the publisher.
+        review.THREADS_QUERY = review.THREADS_QUERY.replace("author { login }", "author { login __typename }")
+        publisher.THREAD_QUERY = publisher.THREAD_QUERY.replace("author { login }", "author { login __typename }")
+
     def authored(comment: dict, field: str) -> bool:
         author = comment.get(field) or {}
-        return str(author.get("login") or "").casefold() == login.casefold()
+        name = str(author.get("login") or "").casefold()
+        if author.get("__typename") == "Bot" and not name.endswith("[bot]"):
+            name += "[bot]"
+        return name == login.casefold()
 
     def owned(thread: dict, repository: str, pull_request: int, review_key: str) -> bool:
         comments = review.comment_nodes(thread)

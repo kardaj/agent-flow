@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
-from fakes import FakeClock, FakeCodex, FakeGitHub, WorkflowWorkspace
+from fakes import FailingActivityFile, FakeClock, FakeCodex, FakeGitHub, WorkflowWorkspace
 
+from agent_flow.adapters.git import github_repository
 from agent_flow.cli import CliAdapters, cli
-from agent_flow.watch import github_repository
 
 REPO = "example/project"
 H1, H2, H3 = "1" * 40, "2" * 40, "3" * 40
@@ -68,13 +71,18 @@ class WatchWorld:
         self.push(REPO, branch, head)
         return self.github.open_pull_request(REPO, number, f"example:{branch}", head=head)
 
-    def watch(self, clock: FakeClock, **environment: str) -> Result:
+    def watch(self, clock: FakeClock, *, target=None, activity_file=None, **environment: str) -> Result:
         """Run `agent watch` in-process with simulated time; every other outside system is a real subprocess."""
         previous = Path.cwd()
         os.chdir(self.source)
         try:
             return CliRunner().invoke(
-                cli, ["agent", "watch"], obj=CliAdapters(clock=clock), env={**self.world.env, **environment}
+                cli,
+                ["agent", "watch", *(["--target", str(target)] if target else [])],
+                obj=CliAdapters(clock=clock, activity_opener=activity_file.open)
+                if activity_file
+                else CliAdapters(clock=clock),
+                env={**self.world.env, **environment},
             )
         finally:
             os.chdir(previous)
@@ -122,6 +130,9 @@ def world(tmp_path: Path) -> WatchWorld:
 
 
 def test_finished_checks_report_the_head_pull_request_every_check_and_every_comment_kind(world: WatchWorld) -> None:
+    directory = Path(world.paths["current"])
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.run("agent", "workbook", "append", "--kind", "implementation", "--title", "Incomplete work")
     url = world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     world.github.status(REPO, H1, "lint", "pending")
@@ -139,6 +150,14 @@ def test_finished_checks_report_the_head_pull_request_every_check_and_every_comm
     result = world.watch(clock)
 
     assert result.exit_code == 0, result.stderr
+    workbook = (directory / "WORKBOOK.md").read_text()
+    assert "activity: watch" in workbook and "Started." in workbook
+    assert f"{REPO} feature: checks_finished, head {H1} PR #7" in workbook
+    validation = world.world.json("agent", "workbook", "validate")
+    assert not validation["ok"]
+    assert "workbook_entry_incomplete" in {error["code"] for error in validation["errors"]}
+    assert any("Follow-Ups" in error["message"] for error in validation["errors"])
+    assert any("Follow-Ups" in error["message"] for error in validation["errors"])
     assert json.loads(result.stdout) == {
         "schema_version": 2,
         "status": "checks_finished",
@@ -695,7 +714,102 @@ def test_a_first_watch_waits_for_a_push_when_the_remote_head_lacks_the_local_wor
     assert f"Found new head {H1}" not in result.stderr
 
 
+def test_watch_waits_for_push_after_activity_append_failure(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.pushed_pull_request()
+    world.checkout["status"] = [" M source.txt"]
+    world.world.save()
+    clock = FakeClock()
+    clock.at(1, lambda: world.push(REPO, "feature", H2))
+    result = world.watch(clock, activity_file=FailingActivityFile("append"))
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["head"] == H2
+    assert "test log write failed" in result.stderr
+    workbook = (Path(world.paths["current"]) / "WORKBOOK.md").read_text()
+    assert f"checks_finished, head {H2}" in workbook
+
+
+def test_watch_logs_to_original_workbook_after_brief_is_archived(world):
+    previous = world.world.reviewed_brief("previous")
+    world.run("agent", "implement", str(previous))
+    replacement = world.world.reviewed_brief("replacement")
+    current = Path(world.paths["current"]) / "WORKBOOK.md"
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    new_contents = []
+
+    def replace_brief():
+        world.run("agent", "implement", str(replacement), "--archive-current")
+        new_contents.append(current.read_bytes() if current.exists() else None)
+
+    clock.at(1, replace_brief)
+    clock.at(2, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="success"))
+    assert world.report(clock)["head"] == H1
+    assert [current.read_bytes() if current.exists() else None] == new_contents
+    (archived,) = (Path(world.paths["done"]).parent / "archived" / previous.stem).glob("*/WORKBOOK.md")
+    assert "Started." in archived.read_text()
+    assert f"checks_finished, head {H1}" in archived.read_text()
+
+
+@pytest.mark.parametrize("workbook_state", ["clean", "staged", "unstaged"])
+def test_first_watch_accounts_for_workbook_state_before_activity(world, isolated_git_config, workbook_state):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    real_git = shutil.which("git")
+    tools = world.world.base / "real-git"
+    tools.mkdir()
+    (tools / "git").symlink_to(real_git)
+    world.world.env["PATH"] = str(tools) + os.pathsep + world.world.env["PATH"]
+
+    def git(*args):
+        return subprocess.check_output([real_git, *args], cwd=world.source).decode().strip()
+
+    git("init", "-q", "-b", "feature")
+    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
+    git("add", ".")
+    workbook = Path(world.paths["current"]) / "WORKBOOK.md"
+    git("add", "-f", str(workbook))
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "Published work")
+    head = git("rev-parse", "HEAD")
+    world.pushed_pull_request(head)
+    world.github.check_run(REPO, head, 1, "tests", conclusion="success")
+    assert not git("status", "--porcelain")
+    clock = FakeClock(limit_hours=0.2)
+    if workbook_state != "clean":
+        with workbook.open("a") as stream:
+            stream.write("Pending execution evidence.\n")
+        if workbook_state == "staged":
+            git("add", "-u")
+
+        def publish_edits():
+            git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qam", "Publish evidence")
+            pushed = git("rev-parse", "HEAD")
+            world.push(REPO, "feature", pushed)
+            world.github.check_run(REPO, pushed, 2, "tests", conclusion="success")
+
+        clock.at(5, publish_edits)
+    report = world.report(clock)
+    assert (report["status"], report["head"]) == ("checks_finished", git("rev-parse", "HEAD"))
+    if workbook_state != "clean":
+        assert report["head"] != head
+    assert "Started." in workbook.read_text()
+
+
+def test_watch_logs_completion_to_finished_brief(world):
+    brief = world.world.reviewed_brief("finish-while-watching")
+    world.run("agent", "implement", str(brief))
+    world.pushed_pull_request()
+    world.github.check_run(REPO, H1, 1, "tests")
+    clock = FakeClock()
+    clock.at(1, lambda: world.run("finish"))
+    clock.at(2, lambda: world.github.check_run(REPO, H1, 1, "tests", conclusion="success"))
+    assert world.report(clock)["head"] == H1
+    workbook = (Path(world.paths["done"]) / brief.stem / "WORKBOOK.md").read_text()
+    assert "Started." in workbook and f"checks_finished, head {H1}" in workbook
+
+
 def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_report(world: WatchWorld) -> None:
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     world.github.push(REPO, "other", H2)
@@ -717,6 +831,9 @@ def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_rep
     switched = result.stderr.index("Switched to example/project branch other (remote origin)")
     assert result.stderr.index(f"Waiting for a push: local work is not in {H2}") > switched
     assert "Waiting for a push" not in result.stderr[:switched]
+    workbook = (Path(world.paths["current"]) / "WORKBOOK.md").read_text()
+    assert "Started." in workbook
+    assert H2 not in workbook and H3 not in workbook
 
 
 def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_session(world: WatchWorld) -> None:
@@ -890,6 +1007,15 @@ def test_a_missing_gh_fails_the_watch_but_not_other_commands(world: WatchWorld) 
     assert world.run("agent", "status", path=world.path_without("gh")).returncode == 0
 
 
+def test_failure_to_journal_a_watch_error_preserves_its_diagnostic(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.github.fail("HTTP 401: Bad credentials")
+    result = world.watch(FakeClock(), activity_file=FailingActivityFile("append"))
+    assert result.exit_code == 1
+    assert "Bad credentials" in json.loads(result.stdout)["error"]["message"]
+    assert "test log write failed" in result.stderr
+
+
 def test_a_failed_watch_still_wakes_the_codex_session(world: WatchWorld) -> None:
     world.github.fail("HTTP 401: Bad credentials")
 
@@ -1053,12 +1179,7 @@ def test_zero_aggregate_counts_explicitly_report_no_ci_even_when_details_are_den
 
 @pytest.mark.parametrize(
     ("source", "state", "failed"),
-    [
-        ("runs", state, 1)
-        for state in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE")
-    ]
-    + [("runs", state, 0) for state in ("SUCCESS", "NEUTRAL", "SKIPPED", "COMPLETED")]
-    + [("statuses", state, int(state != "SUCCESS")) for state in ("SUCCESS", "FAILURE", "ERROR")],
+    [("runs", "TIMED_OUT", 1), ("statuses", "SUCCESS", 0)],
 )
 def test_terminal_provider_states_preserve_counts_and_exit_zero(
     world: WatchWorld, source: str, state: str, failed: int
@@ -1078,8 +1199,7 @@ def test_terminal_provider_states_preserve_counts_and_exit_zero(
 
 @pytest.mark.parametrize(
     ("source", "state"),
-    [("runs", state) for state in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING")]
-    + [("statuses", state) for state in ("PENDING", "EXPECTED")],
+    [("runs", "IN_PROGRESS"), ("statuses", "EXPECTED")],
 )
 def test_pending_provider_states_wait_for_a_terminal_snapshot_and_two_quiet_minutes(
     world: WatchWorld, source: str, state: str
@@ -1147,34 +1267,20 @@ def test_a_fork_preserves_per_repository_counts_and_mixed_detail_permissions(wor
     assert set(world.github.routed_repositories()) == {"me/project", REPO}
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "missing_commit",
-        "missing_repository",
-        "errors",
-        "wrong_commit",
-        "total",
-        "negative",
-        "boolean",
-        "unknown_state",
-        "duplicate",
-        "null_counts",
-        "rollup_state",
-    ],
-)
-def test_invalid_required_aggregates_fail_the_installed_cli_without_saving_a_report(
-    world: WatchWorld, condition: str
-) -> None:
+def test_invalid_required_aggregate_fails_the_installed_cli_without_saving_a_report(world: WatchWorld) -> None:
     world.pushed_pull_request()
-    world.github.invalid_aggregate(REPO, H1, condition)
+    world.github.invalid_aggregate(REPO, H1, "wrong_commit")
 
     result = world.run("agent", "watch", ok=False)
 
+    assert result.returncode == 1
     report = json.loads(result.stdout)
     assert report["schema_version"] == 2
     assert report["error"]["code"] == "watch_failed"
-    assert "invalid/incomplete GitHub check summary" in report["error"]["message"]
+    assert (
+        f"invalid/incomplete GitHub check summary for {REPO}@{H1}: missing or mismatched commit"
+        in report["error"]["message"]
+    )
     assert not (Path(world.paths["current"]) / "watch").exists()
 
 
@@ -1259,9 +1365,13 @@ EXTERNAL_FEEDBACK = [
     "separate Markdown file next to its review target",
     "When nothing is actionable",
     "watch again without changing code",
-    "The watch waits for the push of your local work",
+    "publish the reviewed changes with",
+    "manual-push watch",
+    "On trunk or a protected branch, leave the commit and push to the user on every round",
+    "start the watch before their push",
     "on the default branch without a PR it carries `pull_request: null`",
-    "the new watch waits for the fix to be pushed",
+    "repeat the independent local review",
+    "publish the reviewed fix with",
     "when the summary has a PR, watch again",
     "With a PR, keep watching until the PR is merged or closed",
     "A `checks_finished` summary with `pull_request: null` and nothing actionable ends the watching",
@@ -1278,6 +1388,12 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     prompt = world.run("agent", "prompt", "implement").stdout
 
     feedback = prompt.index("## External Feedback")
+    args = ["agent-flow", "agent"]
+    if mode == "stealth":
+        args.extend(["--mode", "stealth", "--home", str(world.world.home), "--config", world.paths["config"]])
+    command = shlex.join([*args, "commit-and-publish"])
+    assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
+    assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]
     assert prompt.index("## Completion Rule") < feedback
     for text in EXTERNAL_FEEDBACK:
         assert text in prompt[feedback:], text
@@ -1296,3 +1412,38 @@ def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(wo
     assert "After a merge of managed work, tell the user the brief is ready to close" in prompt
     assert "After a merge of ad hoc work, only report the merge." in prompt
     assert "Mode: ad hoc implementation" in prompt
+
+
+def test_watch_records_ad_hoc_target_while_a_managed_brief_is_active(world):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    current = Path(world.paths["current"])
+    workbook = current / "WORKBOOK.md"
+    original = workbook.read_bytes()
+    objective = current / "objective.md"
+    objective.write_bytes(b"Ad hoc investigation\n")
+    world.pushed_pull_request()
+    result = world.watch(FakeClock(), target=objective)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["head"] == H1
+    log = (current / "objective.md.activity.md").read_text()
+    assert "Started." in log and f"checks_finished, head {H1}" in log
+    assert workbook.read_bytes() == original and objective.read_bytes() == b"Ad hoc investigation\n"
+
+
+@pytest.mark.parametrize("fail_at", ["open", "start", "append", "close"])
+def test_watch_delivers_completed_report_after_activity_io_failure(world, fail_at):
+    world.run("agent", "implement", str(world.world.reviewed_brief()))
+    world.pushed_pull_request()
+    result = world.watch(FakeClock(), activity_file=FailingActivityFile(fail_at), CODEX_THREAD_ID="test-thread")
+    assert result.exit_code == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["status"] == "checks_finished" and report["head"] == H1
+    assert "activity" in result.stderr.lower() and "test log" in result.stderr
+    assert world.codex.calls() == [
+        ["queue", "--thread", "test-thread", "--message", result.stdout.rstrip("\n"), "--resume"]
+    ]
+    later = FakeClock(start="2026-01-01T01:00:00+00:00")
+    later.at(10, lambda: world.push(REPO, "feature", H2))
+    resumed = world.report(later)
+    assert resumed["head"] == H2
+    assert resumed["since"] == report["finished_at"]

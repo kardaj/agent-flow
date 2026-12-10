@@ -1,6 +1,7 @@
 ## agent-flow Project Maintenance
 
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
+- Use the default system temporary location for review runs (`/private/tmp` on macOS). For a preview that should survive temporary-file cleanup, explicitly select a fresh directory under the Git-ignored `experiments/reviews/`.
 
 ## Local Verification
 
@@ -28,7 +29,7 @@
 ## Testable Boundaries
 
 - Treat anything the application does not fully control as the outside world, including Git, network calls, clocks, filesystems outside the workflow contract, package indexes, subprocesses, and hosted services.
-- CLI behavior must be tested against mock throwaway projects created in temporary test directories and deleted with the test session; perform CLI interactions through subprocess calls from those project directories using the installed `agent-flow` entry point so rendered prompts and project-local state are exercised as users and agents will use them. In-process `CliRunner` tests are the exception for argument parsing, output, error paths, and launches through an injected fake adapter; see `docs/testing.md`.
+- CLI behavior must be tested against mock throwaway projects created in temporary test directories and deleted with the test session; perform CLI interactions through subprocess calls from those project directories using the installed `agent-flow` entry point so rendered prompts and project-local state are exercised as users and agents will use them. In-process `CliRunner` tests are the exception for argument parsing, output, error paths, and launches through an injected fake adapter; see `docs/testing.md`. Deterministic watch and activity I/O failure scenarios may run the real Click command in process with an injected clock or file opener. Keep installed-entry-point coverage for ordinary outcomes.
 - Put each outside-world concern behind a small, dedicated interface that describes the behavior the application needs instead of leaking transport, subprocess, SDK, or CLI details through workflow code.
 - Production code should use concrete adapters for those interfaces; tests should use the thinnest useful stateful fake that replaces side effects with in-memory behavior.
 - Share as much safe logic as possible between real adapters and fakes; keep the split at the actual side-effect boundary so tests exercise the same parsing, decisions, validation, and state transitions as production code whenever practical.

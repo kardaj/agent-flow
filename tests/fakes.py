@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -17,6 +18,78 @@ from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCli
 from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
 from agent_flow.design_review import VARIANTS_VARIABLE
 from agent_flow.gate_records import write_gate_record
+
+
+class FailingActivityFile:
+    """Keep the started entry on disk, then fail an append or close."""
+
+    def __init__(self, fail_at):
+        self.fail_at = fail_at
+
+    @contextmanager
+    def open(self, path):
+        if self.fail_at == "open":
+            raise OSError("test log open failed")
+        with path.open("a") as stream:
+            self.stream = stream
+            self.writes = 0
+            yield self
+        if self.fail_at == "close":
+            raise OSError("test log close failed")
+
+    def write(self, text):
+        self.writes += 1
+        if (self.fail_at == "start" and self.writes == 1) or (self.fail_at == "append" and self.writes == 2):
+            raise OSError("test log write failed")
+        return self.stream.write(text)
+
+    def flush(self):
+        self.stream.flush()
+
+
+class ReviewGitHub:
+    """Transport for review-publication tests, with observable writes and an editable discussion."""
+
+    owner = "test-org"
+    repository = "test-project"
+
+    def __init__(self, login="test-user"):
+        self.login = login
+        self.thread_reads = 0
+        self.resolution_error = None
+        self.resolve_before_error = False
+        self.head = "1" * 40
+        self.head_after_reply = None
+        self.writes = []
+        self.thread = {
+            "id": "T",
+            "isResolved": False,
+            "viewerCanResolve": True,
+            "comments": {"nodes": [{"databaseId": 11, "body": "Original discussion"}]},
+        }
+
+    def rest(self, method, path, payload=None):
+        self.writes.append((method, path, payload))
+        if method == "POST" and path.endswith("/comments/11/replies"):
+            if self.head_after_reply:
+                self.head = self.head_after_reply
+            self.thread["comments"]["nodes"].append(
+                {"author": {"login": self.login}, "body": payload["body"], "databaseId": 12}
+            )
+        return {}
+
+    def graphql(self, query, variables):
+        if query.startswith("query ReviewPublisher"):
+            return {"viewer": {"login": self.login}}
+        if query.startswith("query "):
+            self.thread_reads += 1
+            return {"node": self.thread}
+        self.writes.append(("graphql", query, variables))
+        if self.resolution_error:
+            self.thread["isResolved"] = self.resolve_before_error
+            raise self.resolution_error
+        self.thread["isResolved"] = True
+        return {"resolveReviewThread": {"thread": {"isResolved": True}}}
 
 
 class ConcurrentGateReplacement:
@@ -197,7 +270,7 @@ class StructuredReviewProvider:
                 "else\n"
                 '  rm -f "$tmp"\n'
                 "fi\n"
-                'if [ -f "$dir/during" ]; then sh "$dir/during" || exit $?; fi\n'
+                'if [ -f "$dir/change" ]; then cp "$dir/change" "$(cat "$dir/change-path")" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
                 'cat "$events"\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
@@ -244,6 +317,10 @@ class StructuredReviewProvider:
         whose peer never starts within ten seconds exits 97."""
 
         (self.directory / "barrier").write_text(" ".join(lenses) + "\n")
+
+    def change_during_review(self, path: Path, contents: str) -> None:
+        (self.directory / "change-path").write_text(str(path))
+        (self.directory / "change").write_text(contents)
 
     def change_during_lens(self, lens: str, path: Path, contents: str) -> None:
         """Make each launch of `lens` write `contents` to `path` before replaying its report."""
@@ -328,8 +405,10 @@ elif args[:2] == ["cat-file", "blob"]:
     content = next((v for tree in data.get("trees", {}).values() for v in tree.values() if hashlib.sha256(v.encode()).hexdigest() == args[2]), None)
     if content is None: sys.exit(1)
     sys.stdout.write(content)
-elif args == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
-    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", [])))
+elif args[:5] == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
+    excluded = args[7].removeprefix(":(top,exclude,literal)") if args[5:7] == ["--", "."] else None
+    only = args[6].removeprefix(":(top,literal)") if args[5:6] == ["--"] and len(args) == 7 else None
+    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded and (only is None or entry[3:] == only)))
 elif args[:2] == ["config", "--get"]:
     value = data.get("config", {}).get(args[2])
     if value is None: sys.exit(1)
@@ -376,6 +455,14 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
             "head": "a" * 40,
             "remotes": {"origin": remote},
         }
+        self.save()
+
+    def docs_baseline(self, ref: str, commit: str, tree: dict[str, str], files: Sequence[str]) -> None:
+        self.checkouts[str(self.source)].update(refs={ref: commit}, trees={commit: tree}, files=list(files))
+        self.save()
+
+    def set_files(self, *paths: str) -> None:
+        self.checkouts[str(self.source)]["files"] = list(paths)
         self.save()
 
     def save(self):
@@ -431,6 +518,36 @@ if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
         path = Path(self.run("new", slug).stdout.strip())
         self.mark("brief-review", path)
         return path
+
+    def install_clarification_owner(self):
+        """A child process which follows the pointed-at brief review and gate instructions."""
+        tools = self.base / "bin"
+        (tools / "claude").write_text(
+            f"#!{sys.executable}\n"
+            + r"""
+import pathlib, re, shlex, subprocess, sys
+prompt = sys.argv[-1]
+brief = pathlib.Path(re.search(r"^Change Brief: (.+)$", prompt, re.M)[1])
+assert "Mode: brief-targeted clarification" in prompt
+review = shlex.split(re.search(r"`([^`]+ review brief --target) <brief> -o <log>`", prompt)[1])
+mark = shlex.split(re.search(r"`([^`]+ gate mark-clean --gate brief-review --target) <brief>", prompt)[1])
+brief.write_text(brief.read_text() + "\nClarified acceptance criterion.\n")
+log = pathlib.Path(__file__).parent / "brief-review.log"
+subprocess.run([*review, str(brief), "--agent", "codex", "-o", str(log)], check=True)
+assert "readiness: ready" in log.read_text()
+subprocess.run([*mark, str(brief), "--review-agent-id", "test-independent-review", "--readiness", "ready"], check=True)
+"""
+        )
+        (tools / "codex").write_text(
+            f"#!{sys.executable}\n"
+            + """
+import sys
+prompt = sys.stdin.read() if sys.argv[-1] == "-" else sys.argv[-1]
+assert "Gate: brief-review" in prompt
+print("session-id: test-independent-review")
+print("readiness: ready")
+"""
+        )
 
     def mark(self, gate: str, path: Path, **kwargs):
         return self.json(
@@ -558,6 +675,54 @@ if os.environ.get("FAKE_CODEX_FAIL"):
     print("codex daemon unavailable", file=sys.stderr)
     sys.exit(3)
 """
+
+
+def github_aggregate_response(
+    head: str,
+    *,
+    runs: dict[str, int] | None = None,
+    statuses: dict[str, int] | None = None,
+    state: str = "SUCCESS",
+    null_rollup: bool = False,
+) -> dict[str, Any]:
+    runs, statuses = runs or {}, statuses or {}
+    contexts = {
+        "totalCount": sum(runs.values()) + sum(statuses.values()),
+        "checkRunCount": sum(runs.values()),
+        "statusContextCount": sum(statuses.values()),
+        "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
+        "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
+    }
+    commit = {"oid": head, "statusCheckRollup": None if null_rollup else {"state": state, "contexts": contexts}}
+    return {"data": {"repository": {"object": commit}}}
+
+
+def invalid_github_aggregate_response(head: str, condition: str) -> dict[str, Any]:
+    """Corrupt one part of an otherwise valid hosted response."""
+    response = github_aggregate_response(head, runs={"SUCCESS": 1})
+    data = response["data"]
+    repository = data["repository"]
+    commit = repository["object"]
+    rollup = commit["statusCheckRollup"]
+    contexts = rollup["contexts"]
+    run = contexts["checkRunCountsByState"][0]
+    other_head = ("b" if head[0] != "b" else "c") + head[1:]
+    mutations = {
+        "missing_commit": (repository, "object", None),
+        "missing_repository": (data, "repository", None),
+        "errors": (response, "errors", [{"message": "test-partial access denied"}]),
+        "wrong_commit": (commit, "oid", other_head),
+        "total": (contexts, "totalCount", 2),
+        "negative": (run, "count", -1),
+        "boolean": (contexts, "totalCount", True),
+        "unknown_state": (run, "state", "TEST_UNKNOWN"),
+        "duplicate": (contexts, "checkRunCountsByState", [run, {"state": "SUCCESS", "count": 0}]),
+        "null_counts": (contexts, "checkRunCountsByState", None),
+        "rollup_state": (rollup, "state", "TEST_UNKNOWN"),
+    }
+    target, key, value = mutations[condition]
+    target[key] = value
+    return response
 
 
 class FakeGitHub:
@@ -743,27 +908,10 @@ class FakeGitHub:
         null_rollup: bool = False,
     ) -> None:
         """Aggregate scope may include historical attempts not present in latest-only details."""
-        runs, statuses = runs or {}, statuses or {}
-        contexts = {
-            "totalCount": sum(runs.values()) + sum(statuses.values()),
-            "checkRunCount": sum(runs.values()),
-            "statusContextCount": sum(statuses.values()),
-            "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs.items()],
-            "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
-        }
         self.aggregate_response(
             repository,
             head,
-            {
-                "data": {
-                    "repository": {
-                        "object": {
-                            "oid": head,
-                            "statusCheckRollup": None if null_rollup else {"state": state, "contexts": contexts},
-                        }
-                    }
-                }
-            },
+            github_aggregate_response(head, runs=runs, statuses=statuses, state=state, null_rollup=null_rollup),
         )
 
     def deny_check_details(self, repository: str, head: str) -> None:
@@ -774,28 +922,7 @@ class FakeGitHub:
         )
 
     def invalid_aggregate(self, repository: str, head: str, condition: str) -> None:
-        """Corrupt one part of an otherwise valid hosted response."""
-        self.aggregate(repository, head, runs={"SUCCESS": 1})
-        self.reload()
-        response = self.state["repos"][repository]["aggregate_responses"][head]
-        commit = response["data"]["repository"]["object"]
-        contexts = commit["statusCheckRollup"]["contexts"]
-        mutations = {
-            "missing_commit": (response["data"]["repository"], "object", None),
-            "missing_repository": (response["data"], "repository", None),
-            "errors": (response, "errors", [{"message": "test-partial access denied"}]),
-            "wrong_commit": (commit, "oid", "0" * 40),
-            "total": (contexts, "totalCount", 2),
-            "negative": (contexts["checkRunCountsByState"][0], "count", -1),
-            "boolean": (contexts, "totalCount", True),
-            "unknown_state": (contexts["checkRunCountsByState"][0], "state", "TEST_UNKNOWN"),
-            "duplicate": (contexts, "checkRunCountsByState", contexts["checkRunCountsByState"] * 2),
-            "null_counts": (contexts, "checkRunCountsByState", None),
-            "rollup_state": (commit["statusCheckRollup"], "state", "TEST_UNKNOWN"),
-        }
-        target, key, value = mutations[condition]
-        target[key] = value
-        self.save()
+        self.aggregate_response(repository, head, invalid_github_aggregate_response(head, condition))
 
     def invalid_check_details(
         self, repository: str, head: str, *, field: str = "status", value: Any = "test-unknown"

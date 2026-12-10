@@ -47,6 +47,8 @@ Keep the following section at the end of `docs/behaviors.md`. Refresh it from th
 
 {% include "partials/behavior-maintenance.md.j2" %}
 
+When a rewrite moves or removes a page, inspect incoming references reported by documentation validation, including pointers in Python comments. Identify the replacement page for any repair outside the requested edit scope.
+
 In the repository-root `AGENTS.md`, add this pointer once, or update an existing equivalent pointer. Create the file with just the pointer if absent. Preserve unrelated instructions. If the file is generated, edit its repository-owned source and follow the repository's regeneration instructions. If an explicit edit restriction prevents publishing the pointer, report the missing pointer.
 
 > When changing `docs/behaviors.md` or any page under `docs/behaviors/`, follow [Maintaining this reference](docs/behaviors.md#maintaining-this-reference).

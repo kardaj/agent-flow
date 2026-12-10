@@ -8,6 +8,7 @@ import shlex
 import tomllib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
+from agent_flow.activity import ActivityLog, ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -36,6 +38,7 @@ from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, valid
 from agent_flow.behaviors import review_behaviors
 from agent_flow.behaviors import review_status as behavior_review_status
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
+from agent_flow.catalog import Catalog
 from agent_flow.components import authority_paths, component_rows
 from agent_flow.config import CONFIG_FILE_NAME, ConfigError, config_help, default_config, load_config, validate_config
 from agent_flow.defaults import BEHAVIORS_AUTHOR, LUNA
@@ -55,6 +58,7 @@ from agent_flow.practice_review import (
 )
 from agent_flow.project import Project
 from agent_flow.review_schema import ReportViolations
+from agent_flow.storage import LockOpener, local_lock
 from agent_flow.templates import render_template
 from agent_flow.workflow import (
     PROMPT_NAMES,
@@ -84,6 +88,7 @@ from agent_flow.workflow import (
     validate_workbook,
     workbook_append,
 )
+from agent_flow.workspace_records import Workspace
 
 
 def main() -> None:
@@ -122,23 +127,41 @@ def cli(
     ctx.call_on_close(lambda: OPTIONS.reset(token))
 
 
-@cli.command("pr-review")
-@click.argument("target", metavar="URL | publish")
+@cli.command("diff-review")
+@click.argument("target", required=False)
 @click.argument("directory", required=False, type=click.Path(path_type=Path))
-@click.option("--dry-run", is_flag=True, help="Save a preview without writing to GitHub.")
-@click.option("--output", type=click.Path(path_type=Path), help="New directory for a dry-run preview.")
-def pr_review_command(target: str, directory: Path | None, dry_run: bool, output: Path | None) -> None:
-    """Review a PR, or publish a saved review with 'pr-review publish DIRECTORY'."""
-    from agent_flow.pr_review import publish_saved, review_pull_request
+@click.option("--base", help="Local base ref (defaults to origin's default branch).")
+@click.option("--dry-run", is_flag=True, help="Preview PR feedback without posting it. Local reviews always preview.")
+@click.option("--output", type=click.Path(path_type=Path), help="New directory for the preview.")
+def diff_review_command(
+    target: str | None, directory: Path | None, base: str | None, dry_run: bool, output: Path | None
+) -> None:
+    """Preview local changes or review and publish feedback on a GitHub PR URL.
+
+    Use 'diff-review publish DIRECTORY' to post a previously saved PR preview.
+    Use 'diff-review refresh DIRECTORY --output NEW_DIRECTORY' to renew it for review.
+    """
+    from agent_flow.diff_review import review_local
+    from agent_flow.pr_review import default_preview, publish_saved, review_pull_request
 
     if target == "publish":
-        if directory is None or dry_run or output:
-            raise click.UsageError("Use pr-review publish DIRECTORY")
+        if directory is None or base or dry_run or output:
+            raise click.UsageError("Use diff-review publish DIRECTORY")
         publish_saved(directory)
-    else:
-        if directory or (output and not dry_run):
-            raise click.UsageError("Use pr-review URL [--dry-run --output DIRECTORY]")
+    elif target == "refresh" and directory is not None:
+        if base or dry_run or output is None:
+            raise click.UsageError("Use diff-review refresh DIRECTORY --output NEW_DIRECTORY")
+        publish_saved(directory, refresh_to=output)
+    elif directory is not None:
+        raise click.UsageError("Only diff-review publish and refresh accept a saved preview directory.")
+    elif target and "://" in target:
+        if base:
+            raise click.UsageError("A PR URL already selects its base.")
+        if output and not dry_run:
+            raise click.UsageError("Use --dry-run with --output to save a PR preview.")
         review_pull_request(target, dry_run=dry_run, output=output)
+    else:
+        review_local(target, base, output or default_preview("diff"))
 
 
 @cli.group("home")
@@ -295,43 +318,104 @@ def commit_and_publish(force: bool) -> None:
 
 
 def _commit_changes(*, force: bool, publish: bool) -> None:
-    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
-    from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import load_catalog, require_catalog
-    from agent_flow.commits import make_commit, preflight, require_checkout, workspace_commit
     from agent_flow.storage import OPTIONS, work_home
     from agent_flow.workspace_records import select_workspace
     from agent_flow.workspaces import locked_workspace
 
     catalog = load_catalog()
-    writer = SubprocessGitWriter()
-    generator = CodexSubjectGenerator()
     if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
-        with locked_workspace(workspace.id, work_home()) as workspace:
-            outcomes, failed = workspace_commit(
-                workspace,
-                catalog or require_catalog(),
-                writer,
-                generator,
-                force=force,
-                publish=publish,
+        with locked_workspace(workspace.id, work_home()) as current:
+            _commit_workspace(
+                current, catalog or require_catalog(), force=force, publish=publish, agent_operation=False
             )
-        for member, messages in outcomes.items():
-            click.echo(f"{member}: " + "; ".join(messages))
-        if failed:
-            raise click.exceptions.Exit(1)
-        if not outcomes:
-            click.echo("Nothing to commit.")
-        return
-    checkout = require_checkout(Path.cwd())
+    else:
+        _commit_checkout(Path.cwd(), catalog, force=force, publish=publish, agent_operation=False, record=None)
+
+
+def _commit_workspace(
+    workspace: Workspace,
+    catalog: Catalog,
+    *,
+    force: bool,
+    publish: bool,
+    agent_operation: bool,
+    record: Callable[[str], None] | None = None,
+) -> None:
+    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.commits import workspace_commit
+
+    outcomes, failed = workspace_commit(
+        workspace,
+        catalog,
+        SubprocessGitWriter(),
+        CodexSubjectGenerator(),
+        force=force,
+        publish=publish,
+        agent_operation=agent_operation,
+    )
+    for member in workspace.members:
+        if member.name in outcomes:
+            steps = outcomes[member.name]
+            click.echo(f"{member.name}: " + "; ".join(step.describe() for step in steps))
+            if record and member.role != "reference":
+                record(
+                    f"{member.repository} {workspace.branch}: "
+                    + "; ".join(step.describe(journal=True) for step in steps)
+                )
+    if failed:
+        raise click.exceptions.Exit(1)
+    if not outcomes:
+        click.echo("Nothing to commit.")
+
+
+def _commit_checkout(
+    root: Path,
+    catalog: Catalog | None,
+    *,
+    force: bool,
+    publish: bool,
+    agent_operation: bool,
+    record: ActivityLog | None,
+) -> None:
+    from agent_flow.adapters.commit_subject import CodexSubjectGenerator
+    from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.adapters.git_write import SubprocessGitWriter
+    from agent_flow.commits import make_commit, preflight, publication_step, push_commit, require_checkout
+
+    writer = SubprocessGitWriter()
+    checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
-    target = preflight(checkout, repository, force=force, publish=publish)
-    subject = make_commit(target, writer, generator, report_subject=click.echo)
+    if record:
+        record(f"Checkout: {repository.key if repository else checkout.root} on {checkout.branch or 'detached HEAD'}.")
+    target = preflight(checkout, repository, force=force, publish=publish, agent_operation=agent_operation)
+    subject = make_commit(
+        target,
+        writer,
+        CodexSubjectGenerator(),
+        report_subject=click.echo,
+        activity_path=record.path if record else None,
+    )
     if subject is None:
-        raise click.ClickException("No changes to commit.")
+        if not (
+            agent_operation
+            and publish
+            and target.remote
+            and SubprocessGitAdapter(checkout.root).has_unpushed(checkout.branch, target.remote)
+        ):
+            raise click.ClickException("No changes to commit.")
+        click.echo("Publishing existing local commits.")
     if publish:
-        writer.push(checkout.root, checkout.branch, target.remote)
+        if record:
+            step = publication_step("Committed" if subject else "Reusing local commit", target)
+            if step.diagnostic:
+                _activity_warning(step.diagnostic)
+            head = step.sha or "(SHA unavailable)"
+            record(f"{step.status} {head}. Pushing to {target.remote}.")
+        push_commit(target, writer)
+        if record:
+            record(f"Pushed {head} to {target.remote}/{checkout.branch}.")
 
 
 @home_commands.command("init")
@@ -693,6 +777,36 @@ def agent(
 agent.add_command(execution_commands)
 agent.add_command(sync)
 agent.add_command(agent_workspace_commands)
+
+
+@agent.command("commit-and-publish")
+@click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
+def agent_commit_and_publish(target: Path | None) -> None:
+    """Commit and push an eligible catalog branch."""
+    from agent_flow.catalog import require_catalog
+    from agent_flow.storage import workflow_lock
+
+    config = _config()
+    workspace = config.workspace
+    with (
+        workflow_lock(config, "publish", _adapters().acquire_lock) if workspace else nullcontext(),
+        activity(
+            config,
+            "commit-and-publish",
+            activity_destination(config, target),
+            _adapters().activity_opener,
+            _activity_warning,
+        ) as record,
+    ):
+        catalog = require_catalog()
+        if workspace:
+            _commit_workspace(workspace.record, catalog, force=False, publish=True, agent_operation=True, record=record)
+        else:
+            _commit_checkout(config.paths.root, catalog, force=False, publish=True, agent_operation=True, record=record)
+
+
+def _activity_warning(message: str) -> None:
+    click.echo(message, err=True)
 
 
 @cli.command("lockdown")
@@ -1763,35 +1877,60 @@ def agent_gate_invalidate(gate_name: str, reason: str, target: Path | None) -> N
 
 
 @agent.command("watch")
-def agent_watch() -> None:
+@click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
+def agent_watch(target: Path | None) -> None:
     """Wait for checks on a newly pushed head, new PR comments, or a merge or close, then print one JSON summary."""
     from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.watch import ERROR_CODE, SCHEMA_VERSION, WORKSPACE_SCHEMA_VERSION, Watch, WorkspaceWatch
+    from agent_flow.watch import (
+        ERROR_CODE,
+        SCHEMA_VERSION,
+        WORKSPACE_SCHEMA_VERSION,
+        WaitingForPush,
+        Watch,
+        WorkspaceWatch,
+    )
 
     adapters = _adapters()
     schema = SCHEMA_VERSION
+    report: dict[str, Any] | None = None
 
-    def progress(message: str) -> None:
-        click.echo(message, err=True)
+    watch: Watch | None = None
+
+    def progress(message: str | WaitingForPush) -> None:
+        click.echo(str(message), err=True)
+        if isinstance(message, WaitingForPush) and (
+            not managed or watch is None or message.target == watch.starting_target
+        ):
+            record(f"{message.target.repository} {message.target.branch}: {message}")
 
     try:
         config = _config()
-        if config.workspace:
-            schema = WORKSPACE_SCHEMA_VERSION
-            report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
-        else:
-            report = Watch(
-                config.paths,
-                SubprocessGitAdapter(config.paths.root),
-                adapters.github,
-                adapters.clock,
-                progress,
-            ).run()
-        failed = False
+        git = SubprocessGitAdapter(config.paths.root)
+        destination = activity_destination(config, target)
+        clean_journal = None
+        if destination is not None and destination.is_relative_to(git.root) and not git.path_has_changes(destination):
+            clean_journal = destination
+        with activity(config, "watch", destination, adapters.activity_opener, _activity_warning) as record:
+            managed = record.path == config.paths.current / "WORKBOOK.md"
+            if config.workspace:
+                schema = WORKSPACE_SCHEMA_VERSION
+                report = WorkspaceWatch(config.paths, config.workspace, adapters.github, adapters.clock, progress).run()
+            else:
+                watch = Watch(
+                    config.paths,
+                    git,
+                    adapters.github,
+                    adapters.clock,
+                    progress,
+                    journal=clean_journal,
+                )
+                report = watch.run()
+            if not managed or watch is None or watch.current_target == watch.starting_target:
+                record(watch_result(report))
     except (click.ClickException, OSError, ValueError, RuntimeError) as exc:
         message = exc.format_message() if isinstance(exc, click.ClickException) else str(exc)
         report = {"schema_version": schema, "error": {"code": ERROR_CODE, "message": message}}
-        failed = True
+    assert report is not None
     summary = json.dumps(report, indent=2, sort_keys=True)
     thread = os.environ.get(THREAD_VARIABLE)
     if thread:
@@ -1801,7 +1940,7 @@ def agent_watch() -> None:
         except CodexWakeError as exc:
             click.echo(f"Codex wake-up failed: {exc}", err=True)
     click.echo(summary)
-    if failed:
+    if "error" in report:
         click.echo(f"Error: {report['error']['message']}", err=True)
         raise click.exceptions.Exit(1)
 
@@ -1988,6 +2127,8 @@ class CliAdapters:
     github: GitHubAdapter = field(default_factory=GhGitHubAdapter)
     clock: Clock = field(default_factory=SystemClock)
     codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
+    activity_opener: ActivityOpener = field(default=open_activity)
+    acquire_lock: LockOpener = field(default=local_lock)
 
 
 def _adapters() -> CliAdapters:

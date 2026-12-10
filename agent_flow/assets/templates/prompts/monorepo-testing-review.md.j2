@@ -39,6 +39,8 @@ Nested instruction files retain their directory scope. Apply a nested `AGENTS.md
 {{ standard.checklist }}
 {% endfor %}
 
+{% include "partials/testing-review-boundaries.md.j2" %}
+
 ## Assessment and recommendations
 
 Inventory each test area, its public entry points and dependencies, then account for each applicable rule with evidence, a justified non-applicability outcome, or an explicit unverified outcome. Shared fixtures and cross-package behavior need explicit assessment ownership. Static inspection and selected examples do not prove execution correctness or unsampled coverage.

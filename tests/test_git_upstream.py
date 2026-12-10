@@ -15,10 +15,8 @@ def git(root: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def repository(tmp_path: Path, isolated_git_config) -> Path:
     """A fresh repository whose Git reads ignore the developer's global and system configuration."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path.parent / f"{tmp_path.name}-gitconfig"))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     git(tmp_path, "init", "--quiet")
     return tmp_path
 

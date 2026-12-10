@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -189,14 +190,40 @@ def test_legacy_config_validates_and_only_selects_cleanup_paths(tmp_path: Path) 
     assert pyproject.read_text() == '[project]\nname = "host"\n'
 
 
-def test_init_creates_only_configuration_and_workflow_files(tmp_path: Path) -> None:
-    initialized(tmp_path)
+def test_init_creates_embedded_workflow_and_status_discoverable_by_the_installed_cli(tmp_path: Path) -> None:
+    result = invoke(tmp_path, "init", "--name", "Example", "--flavor", "python-backend", "--no-agent")
+    assert result.returncode == 0, result.stderr
+
+    config = tomllib.loads((tmp_path / "agent-flow.config").read_text())
+    assert config == {
+        "project": {"name": "Example", "flavor": "python-backend"},
+        "surfaces": {
+            "enabled": [
+                "api",
+                "persistence",
+                "background_jobs",
+                "external_integrations",
+                "auth",
+                "observability",
+                "configuration",
+            ]
+        },
+    }
     assert not (tmp_path / ".agent-flow").exists()
     assert not (tmp_path / "AGENTS.md").exists()
     assert not (tmp_path / "pyproject.toml").exists()
-    assert "[instructions]" not in (tmp_path / "agent-flow.config").read_text()
-    for directory in ("briefs", "current", "done"):
+    assert not (tmp_path / "prompts").exists()
+    for directory in ("briefs", "current/gates", "done"):
         assert (tmp_path / "changes" / directory).is_dir()
+    ignored = (tmp_path / ".gitignore").read_text().splitlines()
+    assert "changes/current/" in ignored
+    assert "changes/briefs/.gates/" in ignored
+
+    status = invoke(tmp_path, "agent", "status")
+    assert status.returncode == 0, status.stderr
+    data = json.loads(status.stdout)
+    assert data["project"] == {"name": "Example", "flavor": "python-backend"}
+    assert data["checks"]["config_exists"] is True
 
 
 def test_init_preserves_existing_instructions_and_pyproject(tmp_path: Path) -> None:
@@ -232,13 +259,14 @@ def test_prompts_and_new_briefs_ignore_retired_templates_before_sync(tmp_path: P
     (templates / "briefs").mkdir()
     (templates / "prompts/implement.md.j2").write_text("retired custom prompt")
     (templates / "briefs/change.md.j2").write_text("retired custom brief")
-    for mode in ("implement", "clarify", "review", "review-brief", "alignment-review"):
-        result = invoke(tmp_path, "agent", "prompt", mode)
-        assert result.returncode == 0, result.stderr
-        assert "agent-flow agent" in result.stdout
-        assert "cli.sh" not in result.stdout
-        assert "retired custom" not in result.stdout
+    result = invoke(tmp_path, "agent", "prompt", "implement")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("You are implementing a repository change.")
+    assert "agent-flow agent status" in result.stdout
+    assert "cli.sh" not in result.stdout
+    assert "retired custom" not in result.stdout
     discovery = invoke(tmp_path, "agent", "discover")
+    assert discovery.returncode == 0, discovery.stderr
     assert "agent-flow agent prompt" in discovery.stdout
     assert "cli.sh" not in discovery.stdout
     result = invoke(tmp_path, "new", "example")

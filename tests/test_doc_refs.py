@@ -1,9 +1,104 @@
 """Exercise branch-wide reference validation through the installed CLI."""
 
 import json
+import subprocess
 from pathlib import Path
 
 from fakes import WorkflowWorkspace
+
+
+def test_docs_discovers_untracked_incoming_page_and_ignores_excluded_one(tmp_path, isolated_git_config):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text("ignored.md\n")
+    (tmp_path / "guide.md").write_text("# Before\n")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test-user@example.org", "commit", "-qm", "Baseline")
+    (tmp_path / "guide.md").write_text("# After\n")
+    for path in ("incoming.md", "ignored.md"):
+        (tmp_path / path).write_text("[Previous heading](guide.md#before)\n")
+    result = subprocess.run(
+        ["agent-flow", "agent", "validate", "docs", "--base", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 1, result.stderr
+    (finding,) = json.loads(result.stdout)["findings"]
+    assert (finding["source"], finding["target"], finding["reason"], finding["blocking"]) == (
+        "incoming.md",
+        "guide.md#before",
+        "missing heading",
+        True,
+    )
+
+
+def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> None:
+    w = WorkflowWorkspace(tmp_path)
+    source = "pipeline_ctl/authorization.py"
+    old_page = "docs/authorizations.md"
+    new_page = "docs/behaviors/catalog.md"
+    comment = "# defer to `docs/authorizations.md` for most authoritative access information\n"
+    code = 'example = "# docs/string-example.md"\n# See https://example.org/docs/remote.md\n'
+    (w.source / source).parent.mkdir()
+    (w.source / source).write_text(comment + code)
+    (w.source / new_page).parent.mkdir(parents=True)
+    (w.source / new_page).write_text("# Catalog access\n")
+    w.docs_baseline("HEAD", "b" * 40, {source: comment, old_page: "# Access\n"}, [source, new_page])
+    command = ("agent", "validate", "docs", "--base", "HEAD")
+    report = json.loads(w.run(*command, ok=False).stdout)
+    assert report["findings"] == [
+        {
+            "source": source,
+            "line": 1,
+            "target": old_page,
+            "reason": "missing path",
+            "kind": "comment",
+            "introduced": True,
+            "blocking": True,
+        }
+    ]
+    (w.source / source).write_text(code + "# See docs/behaviors/catalog.md#absent.\n")
+    (finding,) = json.loads(w.run(*command, ok=False).stdout)["findings"]
+    assert (finding["line"], finding["reason"], finding["blocking"]) == (3, "missing heading", True)
+    (w.source / source).write_text("# See `docs/behaviors/catalog.md` for the catalog access rules.\n" + code)
+    assert w.json(*command)["findings"] == []
+
+
+def test_python_decoding_errors_are_reported_for_checkout_and_baseline(tmp_path, isolated_git_config):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    broken = tmp_path / "broken.py"
+    broken.write_bytes(b"# coding: test-unknown\n# docs/stale.md\n")
+    readable = tmp_path / "readable.py"
+    readable.write_bytes(b'# coding: latin-1\r\n"""docs/string.md"""\r\n# caf\xe9: docs/old.md\r\n')
+    git("add", ".")
+    git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "baseline")
+    (tmp_path / "new.py").write_bytes(b"# coding: utf-8\n# docs/broken.md\n# \xff\n")
+    result = subprocess.run(
+        ["agent-flow", "agent", "validate", "docs", "--base", "HEAD"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    findings = json.loads(result.stdout)["findings"]
+    assert [(f["source"], f["kind"], f["introduced"], f["blocking"]) for f in findings] == [
+        ("broken.py", "scan_error", False, True),
+        ("new.py", "scan_error", True, True),
+        ("readable.py", "comment", False, True),
+    ]
+
+
+def test_existing_comment_reference_and_incomplete_scan(tmp_path):
+    w = WorkflowWorkspace(tmp_path)
+    source = "module.py"
+    comment = "# docs/old.md: see details\n"
+    (w.source / source).write_text(comment + "if True:\n    pass\n  pass\n# docs/later.md\n")
+    w.docs_baseline("HEAD", "b" * 40, {source: comment}, [source])
+    report = json.loads(w.run("agent", "validate", "docs", "--base", "HEAD", ok=False).stdout)
+    assert [(f["kind"], f["introduced"], f["blocking"]) for f in report["findings"]] == [
+        ("comment", False, True),
+        ("scan_error", True, True),
+    ]
 
 
 def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -> None:
@@ -27,8 +122,7 @@ def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
     commit = "b" * 40
-    w.checkouts[str(w.source)].update(refs={"origin/develop": commit}, trees={commit: old}, files=list(new))
-    w.save()
+    w.docs_baseline("origin/develop", commit, old, list(new))
     command = ("agent", "validate", "docs", "--base", "origin/develop")
     result = json.loads(w.run(*command, ok=False).stdout)
     assert result["commit"] == commit
@@ -49,14 +143,12 @@ def test_docs_compare_incoming_outgoing_and_preexisting_breaks(tmp_path: Path) -
     catalog = tmp_path / "catalog.toml"
     catalog.write_text('schema_version = 1\n[orgs.example]\ntrunk = "develop"\n[repos."example/project"]\n')
     w.env["AGENT_FLOW_REPOS_CONFIG"] = str(catalog)
-    w.checkouts[str(w.source)]["config"] = {"remote.origin.url": "git@github.com:example/project.git"}
-    w.save()
+    w.switch_branch("main", config={"remote.origin.url": "git@github.com:example/project.git"})
     assert json.loads(w.run(*command[:-2], ok=False).stdout) == result
     (w.source / "docs/run.md").write_text(old["docs/run.md"])
     (w.source / "docs/auth.md").write_text(old["docs/auth.md"])
     (w.source / "docs/missing.md").touch()
-    w.checkouts[str(w.source)]["files"].extend(["docs/auth.md", "docs/missing.md"])
-    w.save()
+    w.set_files(*new, "docs/auth.md", "docs/missing.md")
     remaining = json.loads(w.run(*command, ok=False).stdout)
     assert {f["target"] for f in remaining["findings"] if f["blocking"]} == {"already-broken.md", "docs/absent.md"}
     assert all(not f["introduced"] for f in remaining["findings"] if f["blocking"])
@@ -76,8 +168,7 @@ def test_docs_broken_literal_does_not_mask_explicit_link(tmp_path: Path) -> None
     old = "See `docs/missing.md`.\n"
     (w.source / "README.md").write_text("See [the runbook](docs/missing.md).\n")
     commit = "b" * 40
-    w.checkouts[str(w.source)].update(refs={"HEAD": commit}, trees={commit: {"README.md": old}}, files=["README.md"])
-    w.save()
+    w.docs_baseline("HEAD", commit, {"README.md": old}, ["README.md"])
     result = json.loads(w.run("agent", "validate", "docs", "--base", "HEAD", ok=False).stdout)
     (finding,) = result["findings"]
     assert finding["kind"] == "explicit"

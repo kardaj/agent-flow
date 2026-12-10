@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from typing import Protocol
 
@@ -9,7 +11,7 @@ from agent_flow.adapters.git import _run_git
 
 
 class GitWriter(Protocol):
-    def stage_all(self, root: Path) -> None: ...
+    def stage_all(self, root: Path, exclude: Path | None = None) -> None: ...
 
     def commit(self, root: Path, subject: str) -> None: ...
 
@@ -33,8 +35,31 @@ class SubprocessGitWriter:
         self._write(root, "switch", "--no-guess", "--", trunk)
         self._write(root, "branch", "-d", "--", branch)
 
-    def stage_all(self, root: Path) -> None:
-        self._write(root, "add", ".")
+    def stage_all(self, root: Path, exclude: Path | None = None) -> None:
+        if exclude is None or not exclude.is_relative_to(root):
+            self._write(root, "add", ".")
+            return
+        # A negative add pathspec under an ignored directory can itself cause
+        # Git to reject staging. Select eligible files and pass literal names.
+        excluded = os.fsencode(exclude.relative_to(root))
+        try:
+            changed = subprocess.run(
+                ["git", "ls-files", "-z", "--modified", "--others", "--exclude-standard"],
+                cwd=root,
+                capture_output=True,
+                check=True,
+            ).stdout
+            names = [name for name in changed.split(b"\0") if name and name != excluded]
+            if names:
+                subprocess.run(
+                    ["git", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                    cwd=root,
+                    input=b"\0".join(names) + b"\0",
+                    capture_output=True,
+                    check=True,
+                )
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"{root}: {os.fsdecode(exc.stderr).strip() or 'Git staging failed'}") from exc
 
     def commit(self, root: Path, subject: str) -> None:
         self._write(root, "commit", "-m", subject)

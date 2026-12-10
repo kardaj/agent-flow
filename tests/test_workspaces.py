@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FakeClock, FakeGitHub, StructuredReviewProvider
+from fakes import FailingActivityFile, FakeClock, FakeGitHub, StructuredReviewProvider
 
 from agent_flow.cli import CliAdapters, cli
 
@@ -31,12 +32,10 @@ def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess
 
 
 @pytest.fixture
-def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_config) -> Path:
     catalog = tmp_path / "repos.toml"
     monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
     monkeypatch.setenv("TEST_OPERATOR_DIRECTORY", str(tmp_path))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for kind in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{kind}_NAME", "Test Operator")
         monkeypatch.setenv(f"GIT_{kind}_EMAIL", "test-operator@example.invalid")
@@ -57,6 +56,9 @@ cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
 if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
   printf 'Error: test provider unavailable\n' >&2
   exit 2
+fi
+if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
+  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
 fi
 if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
   printf 'changed during generation\n' > tracked
@@ -203,6 +205,141 @@ def test_branch_patterns_match_the_whole_name_case_sensitively(repo: Path, opera
     assert git(repo, "show", "HEAD:tracked") == "edit"
 
 
+def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    command = "commit-and-publish"
+    assert "No such command" in flow(repo, "agent", "commit", ok=False).stderr
+    (repo / "tracked").write_text("edit")
+
+    def refused(message: str, *args: str) -> None:
+        assert message in flow(repo, "agent", command, *args, ok=False).stderr
+        assert git(repo, "diff", "--cached") == ""
+        assert not (operator.parent / "test-attempts").exists()
+
+    refused("catalog is missing")
+    write_catalog(operator, '[repos."example/other"]\n')
+    refused("not listed")
+    write_catalog(operator)
+    refused("protected by catalog trunk")
+    refused("No such option", "--force")
+    git(repo, "switch", "-c", "release/1")
+    refused("protected pattern")
+    git(repo, "switch", "-c", "feature")
+    write_catalog(operator, '[repos."example/library"]\nagent_commit = false\n')
+    refused("disabled")
+    flow(repo, "commit")
+    (repo / "tracked").write_text("agent edit")
+    current = repo / "changes/current"
+    current.mkdir(parents=True)
+    (current / "CHANGE.md").write_text("# Active brief\n")
+    (repo / ".git/info/exclude").write_text("changes/current/\n")
+    write_catalog(operator, '[repos."example/library"]\nagent_commit = "false"\n')
+    assert "agent_commit: expected a boolean" in flow(repo, "agent", command, ok=False).stderr
+    write_catalog(operator)
+    other = create_origin(repo.parent, "other")
+    remotes = [repo.parent / "library.git", other]
+    for remote in remotes:
+        git(repo, "config", "--global", "--unset-all", f"url.{remote}.insteadOf")
+    ssh = operator.parent / "test-ssh"
+    ssh.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n'
+        '  *example/other.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/other.git" ;;\n'
+        "  *) exit 1 ;;\nesac\n"
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    original_refs = [git(remote, "show-ref") for remote in remotes]
+    original_head = git(repo, "rev-parse", "HEAD")
+    git(repo, "remote", "add", "split", "ssh://git@github.com/example/other.git")
+    git(repo, "remote", "set-url", "--push", "split", "ssh://git@github.com/example/library.git")
+    git(repo, "config", "branch.feature.remote", "split")
+    assert "fetch" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert not git(repo, "diff", "--cached")
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "remote", "remove", "split")
+    git(repo, "remote", "set-url", "--push", "origin", "ssh://git@github.com/example/library.git")
+    git(repo, "remote", "set-url", "--add", "--push", "origin", "ssh://git@github.com/example/other.git")
+    assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    workbook_path = current / "WORKBOOK.md"
+    managed_history = workbook_path.read_bytes()
+    objective = current / "objective.md"
+    objective.write_text("An independent request.\n")
+    assert "push destination" in flow(repo, "agent", command, "--target", str(objective), ok=False).stderr
+    assert "push destination" in (current / "objective.md.activity.md").read_text()
+    assert workbook_path.read_bytes() == managed_history
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    assert git(repo, "diff", "--cached") == ""
+    git(repo, "config", "--unset-all", "remote.origin.pushurl")
+    fetch_url = git(repo, "config", "remote.origin.url")
+    other_url = "ssh://git@github.com/example/other.git"
+    # The journal is tracked, even though other execution artifacts are ignored.
+    git(repo, "add", "-f", str(workbook_path))
+    git(repo, "commit", "-m", "Track original workbook")
+    original_head = git(repo, "rev-parse", "HEAD")
+    tracked_workbook = git(repo, "show", "HEAD:changes/current/WORKBOOK.md")
+    rewrite = f"url.{other_url}.pushInsteadOf"
+    git(repo, "config", rewrite, fetch_url)
+    assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == original_head
+    assert git(repo, "diff", "--cached") == ""
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "config", "--unset", rewrite)
+    with monkeypatch.context() as generator:
+        generator.setenv("TEST_CHANGE_PUSH_URL", other_url)
+        assert "push destination" in flow(repo, "agent", command, ok=False).stderr
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    git(repo, "config", "--unset", "remote.origin.pushurl")
+    before_transport = git(repo, "rev-parse", "HEAD")
+    (repo / "tracked").write_text("fresh transport edit")
+    # The first push of this new commit fails. Retry the exact commit.
+    with monkeypatch.context() as failed_transport:
+        failed_transport.setenv("GIT_SSH_COMMAND", "false")
+        flow(repo, "agent", command, ok=False)
+    reviewed = git(repo, "rev-parse", "HEAD")
+    assert reviewed != before_transport and git(repo, "rev-parse", "HEAD^") == before_transport
+    assert [git(remote, "show-ref") for remote in remotes] == original_refs
+    assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
+    flow(repo, "agent", command)
+    assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
+    assert git(repo, "rev-parse", "HEAD") == reviewed
+    assert git(remotes[0], "rev-parse", "feature") == reviewed
+    workbook = (current / "WORKBOOK.md").read_text()
+    assert f"Committed {reviewed}" in workbook
+    assert f"Pushed {reviewed} to origin/feature" in workbook
+    assert git(remotes[0], "show", "feature:changes/current/WORKBOOK.md") == tracked_workbook
+    assert git(repo, "diff", "--name-only", "HEAD^", "HEAD") == "tracked"
+    assert "No changes to commit" in flow(repo, "agent", command, ok=False).stderr
+    assert git(repo, "rev-parse", "HEAD") == reviewed
+    assert "Failed" in workbook
+
+    # A Git read used only to describe the newly created commit can fail.
+    monkeypatch.setenv("TEST_REAL_GIT", shutil.which("git"))
+    wrapper = operator.parent / "bin/git"
+    wrapper.write_text("""#!/bin/sh
+if [ "$1" = commit ]; then
+    "$TEST_REAL_GIT" "$@" || exit $?
+    touch "$TEST_OPERATOR_DIRECTORY/after-commit"
+    exit 0
+fi
+if [ -f "$TEST_OPERATOR_DIRECTORY/after-commit" ]; then
+    case "$*" in
+        "rev-parse --verify --quiet --end-of-options HEAD"|"rev-parse --verify --quiet --end-of-options refs/heads/feature")
+            echo "test metadata failure" >&2
+            exit 2 ;;
+    esac
+fi
+exec "$TEST_REAL_GIT" "$@"
+""")
+    wrapper.chmod(0o755)
+    (repo / "tracked").write_text("publish despite metadata failure")
+    result = flow(repo, "agent", command)
+    assert "could not record commit SHA" in result.stderr
+    assert git(remotes[0], "show", "feature:tracked") == "publish despite metadata failure"
+
+
 def test_listed_publish_validates_its_named_destination(repo: Path, operator: Path) -> None:
     write_catalog(operator)
     git(repo, "switch", "-c", "topic", "--track", "origin/main")
@@ -340,8 +477,14 @@ def test_invalid_catalog_refuses_workspace_creation_before_writes(
     assert not (operator.parent / "personal-work").exists()
 
 
-def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(workspace_root: Path) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(
+    workspace_root: Path, nested, monkeypatch
+) -> None:
     parent = workspace_root.parent
+    if nested:
+        workspace_root = parent / "personal-work/workspaces"
+        monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(workspace_root))
     # Keep the second remote URL valid but make its catalog trunk unavailable.
     catalog = parent / "repos.toml"
     original = catalog.read_text()
@@ -354,6 +497,11 @@ def test_workspace_creation_rolls_back_after_clone_or_remote_branch_failure(work
     git(parent / "api.git", "branch", "feature/rollback", "develop")
     assert "already exists on the remote" in flow(parent, *args, ok=False).stderr
     assert not (workspace_root / "rollback").exists()
+    assert not (parent / "personal-work/workspaces/rollback").exists()
+    git(parent / "api.git", "branch", "-D", "feature/rollback")
+    flow(parent, *args)
+    checkout = workspace_root / "rollback"
+    assert ((checkout / "clones" if nested else checkout) / "library/.git").exists()
 
 
 def test_add_promotes_reference_without_losing_edits_and_clones_members(workspace_root: Path) -> None:
@@ -380,10 +528,133 @@ def test_add_promotes_reference_without_losing_edits_and_clones_members(workspac
     assert git(library.parent / "infra", "branch", "--show-current") == "main"
 
 
+def test_second_promotion_failure_restores_first_reference_and_allows_retry(workspace_root: Path) -> None:
+    parent = workspace_root.parent
+    flow(parent, "workspace", "create", "work", "--reference", "example/library", "--reference", "example/api")
+    library, api = (workspace_root / "work" / name for name in ("library", "api"))
+    record = parent / "personal-work/workspaces/work/workspace.json"
+    original = record.read_bytes()
+    (library / "tracked").write_text("keep this edit")
+    # This local ref prevents creating feature/work while allowing the remote preflight to pass.
+    git(api, "branch", "feature")
+    args = ("workspace", "add", "work", "--repo", "example/library", "--repo", "example/api")
+    failure = flow(parent, *args, ok=False)
+    assert "cannot lock ref" in failure.stderr
+    assert record.read_bytes() == original
+    assert git(library, "branch", "--show-current") == "main"
+    assert git(api, "branch", "--show-current") == "develop"
+    assert git(library, "branch", "--list", "feature/work") == ""
+    assert (library / "tracked").read_text() == "keep this edit"
+    git(api, "branch", "-m", "feature", "previous-feature")
+    flow(parent, *args)
+    assert all(git(repo, "branch", "--show-current") == "feature/work" for repo in (library, api))
+    assert (library / "tracked").read_text() == "keep this edit"
+    assert [member["role"] for member in json.loads(record.read_text())["members"]] == ["changed", "changed"]
+
+
 def remote_branches(remote: Path) -> dict[str, str]:
     """Every branch the origin accepted, mapped to its commit."""
     refs = git(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
     return dict(line.split(" ", 1) for line in refs.splitlines())
+
+
+def test_agent_workspace_checks_all_writable_members_before_staging(workspace_root: Path, operator: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    (library / "tracked").write_text("edit")
+    catalog = operator.read_text()
+    git(library, "config", "--global", "--unset-all", f"url.{workspace_root.parent / 'library.git'}.insteadOf")
+    operator.write_text(catalog.replace('[repos."example/api"]', '[repos."example/api"]\nagent_commit = false'))
+    assert (
+        "example/api: agent commits and publishing are disabled"
+        in flow(root, "agent", "commit-and-publish", ok=False).stderr
+    )
+    operator.write_text(catalog)
+    git(api, "remote", "set-url", "origin", "https://github.com/example/library.git")
+    assert "does not match" in flow(root, "agent", "commit-and-publish", ok=False).stderr
+    assert git(library, "diff", "--cached") == ""
+    assert not (operator.parent / "test-attempts").exists()
+
+
+@pytest.mark.parametrize("member_scope,log_failure", [(True, False), (False, False), (False, True)])
+def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member_scope, log_failure):
+    root = Path(create_workspace(workspace_root)["path"])
+    library, api = root / "library", root / "api"
+    branch = git(library, "branch", "--show-current")
+    for member in (library, api):
+        git(
+            member,
+            "config",
+            "--global",
+            "--unset-all",
+            f"url.{workspace_root.parent / (member.name + '.git')}.insteadOf",
+        )
+        (member / "tracked").write_text(member.name)
+    ssh = workspace_root.parent / "test-ssh"
+    ssh.write_text(
+        '#!/bin/sh\ncase "$*" in\n*example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n*example/api.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/api.git" ;;\n*) exit 1 ;;\nesac\n'
+    )
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    git(api, "add", "tracked")
+    sibling = (
+        git(api, "rev-parse", "HEAD"),
+        git(api, "diff", "--cached"),
+        remote_branches(workspace_root.parent / "api.git"),
+    )
+    if log_failure:
+        current = Path(json.loads(flow(library, "agent", "paths").stdout)["current"])
+        current.mkdir(parents=True, exist_ok=True)
+        objective = current / "objective.md"
+        objective.write_text("Publish the workspace changes.")
+        monkeypatch.chdir(library)
+        result = CliRunner().invoke(
+            cli,
+            ["agent", "commit-and-publish", "--target", str(objective)],
+            obj=CliAdapters(activity_opener=FailingActivityFile("append").open),
+        )
+        assert result.exit_code == 0, result.exception
+        assert "test log write failed" in result.stderr
+        assert "pushed" in result.stdout
+        remote_head = remote_branches(workspace_root.parent / "api.git")[branch]
+        journal = objective.with_name("objective.md.activity.md").read_text()
+        assert f"example/api {branch}: committed Update api {remote_head}; pushed {remote_head}" in journal
+    else:
+        flow(library, "agent", *(["--mode", "embedded"] if member_scope else []), "commit-and-publish")
+    assert remote_branches(workspace_root.parent / "library.git")[branch] == git(library, "rev-parse", "HEAD")
+    if member_scope:
+        assert (
+            git(api, "rev-parse", "HEAD"),
+            git(api, "diff", "--cached"),
+            remote_branches(workspace_root.parent / "api.git"),
+        ) == sibling
+    else:
+        assert remote_branches(workspace_root.parent / "api.git")[branch] == git(api, "rev-parse", "HEAD")
+
+
+def test_agent_publication_refuses_workspace_promoted_after_resolution(workspace_root, monkeypatch):
+    from agent_flow.storage import local_lock
+
+    root = Path(create_workspace(workspace_root)["path"])
+    monkeypatch.chdir(root)
+    objective = Path(json.loads(flow(root, "agent", "paths").stdout)["current"]) / "objective.md"
+    objective.parent.mkdir(parents=True, exist_ok=True)
+    objective.write_text("Publish reviewed members")
+    (root / "infra/tracked").write_text("reference edit")
+
+    def promote_before_lock(path):
+        flow(root, "workspace", "add", "feature-work", "--repo", "example/infra")
+        return local_lock(path)
+
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "commit-and-publish", "--target", str(objective)],
+        obj=CliAdapters(acquire_lock=promote_before_lock),
+    )
+    assert result.exit_code and "workspace changed" in str(result.exception)
+    assert not objective.with_name("objective.md.activity.md").exists()
+    assert not git(root / "infra", "diff", "--cached")
 
 
 def test_workspace_publish_refuses_unpublishable_member_before_staging_any_member(workspace_root: Path) -> None:
@@ -454,6 +725,8 @@ def test_workspace_commit_preflight_is_all_or_nothing(
     catalog = workspace_root.parent / "repos.toml"
     original = catalog.read_text()
     before = {member: git(member, "rev-parse", "HEAD") for member in (library, api)}
+    remotes = {member: workspace_root.parent / f"{member.name}.git" for member in (library, api)}
+    remote_before = {member: remote_branches(remote) for member, remote in remotes.items()}
 
     def expect_refusal(reason: str, *flags: str) -> None:
         failure = flow(root, command, *flags, ok=False)
@@ -465,25 +738,26 @@ def test_workspace_commit_preflight_is_all_or_nothing(
     protected = original.replace('trunk = "develop"', 'trunk = "develop"\nprotected = ["feature/*"]')
     catalog.write_text(protected)
     expect_refusal("protected pattern")
-    git(api, "switch", "-c", "different")
-    for flags in ((), ("--force",)):
-        expect_refusal("differs from workspace branch", *flags)
-    git(api, "switch", "--detach")
-    for flags in ((), ("--force",)):
-        expect_refusal("detached HEAD", *flags)
-    git(api, "switch", "feature/feature-work")
-    catalog.write_text(original.split('[repos."example/api"]')[0])
-    for flags in ((), ("--force",)):
-        expect_refusal("absent from", *flags)
+    if command == "commit-and-publish":
+        git(api, "switch", "-c", "different")
+        for flags in ((), ("--force",)):
+            expect_refusal("differs from workspace branch", *flags)
+        git(api, "switch", "--detach")
+        for flags in ((), ("--force",)):
+            expect_refusal("detached HEAD", *flags)
+        git(api, "switch", "feature/feature-work")
+        catalog.write_text(original.split('[repos."example/api"]')[0])
+        for flags in ((), ("--force",)):
+            expect_refusal("absent from", *flags)
     catalog.write_text(protected.split('[repos."example/infra"]')[0])
     flow(root, command, "--force")
     assert git(library, "show", "HEAD:tracked") == "library"
     assert git(api, "show", "HEAD:tracked") == "api"
-    if command == "commit-and-publish":
-        for member, trunk in ((library, "main"), (api, "develop")):
-            remote = workspace_root.parent / f"{member.name}.git"
-            assert git(remote, "rev-parse", "refs/heads/feature/feature-work") == git(member, "rev-parse", "HEAD")
-            assert git(remote, "rev-parse", f"refs/heads/{trunk}") == before[member]
+    for member, remote in remotes.items():
+        expected = remote_before[member].copy()
+        if command == "commit-and-publish":
+            expected["feature/feature-work"] = git(member, "rev-parse", "HEAD")
+        assert remote_branches(remote) == expected
 
 
 def test_list_and_delete_keep_local_work_and_portable_records(workspace_root: Path) -> None:
@@ -1153,6 +1427,31 @@ def test_workspace_root_precedence_and_checkout_boundaries(
     assert not (link / "uncreated").exists()
 
 
+def test_work_home_workspace_ignores_only_clones_and_preserves_records(workspace_root, monkeypatch):
+    home = Path(os.environ["AGENT_FLOW_HOME"])
+    home.mkdir(exist_ok=True)
+    git(home, "init", "-q")
+    (home / "agent-flow.config").write_text("[project]\n")
+    configured = home / "workspaces"
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(configured))
+    result = create_workspace(workspace_root)
+    store = configured / result["id"]
+    clones = store / "clones"
+    assert Path(result["path"]) == clones
+    for cwd in (clones, clones / "library"):
+        assert Path(json.loads(flow(cwd, "agent", "paths").stdout)["root"]) == clones
+    brief = store / "briefs/example.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text("# Keep me\n")
+    assert git(home, "check-ignore", str(clones / "library"))
+    visible = git(home, "ls-files", "--others", "--exclude-standard")
+    for entry in (brief, store / "workspace.json", store / ".gitignore"):
+        assert str(entry.relative_to(home)) in visible.splitlines()
+    flow(home, "workspace", "delete", result["id"])
+    assert not clones.exists()
+    assert brief.is_file() and (store / "workspace.json").is_file()
+
+
 def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     hook = workspace_root.parent / "library.git" / "hooks" / "pre-receive"
@@ -1261,7 +1560,7 @@ def test_create_refuses_invalid_members_before_creating_directories(workspace_ro
         assert not (parent / "personal-work").exists()
 
 
-def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(workspace_root: Path) -> None:
+def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(workspace_root: Path, monkeypatch) -> None:
     parent = workspace_root.parent
     create = ("agent", "workspace", "create", "--reference", "example/library", "--")
     for name in ("", "-leading", ".hidden", "../outside", "space here", "sub/dir", "a" * 65):
@@ -1275,6 +1574,16 @@ def test_workspace_create_refuses_invalid_ids_and_existing_workspace_paths(works
     assert "directory or binding already exists" in flow(parent, *create, existing.name, ok=False).stderr
     assert set(existing.iterdir()) == {marker}
     assert marker.read_text() == "preexisting"
+    with monkeypatch.context() as nested:
+        stores = parent / "personal-work/workspaces"
+        nested.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(stores))
+        store = stores / existing.name
+        store.mkdir(parents=True)
+        ignore = store / ".gitignore"
+        ignore.write_bytes(b"personal files\r\n")
+        flow(parent, *create, store.name, ok=False)
+        assert set(store.iterdir()) == {ignore}
+        assert ignore.read_bytes() == b"personal files\r\n"
 
     name = "Good.ID_9-" + "a" * 54
     assert len(name) == 64

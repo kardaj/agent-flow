@@ -1,4 +1,4 @@
-"""Architecture assessments through the installed CLI in disposable repositories."""
+"""Architecture assessment workflows and report validation in disposable repositories."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import copy
 import json
 import os
 import subprocess
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,10 @@ import tomlkit
 from fakes import StructuredReviewProvider, WorkflowWorkspace
 from test_monorepo import monorepo
 from test_stealth import Workspace
+
+from agent_flow.config import default_config, load_config
+from agent_flow.practice_review import ARCHITECTURE, validate_review_report
+from agent_flow.review_schema import ReportViolations
 
 COMMANDS = [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")]
 SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17}
@@ -122,15 +128,14 @@ def repository(tmp_path: Path) -> Path:
     return root
 
 
-@pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize("flavor", list(SIZES))
 def test_architecture_review_should_assess_each_flavor_read_only_without_initialization(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], flavor: str
+    repository: Path, provider: StructuredReviewProvider, flavor: str
 ) -> None:
     provider.complete(assessment(flavor))
     before = snapshot(repository)
 
-    result = invoke(repository, *command, "--flavor", flavor)
+    result = invoke(repository, "agent", "architecture-review", "--flavor", flavor)
 
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
@@ -142,23 +147,29 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
     assert f"{flavor}-architecture v{standard(flavor)['version']}" in prompt
     assert f"Apply all {SIZES[flavor]} numbered checklist items" in prompt
     assert "## Hexagonal Core" in prompt and OVERLAYS[flavor][0] in prompt
-    if command[0] == "agent":
-        report = json.loads(result.stdout)
-        assert report["standard"] == standard(flavor)
-        assert report["enforcement"] == [enforcement(["1", "12"])]
-        assert report["reviewer"] == {
-            "provider": "codex",
-            "model": "gpt-6.2-sol",
-            "effort": "high",
-            "session_id": "test-review-session",
-            "repair": None,
-        }
-    else:
-        assert "Architecture: satisfied" in result.stdout
-        assert f"Standard: {flavor}-architecture v{standard(flavor)['version']} ({flavor})" in result.stdout
-        assert "Proposed enforcement:" in result.stdout
-        assert "- E1: Domain modules must not import adapters or frameworks. (import-linter contract)" in result.stdout
-        assert "Coverage: 1 architecture areas." in result.stdout
+    report = json.loads(result.stdout)
+    assert report["standard"] == standard(flavor)
+    assert report["enforcement"] == [enforcement(["1", "12"])]
+    assert report["reviewer"] == {
+        "provider": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "session_id": "test-review-session",
+        "repair": None,
+    }
+
+
+def test_architecture_review_human_report_shows_coverage_and_proposed_enforcement(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    result = invoke(repository, "architecture-review", "--flavor", "python-lib")
+
+    assert result.returncode == 0, result.stderr
+    assert "Architecture: satisfied" in result.stdout
+    assert "Standard: python-lib-architecture v1 (python-lib)" in result.stdout
+    assert "Proposed enforcement:" in result.stdout
+    assert "- E1: Domain modules must not import adapters or frameworks. (import-linter contract)" in result.stdout
+    assert "Coverage: 1 architecture areas." in result.stdout
 
 
 @pytest.mark.parametrize("flavor", list(SIZES))
@@ -229,31 +240,35 @@ def test_architecture_standards_should_carry_the_approved_flavor_rules(repositor
     assert "Put user-navigable state in the URL." in prompt("web-app")
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-def test_initialized_project_should_use_its_configured_flavor(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
+def test_architecture_review_alias_uses_the_configured_flavor(
+    repository: Path, provider: StructuredReviewProvider
 ) -> None:
     (repository / "agent-flow.config").write_text('[project]\nflavor = "swift-app"\n')
     provider.complete(assessment("swift-app"))
     before = snapshot(repository)
 
-    result = invoke(repository, *command)
+    result = invoke(repository, "agent", "review", "architecture")
 
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
+    assert json.loads(result.stdout)["standard"] == standard("swift-app")
     assert "swift-app-architecture v1" in provider.prompt.read_text()
 
 
 @pytest.mark.parametrize(
-    "arguments,configuration,message",
+    "command,arguments,configuration,message",
     [
-        ([], None, "architecture-review requires --flavor"),
-        (["--flavor", "swift-lib"], None, "architecture-review does not yet support flavor 'swift-lib'"),
-        ([], '[project]\nflavor = "python-cli"\n', "architecture-review does not yet support flavor 'python-cli'"),
+        (COMMANDS[1], [], None, "architecture-review requires --flavor"),
+        (COMMANDS[0], ["--flavor", "swift-lib"], None, "architecture-review does not yet support flavor 'swift-lib'"),
+        (
+            COMMANDS[2],
+            [],
+            '[project]\nflavor = "python-cli"\n',
+            "architecture-review does not yet support flavor 'python-cli'",
+        ),
     ],
     ids=["missing flavor", "unsupported flavor", "unsupported configured flavor"],
 )
-@pytest.mark.parametrize("command", COMMANDS)
 def test_missing_or_unsupported_flavor_should_fail_before_launch(
     repository: Path,
     provider: StructuredReviewProvider,
@@ -312,45 +327,82 @@ def _area(report: dict[str, Any]) -> dict[str, Any]:
     return report["areas"][0]
 
 
-CORRUPTIONS: dict[str, Any] = {
-    "wrong version": lambda report: report["standard"].update(version=2),
-    "testing standard": lambda report: report.update(standard={"id": "python-lib-testing", "version": 2}),
-    "missing item": lambda report: _area(report)["checklist"].pop(),
-    "needs work without finding": lambda report: _area(report)["checklist"][6].update(status="needs work"),
-    "finding with unknown area": lambda report: report.update(findings=[{**gap(), "area": "presentation"}]),
-    "finding with unknown item": lambda report: report.update(findings=[{**gap(), "checklist_items": ["17"]}]),
-    "enforcement with unknown item": lambda report: report.update(enforcement=[enforcement(["17"])]),
-    "enforcement without items": lambda report: report.update(enforcement=[enforcement([])]),
-    "enforcement escaping target": lambda report: report.update(
-        enforcement=[{**enforcement(["12"]), "targets": ["../other"]}]
+CORRUPTIONS: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
+    "wrong version": (lambda report: report["standard"].update(version=2), "report.standard.version"),
+    "testing standard": (
+        lambda report: report["standard"].update(id="python-lib-testing"),
+        "report.standard.id",
     ),
-    "testing-shaped areas": lambda report: _area(report).update(
-        public_entry_points=_area(report).pop("responsibilities")
+    "missing item": (lambda report: _area(report)["checklist"].pop(), "(missing: 16; repeated: none)"),
+    "needs work without finding": (
+        lambda report: _area(report)["checklist"][6].update(status="needs work"),
+        "item 7: needs work without a gap or guidance-conflict finding for that area and item",
     ),
-    "missing enforcement": lambda report: report.pop("enforcement"),
+    "finding with unknown area": (
+        lambda report: report.update(findings=[{**gap(), "area": "presentation"}]),
+        "'presentation' is not an inventoried area",
+    ),
+    "finding with unknown item": (
+        lambda report: report.update(findings=[{**gap(), "checklist_items": ["17"]}]),
+        "report.findings[0].checklist_items[0]",
+    ),
+    "enforcement with unknown item": (
+        lambda report: report.update(enforcement=[enforcement(["17"])]),
+        "report.enforcement[0].checklist_items[0]",
+    ),
+    "enforcement without items": (
+        lambda report: report.update(enforcement=[enforcement([])]),
+        "'E1' must reference inventoried checklist items",
+    ),
+    "enforcement escaping target": (
+        lambda report: report.update(enforcement=[{**enforcement(["12"]), "targets": ["../other"]}]),
+        "'E1' requires repository-relative targets",
+    ),
+    "testing-shaped areas": (
+        lambda report: _area(report).update(public_entry_points=_area(report).pop("responsibilities")),
+        "report.areas[0]",
+    ),
+    "missing enforcement": (
+        lambda report: report.pop("enforcement"),
+        "report fields: report",
+    ),
 }
 
 
 def invalid(failure: str) -> dict[str, Any]:
     report = assessment()
-    CORRUPTIONS[failure](report)
+    corrupt, _ = CORRUPTIONS[failure]
+    corrupt(report)
     return report
 
 
 @pytest.mark.parametrize("failure", list(CORRUPTIONS))
-@pytest.mark.parametrize("command", [("agent", "architecture-review"), ("architecture-review",)])
-def test_invalid_reports_should_fail_after_one_repair(
-    repository: Path, provider: StructuredReviewProvider, failure: str, command: tuple[str, ...]
+def test_architecture_report_validation_identifies_the_violation(repository: Path, failure: str) -> None:
+    config = default_config(repository, flavor="python-lib")
+    _, diagnostic = CORRUPTIONS[failure]
+
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(ARCHITECTURE, invalid(failure), config)
+
+    assert any(violation.endswith(diagnostic) for violation in error.value.violations), error.value.violations
+
+
+@pytest.mark.parametrize("command", COMMANDS[:2], ids=["human", "json"])
+def test_architecture_review_refuses_a_report_that_still_omits_a_checklist_item(
+    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
 ) -> None:
-    provider.complete(invalid(failure))
+    provider.complete(invalid("missing item"))
 
     result = invoke(repository, *command, "--flavor", "python-lib")
 
     assert result.returncode == 1
     assert provider.calls.read_text().splitlines() == ["launch", "launch"]
     assert "report repair failed: architecture report violates its contract:" in result.stderr
+    assert "missing: 16" in result.stderr
     if command[0] == "agent":
-        assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
+        error = json.loads(result.stdout)["error"]
+        assert error["code"] == "architecture_review_failed"
+        assert "missing: 16" in error["message"]
     else:
         assert result.stdout == ""
     assert "PRIVATE EXPLORATION" not in result.stdout + result.stderr
@@ -366,10 +418,17 @@ def test_inconsistent_report_should_be_repaired_once_with_its_violations(
     result = invoke(repository, "agent", "architecture-review", "--flavor", "python-lib")
 
     assert result.returncode == 0, result.stderr
-    assert "python-lib-architecture v1" in provider.prompt.read_text()
-    assert json.dumps(broken, indent=2) in provider.prompt.read_text()
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
+    prompt = provider.prompt.read_text()
+    assert "python-lib-architecture v1" in prompt
+    assert json.dumps(broken, indent=2) in prompt
+    diagnostic = "report.enforcement[0].checklist_items[0]"
+    assert diagnostic in prompt
     report = json.loads(result.stdout)
-    assert report["reviewer"]["repair"]["session_id"] == "test-review-session-2"
+    repair = report["reviewer"]["repair"]
+    assert repair["session_id"] == "test-review-session-2"
+    [violation] = repair["violations"]
+    assert diagnostic in violation
 
 
 @pytest.mark.parametrize("registered", [False, True])
@@ -623,40 +682,76 @@ def misplaced_enforcement(report: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "corrupt",
+    "corrupt,diagnostic",
     [
-        unresolved_finding,
-        lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
-            checklist_items=[{"source": "standard:typescript-backend-architecture@2", "item": "18"}]
+        pytest.param(
+            unresolved_finding,
+            "finding 'A1': reference inventoried areas and rule items",
+            id="finding with unresolved item",
         ),
-        lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
-            checklist_items=[{"source": "document:unknown.md", "item": "Scenarios"}]
+        pytest.param(
+            lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
+                checklist_items=[{"source": "standard:typescript-backend-architecture@2", "item": "18"}]
+            ),
+            "component 'server', enforcement proposal 'E1' must reference inventoried checklist items",
+            id="enforcement with unresolved item",
         ),
-        misplaced_enforcement,
-        lambda report: report["components"][1]["assessment"].update(standards=[]),
-        lambda report: report["components"][0]["assessment"].update(limitations=[]),
-        lambda report: report["components"][1]["assessment"].pop("enforcement"),
-    ],
-    ids=[
-        "finding with unresolved item",
-        "enforcement with unresolved item",
-        "enforcement with unresolved source",
-        "enforcement referencing another scope",
-        "omitted component standard",
-        "undisclosed missing standard",
-        "missing scoped enforcement",
+        pytest.param(
+            lambda report: report["components"][1]["assessment"]["enforcement"][0].update(
+                checklist_items=[{"source": "document:unknown.md", "item": "Scenarios"}]
+            ),
+            "component 'server', enforcement proposal 'E1' must reference inventoried checklist items",
+            id="enforcement with unresolved source",
+        ),
+        pytest.param(
+            misplaced_enforcement,
+            "shared, enforcement proposal 'E-shared' must reference inventoried checklist items",
+            id="enforcement referencing another scope",
+        ),
+        pytest.param(
+            lambda report: report["components"][1]["assessment"].update(standards=[]),
+            "component 'server': standard inventory does not match configured flavor",
+            id="omitted component standard",
+        ),
+        pytest.param(
+            lambda report: report["components"][0]["assessment"].update(limitations=[]),
+            "component 'sdk': disclose the missing bundled standard",
+            id="undisclosed missing standard",
+        ),
+        pytest.param(
+            lambda report: report["components"][1]["assessment"].pop("enforcement"),
+            "report.components[1].assessment",
+            id="missing scoped enforcement",
+        ),
     ],
 )
-def test_monorepo_should_reject_unresolved_scoped_references(tmp_path: Path, corrupt: Any) -> None:
+def test_monorepo_architecture_report_validation_locates_scope_violations(
+    tmp_path: Path, corrupt: Callable[[dict[str, Any]], object], diagnostic: str
+) -> None:
     world, _ = monorepo(tmp_path, "embedded", documents=True)
+    config = load_config(world.source)
     report = copy.deepcopy(composite())
     corrupt(report)
+
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(ARCHITECTURE, report, config)
+
+    assert any(diagnostic in violation for violation in error.value.violations), error.value.violations
+
+
+def test_monorepo_architecture_review_refuses_a_report_that_still_references_another_scope(tmp_path: Path) -> None:
+    world, _ = monorepo(tmp_path, "embedded", documents=True)
+    report = composite()
+    misplaced_enforcement(report)
     fake = monorepo_provider(world, tmp_path, report)
 
     result = world.run("agent", "architecture-review", ok=False)
 
-    assert json.loads(result.stdout)["error"]["code"] == "architecture_review_failed"
-    assert "monorepo architecture report violates its contract" in result.stderr
+    assert result.returncode == 1
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "architecture_review_failed"
+    assert "report repair failed: monorepo architecture report" in error["message"]
+    assert "shared, enforcement proposal 'E-shared' must reference inventoried checklist items" in error["message"]
     assert fake.calls.read_text().splitlines() == ["launch", "launch"]
 
 
@@ -717,41 +812,66 @@ def test_other_flavors_render_without_the_design_review_recommendation(repositor
     assert "Design review" not in invoke(repository, "agent", "prompt", "testing-review", "--flavor", "web-app").stdout
 
 
-DISABLED_VIOLATIONS = {
-    "item still satisfied": lambda report: report["areas"][0]["checklist"][19].update(status="satisfied"),
-    "finding": lambda report: report["findings"].append({**gap("suggestion"), "checklist_items": ["20"]}),
-    "enforcement": lambda report: report["enforcement"].append({**enforcement(["20"]), "id": "E2"}),
-    "documentation": lambda report: report["documentation"][0]["changes"].append("Configure the design review."),
-}
-
-
-@pytest.mark.parametrize("command", COMMANDS)
-@pytest.mark.parametrize("violation", list(DISABLED_VIOLATIONS))
+@pytest.mark.parametrize(
+    "corrupt,diagnostic",
+    [
+        pytest.param(
+            lambda report: _area(report)["checklist"][19].update(status="satisfied"),
+            "item 20: the design review recommendation is disabled",
+            id="item still satisfied",
+        ),
+        pytest.param(
+            lambda report: report["findings"].append({**gap("suggestion"), "checklist_items": ["20"]}),
+            "finding 'A1' must not reference the disabled design review",
+            id="finding",
+        ),
+        pytest.param(
+            lambda report: report["enforcement"].append({**enforcement(["20"]), "id": "E2"}),
+            "enforcement proposal 'E2' must not reference the disabled design review",
+            id="enforcement",
+        ),
+        pytest.param(
+            lambda report: report["documentation"][0]["changes"].append("Configure the design review."),
+            "documentation proposal 'ARCHITECTURE.md' must not recommend the disabled design review",
+            id="documentation",
+        ),
+    ],
+)
 def test_disabled_design_review_item_must_be_not_applicable_and_unreferenced(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...], violation: str
+    repository: Path, corrupt: Callable[[dict[str, Any]], None], diagnostic: str
 ) -> None:
+    config = replace(default_config(repository, flavor="web-app"), architecture_design_review=False)
     broken = without_design_review(assessment("web-app"))
-    DISABLED_VIOLATIONS[violation](broken)
-    provider.complete(broken, broken)
+    corrupt(broken)
 
-    result = invoke(repository, *command, "--flavor", "web-app", "--no-design-review")
+    with pytest.raises(ReportViolations) as error:
+        validate_review_report(ARCHITECTURE, broken, config)
 
-    assert result.returncode != 0
-    assert "design review" in result.stderr
-    assert len(provider.calls.read_text().splitlines()) == 2
+    assert any(diagnostic in violation for violation in error.value.violations), error.value.violations
 
 
-@pytest.mark.parametrize("command", COMMANDS)
+def test_architecture_review_flag_rejects_assessing_the_disabled_item(
+    repository: Path, provider: StructuredReviewProvider
+) -> None:
+    provider.complete(assessment("web-app"))
+
+    result = invoke(repository, "agent", "architecture-review", "--flavor", "web-app", "--no-design-review")
+
+    assert result.returncode == 1
+    assert provider.calls.read_text().splitlines() == ["launch", "launch"]
+    assert "item 20: the design review recommendation is disabled" in json.loads(result.stdout)["error"]["message"]
+
+
 def test_disabled_design_review_accepts_a_not_applicable_item(
-    repository: Path, provider: StructuredReviewProvider, command: tuple[str, ...]
+    repository: Path, provider: StructuredReviewProvider
 ) -> None:
     provider.complete(without_design_review(assessment("web-app")))
-    result = invoke(repository, *command, "--flavor", "web-app", "--no-design-review")
+    result = invoke(repository, "architecture-review", "--flavor", "web-app", "--no-design-review")
     assert result.returncode == 0, result.stderr
     assert DISABLED in provider.prompt.read_text()
 
     provider.complete(assessment("web-app"))
-    enabled = invoke(repository, *command, "--flavor", "web-app")
+    enabled = invoke(repository, "architecture-review", "--flavor", "web-app")
     assert enabled.returncode == 0, enabled.stderr
 
 

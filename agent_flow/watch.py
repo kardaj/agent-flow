@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agent_flow.adapters.clock import Clock
-from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter
+from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter, github_repository
 from agent_flow.adapters.github import (
     Check,
     CheckSnapshot,
@@ -28,16 +27,22 @@ from agent_flow.storage import digest, local_lock, normalize_remote, read_json, 
 if TYPE_CHECKING:
     from agent_flow.workspace_context import WorkspaceContext
 
+
+@dataclass(frozen=True)
+class WaitingForPush:
+    target: Target
+    head: str
+
+    def __str__(self) -> str:
+        return f"Waiting for a push: local work is not in {self.head}"
+
+
 SCHEMA_VERSION = 2
 WORKSPACE_SCHEMA_VERSION = 3
 ERROR_CODE = "watch_failed"
 POLL_SECONDS = 60
 SETTLE = timedelta(minutes=2)
 TIMEOUT = timedelta(hours=6)
-_GITHUB_REMOTE = re.compile(
-    r"^(?:https://(?:[^@/]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:|git://github\.com/)"
-    r"(?P<owner>[A-Za-z0-9-]+)/(?P<name>[A-Za-z0-9._-]+?)(?:\.git)?/?$"
-)
 
 
 class WatchError(RuntimeError):
@@ -93,12 +98,6 @@ class _Retry:
         if self.failures == 5:
             raise WatchError(f"{self.label}: five consecutive transient GitHub failures: {exc}") from exc
         self.progress(f"{self.label}: transient GitHub failure ({self.failures}/5): {exc}")
-
-
-def github_repository(url: str) -> str | None:
-    """Return `owner/name` for a GitHub remote URL, or None for another host."""
-    match = _GITHUB_REMOTE.match(url.strip())
-    return f"{match['owner']}/{match['name']}" if match else None
 
 
 def read_target(git: SubprocessGitAdapter) -> Target:
@@ -245,10 +244,12 @@ class Watch:
         git: SubprocessGitAdapter,
         github: GitHubAdapter,
         clock: Clock,
-        progress: Callable[[str], None],
+        progress: Callable[[str | WaitingForPush], None],
+        journal: Path | None = None,
     ) -> None:
         self.paths = paths
         self.git = git
+        self.journal = journal
         self.github = github
         self.clock = clock
         self.progress = progress
@@ -256,16 +257,19 @@ class Watch:
     def run(self) -> dict[str, Any]:
         started = self.clock.now()
         tracking: _Tracking | None = None
-        selected: Target | None = None
+        self.starting_target: Target | None = None
+        self.current_target: Target | None = None
         retry = _Retry(self.progress, "")
         while True:
             now = self.clock.now()
             target = read_target(self.git)
-            switched = selected is not None and selected != target
-            if selected != target:
+            if self.starting_target is None:
+                self.starting_target = target
+            switched = self.current_target is not None and self.current_target != target
+            if self.current_target != target:
                 tracking = None
                 retry = _Retry(self.progress, target.repository)
-                selected = target
+                self.current_target = target
             if now - started >= TIMEOUT:
                 tracking = tracking or _Tracking(
                     target, _load_previous(state_file(self.paths, target.branch), target.branch), []
@@ -317,12 +321,12 @@ class Watch:
             return None
         try:
             local = self.git.branch_tip(target.branch) if workspace else self.git.head()
-            adopted = local == remote and not self.git.has_changes()
+            adopted = local == remote and not self.git.has_changes(exclude=self.journal)
         except GitWorkspaceError as exc:
             raise WatchError(str(exc)) from exc
         if adopted:
             return None
-        self.progress(f"Waiting for a push: local work is not in {remote}")
+        self.progress(WaitingForPush(target, remote))
         return remote
 
     def _poll(
@@ -539,7 +543,7 @@ class WorkspaceWatch:
         workspace: WorkspaceContext,
         github: GitHubAdapter,
         clock: Clock,
-        progress: Callable[[str], None],
+        progress: Callable[[str | WaitingForPush], None],
     ) -> None:
         self.paths = paths
         self.workspace = workspace
@@ -651,8 +655,7 @@ def _workspace_target(git: SubprocessGitAdapter, branch: str) -> Target:
         remote = next(iter(checkout.remotes))
     if remote is None or remote not in checkout.remotes:
         raise WatchError(f"workspace branch {branch!r} has no usable configured remote or sole remote")
-    url = git.remote_url(remote)
-    identity = github_repository(url or checkout.remotes[remote])
+    identity = github_repository(checkout.remotes[remote]) or github_repository(git.remote_url(remote) or "")
     if identity is None:
         raise WatchError(f"remote {remote} is not a GitHub repository")
     return Target(branch, remote, branch, identity)

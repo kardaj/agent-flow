@@ -13,6 +13,7 @@ protected = ["release/*"]
 
 [repos."example/api"]
 trunk = "develop"
+agent_commit = false
 depends_on = ["example/library"]
 ```
 
@@ -20,15 +21,17 @@ Each organization declares a default trunk and can declare protected patterns. A
 
 ## Commit and publish
 
+`agent-flow agent commit-and-publish` requires a matching repository entry. Listed repositories allow it by default. Set `agent_commit = false` in a repository's table to disable it. The agent command always refuses the trunk and protected branches, and accepts no `--force`. Publishing requires the selected remote’s effective fetch URL and every push URL to identify the catalog repository. This keeps retries and the follow-up watch on the published branch. In a workspace, all writable members must pass preflight before staging begins. Standalone commits are an operator action.
+
 `agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.
 
 `agent-flow commit-and-publish` then pushes. For a listed repository, both commands refuse a protected branch before staging or committing. Pass `--force` to override branch protection. Publishing uses the branch's configured remote or the sole remote, and sets the upstream to the same-named branch. A differently named upstream or an ambiguous remote prevents publishing and committing.
 
-Outside a workspace, an unlisted repository uses the same push as `dot-commit-and-publish`, `git -c push.autoSetupRemote=true push`. This applies when the catalog is missing or omits the repository. Git applies its configured remote and refspecs, including force, deletion and mirror settings. The command's `--force` option has no effect in this mode.
+Outside a workspace, the operator command in an unlisted repository uses the same push as `dot-commit-and-publish`, `git -c push.autoSetupRemote=true push`. This applies when the catalog is missing or omits the repository. Git applies its configured remote and refspecs, including force, deletion and mirror settings. The command's `--force` option has no effect in this mode.
 
 ## Local clones
 
-Set `workspace_root` in the user settings file or export `AGENT_FLOW_WORKSPACE_ROOT` to an absolute directory outside the work home and any checkout. The environment variable takes precedence. The portable workspace record lives under `workspaces/<id>` in the work home. Clone paths and other local state live in the machine-local state directory.
+Set `workspace_root` in the user settings file or export `AGENT_FLOW_WORKSPACE_ROOT`. The environment variable takes precedence. To keep checkouts in the work home, use the absolute path to its `workspaces/` directory. Each workspace then has its own `clones/<repository>/` directories and a generated `.gitignore` containing `/clones/`. The workspace record, briefs, and execution history sit alongside `clones/` and can be versioned. Deletion and garbage collection remove the clones and preserve those records. You can also use an absolute clone root outside the work home and any Git checkout; that layout stores clones at `<root>/<id>/<repository>/`. Existing workspaces continue using their machine-local clone bindings.
 
 ```sh
 agent-flow workspace create password-verification --repo example/api --reference example/library
