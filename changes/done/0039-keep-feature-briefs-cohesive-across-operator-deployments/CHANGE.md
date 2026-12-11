@@ -2,10 +2,10 @@
 id: 0039-keep-feature-briefs-cohesive-across-operator-deployments
 sequence: 39
 slug: keep-feature-briefs-cohesive-across-operator-deployments
-status: todo
+status: done
 created_at: 2026-12-11T10:08:18+01:00
 started_at: 2026-12-11T10:38:14+01:00
-finished_at:
+finished_at: 2026-12-11T13:47:28+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
