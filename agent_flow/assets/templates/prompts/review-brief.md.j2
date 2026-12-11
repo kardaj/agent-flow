@@ -20,13 +20,15 @@ Readability is an implementation-clarity judgment, not a word, bullet, section, 
 - Multi-field shapes under `request`, `response`, `columns`, `args`, or similar keys need one field or object member per nested bullet, nested under the parent field (for example `data_partitions: DataPartition[]` with child bullets). Return `needs clarification` for dense inline comma-separated backtick lists or long repeated `each X includes ...` sibling bullets. Compact single-field or scalar contracts and one-line DBML columns are fine.
 - When internal detail can be removed or moved to `High-Level Implementation Notes` without changing behavior, recommend that structural fix instead of a user question. Never ask for more internal detail to fill a contact-surface entry.
 
+{% set review_voice = true %}
+{% include "partials/brief-deployments.md.j2" %}
+
 Enabled contact surfaces:
 
 {% for surface in surfaces -%}
 - `{{ surface.display_id }}`: {{ surface.label }}
 {% endfor %}
 
-{% set review_voice = true %}
 {% include "partials/contact-surface-contract.md.j2" %}
 
 Output:

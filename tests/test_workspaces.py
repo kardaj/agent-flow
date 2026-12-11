@@ -887,6 +887,9 @@ def test_workspace_prompts_omit_sibling_guidance_when_its_repositories_have_no_e
     for prompt in ("clarify", "implement", "review-brief", "review"):
         output = flow(root, "agent", "prompt", prompt).stdout
         assert "### Declared relationships" not in output
+        if prompt in ("clarify", "review-brief"):
+            assert "Keep one feature brief across repositories and PRs" in output
+            assert "independent implementation signoff and PR validation" in output
         assert "against the sibling clone" not in output
 
 

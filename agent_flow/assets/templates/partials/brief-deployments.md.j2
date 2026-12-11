@@ -1,0 +1,8 @@
+Keep one feature brief across repositories and PRs. Plan the fewest safe deployments. An ordinary single-deployment brief needs no rollout section or justification.
+
+{% if review_voice %}
+For multiple deployments or an operator handoff, try combining adjacent releases, then try removing each wait. Flag a split that serves no dependency, an unsafe intermediate release, or independent work the plan unnecessarily delays. Ask for the missing production fact if it determines whether a boundary is necessary.
+{% else %}
+For multiple deployments or an operator handoff, explain what would break if adjacent releases shipped together. For each wait, name the exact decision or action it blocks and the evidence needed to resume. Ask about unknown production constraints.
+{% endif %}
+Release order alone can leave implementation and PR validation free to proceed together. When a later decision needs live evidence, collect it after the deployment that produces it and continue independent work. Record the handoff and outstanding evidence in the workbook. Before each operator deployment, the revision needs independent implementation signoff and PR validation through the existing CI, comment triage, fix and re-review loop. The operator owns any merge that activates production.

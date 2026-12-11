@@ -17,6 +17,9 @@ Material ambiguity is the user's to resolve:
 - Fix non-material issues directly: mechanical drafting, formatting, validation errors, and readability fixes the brief already settles, such as moving internal mechanics out of contact surfaces into `High-Level Implementation Notes` or expanding dense DBML or API shapes.
 - Keep open questions separate from accepted assumptions and risks.
 
+{% set review_voice = false %}
+{% include "partials/brief-deployments.md.j2" %}
+
 Enabled contact surfaces:
 
 {% for surface in surfaces -%}
@@ -26,7 +29,6 @@ Enabled contact surfaces:
 {% if config.workspace %}
 Record cross-repository contracts in the shared sections and keep local verification and compatibility in Member Changes.
 {% endif %}
-{% set review_voice = false %}
 {% include "partials/contact-surface-contract.md.j2" %}
 
 Clarification loop:

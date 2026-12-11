@@ -850,6 +850,20 @@ def test_clarify_and_review_brief_prompts_define_contact_surface_contracts(tmp_p
     assert "Flag entries with no such person" in review_prompt
 
 
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_brief_prompts_distinguish_release_order_from_blocked_work(tmp_path: Path, storage: str) -> None:
+    _, (author, reviewer) = installed_prompts(tmp_path, storage, "python-backend", "clarify", "review-brief")
+    for prompt in (author, reviewer):
+        assert "single-deployment brief needs no rollout section or justification" in prompt
+        assert "implementation and PR validation free to proceed together" in prompt
+        assert "after the deployment that produces it and continue independent work" in prompt
+        assert "independent implementation signoff and PR validation" in prompt
+        assert "operator owns any merge that activates production" in prompt
+    assert "evidence needed to resume" in author
+    assert "try combining adjacent releases, then try removing each wait" in reviewer
+    assert "Ask for the missing production fact if it determines whether a boundary is necessary" in reviewer
+
+
 def served_prompt(root: Path, mode: str) -> str:
     """Return the prompt the embedded CLI serves for `agent prompt <mode>`."""
 
