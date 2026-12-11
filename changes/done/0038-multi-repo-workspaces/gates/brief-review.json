@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-11-30T17:54:19+01:00",
+  "review_agent_id": "01a22d5d-10fe-7f11-a20d-97e0ba345c1c",
+  "schema_version": 2,
+  "target": "changes/briefs/0038-multi-repo-workspaces.md",
+  "target_hash": "85742e158b6154986b5e40029af52c1f776b8e2ca85b5f0bca4bc516443d448f"
+}
