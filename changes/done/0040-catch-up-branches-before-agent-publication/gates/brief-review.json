@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-11T13:44:17+01:00",
+  "review_agent_id": "01a2651e-a59a-7822-ade9-4ad9cfad4ce0",
+  "schema_version": 2,
+  "target": "changes/briefs/0040-catch-up-branches-before-agent-publication.md",
+  "target_hash": "702ae20825e16e40363d53d7a556b815ac27d3b86cce379547aed2b018f2de68"
+}

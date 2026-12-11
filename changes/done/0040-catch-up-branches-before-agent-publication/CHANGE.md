@@ -2,10 +2,10 @@
 id: 0040-catch-up-branches-before-agent-publication
 sequence: 40
 slug: catch-up-branches-before-agent-publication
-status: todo
+status: done
 created_at: 2026-12-11T11:38:34+01:00
 started_at: 2026-12-11T13:47:55+01:00
-finished_at:
+finished_at: 2026-12-11T17:46:17+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
