@@ -21,6 +21,12 @@ Each organization declares a default trunk and can declare protected patterns. A
 
 ## Commit and publish
 
+`agent-flow agent catch-up` uses the agent publication permission and branch restrictions below. Starting with a clean checkout, it checks the remote feature branch and the open pull request's destination, including a fork's destination repository. A confirmed absence of an open PR selects catalog trunk. An ambiguous PR or failed lookup stops the operation. In a workspace, both commands check every writable member before pushing any member.
+
+Catch-up fast-forwards a feature branch that is behind. For divergent feature histories, Codex (`gpt-6.2-sol`, medium) reconciles both sides, including clean textual merges. For a PR base or trunk with new commits, agent-flow creates a two-parent merge and calls Codex for conflicts. The resolver preserves compatible changes and explains its best judgment on competing intentions. Agent-flow prepares merges in a temporary worktree. A failed resolution leaves the caller at the last completed local step.
+
+Agent publication commits pending work or reuses existing local commits. If unstaged work remains after committing the staged selection, clean up the remaining files and retry. Any catch-up that advances HEAD holds pending pushes. Review the updated code and call the command again. During implementation, rerun verification and independent implementation review against the same target. The activity log records completed local steps and pushes, including progress before a later failure.
+
 `agent-flow agent commit-and-publish` requires a matching repository entry. Listed repositories allow it by default. Set `agent_commit = false` in a repository's table to disable it. The agent command always refuses the trunk and protected branches, and accepts no `--force`. Publishing requires the selected remote’s effective fetch URL and every push URL to identify the catalog repository. This keeps retries and the follow-up watch on the published branch. In a workspace, all writable members must pass preflight before staging begins. Standalone commits are an operator action.
 
 `agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.

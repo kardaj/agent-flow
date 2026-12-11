@@ -1394,6 +1394,12 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     command = shlex.join([*args, "commit-and-publish"])
     assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
     assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]
+    catch_up = shlex.join([*args, "catch-up"])
+    assert f"Use `{catch_up}` for local reconciliation on a clean checkout" in prompt[feedback:]
+    assert (
+        "rerun repository checks on the resulting local head, repeat independent implementation review against the same target, then retry publication before starting watch"
+        in prompt[feedback:]
+    )
     assert prompt.index("## Completion Rule") < feedback
     for text in EXTERNAL_FEEDBACK:
         assert text in prompt[feedback:], text

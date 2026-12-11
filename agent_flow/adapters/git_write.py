@@ -7,7 +7,32 @@ import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from agent_flow.adapters.git import _run_git
+from agent_flow.adapters.git import GitCommandResult, _run_git
+
+
+class PushFailed(RuntimeError):
+    """Keep the original command diagnostic separate from the durable activity reason."""
+
+    def __init__(self, root: Path, result: GitCommandResult):
+        diagnostic = result.stderr.strip() or result.stdout.strip() or "Git push failed"
+        super().__init__(f"{root}: {diagnostic}")
+        details = (result.stdout + "\n" + result.stderr).lower()
+        reasons = (
+            ("protected branch", "branch protection rejected the update"),
+            ("repository rule", "repository rules rejected the update"),
+            ("pre-receive hook declined", "pre-receive hook declined"),
+            ("hook declined", "remote hook declined"),
+            ("authentication failed", "authentication failed"),
+            ("permission denied", "permission denied"),
+            ("403", "remote access denied"),
+            ("could not resolve", "remote address lookup failed"),
+            ("could not read from remote", "remote repository could not be reached"),
+            ("[remote rejected]", "remote rejected the update"),
+        )
+        self.reason = next(
+            (reason for marker, reason in reasons if marker in details),
+            f"Git push exited with status {result.returncode}",
+        )
 
 
 class GitWriter(Protocol):
@@ -69,9 +94,9 @@ class SubprocessGitWriter:
             self._write(root, "-c", "push.autoSetupRemote=true", "push")
             return
         ref = f"refs/heads/{branch}"
-        self._write(
-            root,
+        args = [
             "push",
+            "--porcelain",
             "--no-force",
             "--no-follow-tags",
             "--recurse-submodules=no",
@@ -79,10 +104,25 @@ class SubprocessGitWriter:
             "--",
             remote,
             f"{ref}:{ref}",
-        )
+        ]
+        result = _run_git(["git", *args], root)
+        if result.returncode:
+            for line in result.stdout.splitlines():
+                fields = line.split("\t")
+                if (
+                    len(fields) == 3
+                    and fields[0] == "!"
+                    and fields[2] in ("[rejected] (fetch first)", "[rejected] (non-fast-forward)")
+                ):
+                    raise RemoteAdvanced(f"{root}: remote branch {branch} advanced")
+            raise PushFailed(root, result)
 
     @staticmethod
     def _write(root: Path, *args: str) -> None:
         result = _run_git(["git", *args], root)
         if result.returncode:
             raise RuntimeError(f"{root}: {result.stderr.strip() or result.stdout.strip() or 'Git command failed'}")
+
+
+class RemoteAdvanced(RuntimeError):
+    """Git rejected an ordinary push because the remote feature branch advanced."""

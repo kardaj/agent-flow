@@ -30,6 +30,9 @@ class PullRequest:
     """`owner/name` of the repository the pull request belongs to."""
     head: str
     updated_at: str
+    head_repository: str | None = None
+    head_branch: str | None = None
+    base_branch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -392,7 +395,19 @@ def _pull_request(raw: dict[str, Any], repository: str, endpoint: str) -> PullRe
     merged_at = raw.get("merged_at")
     if "merged_at" not in raw or (merged_at is not None and (state != "closed" or not _valid_timestamp(merged_at))):
         raise GitHubError(f"unexpected GitHub response for {endpoint}: invalid pull request merge state")
-    return PullRequest(number, url, "merged" if merged_at is not None else state, repository, sha, updated)
+    head_repo = head.get("repo") if isinstance(head, dict) else None
+    base = raw.get("base")
+    return PullRequest(
+        number,
+        url,
+        "merged" if merged_at is not None else state,
+        repository,
+        sha,
+        updated,
+        head_repo.get("full_name") if isinstance(head_repo, dict) else None,
+        head.get("ref") if isinstance(head, dict) else None,
+        base.get("ref") if isinstance(base, dict) else None,
+    )
 
 
 def _valid_sha(value: object) -> bool:

@@ -45,6 +45,7 @@ def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_confi
     codex = bin_dir / "codex"
     codex.write_text(
         """#!/bin/sh
+invocation="$*"
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--output-last-message" ]; then
     response="$2"
@@ -53,6 +54,17 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
+case "$invocation" in
+    *workspace-write*)
+        echo "$invocation" >> "$TEST_OPERATOR_DIRECTORY/resolver-calls"
+        if [ -f "$TEST_OPERATOR_DIRECTORY/fail-resolution" ]; then exit 2; fi
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-tracked" tracked; fi
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-policy" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-policy" policy; fi
+        keep='[]'
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ] || [ -f "$TEST_OPERATOR_DIRECTORY/keep-tracked" ]; then keep='["tracked"]'; fi
+        echo '{"summary":"Combined both branches. Kept the documented policy.","delete":[],"keep":'"$keep"'}' > "$response"
+        exit 0 ;;
+esac
 if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
   printf 'Error: test provider unavailable\n' >&2
   exit 2
@@ -73,7 +85,41 @@ printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
 """
     )
     codex.chmod(0o755)
+    gh = bin_dir / "gh"
+    gh.write_text("""#!/bin/sh
+for endpoint do :; done
+case "$endpoint" in
+    *'/pulls?'*)
+        if [ -f "$TEST_OPERATOR_DIRECTORY/lookup-failure" ]; then exit 1; fi
+        if [ -f "$TEST_OPERATOR_DIRECTORY/$GH_REPO.prs" ]; then cat "$TEST_OPERATOR_DIRECTORY/$GH_REPO.prs"; fi ;;
+    repos/*)
+        if [ -f "$TEST_OPERATOR_DIRECTORY/$GH_REPO.json" ]; then cat "$TEST_OPERATOR_DIRECTORY/$GH_REPO.json";
+        else echo '{"default_branch":"main"}'; fi ;;
+    *) exit 2 ;;
+esac
+""")
+    gh.chmod(0o755)
     return catalog
+
+
+def local_transport(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ssh = directory / "test-ssh"
+    ssh.write_text("""#!/bin/sh
+case "$*" in *git-upload-pack*) service=git-upload-pack ;; *git-receive-pack*) service=git-receive-pack ;; *) exit 1 ;; esac
+case "$*" in
+    *example/library.git*) repo=library ;; *example/api.git*) repo=api ;; *example/other.git*) repo=other ;;
+    *) exit 1 ;;
+esac
+echo "$service $repo" >> "$TEST_OPERATOR_DIRECTORY/transport-events"
+if [ "$service" = git-upload-pack ] && [ -f "$TEST_OPERATOR_DIRECTORY/deny-read-$repo" ]; then
+    echo "test repository access denied" >&2
+    exit 1
+fi
+exec "$service" "$TEST_OPERATOR_DIRECTORY/$repo.git"
+""")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
 
 
 def create_origin(base: Path, name: str, trunk: str = "main") -> Path:
@@ -239,16 +285,7 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     remotes = [repo.parent / "library.git", other]
     for remote in remotes:
         git(repo, "config", "--global", "--unset-all", f"url.{remote}.insteadOf")
-    ssh = operator.parent / "test-ssh"
-    ssh.write_text(
-        '#!/bin/sh\ncase "$*" in\n'
-        '  *example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n'
-        '  *example/other.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/other.git" ;;\n'
-        "  *) exit 1 ;;\nesac\n"
-    )
-    ssh.chmod(0o755)
-    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    local_transport(operator.parent, monkeypatch)
     original_refs = [git(remote, "show-ref") for remote in remotes]
     original_head = git(repo, "rev-parse", "HEAD")
     git(repo, "remote", "add", "split", "ssh://git@github.com/example/other.git")
@@ -302,6 +339,18 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     assert reviewed != before_transport and git(repo, "rev-parse", "HEAD^") == before_transport
     assert [git(remote, "show-ref") for remote in remotes] == original_refs
     assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
+    flow(
+        repo,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(current / "CHANGE.md"),
+        "--review-agent-id",
+        "test-reviewer",
+    )
     flow(repo, "agent", command)
     assert git(repo, "show", "HEAD:tracked") == "fresh transport edit"
     assert git(repo, "rev-parse", "HEAD") == reviewed
@@ -311,7 +360,7 @@ def test_agent_commit_policy(repo: Path, operator: Path, monkeypatch: pytest.Mon
     assert f"Pushed {reviewed} to origin/feature" in workbook
     assert git(remotes[0], "show", "feature:changes/current/WORKBOOK.md") == tracked_workbook
     assert git(repo, "diff", "--name-only", "HEAD^", "HEAD") == "tracked"
-    assert "No changes to commit" in flow(repo, "agent", command, ok=False).stderr
+    assert "nothing to publish" in flow(repo, "agent", command).stdout
     assert git(repo, "rev-parse", "HEAD") == reviewed
     assert "Failed" in workbook
 
@@ -335,6 +384,18 @@ exec "$TEST_REAL_GIT" "$@"
 """)
     wrapper.chmod(0o755)
     (repo / "tracked").write_text("publish despite metadata failure")
+    flow(
+        repo,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(current / "CHANGE.md"),
+        "--review-agent-id",
+        "test-reviewer",
+    )
     result = flow(repo, "agent", command)
     assert "could not record commit SHA" in result.stderr
     assert git(remotes[0], "show", "feature:tracked") == "publish despite metadata failure"
@@ -558,20 +619,37 @@ def remote_branches(remote: Path) -> dict[str, str]:
     return dict(line.split(" ", 1) for line in refs.splitlines())
 
 
-def test_agent_workspace_checks_all_writable_members_before_staging(workspace_root: Path, operator: Path) -> None:
+@pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
+def test_agent_workspace_checks_all_writable_members_before_staging(
+    workspace_root: Path, operator: Path, command: str, monkeypatch
+) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     library, api = root / "library", root / "api"
     (library / "tracked").write_text("edit")
     catalog = operator.read_text()
     git(library, "config", "--global", "--unset-all", f"url.{workspace_root.parent / 'library.git'}.insteadOf")
+    local_transport(workspace_root.parent, monkeypatch)
+
+    def snapshot():
+        return [
+            (
+                git(clone, "rev-parse", "HEAD"),
+                git(clone, "diff", "--cached"),
+                remote_branches(workspace_root.parent / f"{clone.name}.git"),
+                (clone / ".git/FETCH_HEAD").read_bytes() if (clone / ".git/FETCH_HEAD").exists() else None,
+            )
+            for clone in (library, api)
+        ]
+
+    before = snapshot()
     operator.write_text(catalog.replace('[repos."example/api"]', '[repos."example/api"]\nagent_commit = false'))
-    assert (
-        "example/api: agent commits and publishing are disabled"
-        in flow(root, "agent", "commit-and-publish", ok=False).stderr
-    )
+    assert "example/api: agent commits and publishing are disabled" in flow(root, "agent", command, ok=False).stderr
+    assert snapshot() == before
     operator.write_text(catalog)
     git(api, "remote", "set-url", "origin", "https://github.com/example/library.git")
-    assert "does not match" in flow(root, "agent", "commit-and-publish", ok=False).stderr
+    assert "does not match" in flow(root, "agent", command, ok=False).stderr
+    assert snapshot() == before
+    assert not (workspace_root.parent / "transport-events").exists()
     assert git(library, "diff", "--cached") == ""
     assert not (operator.parent / "test-attempts").exists()
 
@@ -590,13 +668,7 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
             f"url.{workspace_root.parent / (member.name + '.git')}.insteadOf",
         )
         (member / "tracked").write_text(member.name)
-    ssh = workspace_root.parent / "test-ssh"
-    ssh.write_text(
-        '#!/bin/sh\ncase "$*" in\n*example/library.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/library.git" ;;\n*example/api.git*) exec git-receive-pack "$TEST_OPERATOR_DIRECTORY/api.git" ;;\n*) exit 1 ;;\nesac\n'
-    )
-    ssh.chmod(0o755)
-    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    local_transport(workspace_root.parent, monkeypatch)
     git(api, "add", "tracked")
     sibling = (
         git(api, "rev-parse", "HEAD"),
@@ -616,10 +688,11 @@ def test_agent_publishes_only_resolved_scope(workspace_root, monkeypatch, member
         )
         assert result.exit_code == 0, result.exception
         assert "test log write failed" in result.stderr
-        assert "pushed" in result.stdout
+        assert "Pushed" in result.stdout
         remote_head = remote_branches(workspace_root.parent / "api.git")[branch]
         journal = objective.with_name("objective.md.activity.md").read_text()
-        assert f"example/api {branch}: committed Update api {remote_head}; pushed {remote_head}" in journal
+        assert f"Committed {remote_head} on {branch}: Update api" in journal
+        assert f"Pushed {remote_head} to origin/{branch} (api)" in journal
     else:
         flow(library, "agent", *(["--mode", "embedded"] if member_scope else []), "commit-and-publish")
     assert remote_branches(workspace_root.parent / "library.git")[branch] == git(library, "rev-parse", "HEAD")

@@ -16,7 +16,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
-from agent_flow.activity import ActivityLog, ActivityOpener, activity, activity_destination, open_activity, watch_result
+from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
@@ -326,11 +326,9 @@ def _commit_changes(*, force: bool, publish: bool) -> None:
     catalog = load_catalog()
     if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
         with locked_workspace(workspace.id, work_home()) as current:
-            _commit_workspace(
-                current, catalog or require_catalog(), force=force, publish=publish, agent_operation=False
-            )
+            _commit_workspace(current, catalog or require_catalog(), force=force, publish=publish)
     else:
-        _commit_checkout(Path.cwd(), catalog, force=force, publish=publish, agent_operation=False, record=None)
+        _commit_checkout(Path.cwd(), catalog, force=force, publish=publish)
 
 
 def _commit_workspace(
@@ -339,8 +337,6 @@ def _commit_workspace(
     *,
     force: bool,
     publish: bool,
-    agent_operation: bool,
-    record: Callable[[str], None] | None = None,
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git_write import SubprocessGitWriter
@@ -353,17 +349,12 @@ def _commit_workspace(
         CodexSubjectGenerator(),
         force=force,
         publish=publish,
-        agent_operation=agent_operation,
     )
     for member in workspace.members:
         if member.name in outcomes:
             steps = outcomes[member.name]
             click.echo(f"{member.name}: " + "; ".join(step.describe() for step in steps))
-            if record and member.role != "reference":
-                record(
-                    f"{member.repository} {workspace.branch}: "
-                    + "; ".join(step.describe(journal=True) for step in steps)
-                )
+
     if failed:
         raise click.exceptions.Exit(1)
     if not outcomes:
@@ -376,46 +367,26 @@ def _commit_checkout(
     *,
     force: bool,
     publish: bool,
-    agent_operation: bool,
-    record: ActivityLog | None,
 ) -> None:
     from agent_flow.adapters.commit_subject import CodexSubjectGenerator
     from agent_flow.adapters.git import SubprocessGitAdapter
     from agent_flow.adapters.git_write import SubprocessGitWriter
-    from agent_flow.commits import make_commit, preflight, publication_step, push_commit, require_checkout
+    from agent_flow.commits import make_commit, preflight, push_commit, require_checkout
 
     writer = SubprocessGitWriter()
     checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
-    if record:
-        record(f"Checkout: {repository.key if repository else checkout.root} on {checkout.branch or 'detached HEAD'}.")
-    target = preflight(checkout, repository, force=force, publish=publish, agent_operation=agent_operation)
+    target = preflight(checkout, repository, force=force, publish=publish)
     subject = make_commit(
         target,
         writer,
         CodexSubjectGenerator(),
         report_subject=click.echo,
-        activity_path=record.path if record else None,
     )
     if subject is None:
-        if not (
-            agent_operation
-            and publish
-            and target.remote
-            and SubprocessGitAdapter(checkout.root).has_unpushed(checkout.branch, target.remote)
-        ):
-            raise click.ClickException("No changes to commit.")
-        click.echo("Publishing existing local commits.")
+        raise click.ClickException("No changes to commit.")
     if publish:
-        if record:
-            step = publication_step("Committed" if subject else "Reusing local commit", target)
-            if step.diagnostic:
-                _activity_warning(step.diagnostic)
-            head = step.sha or "(SHA unavailable)"
-            record(f"{step.status} {head}. Pushing to {target.remote}.")
         push_commit(target, writer)
-        if record:
-            record(f"Pushed {head} to {target.remote}/{checkout.branch}.")
 
 
 @home_commands.command("init")
@@ -782,8 +753,20 @@ agent.add_command(agent_workspace_commands)
 @agent.command("commit-and-publish")
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
-    """Commit and push an eligible catalog branch."""
+    """Commit pending work, catch up, and publish an eligible reviewed branch."""
+    _agent_publication(target, publish=True)
+
+
+@agent.command("catch-up")
+@click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
+def agent_catch_up(target: Path | None) -> None:
+    """Bring a clean branch up to date with its remote and PR base or trunk locally."""
+    _agent_publication(target, publish=False)
+
+
+def _agent_publication(target: Path | None, *, publish: bool) -> None:
     from agent_flow.catalog import require_catalog
+    from agent_flow.publication import AgentPublication, publication_targets
     from agent_flow.storage import workflow_lock
 
     config = _config()
@@ -792,17 +775,16 @@ def agent_commit_and_publish(target: Path | None) -> None:
         workflow_lock(config, "publish", _adapters().acquire_lock) if workspace else nullcontext(),
         activity(
             config,
-            "commit-and-publish",
+            "commit-and-publish" if publish else "catch-up",
             activity_destination(config, target),
             _adapters().activity_opener,
             _activity_warning,
         ) as record,
     ):
-        catalog = require_catalog()
-        if workspace:
-            _commit_workspace(workspace.record, catalog, force=False, publish=True, agent_operation=True, record=record)
-        else:
-            _commit_checkout(config.paths.root, catalog, force=False, publish=True, agent_operation=True, record=record)
+        targets = publication_targets(config, require_catalog())
+        AgentPublication(config, _adapters().github, target, record, click.echo, _activity_warning).run(
+            targets, publish=publish
+        )
 
 
 def _activity_warning(message: str) -> None:

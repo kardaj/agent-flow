@@ -150,7 +150,7 @@ def workspace_commit(
     publish: bool,
     agent_operation: bool = False,
 ) -> tuple[dict[str, list[PublicationStep]], bool]:
-    targets, outcomes = _workspace_targets(
+    targets, outcomes = workspace_targets(
         workspace, catalog, force=force, publish=publish, agent_operation=agent_operation
     )
     committed, failed = _commit_members(targets, outcomes, writer, generator)
@@ -162,7 +162,7 @@ def workspace_commit(
     return outcomes, failed
 
 
-def _workspace_targets(
+def workspace_targets(
     workspace: Workspace,
     catalog: Catalog,
     *,
