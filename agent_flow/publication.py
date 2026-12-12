@@ -1,4 +1,4 @@
-"""Agent-owned local reconciliation and reviewed publication."""
+"""Local reconciliation and reviewed publication for human and agent callers."""
 
 from __future__ import annotations
 
@@ -59,6 +59,29 @@ def integration_base(github: GitHubAdapter, repository: str, branch: str, trunk:
     return selected.repository, selected.base_branch
 
 
+def integration_tip(
+    root: Path,
+    github: GitHubAdapter,
+    repository: str,
+    trunk: str,
+    branch: str,
+    remote: str,
+    report: Callable[[str], None],
+) -> tuple[str | None, str]:
+    if branch == trunk:
+        return None, ""
+    with activity_step(report, f"{repository}/{branch}: GitHub could not establish the PR destination"):
+        base_repo, base_branch = integration_base(github, repository, branch, trunk)
+    base_remote = remote
+    if base_repo != repository:
+        base_remote = f"ssh://git@github.com/{base_repo}.git"
+        if github_repository(git(root, "ls-remote", "--get-url", "--", base_remote)) != base_repo:
+            raise ValueError(f"{base_repo}: fetch destination does not match the PR base repository")
+    label = f"{base_repo}/{base_branch}"
+    with activity_step(report, f"{repository}: could not fetch the integration base {label}"):
+        return fetch_tip(root, base_remote, base_branch), label
+
+
 def reconcile(
     target: CommitTarget,
     github: GitHubAdapter,
@@ -69,29 +92,20 @@ def reconcile(
     provider: ProviderSettings,
     progress: Callable[[tuple[bool, bool, str]], None],
 ) -> tuple[bool, bool, str]:
-    repository = target.authorized_repository
+    repository = target.repository
     remote = target.remote
     assert repository and remote
     checkout = target.checkout
     root, branch = checkout.root, checkout.branch
     verify_push_destination(target)
-    with activity_step(report, f"{repository.key}/{branch}: GitHub could not establish the PR destination"):
-        base_repo, base_branch = integration_base(github, repository.key, branch, repository.trunk)
-    base_remote = remote
-    if base_repo != repository.key:
-        base_remote = f"ssh://git@github.com/{base_repo}.git"
-        if github_repository(git(root, "ls-remote", "--get-url", "--", base_remote)) != base_repo:
-            raise ValueError(f"{base_repo}: fetch destination does not match the PR base repository")
     feature = None
     with activity_step(report, f"{repository.key}: could not fetch the remote feature branch {remote}/{branch}"):
         if SubprocessGitAdapter(root).remote_branch_exists(remote, branch):
             feature = fetch_tip(root, remote, branch)
-    with activity_step(report, f"{repository.key}: could not fetch the integration base {base_repo}/{base_branch}"):
-        base = fetch_tip(root, base_remote, base_branch)
-    changed = False
-    for tip, label, is_feature in ((feature, f"{remote}/{branch}", True), (base, f"{base_repo}/{base_branch}", False)):
+
+    def integrate_tip(tip: str | None, label: str, *, is_feature: bool) -> bool:
         if tip is None:
-            continue
+            return False
         with activity_step(report, f"{repository.key}/{branch}: could not integrate {label} ({tip})"):
             outcome = integrate(
                 root,
@@ -105,30 +119,42 @@ def reconcile(
                 activity_path=activity_path,
             )
         if outcome:
-            changed = True
             retained = git(root, "rev-parse", "HEAD")
             progress((True, retained != feature, retained))
             report(f"{repository.key} {branch}: {outcome}. Review required.")
+        return bool(outcome)
+
+    feature_changed = integrate_tip(feature, f"{remote}/{branch}", is_feature=True)
+    base, base_label = integration_tip(root, github, repository.key, repository.trunk, branch, remote, report)
+    base_changed = integrate_tip(base, base_label, is_feature=False)
     head = git(root, "rev-parse", "HEAD")
     if head == feature:
         report(f"{repository.key}: {head} is already published on {remote}/{branch}.")
-    report(f"{repository.key} {branch}: checked {remote}/{branch} and {base_repo}/{base_branch}.")
-    return changed, head != (feature or base), head
+    checked = f"{remote}/{branch}" + (f" and {base_label}" if base_label else "")
+    report(f"{repository.key} {branch}: checked {checked}.")
+    return feature_changed or base_changed, head != (feature or base), head
 
 
-def publication_targets(config: ProjectConfig, catalog: Catalog) -> dict[str, CommitTarget]:
+def publication_targets(
+    config: ProjectConfig, catalog: Catalog, *, agent_operation: bool, force: bool, report: Callable[[str], None]
+) -> dict[str, CommitTarget]:
     if config.workspace:
-        targets, _ = workspace_targets(
-            config.workspace.record, catalog, force=False, publish=True, agent_operation=True
+        targets, outcomes = workspace_targets(
+            config.workspace.record, catalog, force=force, publish=True, agent_operation=agent_operation
         )
+        for name, steps in outcomes.items():
+            for step in steps:
+                report(f"{name}: {step.describe()}")
         return targets
     checkout = require_checkout(config.paths.root)
     repo = catalog.match(SubprocessGitAdapter(checkout.root), checkout)
-    target = preflight(checkout, repo, force=False, publish=True, agent_operation=True)
+    if repo is None and not agent_operation:
+        raise ValueError("catch-up requires a listed repository catalog entry")
+    target = preflight(checkout, repo, force=force, publish=True, agent_operation=agent_operation)
     return {repo.key if repo else str(checkout.root): target}
 
 
-class AgentPublication:
+class Publication:
     def __init__(
         self,
         config: ProjectConfig,
@@ -137,8 +163,15 @@ class AgentPublication:
         activity: ActivityLog,
         echo: Callable[[str], None],
         warn: Callable[[str], None],
+        *,
+        agent_operation: bool,
+        force: bool,
     ):
         self.config = config
+        self.agent_operation = agent_operation
+        self.retry_command = (
+            ("agent " if agent_operation else "agent-flow ") + "commit-and-publish" + (" --force" if force else "")
+        )
         self.github = github
         self.activity = activity
         self.echo = echo
@@ -149,16 +182,23 @@ class AgentPublication:
             if config.workspace
             else {}
         )
-        self.contract = target.resolve() if target else config.paths.current / "CHANGE.md"
-        self.objective = self.contract.read_text() if self.contract.is_file() else ""
-        self.managed = self.contract.is_file() and self.contract == config.paths.current / "CHANGE.md"
+        brief = config.paths.current / "CHANGE.md"
+        self.managed = brief.is_file()
+        self.contract = brief if self.managed or target is None else target.resolve()
+        objective_path = target.resolve() if target else brief
+        self.objective = objective_path.read_text() if objective_path.is_file() else ""
 
     def report(self, message: str) -> None:
         self.echo(message)
         self.activity(message)
 
+    def tracks_review(self) -> bool:
+        return self.managed or (
+            self.agent_operation and self.config.paths.gate_dir.joinpath("implementation-review.json").exists()
+        )
+
     def invalidate(self) -> None:
-        if self.managed or self.config.paths.gate_dir.joinpath("implementation-review.json").exists():
+        if self.tracks_review():
             invalidate_gate(
                 self.config,
                 "implementation-review",
@@ -189,37 +229,53 @@ class AgentPublication:
                 self.hold(results)
             raise RuntimeError(f"{target.checkout.root}: catch-up failed: {exc}") from exc
 
-    def commit(self, target: CommitTarget) -> None:
-        subject = make_commit(target, self.writer, CodexSubjectGenerator(), activity_path=self.activity.path)
+    def commit(self, name: str, target: CommitTarget) -> None:
+        try:
+            subject = make_commit(target, self.writer, CodexSubjectGenerator(), activity_path=self.activity.path)
+        except (ValueError, RuntimeError, OSError):
+            self.report(f"{name}: commit failed. Earlier commits remain local. Check the diagnostic and retry.")
+            raise
         if subject:
             step = publication_step("Committed", target, subject)
             if step.diagnostic:
                 self.warn(step.diagnostic)
-            self.report(f"Committed {step.sha or '(SHA unavailable)'} on {target.checkout.branch}: {subject}")
+            if self.agent_operation:
+                self.report(f"Committed {step.sha or '(SHA unavailable)'} on {target.checkout.branch}: {subject}")
+            else:
+                self.report(
+                    f"{name}: committed {subject} ({step.sha or 'SHA unavailable'} on {target.checkout.branch})."
+                )
+        elif self.config.workspace:
+            self.report(f"{name}: nothing to commit.")
 
     def hold(self, results: dict[str, tuple[bool, bool, str]]) -> None:
         for name, (_, pending, head) in results.items():
             if pending:
                 self.report(f"{name}: still local at {head}.")
-        message = "Review required. Check the updated code and call agent commit-and-publish again when ready."
-        if self.managed or self.config.paths.gate_dir.joinpath("implementation-review.json").exists():
+        message = f"Review required. Check the updated code and call {self.retry_command} again when ready."
+        if self.agent_operation and self.managed:
+            message += " Run verification and independent implementation review against the active brief first."
+        elif self.agent_operation and self.tracks_review():
             message += " Run verification and independent implementation review for the same target first."
         self.report(message)
 
     def run(self, targets: dict[str, CommitTarget], *, publish: bool) -> None:
+        if not targets:
+            self.report("Nothing to commit." if publish else "No writable members to catch up.")
+            return
         with ExitStack() as locks:
             for target in sorted(targets.values(), key=lambda item: item.checkout.git_dir):
                 locks.enter_context(local_lock(target.checkout.git_dir / "agent-flow-publication.lock"))
                 require_idle(target.checkout.root)
-            gated = self.managed or self.config.paths.gate_dir.joinpath("implementation-review.json").exists()
+            gated = self.agent_operation and self.tracks_review()
             freshness = (
-                gate_status(self.config, "implementation-review", self.contract if self.objective else None)
+                gate_status(self.config, "implementation-review", self.contract if self.contract.is_file() else None)
                 if gated
                 else None
             )
             if publish:
-                for target in targets.values():
-                    self.commit(target)
+                for name, target in targets.items():
+                    self.commit(name, target)
             for target in targets.values():
                 require_clean(target.checkout.root, self.activity.path)
             results: dict[str, tuple[bool, bool, str]] = {}
@@ -236,14 +292,16 @@ class AgentPublication:
         self, targets: dict[str, CommitTarget], results: dict[str, tuple[bool, bool, str]], reviewed: bool
     ) -> None:
         remaining = results.copy()
+        failures = []
         for name, target in targets.items():
             _, pending, head = results[name]
             if not pending:
                 self.report(f"{name}: up to date; nothing to publish.")
                 continue
             if not reviewed:
+                scope = "the active brief" if self.managed else "the same target"
                 raise ValueError(
-                    f"{name}: review required. Run checks and independent implementation review for the same target before retrying."
+                    f"{name}: review required. Run checks and independent implementation review for {scope} before retrying."
                 )
             require_clean(target.checkout.root, self.activity.path)
             if (
@@ -260,7 +318,7 @@ class AgentPublication:
                     self.hold(remaining)
                 else:
                     self.report("Remote changed during push; retry publication.")
-                return
+                break
             except (OSError, ValueError, RuntimeError) as exc:
                 reason = (
                     exc.reason if isinstance(exc, PushFailed) else "could not validate or reach the push destination"
@@ -268,6 +326,11 @@ class AgentPublication:
                 self.report(
                     f"{name}: push of {head} to {target.remote}/{target.checkout.branch} failed ({reason}). Check the push diagnostic and retry publication."
                 )
-                raise
+                if self.agent_operation or not self.config.workspace:
+                    raise
+                failures.append(f"{name}: {exc}")
+                continue
             self.report(f"Pushed {head} to {target.remote}/{target.checkout.branch} ({name}).")
             del remaining[name]
+        if failures:
+            raise RuntimeError("\n".join(failures))

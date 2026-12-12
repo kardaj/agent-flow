@@ -1537,8 +1537,8 @@ def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspac
         (root / member / "tracked").write_text(member)
     library_origin = remote_branches(workspace_root.parent / "library.git")
     outcome = flow(root, "commit-and-publish", ok=False)
-    assert "library: committed Update library; push failed" in outcome.stdout
-    assert "api: committed Update api; pushed" in outcome.stdout
+    assert "library: committed Update library" in outcome.stdout and "library: push of" in outcome.stdout
+    assert "api: committed Update api" in outcome.stdout and "to origin/feature/feature-work (api)" in outcome.stdout
     surviving = git(root / "library", "rev-parse", "HEAD")
     assert git(root / "library", "show", f"{surviving}:tracked") == "library"
     assert remote_branches(workspace_root.parent / "library.git") == library_origin

@@ -313,8 +313,39 @@ def commit_command(force: bool) -> None:
 @cli.command("commit-and-publish")
 @click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
 def commit_and_publish(force: bool) -> None:
-    """Commit changes and push the branch without force."""
-    _commit_changes(force=force, publish=True)
+    """Commit pending work, catch up listed branches, and publish when ready."""
+    _operator_publication(publish=True, force=force)
+
+
+@cli.command("catch-up")
+@click.option("--force", is_flag=True, help="Override the catalog's protected-branch rule.")
+def catch_up(force: bool) -> None:
+    """Reconcile a clean, catalog-listed branch locally with its remote and integration base."""
+    _operator_publication(publish=False, force=force)
+
+
+def _operator_publication(*, publish: bool, force: bool) -> None:
+    from agent_flow.adapters.git import SubprocessGitAdapter
+    from agent_flow.catalog import load_catalog
+    from agent_flow.commits import require_checkout
+    from agent_flow.storage import OPTIONS
+    from agent_flow.workspace_records import select_workspace
+
+    catalog = load_catalog()
+    options = OPTIONS.get()
+    workspace = (
+        select_workspace(Path.cwd(), options.workspace)
+        if options.workspace or not (options.mode or options.config)
+        else None
+    )
+    if not workspace:
+        checkout = require_checkout(Path.cwd())
+        if catalog is None or catalog.match(SubprocessGitAdapter(checkout.root), checkout) is None:
+            if publish:
+                _commit_checkout(checkout.root, None, force=force, publish=True)
+                return
+            raise click.ClickException("catch-up requires a listed repository catalog entry")
+    _publication(None, publish=publish, agent_operation=False, force=force)
 
 
 def _commit_changes(*, force: bool, publish: bool) -> None:
@@ -754,19 +785,19 @@ agent.add_command(agent_workspace_commands)
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
     """Commit pending work, catch up, and publish an eligible reviewed branch."""
-    _agent_publication(target, publish=True)
+    _publication(target, publish=True, agent_operation=True)
 
 
 @agent.command("catch-up")
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_catch_up(target: Path | None) -> None:
     """Bring a clean branch up to date with its remote and PR base or trunk locally."""
-    _agent_publication(target, publish=False)
+    _publication(target, publish=False, agent_operation=True)
 
 
-def _agent_publication(target: Path | None, *, publish: bool) -> None:
+def _publication(target: Path | None, *, publish: bool, agent_operation: bool, force: bool = False) -> None:
     from agent_flow.catalog import require_catalog
-    from agent_flow.publication import AgentPublication, publication_targets
+    from agent_flow.publication import Publication, publication_targets
     from agent_flow.storage import workflow_lock
 
     config = _config()
@@ -781,10 +812,20 @@ def _agent_publication(target: Path | None, *, publish: bool) -> None:
             _activity_warning,
         ) as record,
     ):
-        targets = publication_targets(config, require_catalog())
-        AgentPublication(config, _adapters().github, target, record, click.echo, _activity_warning).run(
-            targets, publish=publish
+        operation = Publication(
+            config,
+            _adapters().github,
+            target,
+            record,
+            click.echo,
+            _activity_warning,
+            agent_operation=agent_operation,
+            force=force,
         )
+        targets = publication_targets(
+            config, require_catalog(), agent_operation=agent_operation, force=force, report=operation.report
+        )
+        operation.run(targets, publish=publish)
 
 
 def _activity_warning(message: str) -> None:

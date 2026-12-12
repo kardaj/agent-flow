@@ -2,10 +2,10 @@
 id: 0041-catch-up-branches-before-operator-publication
 sequence: 41
 slug: catch-up-branches-before-operator-publication
-status: todo
+status: done
 created_at: 2026-12-11T17:14:06+01:00
 started_at: 2026-12-11T17:46:19+01:00
-finished_at:
+finished_at: 2026-12-12T07:48:56+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
@@ -25,7 +25,7 @@ An operator can bring a clean branch up to date locally, or commit pending work 
 
 On every listed non-trunk branch, first reconcile its remote counterpart, then incorporate the open PR’s destination branch and repository. Use catalog trunk when lookup confirms there is no open PR. This rule also applies to protected release branches once the operator supplies `--force`. On catalog trunk itself, reconcile only its remote counterpart. Apply 0040’s fast-forward, merge, resolver, failure recovery and push-race behavior. Standalone catch-up always ends locally.
 
-If either reconciliation step advances HEAD, hold all pending pushes for this invocation. Outside an implementation workflow, running the human publisher again after inspection authorizes publication. The retry fetches again and holds again if more work must be incorporated. During an active managed implementation, invalidate the implementation gate on every retained advance, including a fast-forward or a content-identical merge. Require repository checks and fresh independent review of the combined result against the active brief before either the human or agent publisher can push it. A human retry or `--force` cannot satisfy that gate.
+If either reconciliation step advances HEAD, hold all pending pushes for this invocation. Running the human publisher again after inspection authorizes publication. The retry fetches again and holds again if more work must be incorporated. During an active managed implementation, invalidate the implementation gate on every retained advance, including a fast-forward or a content-identical merge. Require repository checks and fresh independent review of the combined result against the active brief before the agent can push it. Human publication after inspection leaves the gate stale. An explicit agent target guides resolution while the active brief governs agent publication.
 
 ## Critical Contact Surfaces
 
@@ -52,7 +52,7 @@ The root commands are operator entry points. The existing single-checkout publis
 - Exercise first publication, clean checkout with unpublished commits, and already-published head. Verify standalone catch-up never pushes. Partially stage a file alongside untracked work and verify the publisher keeps the staged commit local, identifies remaining paths, and explains when to retry.
 - Select a stacked PR or fork destination, and catalog trunk when no PR exists and GitHub’s default differs. Verify exact merge parents. Exercise divergent remote feature history, a base conflict, lookup failure and resolver failure through the shared reconciliation path.
 - Outside a brief, verify a retained advance holds the first push and a stable second invocation pushes the existing reviewed-by-the-operator head. Advance the remote again on retry, including a push race, and verify another reconciliation and hold.
-- During implementation, verify a human catch-up invalidates the gate even for a content-identical merge. Attempt publication through both entry points, confirm the stale gate blocks the push even with the human protection override, then renew review against the same target and publish. Cover embedded and stealth gate storage.
+- During implementation, verify a human catch-up invalidates the gate even for a content-identical merge. Verify the agent needs fresh review against the active brief, even with an explicit objective. Verify a human retry can publish after inspection and leaves the gate stale, including on protected branches with `--force`. Cover embedded and stealth gate storage.
 - Exercise workspace preflight refusal, dirty state remaining after a staged commit, and catch-up in a clean member while a sibling is ready to publish. Verify reference members are skipped, all local phases precede pushes, and partial success or failure identifies the affected heads and resume steps.
 - Run the root commands with a missing catalog and with an unlisted repository. Verify the explicit catch-up diagnostic and legacy publisher behavior, including a configured refspec and a clean checkout. Preserve existing operator and agent regression coverage.
 
@@ -66,7 +66,7 @@ None outstanding.
 
 ## Accepted Assumptions / Risks
 
-Outside a managed implementation, the human’s second invocation is the acknowledgment of inspection. A later remote advance can require another round. Workspace publication can partially succeed when a remote changes after the local phase.
+The human’s second invocation is the acknowledgment of inspection. A later remote advance can require another round. Workspace publication can partially succeed when a remote changes after the local phase.
 
 ## High-Level Implementation Notes
 

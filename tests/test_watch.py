@@ -1367,6 +1367,7 @@ EXTERNAL_FEEDBACK = [
     "watch again without changing code",
     "publish the reviewed changes with",
     "manual-push watch",
+    "An operator can retry after inspection, including with a branch protection override. After an operator catch-up, repeat verification and independent review against the active brief before agent publication, even if a separate objective guided resolution.",
     "On trunk or a protected branch, leave the commit and push to the user on every round",
     "start the watch before their push",
     "on the default branch without a PR it carries `pull_request: null`",

@@ -62,7 +62,8 @@ def set_prs(base: Path, repository: str, *rows):
 
 
 @pytest.mark.parametrize("fork", [False, True])
-def test_stacked_pr_merge_and_retry(feature, fork):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_stacked_pr_merge_and_retry(feature, fork, entry):
     root = feature.parent
     seed = root / "seed-library"
     original = git(feature, "rev-parse", "HEAD")
@@ -79,19 +80,20 @@ def test_stacked_pr_merge_and_retry(feature, fork):
     else:
         git(seed, "push", "origin", "stack")
     set_prs(root, repository, pr("stack"))
-    result = flow(feature, "agent", "commit-and-publish")
+    result = flow(feature, *entry, "commit-and-publish")
     assert f"{repository}/stack" in result.stdout and "Review required" in result.stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{original} {new}"
     assert "feature" not in remote_branches(root / "library.git")
     assert not (root / "resolver-calls").exists()
     tip = git(feature, "rev-parse", "HEAD")
-    flow(feature, "agent", "commit-and-publish")
+    flow(feature, *entry, "commit-and-publish")
     assert remote_branches(root / "library.git")["feature"] == tip
-    assert "nothing to publish" in flow(feature, "agent", "commit-and-publish").stdout
+    assert "nothing to publish" in flow(feature, *entry, "commit-and-publish").stdout
 
 
 @pytest.mark.parametrize("failure", ["ambiguous", "outage", "missing base", "inaccessible base"])
-def test_lookup_failure_keeps_work_commit(feature, failure):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_lookup_failure_keeps_work_commit(feature, failure, entry):
     root = feature.parent
     seed = root / "seed-library"
     trunk = commit_file(seed, "upstream-only", "new trunk work")
@@ -112,7 +114,7 @@ def test_lookup_failure_keeps_work_commit(feature, failure):
         set_prs(root, "example/library", pr("missing"))
     before = git(feature, "rev-parse", "HEAD")
     (feature / "tracked").write_text("local work")
-    result = flow(feature, "agent", "commit-and-publish", ok=False)
+    result = flow(feature, *entry, "commit-and-publish", ok=False)
     assert "catch-up failed" in result.stderr
     assert git(feature, "show", "-s", "--format=%P") == before
     assert not (feature / "upstream-only").exists()
@@ -123,13 +125,32 @@ def test_lookup_failure_keeps_work_commit(feature, failure):
     assert "feature" not in remote_branches(root / "library.git")
 
 
-def test_partial_stage_keeps_remaining_work_before_fetch(feature):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+@pytest.mark.parametrize("failure", ["lookup", "missing base"])
+def test_base_failure_retains_remote_counterpart(feature, entry, failure):
+    root = feature.parent
+    tip = commit_file(root / "seed-library", "teammate", "remote work")
+    git(root / "seed-library", "push", "origin", "HEAD:feature")
+    if failure == "lookup":
+        (root / "lookup-failure").touch()
+    else:
+        set_prs(root, "example/library", pr("missing"))
+    result = flow(feature, *entry, "commit-and-publish", ok=False)
+    assert git(feature, "rev-parse", "HEAD") == tip
+    assert f"Fast-forwarded to origin/feature ({tip})" in result.stdout
+    assert "Review required. Check the updated code" in result.stdout
+    assert "catch-up failed" in result.stderr
+    assert "git-receive-pack" not in (root / "transport-events").read_text()
+
+
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_partial_stage_keeps_remaining_work_before_fetch(feature, entry):
     (feature / "tracked").write_text("first edit\n")
     git(feature, "add", "tracked")
     (feature / "tracked").write_text("first edit\nsecond edit\n")
     (feature / "new").write_text("untracked")
-    assert "remaining work" in flow(feature, "agent", "catch-up", ok=False).stderr
-    result = flow(feature, "agent", "commit-and-publish", ok=False)
+    assert "remaining work" in flow(feature, *entry, "catch-up", ok=False).stderr
+    result = flow(feature, *entry, "commit-and-publish", ok=False)
     assert "tracked" in result.stderr and "new" in result.stderr
     assert "clean the remaining work and retry" in result.stderr
     assert git(feature, "show", "HEAD:tracked") == "first edit"
@@ -139,7 +160,8 @@ def test_partial_stage_keeps_remaining_work_before_fetch(feature):
     assert "feature" not in remote_branches(feature.parent / "library.git")
 
 
-def test_no_open_pr_uses_catalog_trunk_instead_of_github_default(feature, operator):
+@pytest.mark.parametrize("command", [("agent", "catch-up"), ("catch-up",), ("commit-and-publish",)])
+def test_no_open_pr_uses_catalog_trunk_instead_of_github_default(feature, operator, command):
     root = feature.parent
     write_catalog(operator, '[repos."example/library"]\ntrunk = "integration"\n')
     seed = root / "seed-library"
@@ -150,14 +172,17 @@ def test_no_open_pr_uses_catalog_trunk_instead_of_github_default(feature, operat
     git(seed, "switch", "main")
     commit_file(seed, "default-only", "main")
     git(seed, "push")
-    result = flow(feature, "agent", "catch-up")
+    result = flow(feature, *command)
     assert "example/library/integration" in result.stdout
+    assert "Review required" in result.stdout
+    assert "feature" not in remote_branches(root / "library.git")
     assert git(feature, "show", "-s", "--format=%P") == f"{original} {integration}"
     assert (feature / "catalog-only").is_file() and not (feature / "default-only").exists()
 
 
 @pytest.mark.parametrize("conflict", [False, True])
-def test_divergence_uses_resolver_even_on_clean_merge(feature, conflict):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_divergence_uses_resolver_even_on_clean_merge(feature, conflict, entry):
     root = feature.parent
     seed = root / "seed-library"
     commit_file(seed, "remote-work", "team change")
@@ -175,7 +200,7 @@ def test_divergence_uses_resolver_even_on_clean_merge(feature, conflict):
     commit_file(feature, "local-work", "my change")
     local = commit_file(feature, "tracked" if conflict else "expectation", "accept empty input")
     (root / f"resolve-{path}").write_text("accept empty input")
-    result = flow(feature, "agent", "catch-up")
+    result = flow(feature, *entry, "catch-up")
     assert "Kept the documented policy" in result.stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{local} {base}"
     assert git(feature, "show", "HEAD:local-work") == "my change"
@@ -187,7 +212,8 @@ def test_divergence_uses_resolver_even_on_clean_merge(feature, conflict):
     assert (root / "configured-invocation").is_file() and "--skip-git-repo-check" in args
 
 
-def test_fast_forward_then_base_conflict_preserves_first_step_on_failure(feature):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_fast_forward_then_base_conflict_preserves_first_step_on_failure(feature, entry):
     root = feature.parent
     current = feature / "changes/current"
     current.mkdir(parents=True)
@@ -202,21 +228,39 @@ def test_fast_forward_then_base_conflict_preserves_first_step_on_failure(feature
     base = commit_file(seed, "tracked", "remote base")
     git(seed, "push")
     (root / "fail-resolution").touch()
-    result = flow(feature, "agent", "catch-up", "--target", str(objective), ok=False)
+    if entry:
+        (current / "CHANGE.md").write_text("Separate managed release objective")
+    target_args = ("--target", str(objective)) if entry else ()
+    result = flow(feature, *entry, "catch-up", *target_args, ok=False)
     assert "resolver failed" in result.stderr and "tracked" in result.stderr
-    activity = (current / "objective.md.activity.md").read_text()
-    assert "resolver failed" in activity and "example/library/main" in activity and "tracked" in activity
-    for output in (result.stdout, activity):
+    outputs = [result.stdout]
+    if entry:
+        prompt = (root / "test-prompt").read_text()
+        assert objective.read_text() in prompt and "Separate managed release objective" not in prompt
+        activity = (current / "objective.md.activity.md").read_text()
+        assert "resolver failed" in activity and "example/library/main" in activity and "tracked" in activity
+        outputs.append(activity)
+    for output in outputs:
         assert f"Fast-forwarded to origin/feature ({feature_tip})" in output
-        assert "Review required. Check the updated code and call agent commit-and-publish again" in output
+        retry = "agent" if entry else "agent-flow"
+        assert f"Review required. Check the updated code and call {retry} commit-and-publish again" in output
     assert git(feature, "rev-parse", "HEAD") == feature_tip
     assert not git(feature, "status", "--short")
     (root / "fail-resolution").unlink()
     (root / "resolve-tracked").write_text("remote feature and base")
-    assert "Review required" in flow(feature, "agent", "commit-and-publish").stdout
+    assert "Review required" in flow(feature, *entry, "commit-and-publish").stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{feature_tip} {base}"
     assert git(feature, "show", "HEAD:tracked") == "remote feature and base"
     assert remote_branches(root / "library.git")["feature"] == feature_tip
+    if entry:
+        publish = ("agent", "commit-and-publish", *target_args)
+        mark = ("agent", "gate", "mark-clean", "--gate", "implementation-review", "--review-agent-id", "test-reviewer")
+        flow(feature, *mark, *target_args)
+        assert "active brief" in flow(feature, *publish, ok=False).stderr
+        assert remote_branches(root / "library.git")["feature"] == feature_tip
+        flow(feature, *mark, "--target", str(current / "CHANGE.md"))
+        flow(feature, *publish)
+        assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
 
 
 def race_next_push(root, member, branch, monkeypatch):
@@ -234,23 +278,24 @@ exec "$TEST_REAL_GIT" "$@"
     wrapper.chmod(0o755)
 
 
-def test_push_race_reconciles_competing_commit(feature, monkeypatch):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_push_race_reconciles_competing_commit(feature, monkeypatch, entry):
     root = feature.parent
     local = commit_file(feature, "local-work", "local")
     competing = commit_file(root / "seed-library", "remote-work", "remote")
     race_next_push(root, "library", "feature", monkeypatch)
-    result = flow(feature, "agent", "commit-and-publish")
+    result = flow(feature, *entry, "commit-and-publish")
     assert "remote advanced during push" in result.stdout and "Review required" in result.stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{local} {competing}"
     assert remote_branches(root / "library.git")["feature"] == competing
     first_merge = git(feature, "rev-parse", "HEAD")
     next_tip = commit_file(root / "seed-library", "more-remote-work", "next advance")
     (root / "raced").unlink()
-    retry = flow(feature, "agent", "commit-and-publish")
+    retry = flow(feature, *entry, "commit-and-publish")
     assert "remote advanced during push" in retry.stdout and "Review required" in retry.stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{first_merge} {next_tip}"
     assert remote_branches(root / "library.git")["feature"] == next_tip
-    flow(feature, "agent", "commit-and-publish")
+    flow(feature, *entry, "commit-and-publish")
     assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
 
 
@@ -293,7 +338,8 @@ def test_workspace_push_failure_journals_partial_publication(workspace_root, mon
     assert "pre-receive hook declined" in log and "test-private-hook-diagnostic" not in log
 
 
-def test_later_workspace_push_race_holds_reconciled_member(workspace_root, monkeypatch):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_later_workspace_push_race_holds_reconciled_member(workspace_root, monkeypatch, entry):
     root = Path(create_workspace(workspace_root)["path"])
     world = workspace_root.parent
     enable_transport(world, ("library", "api"), monkeypatch)
@@ -301,7 +347,7 @@ def test_later_workspace_push_race_holds_reconciled_member(workspace_root, monke
     competing = commit_file(world / "seed-api", "remote", "teammate change")
     branch = git(root / "api", "branch", "--show-current")
     race_next_push(world, "api", branch, monkeypatch)
-    result = flow(root, "agent", "commit-and-publish")
+    result = flow(root, *entry, "commit-and-publish")
     merged = git(root / "api", "rev-parse", "HEAD")
     assert git(root / "api", "show", "-s", "--format=%P") == f"{heads['api']} {competing}"
     assert remote_branches(world / "library.git")[branch] == heads["library"]
@@ -310,7 +356,8 @@ def test_later_workspace_push_race_holds_reconciled_member(workspace_root, monke
     assert "Review required" in result.stdout and "library: still local" not in result.stdout
 
 
-def test_identical_tree_requires_fresh_review_for_retry(feature):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_identical_tree_requires_fresh_review_for_retry(feature, entry):
     root = feature.parent
     current = feature / "changes/current"
     current.mkdir(parents=True)
@@ -327,16 +374,62 @@ def test_identical_tree_requires_fresh_review_for_retry(feature):
     for _ in range(2):
         git(seed, "commit", "--allow-empty", "-m", "New base")
         git(seed, "push")
-        assert "Review required" in flow(feature, "agent", "commit-and-publish").stdout
+        assert "Review required" in flow(feature, *entry, "catch-up").stdout
         assert git(feature, "rev-parse", "HEAD^{tree}") == original_tree
         assert "review required" in flow(feature, "agent", "commit-and-publish", ok=False).stderr
         assert "feature" not in remote_branches(root / "library.git")
-        flow(feature, *mark)
-    flow(feature, "agent", "commit-and-publish")
+        if entry:
+            flow(feature, *mark)
+    flow(feature, *entry, "commit-and-publish")
     assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
+    if not entry:
+        assert (
+            json.loads(flow(feature, "agent", "gate", "status", *gate_args).stdout)["record"]["readiness"]
+            == "invalidated"
+        )
 
 
-def test_fast_forward_invalidates_stealth_gate(feature):
+def test_protected_operator_retry_preserves_invalidated_gate(feature):
+    root = feature.parent
+    git(feature, "switch", "-c", "release/fix")
+    current = feature / "changes/current"
+    current.mkdir(parents=True)
+    brief = current / "CHANGE.md"
+    brief.write_text("Integrate reviewed release work.")
+    (feature / ".git/info/exclude").write_text("changes/current/\n")
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(brief),
+        "--review-agent-id",
+        "test-reviewer",
+    )
+    flow(feature, *mark)
+    (feature / "pending").write_text("local edits")
+    original = git(feature, "rev-parse", "HEAD")
+    for command in ("catch-up", "commit-and-publish"):
+        assert "protected" in flow(feature, command, ok=False).stderr
+        assert git(feature, "rev-parse", "HEAD") == original
+        assert git(feature, "status", "--short") == "?? pending"
+    seed = root / "seed-library"
+    commit_file(seed, "new", "upstream work")
+    git(seed, "push")
+    held = flow(feature, "commit-and-publish", "--force")
+    assert "Review required" in held.stdout and "independent implementation review" not in held.stdout
+    assert "protected" in flow(feature, "agent", "commit-and-publish", ok=False).stderr
+    assert "release/fix" not in remote_branches(root / "library.git")
+    flow(feature, "commit-and-publish", "--force")
+    assert remote_branches(root / "library.git")["release/fix"] == git(feature, "rev-parse", "HEAD")
+    status = flow(feature, "agent", "gate", "status", "--gate", "implementation-review", "--target", str(brief))
+    assert json.loads(status.stdout)["record"]["readiness"] == "invalidated"
+
+
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_fast_forward_invalidates_stealth_gate(feature, entry):
     root = feature.parent
     flow(feature, "init", "--mode", "stealth", "--no-agent")
     brief = Path(flow(feature, "new", "Catch up feature").stdout.strip())
@@ -361,7 +454,7 @@ def test_fast_forward_invalidates_stealth_gate(feature):
     seed = root / "seed-library"
     tip = commit_file(seed, "feature-update", "teammate change")
     git(seed, "push", "origin", "HEAD:feature")
-    result = flow(feature, "agent", "commit-and-publish")
+    result = flow(feature, *entry, "commit-and-publish")
     assert "Fast-forwarded" in result.stdout and "Review required" in result.stdout
     assert f"{tip} is already published on origin/feature" in result.stdout
     assert "still local at" not in result.stdout and "held locally" not in result.stdout
@@ -372,6 +465,59 @@ def test_fast_forward_invalidates_stealth_gate(feature):
     commit_file(feature, "another-change", "needs review")
     assert "review required" in flow(feature, "agent", "commit-and-publish", ok=False).stderr
     assert remote_branches(root / "library.git")["feature"] == tip
+    if entry:
+        flow(feature, "agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-renewed-review")
+    flow(feature, *entry, "commit-and-publish")
+    assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
+@pytest.mark.parametrize("destination", ["trunk", "release-no-pr", "release-pr"])
+def test_operator_catches_up_protected_branches(feature, operator, command, destination):
+    root = feature.parent
+    seed = root / "seed-library"
+    write_catalog(operator, '[repos."example/library"]\nagent_commit = false\n')
+    branch = "main" if destination == "trunk" else "release/1"
+    git(feature, "switch", "-C", branch)
+    original = git(feature, "rev-parse", "HEAD")
+    assert "protected" in flow(feature, command, ok=False).stderr
+    assert not (root / "transport-events").exists()
+    git(seed, "switch", "-C", branch)
+    counterpart = commit_file(seed, "remote", "counterpart")
+    git(seed, "push", "origin", branch)
+    if destination == "trunk":
+        (root / "lookup-failure").touch()
+        result = flow(feature, command, "--force")
+        assert git(feature, "rev-parse", "HEAD") == counterpart
+        assert result.stdout.count("Fast-forwarded") == 1
+        assert f"{counterpart} is already published on origin/main" in result.stdout
+    else:
+        git(seed, "switch", "main")
+        base = commit_file(seed, "trunk-only", "trunk")
+        git(seed, "push")
+        if destination == "release-pr":
+            git(seed, "switch", "-c", "stack", original)
+            base = commit_file(seed, "stack-only", "stack")
+            git(seed, "push", "origin", "stack")
+            request = pr("stack")
+            request["head"]["ref"] = branch
+            set_prs(root, "example/library", request)
+        result = flow(feature, command, "--force")
+        assert git(feature, "show", "-s", "--format=%P") == f"{counterpart} {base}"
+        assert (feature / "trunk-only").exists() == (destination == "release-no-pr")
+    assert "agent-flow commit-and-publish --force again" in result.stdout
+    assert remote_branches(root / "library.git")[branch] == counterpart
+    flow(feature, "commit-and-publish", "--force")
+    assert remote_branches(root / "library.git")[branch] == git(feature, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_unlisted_operator_catch_up_and_empty_publish(repo, operator, missing):
+    if not missing:
+        write_catalog(operator, '[repos."example/other"]\n')
+    assert "requires a listed repository catalog entry" in flow(repo, "catch-up", "--force", ok=False).stderr
+    assert "No changes to commit" in flow(repo, "commit-and-publish", ok=False).stderr
+    assert not (repo / ".git/FETCH_HEAD").exists()
 
 
 @pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
@@ -395,7 +541,8 @@ def test_refused_before_any_git_writes(feature, operator, case, command):
     assert not (feature.parent / "transport-events").exists()
 
 
-def test_partial_stage_in_later_member_holds_entire_workspace(workspace_root, monkeypatch):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_partial_stage_in_later_member_holds_entire_workspace(workspace_root, monkeypatch, entry):
     root = Path(create_workspace(workspace_root)["path"])
     world = workspace_root.parent
     enable_transport(world, ("library", "api"), monkeypatch)
@@ -408,7 +555,7 @@ def test_partial_stage_in_later_member_holds_entire_workspace(workspace_root, mo
     (api / "tracked").write_text("staged\nunstaged\n")
     (api / "extra").write_text("untracked")
 
-    result = flow(root, "agent", "commit-and-publish", ok=False)
+    result = flow(root, *entry, "commit-and-publish", ok=False)
 
     assert "remaining work" in result.stderr and "tracked" in result.stderr and "extra" in result.stderr
     assert "clean the remaining work and retry" in result.stderr
@@ -477,7 +624,8 @@ def test_failed_later_lookup_reports_retained_workspace_review_hold(workspace_ro
 
 
 @pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
-def test_clean_workspace_member_holds_all_pushes(workspace_root, monkeypatch, command):
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_clean_workspace_member_holds_all_pushes(workspace_root, monkeypatch, command, entry):
     root = Path(create_workspace(workspace_root)["path"])
     enable_transport(workspace_root.parent, ("library", "api"), monkeypatch)
     seed = workspace_root.parent / "seed-api"
@@ -485,7 +633,7 @@ def test_clean_workspace_member_holds_all_pushes(workspace_root, monkeypatch, co
     commit_file(root / "library", "pending", "local")
     base = commit_file(seed, "upstream", "remote")
     git(seed, "push")
-    result = flow(root, "agent", command)
+    result = flow(root, *entry, command)
     assert "Review required" in result.stdout
     assert f"library: still local at {git(root / 'library', 'rev-parse', 'HEAD')}" in result.stdout
     assert git(root / "api", "rev-parse", "HEAD^2") == base

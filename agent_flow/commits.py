@@ -20,7 +20,8 @@ from agent_flow.workspaces import require_member_checkout
 class CommitTarget:
     checkout: CheckoutInfo
     remote: str | None
-    authorized_repository: Repository | None = None
+    repository: Repository | None = None
+    verify_remote_identity: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ def preflight(
     if not publish:
         return CommitTarget(checkout, None)
     remote = _publish_remote(checkout, repository)
-    target = CommitTarget(checkout, remote, repository if agent_operation else None)
+    target = CommitTarget(checkout, remote, repository, verify_remote_identity=agent_operation)
     verify_push_destination(target)
     return target
 
@@ -91,7 +92,9 @@ def _publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
 
 
 def verify_push_destination(target: CommitTarget) -> None:
-    if repository := target.authorized_repository:
+    if target.verify_remote_identity:
+        repository = target.repository
+        assert repository is not None
         assert target.remote is not None
         git = SubprocessGitAdapter(target.checkout.root)
         urls = git.push_urls(target.remote)
