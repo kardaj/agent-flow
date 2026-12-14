@@ -1,6 +1,6 @@
 # A documentation map for agent-flow
 
-Discussion draft. This page describes the problems and intended review behavior. Configuration syntax, commands, provider assignments, and rollout are open design decisions.
+Historical design discussion. The [documentation map guide](documentation-map.md) records the adopted configuration, migration, commands and reviewer roles.
 
 ## What goes wrong today
 

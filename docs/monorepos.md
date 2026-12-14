@@ -19,17 +19,18 @@ flavor = "typescript-backend"
 path = "cli"
 flavor = "python-cli"
 
-[components.cli.canonical_docs.architecture]
-paths = ["cli/ARCHITECTURE.md"]
+[components.cli.documentation]
+"cli/ARCHITECTURE.md" = { role = "reference", labels = ["architecture"] }
+"cli/TESTING.md" = { role = "standard", labels = ["testing"] }
 
 [components.cli.test_review]
 checklist_path = "cli/TESTING.md"
 checklist_section = "Scenarios"
 ```
 
-Each component has a stable, nonempty ID and required `path` and `flavor` strings. Paths name existing directories inside the source checkout. All documentation and checklist references are source-checkout-relative, including when the selected configuration lives in a stealth work repository. Absolute paths, traversal, escaping symlinks, missing declared package roots or documents, invalid checklist sections, unsupported flavors and unknown component settings produce component-qualified diagnostics before launch or workflow mutation. Existing flavors are accepted alongside `swift-lib`, `typescript-backend` and `python-cli`; the new flavors also support first-run single-project selection. Adding components does not require changing an initialized project's root flavor.
+Each component has a stable, nonempty ID and required `path` and `flavor` strings. Paths name existing directories inside the source checkout. All documentation and checklist references are source-checkout-relative, including when the selected configuration lives in a stealth work repository. Absolute paths, traversal, escaping symlinks, missing package roots or legacy canonical paths, missing checklists, invalid checklist sections, unsupported flavors and unknown component settings produce component-qualified diagnostics before launch or workflow mutation. A missing exact path in a documentation map remains in the inventory so a reviewer can check for a move or replacement. The map lists it as a limitation, local reference validation fails and standalone review reports a `missing-file` finding. Existing flavors are accepted alongside `swift-lib`, `typescript-backend` and `python-cli`; the new flavors also support first-run single-project selection. Adding components does not require changing an initialized project's root flavor.
 
-Root `[canonical_docs.<id>]` and `[test_review]` settings provide shared guidance. Component settings reuse the same `canonical_docs.<id>.paths`, `test_review.checklist_path` and optional `test_review.checklist_section` fields. Root and component documentation layers are independently optional; either, both or neither can be present. Files remain in their natural locations and are never generated to fill omitted scopes. Local rules supplement shared rules; material conflicts are reported rather than silently overridden. Repeated local documentation IDs remain distinct scoped authorities. Applicable existing ancestor `AGENTS.md` instructions are read without installing package instructions.
+Root `[documentation]` and `[test_review]` settings provide shared guidance. Component settings reuse the same [documentation map](documentation-map.md), `test_review.checklist_path` and optional `test_review.checklist_section` fields. Root and component documentation layers are independently optional; either, both or neither can be present. Files remain in their natural locations and are never generated to fill omitted scopes. Local rules supplement shared rules; material conflicts are reported rather than silently overridden. Each scope resolves its own paths and globs. A label used in both the root and a component identifies separate guidance in each scope. Applicable existing ancestor `AGENTS.md` instructions are read without installing package instructions.
 
 Testing-review instruction inventories also discover nested `AGENTS.md` files beneath each component root. Nested rules retain their directory applicability and are not promoted to component-wide rules. Discovery stops at other declared component roots, so a package at `.` does not absorb a nested package's instructions; the nested component still inherits its actual ancestor instructions. Discovery does not follow directory symlinks or admit instruction targets outside the checkout. Generated metadata/dependency directories `.git`, `.venv`, `node_modules`, `.build` and `__pycache__` are skipped during descent; an explicitly declared component root is itself inspected even if its directory has one of those names. Unreadable traversal is an error rather than silently complete coverage.
 

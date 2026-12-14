@@ -1255,6 +1255,45 @@ def agent_review_behaviors(
         raise click.ClickException(str(exc)) from exc
 
 
+@agent.group("docs")
+def agent_docs() -> None:
+    """Inspect documentation configuration."""
+
+
+@agent_docs.command("map")
+@click.option("--changed")
+def docs_map(changed: str | None) -> None:
+    """Show the resolved map or candidates for one changed path."""
+    from agent_flow.documentation import inspect_map
+
+    try:
+        config = _config()
+        if config.workspace:
+            raise ValueError("Select a repository member to inspect its map")
+        _json(inspect_map(config, changed))
+    except (click.ClickException, ValueError, RuntimeError, OSError) as exc:
+        _json({"schema_version": 1, "error": {"code": "documentation_map_failed", "message": str(exc)}})
+        raise click.exceptions.Exit(1) from exc
+
+
+@cli.command("documentation-review")
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]))
+@click.option("-o", "--output", type=click.Path(path_type=Path))
+@click.option("--verbose", is_flag=True)
+def documentation_review(review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Assess documentation coverage and accuracy."""
+    _run_alignment(review_agent, output, verbose, json_output=False, documentation=True)
+
+
+@agent.command("documentation-review")
+@click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]))
+@click.option("-o", "--output", type=click.Path(path_type=Path))
+@click.option("--verbose", is_flag=True)
+def agent_documentation_review(review_agent: str | None, output: Path | None, verbose: bool) -> None:
+    """Return a structured documentation assessment."""
+    _run_alignment(review_agent, output, verbose, json_output=True, documentation=True)
+
+
 @cli.command("alignment-review")
 @click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
 @click.option(
@@ -1710,24 +1749,42 @@ def _capture(scope: design.Scope, *, verbose: bool, output_path: Path | None) ->
         raise OSError(transcript)
 
 
-def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool) -> None:
+def _run_alignment(
+    review_agent: str | None, output: Path | None, verbose: bool, *, json_output: bool, documentation: bool = False
+) -> None:
+    from agent_flow import documentation as docs
+    from agent_flow.workflow import documentation_plan
+
+    label = "documentation" if documentation else "alignment"
     try:
-        config = _existing_valid_config(review_agent=review_agent, alignment=True)
-        plan = alignment_review_plan(config, review_agent)
-        output_path = _review_output_path(output, _review_inputs(config, "alignment-review", None), config=config)
+        config = _config() if documentation else _existing_valid_config(review_agent=review_agent, alignment=True)
+        protected = _review_inputs(config, "alignment-review", None)
+        if documentation:
+            if config.workspace or not config.paths.config.is_file():
+                raise ValueError("Select a configured repository for documentation review")
+            plan = documentation_plan(config, review_agent)
+            rows, refs = docs.standalone_evidence(config)
+            protected.extend(config.paths.root / r["path"] for r in rows)
+            plan["prompt"] = render_template(
+                "prompts/documentation-review.md.j2",
+                {"standalone": True, "evidence": json.dumps({"entries": rows, "references": refs})},
+            )
+        else:
+            plan = alignment_review_plan(config, review_agent)
+        output_path = _review_output_path(output, protected, config=config)
         invocation = AgentCliInvocation(
             adapter=str(plan["adapter"]),
             command=str(plan["command"]),
             args=list(plan["args"]),
             prompt=str(plan["prompt"]).rstrip()
-            + "\n\n## agent-flow review invocation context\n\nReview: alignment-review\n",
-            mode="alignment-review",
+            + f"\n\n## agent-flow review invocation context\n\nReview: {label}-review\n",
+            mode=label + "-review",
             prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
             cwd=config.paths.root,
             output_path=output_path,
         )
         click.echo(
-            f"Reviewing alignment: provider={plan['adapter']}"
+            f"Reviewing {label}: provider={plan['adapter']}"
             + (f" model={plan['model']}" if plan["adapter"] != "codex" else ""),
             err=True,
         )
@@ -1735,9 +1792,9 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
             click.echo(f"Review transcript: {output_path}", err=True)
         report, reviewer = _validated_review(
             invocation,
-            ALIGNMENT_SCHEMA,
-            lambda value: validate_alignment_report(value, config),
-            label="alignment",
+            docs.SCHEMA if documentation else ALIGNMENT_SCHEMA,
+            lambda value: docs.report(value, rows, refs) if documentation else validate_alignment_report(value, config),
+            label=label,
             verbose=verbose,
         )
         report["reviewer"] = {
@@ -1749,16 +1806,159 @@ def _run_alignment(review_agent: str | None, output: Path | None, verbose: bool,
         if json_output:
             _json(report)
         else:
-            click.echo(human_alignment_report(report))
+            click.echo(docs.human(report) if documentation else human_alignment_report(report))
     except (click.ClickException, AgentCliCommandNotFoundError, OSError, RuntimeError, ValueError) as exc:
         message = str(exc)
         exit_code = exc.returncode if isinstance(exc, ReviewRunError) else 1
         if json_output:
-            _json({"schema_version": 1, "error": {"code": "alignment_review_failed", "message": message}})
+            _json({"schema_version": 1, "error": {"code": label + "_review_failed", "message": message}})
             click.echo(f"Error: {message}", err=True)
             raise click.exceptions.Exit(exit_code) from exc
         click.echo(f"Error: {message}", err=True)
         raise click.exceptions.Exit(exit_code) from exc
+
+
+def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, resolved_target: Path | None) -> bool:
+    from agent_flow.documentation import review_context
+    from agent_flow.storage import check_write_paths, write_json
+
+    if resolved_target is None and (config.paths.current / "CHANGE.md").is_file():
+        resolved_target = config.paths.current / "CHANGE.md"
+    evidence = review_context(config)
+    if evidence and invocation.output_path:
+        contexts = evidence if config.workspace else {str(config.paths.root): evidence}
+        protected = [Path(root) / row["path"] for root, data in contexts.items() for row in data["entries"]]
+        _review_output_path(invocation.output_path, protected, config=config)
+    receipt = config.paths.gate_dir.parent / "documentation-pass.json"
+    if evidence or receipt.exists():
+        check_write_paths(config.paths, receipt)
+        write_json(receipt, {"required": bool(evidence)})
+    if evidence:
+        _combined_review(config, invocation, resolved_target, evidence, receipt)
+    return bool(evidence)
+
+
+def _pass_assessment(value: dict[str, Any]) -> dict[str, Any]:
+    if not value["report"].strip():
+        raise ValueError("empty assessment")
+    if value.get("inspection") == "incomplete":
+        return {
+            **value,
+            "readiness": "blocked",
+            "report": value["report"] + "\nIncomplete inspection. Retry documentation review with implementation.",
+        }
+    return value
+
+
+def _combined_review(
+    config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None, evidence: dict[str, Any], receipt: Path
+) -> None:
+    from tempfile import TemporaryDirectory
+
+    from agent_flow.pr_review import review_temp_root
+    from agent_flow.review_schema import TEXT, enum_schema, object_schema, validate_report_schema
+    from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
+
+    plan = documentation_plan(config, invocation.adapter)
+    adapter = _adapters().structured_review
+
+    def snapshot() -> tuple[str, str | None]:
+        return _workspace_fingerprint(config)[0], _hash_workspace_path(target, str(target)) if target else None
+
+    before = snapshot()
+
+    def run_pass(job: AgentCliInvocation) -> tuple[dict[str, Any], dict[str, Any]]:
+        fields = {"readiness": enum_schema("ready", "needs work", "blocked"), "report": TEXT}
+        if job.mode == "documentation-review":
+            fields["inspection"] = enum_schema("complete", "incomplete")
+        schema = object_schema(**fields)
+
+        def validate(value: dict[str, Any]) -> dict[str, Any]:
+            validate_report_schema(value, schema, label=job.mode)
+            return _pass_assessment(value)
+
+        try:
+            return _validated_review(job, schema, validate, label=job.mode, verbose=False, adapter=adapter)
+        except (RuntimeError, OSError, ValueError, AgentCliCommandNotFoundError) as exc:
+            raise ValueError(f"{job.mode} failed, retry combined review: {exc}") from exc
+
+    with TemporaryDirectory(dir=review_temp_root()) as directory:
+        log = Path(directory) / "documentation.log" if invocation.output_path else None
+        docs = replace(
+            invocation,
+            args=plan["args"],
+            mode="documentation-review",
+            output_path=log,
+            prompt=render_template(
+                "prompts/documentation-review.md.j2",
+                {
+                    "standalone": False,
+                    "evidence": json.dumps({"target": str(target) if target else None, "map": evidence}),
+                },
+            ),
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            second = pool.submit(run_pass, docs)
+            try:
+                primary, meta = run_pass(invocation)
+                assessment, doc_meta = second.result()
+            finally:
+                if log and invocation.output_path:
+                    second.exception()
+                    if log.exists():
+                        with invocation.output_path.open("ab") as stream:
+                            stream.write(log.read_bytes())
+    if before != snapshot():
+        raise ValueError("Stale snapshot. Retry implementation and documentation review.")
+    assessment = _documentation_assessment(config, evidence, assessment)
+    _combined_verdict(primary, meta, assessment, doc_meta, before, receipt)
+
+
+def _documentation_assessment(
+    config: ProjectConfig, evidence: dict[str, Any], assessment: dict[str, Any]
+) -> dict[str, Any]:
+    from agent_flow.documentation import inspection_gaps
+
+    if config.workspace:
+        for root, data in evidence.items():
+            for limitation in data["limitations"]:
+                click.echo(f"Documentation limitation for {root}: {limitation}")
+    if gaps := inspection_gaps(config, evidence):
+        assessment = _pass_assessment(
+            {**assessment, "inspection": "incomplete", "report": "\n".join([assessment["report"], *gaps])}
+        )
+    return assessment
+
+
+def _combined_verdict(
+    primary: dict[str, Any],
+    meta: dict[str, Any],
+    assessment: dict[str, Any],
+    doc_meta: dict[str, Any],
+    before: tuple[str, str | None],
+    receipt: Path,
+) -> None:
+    from agent_flow.storage import write_json
+
+    for name, value in [("Implementation", primary), ("Documentation", assessment)]:
+        click.echo(f"## {name}\n{value['report']}\n{value['readiness']}")
+    statuses = {primary["readiness"], assessment["readiness"]}
+    status = "blocked" if "blocked" in statuses else "needs work" if "needs work" in statuses else "ready"
+    reviewer = meta.get("session_id") or doc_meta.get("session_id")
+    if status == "ready":
+        if not reviewer:
+            raise ValueError("Missing combined reviewer identity")
+        write_json(
+            receipt,
+            {
+                "required": True,
+                "fingerprint": before[0],
+                "target": before[1],
+                "reviewer": reviewer,
+                "documentation": doc_meta,
+            },
+        )
+    click.echo(f"Review agent ID: {reviewer}\n## Readiness\n{status}")
 
 
 def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
@@ -1773,7 +1973,14 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         )
         if config.workspace and resolved_target is not None:
             config.workspace.require_workspace_target(resolved_target)
-        plan = gate_review_plan(config, gate_name, review_agent)
+        plan = gate_review_plan(
+            config,
+            gate_name,
+            review_agent,
+            objective=resolved_target.read_text()
+            if resolved_target and gate_name == GateName.BRIEF_REVIEW.value
+            else "",
+        )
         prompt = str(plan["prompt"])
         output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -1805,8 +2012,10 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     if output_path is not None:
         click.echo(f"Review output log: {output_path}", err=True)
     try:
+        if gate_name == GateName.IMPLEMENTATION_REVIEW.value and _review_documents(config, invocation, resolved_target):
+            return
         result = _adapters().agent_cli.launch(invocation)
-    except (AgentCliCommandNotFoundError, OSError, ValueError) as exc:
+    except (AgentCliCommandNotFoundError, OSError, ValueError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     if result.returncode:
         click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
@@ -1817,9 +2026,15 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
 
 def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None) -> list[Path]:
     protected = [target] if target is not None else []
+    protected.append(config.paths.gate_dir.parent / "documentation-pass.json")
     active_brief = config.paths.current / "CHANGE.md"
     if review_name in {"alignment-review", GateName.IMPLEMENTATION_REVIEW.value} and active_brief.is_file():
         protected.append(active_brief)
+    if review_name == GateName.IMPLEMENTATION_REVIEW.value:
+        protected.append(config.paths.config)
+        protected.extend(config.paths.root / name for name in config.documentation)
+        for owner in config.components.values():
+            protected.extend(config.paths.root / name for name in owner.documentation)
     if review_name == "alignment-review" or config.workspace:
         protected.append(config.paths.config)
         protected.extend(authority_paths(config))
@@ -2194,7 +2409,12 @@ def _launch_prompt(
     objective: str | None = None,
     config_status: str | None = None,
 ) -> str:
-    prompt = render_prompt(config, mode, ad_hoc=brief_path is None and objective is not None)
+    prompt = render_prompt(
+        config,
+        mode,
+        ad_hoc=brief_path is None and objective is not None,
+        objective=brief_path.read_text() if mode == "clarify" and brief_path else objective or "",
+    )
     mode_label = {
         "clarify": "clarification",
         "implement": "implementation",

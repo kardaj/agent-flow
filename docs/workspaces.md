@@ -63,6 +63,8 @@ Write shared behavior in the main brief sections. Under `Member Changes`, give e
 
 An implementation gate covers every member, including references. It tracks member source files, checked-out branches, HEADs, configuration, catalog trunks and protection, and declared relationships. For a member with an embedded `agent-flow.config`, its own `changes/` workflow directory is outside the workspace's review and file fingerprint. Editing files there leaves the gate fresh, and a file there cannot be named as a workspace implementation, review or gate target. A commit still changes the member's HEAD. In any other member, `changes/` is ordinary source. Adding or promoting a member also invalidates the brief review.
 
-To select a member's own project, run from that clone and pass `--mode embedded`, `--mode stealth` or `--config`. Standalone testing, architecture, design and behavior workflows require this repository scope. Workspace `finish` completes the attempt after a fresh implementation review. Run `close <brief>` to mark the brief done. Both preserve the clones.
+To select a member's own project, run from that clone and pass `--mode embedded`, `--mode stealth` or `--config`. Standalone testing, architecture, design and behavior workflows require this repository scope. [Documentation map inspection and standalone documentation review](documentation-map.md) also require a selected member and reject workspace-root invocation. Implementation and alignment reviews support workspace scope.
+
+Workspace `finish` completes the attempt after a fresh implementation review. Run `close <brief>` to mark the brief done. Both preserve the clones.
 
 Once changed members have local commits beyond trunk, `agent-flow agent watch` follows their branches on GitHub and returns one schema-3 report. [External review](external-review.md) describes the member summaries, retries and timeout.

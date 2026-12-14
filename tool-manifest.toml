@@ -19,7 +19,7 @@ justification = "agent-flow agent workflow operations"
 
 [[rules.rules]]
 effect = "deny"
-command = ["agent-flow", ["alignment-review", "testing-review", "architecture-review", "design-review", "behaviors", "clarify", "configure", "finish", "implement", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
+command = ["agent-flow", ["alignment-review", "documentation-review", "testing-review", "architecture-review", "design-review", "behaviors", "clarify", "configure", "finish", "implement", "lockdown", "manifest", "new", "status", "sync", "--help", "-h"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [[rules.rules]]

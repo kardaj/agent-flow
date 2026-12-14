@@ -450,7 +450,7 @@ def test_prompt_should_recommend_registering_an_unregistered_architecture_docume
         assert "Do not recommend registering a document that is already listed." in prompt
     else:
         assert "No canonical documents are registered" in prompt
-        assert "recommends registering it under `canonical_docs`" in prompt
+        assert "recommends registering it with the `architecture` label" in prompt
     assert snapshot(repository) == before
 
 
@@ -766,7 +766,7 @@ def test_monorepo_prompt_should_list_registered_documents_per_scope(tmp_path: Pa
 
     assert '"shared": ["SHARED.md"]' in prompt
     assert '"sdk": ["sdk-TESTING.md"]' in prompt and '"cli": []' in prompt
-    assert "recommends registering it under that scope's `canonical_docs`" in prompt
+    assert "recommends registering it with that scope's `architecture` label" in prompt
     assert "cli-TESTING.md" not in prompt.split("Registered canonical documents per scope")[1]
     assert config.read_bytes() == before
 

@@ -559,7 +559,8 @@ def test_alignment_should_preserve_the_missing_canonical_inventory_diagnostic(tm
     config.write_text(tomlkit.dumps(data))
     fake = provider(world, tmp_path, {})
     result = world.run("agent", "alignment-review", ok=False)
-    assert "requires documentation paths configured under canonical_docs" in result.stderr
+    assert "requires canonical guidance" in result.stderr
+    assert "label" in result.stderr and "[components.<name>.documentation]" in result.stderr
     assert not fake.calls.exists()
 
 

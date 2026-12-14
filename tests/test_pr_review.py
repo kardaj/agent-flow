@@ -474,6 +474,54 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case, isol
         assert head == base
 
 
+@pytest.mark.parametrize("change", ["loader.py", "pyproject.toml", "guide.md", "MANIFEST.in"])
+def test_documentation_diff_prompt_selects_examples_and_incoming_references(tmp_path, isolated_git_config, change):
+    from agent_flow.config import load_config
+    from agent_flow.pr_review import review_jobs
+
+    root = tmp_path / "source"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    git("init", "-q")
+    (root / "agent-flow.config").write_text(
+        '[documentation]\n"example.py"={role="usage-example"}\n"rollout.md"={role="plan"}\n'
+        '"policy.md"={role="standard",labels=["architecture"]}\n"vendor.md"={exclude=true}\n'
+    )
+    (root / "rollout.md").write_text("# Loader compatibility")
+    (root / "policy.md").write_text("# Architecture")
+    (root / "vendor.md").write_text("# External")
+    (root / "example.py").write_text("from loader import load")
+    (root / "index.md").write_text("[guide](guide.md#old)")
+    (root / "guide.md").write_text("# Old")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test@example.org", "commit", "-qm", "test base")
+    base = git("rev-parse", "HEAD")
+    (root / change).write_text("# New")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test@example.org", "commit", "-qm", "test head")
+    prompts = tmp_path / ".github/prompts"
+    prompts.mkdir(parents=True)
+    for _, filename, _ in PASSES.values():
+        (prompts / filename).write_text("Review the diff")
+    jobs = review_jobs(load_config(root), ["policy.md"], tmp_path, tmp_path, {"BASE_SHA": base}, "review")
+    inputs = jobs["codex-canonical-docs-review"]["CANONICAL_DOCS"].splitlines()
+    assert jobs["codex-architecture-review"]["CANONICAL_DOCS"] == "policy.md"
+    prompt = (prompts / "canonical-docs-review-prompt.md").read_text()
+    if change in {"pyproject.toml", "MANIFEST.in"}:
+        assert sorted(inputs) == ["policy.md", "rollout.md"]
+        assert "example.py" not in prompt
+    elif change == "loader.py":
+        assert sorted(inputs) == ["example.py", "policy.md", "rollout.md"]
+        assert '"role": "usage-example", "labels": []' in prompt
+        assert '"role": "plan", "labels": []' in prompt
+        assert "example.py" in prompt and "loader.py: repository guidance" in prompt
+    else:
+        assert "guide.md#old" in prompt and "missing heading" in prompt
+
+
 @pytest.mark.parametrize("selection", ["working", "workspace", "external", "registered"])
 def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated_git_config, monkeypatch):
     branch = selection != "working"
@@ -914,8 +962,20 @@ else:
 import os, sys
 from pathlib import Path
 assert not any("credential.helper" in arg for arg in sys.argv)
-if "remote" in sys.argv:
+if "remote" in sys.argv and "add" in sys.argv:
     assert sys.argv[-3:] == ["add", "origin", "git@github.com:test-org/test-project.git"]
+if "--show-toplevel" in sys.argv:
+    print(Path.cwd())
+if "--absolute-git-dir" in sys.argv:
+    print(Path.cwd()/".git")
+if "symbolic-ref" in sys.argv:
+    sys.exit(1)
+if "--verify" in sys.argv:
+    print("a"*40)
+if "diff" in sys.argv:
+    sys.stdout.write("loader.py\\0")
+if "ls-files" in sys.argv and "--cached" in sys.argv:
+    sys.stdout.write("".join(p.name+"\\0" for p in Path.cwd().iterdir() if p.is_file()))
 if "checkout" in sys.argv:
     Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
     with Path("agent-flow.config").open("a") as out:

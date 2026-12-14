@@ -817,6 +817,174 @@ def implementation_gate(root: Path, target: Path) -> dict:
     )
 
 
+def test_documentation_missing_catalog_base_blocks_committed_change(
+    repo: Path, operator: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_catalog(operator, '[repos."example/library"]\ntrunk = "unavailable"\n')
+    configure_member_rollout(repo)
+    target = repo / "library-plan.md"
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Document the library rollout")
+    assert not git(repo, "status", "--porcelain")
+    provider = StructuredReviewProvider(operator.parent / "test-base-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    result = flow(repo, "agent", "review", "implementation", "--target", str(target))
+    assert "## Documentation" in result.stdout
+    assert "origin/unavailable" in result.stdout and result.stdout.strip().endswith("blocked")
+    assert "origin/unavailable" in (provider.directory / "documentation-prompt").read_text()
+    mark = flow(
+        repo,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    assert "combined verdict" in mark.stderr
+    assert implementation_gate(repo, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+@pytest.mark.parametrize("with_readme", [True, False])
+def test_unconfigured_member_code_change_reports_missing_guidance(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, with_readme: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library = root / "library"
+    if with_readme:
+        (library / "README.md").write_text("# Library\nCall load()")
+        git(library, "add", "README.md")
+        git(library, "commit", "-m", "Document the loader")
+        git(library, "update-ref", "refs/remotes/origin/main", "HEAD")
+    target = draft_workspace_brief(root)
+    (library / "loader.py").write_text("def load(path): return path")
+    provider = StructuredReviewProvider(workspace_root.parent / "test-unconfigured-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert "## Documentation" in result.stdout
+    assert f"Documentation limitation for {library}: Member has no documentation configuration" in result.stdout
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    assert "Member has no documentation configuration" in prompt
+    assert "loader.py" in prompt and str(root / "infra") not in prompt
+    assert ("README.md" in prompt) == with_readme
+
+
+def test_documentation_unconfigured_member_requires_review(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    (root / "library" / "changed.md").write_text("# Local contract")
+    result = subprocess.run(
+        [
+            "agent-flow",
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            str(target),
+            "--review-agent-id",
+            "test-missing",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and "documentation" in result.stderr
+
+
+def configure_member_with_private_records(member: Path) -> None:
+    (member / "changes").mkdir()
+    for name in ("notes.md", "draft.md"):
+        (member / "changes" / name).write_text("# Private\n[Private workflow link](private-only.md)")
+    (member / "agent-flow.config").write_text("""
+[documentation]
+"changes/notes.md"={role="plan"}
+"guide.md"={role="guide"}
+[components.lib]
+path="."
+flavor="python-lib"
+[components.lib.documentation]
+"changes/draft.md"={role="standard", labels=["internal"]}
+""")
+    (member / "guide.md").write_text("# Guide")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_workspace_combined_review_excludes_member_records_and_detects_sibling_edits(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    configure_member_with_private_records(root / "library")
+    target = draft_workspace_brief(root)
+    (root / "library/loader.py").write_text("def load(): pass")
+    provider = StructuredReviewProvider(workspace_root.parent / "test-member-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    if stale:
+        provider.change_during_review(root / "infra/tracked", "changed")
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=not stale)
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    assert "guide.md" in prompt
+    assert "changes/notes.md" not in prompt and "changes/draft.md" not in prompt
+    assert "private-only.md" not in prompt
+    if stale:
+        assert "Stale snapshot" in result.stderr
+        flow(
+            root,
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            str(target),
+            "--review-agent-id",
+            "test-review-session",
+            ok=False,
+        )
+    else:
+        assert result.stdout.strip().endswith("ready")
+
+
+def configure_member_rollout(member: Path) -> None:
+    flow(member, "--mode", "embedded", "init", "--no-agent", "--flavor", "python-lib")
+    (member / f"{member.name}-plan.md").write_text("# Transition")
+    (member / f"{member.name}-guide.md").write_text("# Shared rules")
+    with (member / "agent-flow.config").open("a") as stream:
+        stream.write(
+            f'\n[documentation]\n"{member.name}-plan.md"={{role="plan"}}\n'
+            f'"{member.name}-guide.md"={{role="standard", labels=["architecture"]}}\n'
+        )
+
+
+def test_workspace_selects_named_member_before_diff(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    for member in ("library", "infra"):
+        configure_member_rollout(root / member)
+    provider = StructuredReviewProvider(workspace_root.parent / "test-brief-provider")
+    provider.complete({"report": "Reviewed"})
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    objective = "Finish the library rollout"
+    target = root / "library" / "objective.md"
+    target.write_text(objective)
+    clarify = flow(root, "agent", "clarify", "--ad-hoc", objective)
+    flow(root, "agent", "review", "brief", "--target", str(target))
+    for prompt in [clarify.stdout, provider.prompt.read_text()]:
+        assert "library-plan.md" in prompt and "library-guide.md" in prompt
+        assert "infra-plan.md" not in prompt and "infra-guide.md" not in prompt
+        assert "objective names library" in prompt
+
+
 def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guidance(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     library, api, infra = (root / member for member in ("library", "api", "infra"))
@@ -1078,7 +1246,9 @@ def test_workspace_gate_excludes_member_workflow_files(workspace_root: Path) -> 
     assert implementation_gate(root, active)["reason"] == "workspace_changed"
 
 
-def test_member_workflow_file_cannot_be_a_workspace_target(workspace_root: Path) -> None:
+def test_member_workflow_file_cannot_be_a_workspace_target(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     records = root / "library" / "changes" / "current" / "CHANGE.md"
     records.parent.mkdir(parents=True)
@@ -1110,7 +1280,24 @@ def test_member_workflow_file_cannot_be_a_workspace_target(workspace_root: Path)
     assert "Member brief" not in implemented.stdout
     assert implementation_gate(root, root / "library" / "tracked")["reason"] == "no_record"
     # A member without an embedded configuration has no workflow records in its checkout.
-    mark_ready(root, "implementation-review", source)
+    provider = StructuredReviewProvider(workspace_root.parent / "test-documentation-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    review = flow(root, "agent", "review", "implementation", "--target", str(source))
+    assert "## Documentation" in review.stdout
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(source),
+        "--review-agent-id",
+        "test-review-session",
+    )
     assert implementation_gate(root, source)["state"] == "QUALITY_GATE_FRESH"
 
 

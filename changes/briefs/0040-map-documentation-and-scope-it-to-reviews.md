@@ -4,9 +4,9 @@ sequence: 40
 slug: map-documentation-and-scope-it-to-reviews
 status: todo
 created_at: 2026-12-11T16:04:29+01:00
-started_at:
+started_at: 2026-12-12T08:24:42+01:00
 finished_at:
-branch:
+branch: more-structured-docs
 project_flavor: python-lib
 contact_surfaces:
   - public_api

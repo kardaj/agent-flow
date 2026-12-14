@@ -32,6 +32,9 @@ OTHER_COMMIT = "2" * 40
 GIT_SCRIPT = """#!/bin/sh
 if [ -f fake-git-error ]; then cat fake-git-error >&2; exit 128; fi
 case "$1 $2" in
+  'rev-parse --absolute-git-dir') echo "$PWD/.git" ;;
+  'symbolic-ref --quiet') echo refs/heads/main ;;
+  'remote '| 'diff --name-only'|'ls-files --others') exit 0 ;;
   'ls-files --stage')
     if [ -f fake-stage-error ]; then cat fake-stage-error >&2; exit 128; fi
     cat fake-git-stages ;;
@@ -61,6 +64,7 @@ class SubmoduleProject:
         git = self.bin / "git"
         git.write_text(GIT_SCRIPT)
         git.chmod(0o755)
+        (root / "fake-git-head").write_text(COMMIT + "\n")
         self.index(root, ["dependency"], {"dependency": COMMIT})
 
     def index(self, root: Path, files: list[str], gitlinks: dict[str, str]) -> None:

@@ -196,6 +196,11 @@ class SubprocessGitAdapter:
         ).stdout
         return findings, bool(ignored)
 
+    def changed_paths(self, base: str) -> list[str]:
+        tracked = self._workspace_entries(["diff", "--name-only", "--no-renames", "-z", base, "--"])
+        new = self._workspace_entries(["ls-files", "--others", "--exclude-standard", "-z"])
+        return sorted(set(tracked + new))
+
     def latest_commit_time(self) -> float:
         return float(self._workspace_result(["log", "-1", "--all", "--format=%ct"]).stdout or 0)
 
