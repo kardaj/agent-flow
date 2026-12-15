@@ -8,7 +8,7 @@ In `agent-flow.config`, quote paths and globs relative to the source checkout ro
 
 ```toml
 [documentation]
-"docs/testing.md" = { role = "standard", labels = ["testing"] }
+"docs/testing.md" = { role = "standard", label = "testing" }
 "examples/*.py" = { role = "usage-example" }
 "vendor/**/*.md" = { exclude = true }
 
@@ -21,7 +21,7 @@ path = "src/routing"
 flavor = "python-lib"
 
 [components.routing.documentation]
-"src/routing/README.md" = { role = "reference", labels = ["architecture", "testing"] }
+"src/routing/README.md" = { role = "reference", label = "architecture" }
 "docs/migrations/routing-*.md" = { role = "plan" }
 ```
 
@@ -29,11 +29,27 @@ A `reference` describes observable behavior in present language. A `standard` se
 
 Reviewers infer which parts are proposed, in progress, delivered or historical from each passage, the implementation, tests and other available evidence. The map has no lifecycle field. The status `mapped` describes classification coverage only. A reference can be drafted before implementation. At signoff its claims must match the final revision. For a partial rollout, document delivered behavior in the maintained reference and keep pending steps and retirement conditions in the plan.
 
-Each label designates canonical guidance for one topic. Unlabeled documents supply context. Explicit obligations in a brief or active migration still apply. An exact entry replaces all matching glob settings in its scope. Matching globs must agree unless an exact entry resolves the conflict. Repository and component scopes are independent.
+Each classified entry accepts one optional `label` naming its primary authority within scope. Omit it for supporting context such as a tutorial. Unknown values, arrays and the plural key are invalid.
 
-Existing `canonical_docs` configurations remain readable before migration. The map shows each registration with its original group labels and a null role. Preserve those labels during migration even if the document describes a plan.
+| Label | Use it for |
+|---|---|
+| `canonical` | General standing guidance, including adopted contributor procedures |
+| `architecture` | Structural constraints or a description of the current system |
+| `testing` | Testing practices and requirements. This also supplies the test-design pass on supported diffs and PRs. |
+| `design` | Product design guidance within the applicable scope |
+| `behavior` | Supported behavior and guarantees, including feature guides that own a contract |
 
-Run `agent-flow agent prompt configure` and follow its instructions to migrate. Convert each legacy `canonical_docs.<id>.paths` list into entries with the group ID as a label. Combine labels for repeated files in the same scope and choose roles by reading the content. Keep `test_review` and `design_review` jobs in their original tables. For example, a web app can map its design guide with a design label and select the same path under `design_review.alignment.docs`. Validate the candidate before replacement. In stealth mode edit the external configuration.
+A guide to running architecture review can own the command’s behavior. Its label is `behavior`. Use `architecture` for the system’s own structure. Standalone architecture review receives every registered canonical path regardless of its primary label. It can discover other relevant sources, including role-only context, while inspecting the repository. Explicit jobs such as a checklist section or design lens apply independently of the primary label.
+
+During clarification and brief review, compare the objective with existing guarantees. For an intentional revision, name the affected callers, the new promise and any transition obligations. Flag accidental contradictions. If the evidence leaves intent unresolved, ask the owner for a product decision before treating either the code or the prose as decisive.
+
+Alignment and change reviews check prescriptions against adopted principles and descriptions against evidence. A reference can describe a violation accurately. Preserve applicable guarantees when correcting the underlying implementation. Check the owner of each rule before copying it into another page. In particular, keep entry points useful by linking to maintained guidance and preserving any unique instructions.
+
+Explicit obligations in a brief or active migration still apply. An exact entry replaces all matching glob settings in its scope. Matching globs must agree unless an exact entry resolves the conflict. Repository and component scopes are independent.
+
+Existing `canonical_docs` configurations remain readable before migration. Each scope uses either legacy groups or the map. Mixing both in one scope fails validation even for distinct paths. Different scopes can migrate independently. The map preserves every group in `rules` with a null role and label. Legacy guidance keeps its standing and jobs until migration.
+
+Run `agent-flow agent prompt configure` and follow its instructions to migrate. Read each registered document and identify the primary authority from evidence of adoption. Preserve scope, standing obligations and test-design activation. For overlapping registrations, keep one entry per scope. Group ambiguous cases and possible losses into one owner decision before replacing that configuration. Keep `test_review` and `design_review` jobs in their original tables. For example, a web app can map its design guide with a design label and select the same path under `design_review.alignment.docs`. Validate the candidate before replacement. In stealth mode edit the external configuration.
 
 Discovery includes Markdown and reStructuredText pages and common source files in `examples`, `example` and `samples` directories. Add an explicit rule for examples elsewhere. An unregistered example is a candidate for classification. When an objective names a component, clarification and brief review include its plans and shared guidance. Packaging metadata changes alone omit usage examples from the candidate set.
 
@@ -41,7 +57,7 @@ Without Git, discovery walks the source checkout, including hidden project direc
 
 ## JSON interfaces
 
-The map returns `entries` and `limitations`. Each entry names a checkout-relative `path`, its `scope` (`repository` or `component:<id>`, for example `component:routing`), `status`, `role`, `labels`, matching `rules` in precedence order, explicit review `jobs` and `selection_reasons` for the supplied change. A legacy registration retains its labels and has a null role until classification. A map error returns a versioned `error` with a code and message and exits nonzero.
+The map returns `entries` and `limitations`. Each entry names a checkout-relative `path`, its `scope` (`repository` or `component:<id>`, for example `component:routing`), `status`, `role`, `label` (string or null), matching `rules` in precedence order, explicit review `jobs` and `selection_reasons` for the supplied change. A map error returns a versioned `error` with a code and message and exits nonzero.
 
 Standalone review groups legacy registrations into one migration finding per configuration. When several scopes need migration, the finding uses repository scope and lists each affected scope alongside its paths. The human report gives one configure command for all mapping repairs.
 
@@ -53,6 +69,8 @@ The standalone agent review returns `schema_version` 1, `status`, `summary` and 
 - `findings` gives the category, scope, location, evidence, next_action and verification for each issue. Use `migration` for legacy groups and `uncategorized` for uncovered files. A `missing-file` finding has a concrete expected target. A `missing-guidance` finding identifies an unanswered question. Use `content` for inaccurate or misplaced material and `needs-sorting` when ambiguity affects a review decision.
 
 ## Reviews
+
+The Python backend behavior author checks applicable `behavior` authorities before editing. Before migration, the author checks scoped legacy candidates against the requested behavior and their contents. A missing or unreadable selected source stops authoring until the evidence is available. An unrelated component’s reference does not block the request. Without registered sources, the author can create the first reference at `docs/behaviors.md`. Link to a rule owned by a guide and report corrections outside the permitted pages. The independent reader assesses only the frozen draft and supplied review material.
 
 When a plan makes compatibility retirement conditional on consumer adoption, check evidence from downstream deployments or usage reports against the stated threshold. If the checkout cannot establish adoption, identify the missing evidence and keep retirement open. Shipping the replacement alone does not establish that consumers have switched.
 
@@ -68,4 +86,4 @@ Configured repository-wide guidance goes to the implementation reviewer even for
 
 From a configured repository, run `agent-flow documentation-review` for the whole repository or `agent-flow agent documentation-review` for JSON. In a workspace, [select a configured member](workspaces.md#clarify-and-implement) first. A valid report exits zero. Inspect `status` for `clean`, `needs work` or `incomplete`. Failure to produce a valid report exits nonzero. Use `--agent`, `--verbose` and `--output` as for alignment review. Standalone review is read-only and grants no implementation gate credit. Group mapping repairs by configuration and verify representative included and unrelated paths.
 
-Implementation review adds an independent documentation pass when documents change or guidance is affected. Codex uses Luna for that pass. The implementation reviewer checks tests. Both passes must be ready on the same snapshot. Use the combined review agent ID for the implementation gate. PR documentation review uses the diff base. All three reviews use [local reference checks](storage-modes.md#checking-documentation-references-in-a-repository), including links from untouched pages. A pre-existing unrelated issue belongs in the standalone assessment.
+Implementation review adds an independent documentation pass when documents change or guidance is affected. Codex uses Luna for that pass. The implementation reviewer checks tests. Both passes must be ready on the same snapshot. The command waits for both results. A provider timeout identifies the failed pass and blocks signoff. Use the combined review agent ID for the implementation gate. PR documentation review uses the diff base. All three reviews use [local reference checks](storage-modes.md#checking-documentation-references-in-a-repository), including links from untouched pages. A pre-existing unrelated issue belongs in the standalone assessment.

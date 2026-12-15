@@ -167,6 +167,11 @@ def review_jobs(
             },
         )
         prompt = path.read_text()
+        if config.documentation and key != "codex-canonical-docs-review":
+            from agent_flow.documentation import authorities
+
+            inputs = [row for row in authorities(config) if row["path"] in documents]
+            context += "\n" + render_template("partials/authority.md.j2", {}) + "\n" + json.dumps(inputs)
         if key == "codex-canonical-docs-review":
             from agent_flow.documentation import affected
 

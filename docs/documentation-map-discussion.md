@@ -1,6 +1,6 @@
 # A documentation map for agent-flow
 
-Historical design discussion. The [documentation map guide](documentation-map.md) records the adopted configuration, migration, commands and reviewer roles.
+Historical design discussion. The adopted map uses one optional primary label and infers transition status from evidence. The [documentation map guide](documentation-map.md) records the adopted configuration, migration and commands. See [Reviews](documentation-map.md#reviews) for current reviewer roles and provider assignments.
 
 ## What goes wrong today
 

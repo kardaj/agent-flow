@@ -913,7 +913,7 @@ def configure_member_with_private_records(member: Path) -> None:
 path="."
 flavor="python-lib"
 [components.lib.documentation]
-"changes/draft.md"={role="standard", labels=["internal"]}
+"changes/draft.md"={role="standard", label="canonical"}
 """)
     (member / "guide.md").write_text("# Guide")
 
@@ -963,7 +963,7 @@ def configure_member_rollout(member: Path) -> None:
     with (member / "agent-flow.config").open("a") as stream:
         stream.write(
             f'\n[documentation]\n"{member.name}-plan.md"={{role="plan"}}\n'
-            f'"{member.name}-guide.md"={{role="standard", labels=["architecture"]}}\n'
+            f'"{member.name}-guide.md"={{role="standard", label="architecture"}}\n'
         )
 
 

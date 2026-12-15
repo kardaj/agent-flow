@@ -572,7 +572,7 @@ def configure_legacy_ui_policies_and_rollout(project: GateProject) -> str:
     with config.open("a") as out:
         out.write("""
 [documentation]
-"ui/policy.md"={role="reference",labels=["architecture"]}
+"ui/policy.md"={role="reference",label="architecture"}
 [components.ui]
 path="ui"
 flavor="web-app"
@@ -587,7 +587,7 @@ docs=["ui/policy.md"]
     common = config.read_text()
     config.write_text(
         common + '[components.ui.canonical_docs.testing]\npaths=["ui/policy.md"]\n'
-        '[components.ui.canonical_docs.compatibility]\npaths=["ui/rollout.md"]\n'
+        '[components.ui.canonical_docs.compatibility]\npaths=["ui/rollout.md", "ui/policy.md"]\n'
     )
     return common
 
@@ -597,9 +597,9 @@ def write_migrated_ui_candidate(candidate: Path, common: str) -> None:
         common
         + """
 [components.ui.documentation]
-"ui/p*.md"={role="standard",labels=["testing"]}
-"ui/*cy.md"={role="standard",labels=["testing"]}
-"ui/rollout.md"={role="plan",labels=["compatibility"]}
+"ui/p*.md"={role="standard",label="testing"}
+"ui/*cy.md"={role="standard",label="testing"}
+"ui/rollout.md"={role="plan",label="canonical"}
 "ui/widget.py"={role="usage-example"}
 "ui/v*.md"={exclude=true}
 """
@@ -614,10 +614,10 @@ def test_documentation_migration_preserves_scoped_jobs_and_storage(tmp_path: Pat
     before = project.json("agent", "docs", "map")["entries"]
     rollout = next(r for r in before if r["path"] == "ui/rollout.md")
     prompt = project.run("agent", "prompt", "configure").stdout
-    assert "Preserve existing labels even when the role is `plan`" in prompt
+    assert "Group ambiguous registrations" in prompt
     assert "Use no labels on plans" not in prompt
     legacy = next(r for r in before if r["scope"] == "component:ui" and r["path"] == "ui/policy.md")
-    assert legacy["labels"] == ["testing"]
+    assert legacy["label"] is None and legacy["rules"] == ["canonical_docs.testing", "canonical_docs.compatibility"]
     old = config.read_bytes()
     candidate = tmp_path / "candidate.toml"
     candidate.write_text(common + '[components.ui.documentation]\n"../invalid.md"={role="plan"}\n')
@@ -629,14 +629,29 @@ def test_documentation_migration_preserves_scoped_jobs_and_storage(tmp_path: Pat
     rows = project.json("agent", "docs", "map")["entries"]
     assert project.json("agent", "docs", "map")["entries"] == rows
     assert len(rows) == 5
-    assert rows[0]["scope"] == "repository" and rows[0]["labels"] == ["architecture"]
+    assert rows[0]["scope"] == "repository" and rows[0]["label"] == "architecture"
     assert rows[1]["jobs"] == legacy["jobs"] == ["test checklist: Cases", "design alignment"]
-    assert rows[1]["labels"] == ["testing"] and len(rows[1]["rules"]) == 2
-    assert rows[2]["role"] == "plan" and rows[2]["labels"] == rollout["labels"] == ["compatibility"]
+    assert rows[1]["label"] == "testing" and len(rows[1]["rules"]) == 2
+    assert rows[2]["role"] == "plan" and rows[2]["label"] == "canonical"
+    assert rollout["label"] is None and rollout["rules"] == ["canonical_docs.compatibility"]
     assert rows[2]["scope"] == rollout["scope"] == "component:ui"
     assert rows[3]["status"] == "excluded"
-    assert rows[4]["role"] == "usage-example" and rows[4]["labels"] == []
+    assert rows[4]["role"] == "usage-example" and rows[4]["label"] is None
     assert not project.json("agent", "docs", "map")["limitations"]
+    for command in ("alignment-review", "review-docs", "implement", "testing-review"):
+        prompt = project.run("agent", "prompt", command).stdout
+        assert '"label": "testing"' in prompt and '"label": "architecture"' in prompt
+        assert "test checklist: Cases" in prompt
+        if command == "testing-review":
+            assert "Prioritize testing standards" in prompt
+        elif command == "review-docs":
+            assert "Do not use implementation, tests, Git diffs" in prompt
+            assert "tests and active migrations" not in prompt
+            assert "Follow other relevant sources" not in prompt
+            assert prompt.strip() in project.run("agent", "prompt", "alignment-review").stdout
+        else:
+            assert "An accurate description can expose an implementation violation" in prompt
+            assert "tests and active migrations" in prompt
     if mode == "stealth":
         assert not config.is_relative_to(project.source)
         assert not Path(project.paths["briefs"]).is_relative_to(project.source)
@@ -652,9 +667,9 @@ def test_installed_configuration_prompts_explain_best_effort_sync_and_preview(tm
         assert "best-effort" in result.stdout
         assert "0.2.0" in result.stdout
         assert "[canonical_docs.testing]" in result.stdout
-        assert "Merge old group IDs as labels per path within scope" in result.stdout
+        assert "Choose one primary label" in result.stdout
         assert "docs map --changed PATH" in result.stdout
-        assert "Preserve the testing label, checklist and design lens jobs" in result.stdout
+        assert "Preserve test-design activation, checklists and design lens jobs" in result.stdout
         assert "select the per-scenario heading with `checklist_section`" in result.stdout
         assert "keep the full guide as canonical testing guidance" in result.stdout
 

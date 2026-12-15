@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import subprocess
 import sys
 import tomllib
@@ -134,6 +135,112 @@ def add_documentation_rules(root: Path, rules: str) -> None:
         out.write("\n" + rules)
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        'label="testing"',
+        'role="invalid"',
+        'role="guide",label="feature"',
+        'role="guide",label=["testing"]',
+        'role="guide",label=false',
+        'role="guide",labels=["testing"]',
+        'role="guide",label="testing",labels=["testing"]',
+        'exclude=true,role="standard",label="testing"',
+        'exclude=true,role="guide"',
+    ],
+)
+def test_invalid_primary_authority(review_project: Path, rule: str) -> None:
+    root = review_project
+    (root / "sdk").mkdir()
+    config = root / "agent-flow.config"
+    original = config.read_bytes()
+    for prefix, scope in [
+        ("", "documentation"),
+        ('[components.sdk]\npath="sdk"\nflavor="python-lib"\n', "components.sdk.documentation"),
+    ]:
+        candidate = root / "candidate.toml"
+        candidate.write_text(config.read_text() + f'\n{prefix}[{scope}]\n"policy.md"={{{rule}}}\n')
+        result = invoke(root, "agent", "validate", "config", "--intended", str(candidate))
+        assert not json.loads(result.stdout)["ok"]
+        assert scope in result.stdout and "policy.md" in result.stdout
+        assert config.read_bytes() == original
+
+
+@pytest.mark.parametrize("legacy_path", ["sdk/guide.md", "sdk/other.md"])
+@pytest.mark.parametrize("component", [False, True])
+def test_same_scope_rejects_mixed_authority_formats(review_project: Path, component: bool, legacy_path: str) -> None:
+    root = review_project
+    (root / "sdk").mkdir()
+    (root / legacy_path).touch()
+    (root / "sdk/guide.md").touch()
+    prefix = "components.sdk." if component else ""
+    if component:
+        add_documentation_rules(root, '[components.sdk]\npath="sdk"\nflavor="python-lib"')
+    add_documentation_rules(
+        root,
+        f'[{prefix}canonical_docs.api]\npaths=["{legacy_path}"]\n[{prefix}documentation]\n"sdk/guide.md"={{role="guide"}}',
+    )
+    result = invoke(root, "agent", "docs", "map")
+    assert result.returncode != 0
+    error = json.loads(result.stdout)["error"]
+    assert f"{prefix}documentation" in error["message"] and "canonical_docs" in error["message"]
+
+
+def register_sdk_behavior(config: Path, component: bool) -> None:
+    import tomlkit
+
+    data = tomlkit.parse(config.read_text())
+    owner = data["components"]["sdk"] if component else data
+    owner["documentation"]["sdk/c.md"]["label"] = "behavior"
+    config.write_text(tomlkit.dumps(data))
+
+
+@pytest.mark.parametrize("component", [False, True])
+def test_primary_authority_preserves_architecture_prompt(review_project: Path, component: bool) -> None:
+    root = review_project
+    (root / "sdk").mkdir()
+    table = "[documentation]"
+    if component:
+        table = '[components.sdk]\npath="sdk"\nflavor="python-lib"\n[components.sdk.documentation]'
+    for letter in "abc":
+        (root / f"sdk/{letter}.md").touch()
+    add_documentation_rules(
+        root,
+        table
+        + """
+"sdk/a.md"={role="standard",label="architecture"}
+"sdk/b.md"={role="standard",label="testing"}
+"sdk/c.md"={role="reference",label="architecture"}
+""",
+    )
+
+    def prompt(mode: str) -> str:
+        result = invoke(root, "agent", "prompt", mode)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    before = prompt("architecture-review")
+    assert all(f"sdk/{letter}.md" in before for letter in "abc")
+    for mode in ("alignment-review", "review"):
+        assert '"role": "reference", "label": "architecture"' in prompt(mode)
+    register_sdk_behavior(root / "agent-flow.config", component)
+    assert prompt("architecture-review") == before
+    for mode in ("alignment-review", "review"):
+        changed = prompt(mode)
+        assert '"role": "reference", "label": "behavior"' in changed
+        assert '"role": "reference", "label": "architecture"' not in changed
+    # Role-only context remains discoverable in the map without registering
+    # another canonical source in the standalone assessment.
+    (root / "sdk/context.md").touch()
+    add_documentation_rules(root, '"sdk/context.md"={role="guide"}')
+    assert prompt("architecture-review") == before
+    testing = prompt("testing-review")
+    assert "Prioritize testing standards" in testing and '"label": "testing"' in testing
+    entries = json.loads(invoke(root, "agent", "docs", "map").stdout)["entries"]
+    assert all("labels" not in entry for entry in entries)
+    assert [entry["label"] for entry in entries] == ["architecture", "testing", "behavior", None]
+
+
 def configure_documentation_provider(root: Path, tools: Path, rule: str) -> None:
     add_documentation_rules(
         root,
@@ -157,7 +264,7 @@ def test_documentation_before_diff_selects_named_module_and_its_migrations(revie
         root,
         '[canonical_docs.shared]\npaths=["shared.md"]'
         if legacy
-        else '[documentation]\n"shared.md"={role="standard",labels=["shared"]}',
+        else '[documentation]\n"shared.md"={role="standard",label="canonical"}',
     )
     for name in ("routing", "other"):
         (root / name).mkdir()
@@ -184,12 +291,14 @@ flavor="python-lib"
     review = invoke(root, "agent", "review", "brief", "--target", str(target))
     assert review.returncode == 0, review.stderr
     for prompt in [clarify.stdout, (root / "provider-prompt").read_text()]:
+        assert "Distinguish an intentional contract revision from an accidental contradiction" in prompt
+        assert "surface unresolved decisions" in prompt
         assert "routing/migration.md" in prompt
         assert "other/migration.md" not in prompt
         assert "shared.md" in prompt
         assert '"scope": "component:routing"' in prompt
         if legacy:
-            assert '"role": null, "labels": ["compatibility"]' in prompt
+            assert '"role": null, "label": null' in prompt
 
 
 def test_documentation_discovers_unmapped_examples_and_groups_only_configuration_repairs(review_project: Path) -> None:
@@ -281,7 +390,7 @@ def label_architecture_policy(config: Path) -> None:
     import tomlkit
 
     data = tomlkit.parse(config.read_text())
-    data["documentation"]["docs/policy.md"]["labels"] = ["architecture"]
+    data["documentation"]["docs/policy.md"]["label"] = "architecture"
     config.write_text(tomlkit.dumps(data))
 
 
@@ -414,13 +523,13 @@ def test_documentation_identical_globs_coalesce_within_each_scope(review_project
         root,
         """
 [documentation]
-"routing/*.md" = {role="reference", labels=["feature"]}
-"routing/g*.md" = {role="reference", labels=["feature"]}
+"routing/*.md" = {role="reference", label="behavior"}
+"routing/g*.md" = {role="reference", label="behavior"}
 [components.routing]
 path="routing"
 flavor="python-lib"
 [components.routing.documentation]
-"routing/guide.md" = {role="standard", labels=["architecture"]}
+"routing/guide.md" = {role="standard", label="architecture"}
 """,
     )
     for args in [(), ("--changed", "routing/service.py")]:
@@ -428,9 +537,9 @@ flavor="python-lib"
         assert result.returncode == 0, result.stderr
         shared, local = json.loads(result.stdout)["entries"]
         assert shared["path"] == local["path"] == "routing/guide.md"
-        assert shared["scope"] == "repository" and shared["labels"] == ["feature"]
+        assert shared["scope"] == "repository" and shared["label"] == "behavior"
         assert shared["rules"] == ["routing/*.md", "routing/g*.md"]
-        assert local["scope"] == "component:routing" and local["labels"] == ["architecture"]
+        assert local["scope"] == "component:routing" and local["label"] == "architecture"
         assert local["rules"] == ["routing/guide.md"]
 
 
@@ -453,7 +562,7 @@ def test_shared_change_selects_documented_migrations_without_leaking_component_l
         root,
         """
 [documentation]
-"contract.md"={role="reference",labels=["shared_rules"]}
+"contract.md"={role="reference",label="behavior"}
 [components.routing]
 path="routing"
 flavor="python-lib"
@@ -464,7 +573,7 @@ flavor="python-lib"
 path="other"
 flavor="python-lib"
 [components.other.documentation]
-"contract.md"={role="standard",labels=["sibling_only"]}
+"contract.md"={role="standard",label="design"}
 "plans/other.md"={role="plan"}
 """,
     )
@@ -473,7 +582,7 @@ flavor="python-lib"
     (root / "shared/truck.py").write_text("projection = 2")
     prompt = invoke(root, "agent", "prompt", "review")
     assert prompt.returncode == 0, prompt.stderr
-    assert "shared_rules" in prompt.stdout and "sibling_only" not in prompt.stdout
+    assert '"label": "behavior"' in prompt.stdout and '"label": "design"' not in prompt.stdout
     result = invoke(root, "agent", "docs", "map", "--changed", "shared/truck.py")
     entries = json.loads(result.stdout)["entries"]
     assert {row["path"] for row in entries} == {"contract.md", "plans/architecture.md", "plans/vehicle.md"}
@@ -493,14 +602,14 @@ def test_documentation_map_overrides_and_scoped_selection(review_project: Path) 
         root,
         """
 [documentation]
-"features/*.md" = { role="reference", labels=["feature"] }
+"features/*.md" = { role="reference", label="behavior" }
 "features/upcoming.md" = { role="plan" }
 "vendor/**" = { exclude=true }
 [components.routing]
 path="routing"
 flavor="python-lib"
 [components.routing.documentation]
-"routing/README.md" = { role="reference", labels=["architecture","testing"] }
+"routing/README.md" = { role="reference", label="architecture" }
 [components.other]
 path="other"
 flavor="python-lib"
@@ -511,8 +620,8 @@ flavor="python-lib"
     result = invoke(root, "agent", "docs", "map")
     assert result.returncode == 0, result.stdout + result.stderr
     entries = {r["path"]: r for r in json.loads(result.stdout)["entries"]}
-    assert entries["features/upcoming.md"]["labels"] == []
-    assert entries["features/README.md"]["labels"] == ["feature"]
+    assert entries["features/upcoming.md"]["label"] is None
+    assert entries["features/README.md"]["label"] == "behavior"
     assert entries["other/README.md"]["scope"] == "component:other"
     assert entries["routing/README.md"]["scope"] == "component:routing"
     result = invoke(root, "agent", "docs", "map", "--changed", "routing/test.py")
@@ -547,11 +656,57 @@ def test_documentation_review_distinguishes_coverage_from_provider_failure(
     assert json.loads(failed.stdout)["error"]["code"] == "documentation_review_failed"
 
 
+@pytest.mark.parametrize("uninspected", [[], ["setup.md"]])
+def test_inspected_ambiguity_is_distinct_from_missing_guidance_content_and_coverage(
+    review_project: Path, uninspected: list[str]
+) -> None:
+    root = review_project
+    (root / "rollout.md").write_text("Use v2 for migrated customers. Migration may begin next month.")
+    (root / "guide.md").write_text("Use Python 3.9.")
+    (root / "setup.md").write_text("Install the package.")
+    (root / ".python-version").write_text("3.12")
+    add_documentation_rules(root, '[documentation]\n"*.md"={role="guide"}\n"rollout.md"={role="plan"}')
+    issues = [
+        ("needs-sorting", "rollout.md", "It is unclear whether v2 applies now.", "Identify migrated customers"),
+        ("missing-guidance", "rollout.md", "No retirement condition for v1.", "Ask the rollout owner"),
+        ("content", "guide.md", "The runtime is 3.12.", "Update the version"),
+    ]
+    findings = [
+        {
+            "category": category,
+            "scope": "repository",
+            "location": path,
+            "evidence": evidence,
+            "next_action": action,
+            "verification": f"Recheck {path} against the release requirements",
+        }
+        for category, path, evidence, action in issues
+    ]
+    write_alignment_events(
+        root, {"summary": "Rollout review", "findings": findings, "limitations": [], "uninspected": uninspected}
+    )
+    result = invoke(root, "agent", "documentation-review")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["status"] == ("incomplete" if uninspected else "needs work")
+    assert report["findings"] == findings
+    assert report["limitations"] == (["Uninspected: setup.md"] if uninspected else [])
+    assert {row["path"]: row["status"] for row in report["coverage"]} == {
+        "rollout.md": "mapped",
+        "guide.md": "mapped",
+        "setup.md": "uninspected" if uninspected else "mapped",
+    }
+    human = invoke(root, "documentation-review")
+    assert human.returncode == 0, human.stderr
+    assert "rollout.md (needs-sorting)" in human.stdout and "rollout.md (missing-guidance)" in human.stdout
+    assert "guide.md (content)" in human.stdout and "agent-flow agent prompt configure" not in human.stdout
+
+
 def test_conflicting_globs_identify_scope_and_exact_exception_resolves_conflict(review_project: Path) -> None:
     root = review_project
     (root / "guide.md").write_text("# Instructions")
     with (root / "agent-flow.config").open("a") as out:
-        out.write('[documentation]\n"*.md"={role="reference"}\n"g*.md"={role="plan"}\n')
+        out.write('[documentation]\n"*.md"={role="standard",label="testing"}\n"g*.md"={role="plan"}\n')
     failed = invoke(root, "agent", "docs", "map")
     assert failed.returncode != 0
     message = json.loads(failed.stdout)["error"]["message"]
@@ -559,7 +714,11 @@ def test_conflicting_globs_identify_scope_and_exact_exception_resolves_conflict(
     add_documentation_rules(root, '"guide.md"={exclude=true}\n')
     result = invoke(root, "agent", "docs", "map")
     assert result.returncode == 0
-    assert [row["status"] for row in json.loads(result.stdout)["entries"] if row["path"] == "guide.md"] == ["excluded"]
+    [excluded] = [row for row in json.loads(result.stdout)["entries"] if row["path"] == "guide.md"]
+    assert excluded["status"] == "excluded"
+    assert excluded["label"] is None and excluded["role"] is None
+    alignment = invoke(root, "agent", "alignment-review")
+    assert alignment.returncode != 0 and "requires canonical guidance" in alignment.stderr
 
 
 @pytest.mark.parametrize("path", ["guide.md", "external/guide.txt"])
@@ -686,7 +845,7 @@ def test_documentation_rollout_reports_only_the_missing_delivered_rule(review_pr
     )
     (root / "api.md").write_text("# Versions\nAccept v1 and v2.")
     add_documentation_rules(
-        root, '[documentation]\n"rollout.md"={role="plan"}\n"api.md"={role="reference",labels=["api"]}'
+        root, '[documentation]\n"rollout.md"={role="plan"}\n"api.md"={role="reference",label="behavior"}'
     )
     gap = {
         "category": "missing-guidance",
@@ -792,7 +951,7 @@ def test_implementation_requires_both_passes_on_same_checkout(
     verdict = failure if failure in ("blocked", "needs work") else "ready"
     provider.complete({"readiness": verdict, "report": "Test assessment"}, returncode=7 if failure == "provider" else 0)
     provider.complete_documentation({"incomplete": "incomplete", "unspecified": None}.get(failure, "complete"), verdict)
-    configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",labels=["architecture"]}')
+    configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",label="architecture"}')
     (root / ".gitignore").write_text("changes/current/")
     (root / "README.md").write_text("# Contract")
     target = make_target(root)
@@ -837,6 +996,70 @@ def test_implementation_requires_both_passes_on_same_checkout(
     assert (mark.returncode == 0) == (failure == "none"), mark.stderr
 
 
+@pytest.mark.parametrize("delayed,other", [("implementation", "documentation"), ("documentation", "implementation")])
+@pytest.mark.parametrize("outcome", ["ready", "timeout"])
+def test_combined_review_waits_for_required_pass(
+    tmp_path: Path, isolated_git_config, delayed: str, other: str, outcome: str
+) -> None:
+    from fakes import StructuredReviewProvider
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    provider = StructuredReviewProvider(tmp_path / "tools")
+    provider.complete({"readiness": "ready", "report": "Checked"})
+    provider.complete_documentation()
+    configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",label="behavior"}')
+    (root / ".gitignore").write_text("changes/current/")
+    (root / "README.md").write_text("# Contract")
+    target = make_target(root)
+    hold = provider.directory / f"hold-{delayed}"
+    replied = provider.directory / "replied"
+    os.mkfifo(hold)
+    os.mkfifo(replied)
+    receipt = root / "changes/current/documentation-pass.json"
+    gate = ("--gate", "implementation-review", "--target", str(target))
+
+    def mark():
+        return invoke(root, "agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-review-session")
+
+    output = tmp_path / "combined.log"
+    with hold.open("r+b", buffering=0) as release, replied.open("r+b", buffering=0) as signal:
+        with (
+            output.open("w") as log,
+            subprocess.Popen(
+                ["agent-flow", "agent", "review", "implementation", "--target", str(target)],
+                cwd=root,
+                stdout=log,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as process,
+        ):
+            try:
+                assert select.select([signal], [], [], 15)[0]
+                assert signal.readline().strip() == other.encode()
+                assert process.poll() is None
+                assert json.loads(receipt.read_text()) == {"required": True}
+                pending = mark()
+                assert pending.returncode != 0 and "Missing or stale combined verdict" in pending.stderr
+                assert "## Readiness" not in output.read_text()
+            finally:
+                release.write(f"{outcome}\n".encode())
+            _, stderr = process.communicate(timeout=15)
+    if outcome == "timeout":
+        assert process.returncode != 0 and delayed in stderr and "retry" in stderr
+        assert "## Readiness" not in output.read_text()
+        assert json.loads(receipt.read_text()) == {"required": True}
+        assert mark().returncode != 0
+    else:
+        assert process.returncode == 0, stderr
+        assert output.read_text().strip().endswith("Review agent ID: test-review-session\n## Readiness\nready")
+        completed = mark()
+        assert completed.returncode == 0, completed.stderr
+        status = invoke(root, "agent", "gate", "status", *gate)
+        assert json.loads(status.stdout)["state"] == "QUALITY_GATE_FRESH"
+
+
 def test_map_selects_unmapped_checklist_only_in_its_component(review_project: Path) -> None:
     root = review_project
     (root / "scheduler").mkdir()
@@ -857,7 +1080,7 @@ checklist_section="Test cases"
     assert result.returncode == 0, result.stderr
     (entry,) = json.loads(result.stdout)["entries"]
     assert entry["path"] == "rules.md" and entry["scope"] == "component:scheduler"
-    assert entry["status"] == "unmapped" and entry["labels"] == [] and entry["role"] is None
+    assert entry["status"] == "unmapped" and entry["label"] is None and entry["role"] is None
     assert entry["jobs"] == ["test checklist: Test cases"]
     assert entry["selection_reasons"] == [f"{changed}: component:scheduler via test checklist: Test cases"]
     other = invoke(root, "agent", "docs", "map", "--changed", "routing/test_routes.py")
@@ -875,7 +1098,7 @@ def test_map_selects_migrations_module_and_examples_by_change(review_project: Pa
         root,
         """
 [documentation]
-"scheduler/**/README.md" = {role="reference",labels=["architecture"]}
+"scheduler/**/README.md" = {role="reference",label="architecture"}
 "usage.py" = {role="usage-example"}
 "guide.md" = {role="standard"}
 [components.scheduler]
@@ -1049,7 +1272,7 @@ def test_documentation_change_pass_uses_code_and_incoming_link_evidence(
         provider.directory,
         """
 "example.py"={role="usage-example"}
-"policy.md"={role="standard", labels=["architecture"]}
+"policy.md"={role="standard", label="architecture"}
 "client/README.md"={role="reference"}
 """,
     )

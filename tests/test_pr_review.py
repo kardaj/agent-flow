@@ -488,7 +488,7 @@ def test_documentation_diff_prompt_selects_examples_and_incoming_references(tmp_
     git("init", "-q")
     (root / "agent-flow.config").write_text(
         '[documentation]\n"example.py"={role="usage-example"}\n"rollout.md"={role="plan"}\n'
-        '"policy.md"={role="standard",labels=["architecture"]}\n"vendor.md"={exclude=true}\n'
+        '"policy.md"={role="standard",label="architecture"}\n"vendor.md"={exclude=true}\n'
     )
     (root / "rollout.md").write_text("# Loader compatibility")
     (root / "policy.md").write_text("# Architecture")
@@ -515,11 +515,20 @@ def test_documentation_diff_prompt_selects_examples_and_incoming_references(tmp_
         assert "example.py" not in prompt
     elif change == "loader.py":
         assert sorted(inputs) == ["example.py", "policy.md", "rollout.md"]
-        assert '"role": "usage-example", "labels": []' in prompt
-        assert '"role": "plan", "labels": []' in prompt
+        assert '"role": "usage-example", "label": null' in prompt
+        assert '"role": "plan", "label": null' in prompt
         assert "example.py" in prompt and "loader.py: repository guidance" in prompt
     else:
         assert "guide.md#old" in prompt and "missing heading" in prompt
+
+
+def register_testing_guide(repo: Path, *, mapped: bool) -> None:
+    with (repo / "agent-flow.config").open("a") as stream:
+        if mapped:
+            stream.write('[documentation]\n"guide.md"={role="standard", label="testing"}\n')
+        else:
+            stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
+    (repo / "guide.md").write_text("Feature testing rules")
 
 
 @pytest.mark.parametrize("selection", ["working", "workspace", "external", "registered"])
@@ -565,9 +574,7 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
         catalog.parent.mkdir()
         catalog.write_text('schema_version = 1\n[repos."example/other"]\ntrunk = "main"\n')
         monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
-        with (repo / "agent-flow.config").open("a") as stream:
-            stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
-        (repo / "guide.md").write_text("Feature testing rules")
+        register_testing_guide(repo, mapped=selection == "workspace")
         if selection == "external":
             external = tmp_path / "external.config"
             (repo / "agent-flow.config").rename(external)
@@ -886,6 +893,8 @@ def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
     [
         ("python-lib", False, False, "none"),
         ("python-backend", False, False, "canonical"),
+        ("python-lib", False, False, "mapped-architecture"),
+        ("python-lib", False, False, "mapped-behavior"),
         ("python-lib", True, False, "none"),
         ("python-backend", False, True, "both"),
         ("python-lib", False, True, "checklist"),
@@ -977,8 +986,14 @@ if "diff" in sys.argv:
 if "ls-files" in sys.argv and "--cached" in sys.argv:
     sys.stdout.write("".join(p.name+"\\0" for p in Path.cwd().iterdir() if p.is_file()))
 if "checkout" in sys.argv:
-    Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
+    Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n')
     with Path("agent-flow.config").open("a") as out:
+        if os.environ["GUIDANCE"].startswith("mapped-"):
+            Path("README.md").write_text("# Library")
+            label = os.environ["GUIDANCE"].removeprefix("mapped-")
+            out.write('[documentation]\\n"README.md"={role="reference", label="' + label + '"}\\n"guide.md"={role="standard", label="testing"}')
+        else:
+            out.write('[canonical_docs.library]\\npaths = ["README.md"]')
         if os.environ["GUIDANCE"] in ("canonical", "both", "distinct"):
             out.write('\\n[canonical_docs.testing]\\npaths = ["guide.md", "tests.md"]')
         if os.environ["GUIDANCE"] == "distinct":
@@ -1001,7 +1016,16 @@ if mode == "preview" and "TEST_LIVE_HEAD" in os.environ:
     os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[os.environ["GUIDANCE"]]
+    guidance = os.environ["GUIDANCE"]
+    if guidance.startswith("mapped-"):
+        test_docs = "guide.md"
+        if key == "codex-canonical-docs-review":
+            prompt = Path(".github/prompts/canonical-docs-review-prompt.md").read_text()
+            label = {"mapped-architecture": "architecture", "mapped-behavior": "behavior"}[guidance]
+            assert '"role": "reference", "label": "' + label + '"' in prompt
+            assert "README.md" in prompt
+    else:
+        test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[guidance]
     docs = "README.md" + ("\\n" + test_docs if test_docs else "")
     assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":

@@ -274,7 +274,13 @@ class StructuredReviewProvider:
                 "fi\n"
                 'if [ -f "$dir/change" ]; then cp "$dir/change" "$(cat "$dir/change-path")" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
+                "pass=implementation\n"
+                'if [ "$events" = "$dir/documentation.jsonl" ]; then pass=documentation; fi\n'
+                'if [ -p "$dir/hold-$pass" ]; then read -r outcome < "$dir/hold-$pass";\n'
+                '  if [ "$outcome" = timeout ]; then echo "provider timed out" >&2; exit 124; fi\n'
+                "fi\n"
                 'cat "$events"\n'
+                'if [ -p "$dir/replied" ]; then echo "$pass" > "$dir/replied"; fi\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
                 'exit "$(cat "$status_file")"\n'
             )

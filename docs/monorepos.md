@@ -20,8 +20,8 @@ path = "cli"
 flavor = "python-cli"
 
 [components.cli.documentation]
-"cli/ARCHITECTURE.md" = { role = "reference", labels = ["architecture"] }
-"cli/TESTING.md" = { role = "standard", labels = ["testing"] }
+"cli/ARCHITECTURE.md" = { role = "reference", label = "architecture" }
+"cli/TESTING.md" = { role = "standard", label = "testing" }
 
 [components.cli.test_review]
 checklist_path = "cli/TESTING.md"

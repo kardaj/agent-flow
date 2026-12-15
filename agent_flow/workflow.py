@@ -236,6 +236,24 @@ def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list
 
 
 def _document_context(config: ProjectConfig, mode: str, context: dict[str, Any], objective: str) -> None:
+    from agent_flow.documentation import authorities
+
+    if mode in {"alignment-review", "review-docs", "implement"} or (config.workspace and mode == "review"):
+        if config.workspace:
+            context["documentation_entries"] = json.dumps(
+                {
+                    m.member.name: [
+                        r
+                        for r in authorities(m.config, include_jobs=mode != "review-docs")
+                        if not m.owns_workflow_path(r["path"])
+                    ]
+                    for m in config.workspace.members
+                    if m.config
+                }
+            )
+        elif entries := authorities(config, include_jobs=mode != "review-docs"):
+            context["documentation_entries"] = json.dumps(entries)
+        return
     if config.workspace and mode in {"review-brief", "clarify"} and objective:
         from agent_flow.documentation import workspace_objective_entries
 
@@ -296,10 +314,15 @@ def render_prompt(
         return render_template("prompts/review-behaviors.md.j2", {})
     if mode == "behaviors":
         from agent_flow.behaviors import record_directory
+        from agent_flow.documentation import objective_entries
 
         return render_template(
             "prompts/behaviors.md.j2",
-            {"agent_cli": agent_command(config.paths), "record_directory": record_directory(config.paths)},
+            {
+                "agent_cli": agent_command(config.paths),
+                "record_directory": record_directory(config.paths),
+                "behavior_sources": objective_entries(config, objective, behavior_only=True),
+            },
         )
     if mode in {"testing-review", "architecture-review"}:
         from agent_flow.practice_review import KINDS, render_review_prompt
@@ -322,10 +345,9 @@ def render_prompt(
     _document_context(config, mode, context, objective)
     prompt = render_template(f"prompts/{mode}.md.j2", context)
     if "documentation_entries" in context:
-        prompt += (
-            "\nUse the objective, module boundaries, links, tests and active migrations to refine this documentation inventory. Read relevant sections and explain selection. Only labeled entries supply standing guidance.\n"
-            + context["documentation_entries"]
-        )
+        if mode != "review-docs":
+            prompt += "\n" + render_template("partials/authority.md.j2", {})
+        prompt += "\n" + context["documentation_entries"]
     return prompt + _prompt_scope(config, mode, context)
 
 
@@ -1228,7 +1250,7 @@ def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> di
     ):
         raise ValueError(
             "alignment-review requires canonical guidance. Add a label to a document under [documentation] "
-            'or [components.<name>.documentation], for example labels = ["architecture"].'
+            'or [components.<name>.documentation], for example label = "architecture".'
         )
     return _review_plan(config, "alignment-review", agent)
 

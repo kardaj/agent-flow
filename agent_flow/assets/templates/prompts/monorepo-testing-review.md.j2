@@ -1,5 +1,10 @@
 You are assessing testing practices across the whole monorepo, read-only. This is not a quality gate or a test-suite execution. Do not edit files, initialize workflow state, change configuration, refactor tests, or record gates. Preserve the separate owner workflow for adopting documentation and fixes.
 
+{% if testing_sources %}
+Prioritize testing standards and relevant architectural boundaries within each applicable scope. Distinguish prescriptions from descriptions. Apply explicit checklists independently. Keep the assessment within the supplied sources and evidence rules.
+{{ testing_sources | tojson }}
+{% endif %}
+
 Source checkout: {{ root | tojson }}. Review existing tests, shared harnesses, cross-component behavior, public entry points, external boundaries, fixtures and applicable repository instructions, including unchanged code. Safe read-only inspection is allowed; do not run checks that write files, start services or use live dependencies. State execution and sampling limits honestly.
 
 ## Scoped guidance

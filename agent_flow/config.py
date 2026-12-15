@@ -1029,7 +1029,7 @@ def config_help() -> dict[str, Any]:
                     "path": "required existing source-relative package directory; '.' is valid",
                     "flavor": sorted(FLAVOR_SURFACES),
                     "canonical_docs.<doc_id>.paths": "legacy source-relative documentation paths",
-                    "documentation": "scoped path and glob rules with roles, optional labels or exclusions",
+                    "documentation": "scoped path and glob rules with roles, one optional label or an exclusion",
                     "test_review.checklist_path": "required source-relative Markdown path when a component checklist is configured",
                     "test_review.checklist_section": "optional checklist heading",
                 },
@@ -1165,13 +1165,13 @@ def config_help() -> dict[str, Any]:
             {
                 "table": "documentation",
                 "fields": {
-                    "<quoted checkout-relative path or glob>": '{ role = "reference", labels = ["architecture"] } or { exclude = true }'
+                    "<quoted checkout-relative path or glob>": '{ role = "reference", label = "architecture" } or { exclude = true }'
                 },
-                "use": "Root or components.<id>.documentation. Exact entries replace globs. Labels designate canonical guidance. Roles: guide, reference, usage-example, standard, record, index, plan.",
+                "use": "Root or components.<id>.documentation. Exact entries replace globs. Choose one primary label (canonical, architecture, testing, design, behavior) for standing authority. Omit it for context. Roles: guide, reference, usage-example, standard, record, index, plan.",
             },
             {
                 "table": "canonical_docs.<id>",
-                "use": "Legacy input. Configure migrates each group to a label under documentation.",
+                "use": "Legacy input. Configure reviews each path in scope and preserves obligations and jobs. Resolve ambiguous authority before replacement.",
                 "fields": {
                     "paths": "list of project-relative documentation paths",
                 },

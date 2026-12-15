@@ -15,6 +15,7 @@ from agent_flow.doc_refs import DOC_TYPES, _checkout_files, validate_docs
 from agent_flow.models import ComponentConfig, ProjectConfig, ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
 
+LABELS = {"canonical", "architecture", "testing", "design", "behavior"}
 ROLES = {"reference", "guide", "plan", "standard", "usage-example", "index", "record"}
 Row = dict[str, Any]
 
@@ -31,15 +32,14 @@ def validate_rule(root: Path, pattern: str, rule: Row, key: str) -> None:
     if str(Path(pattern)) != pattern or pattern == "." or not isinstance(rule, dict):
         raise ConfigError(key, f"Invalid {key} entry {pattern!r}")
     if rule.get("exclude") is not True or len(rule) != 1:
-        labels = rule.get("labels", [])
+        label = rule.get("label")
         if (
-            rule.keys() - {"role", "labels"}
+            rule.keys() - {"role", "label"}
             or not isinstance(rule.get("role"), str)
             or rule["role"] not in ROLES
-            or not isinstance(labels, list)
-            or any(not isinstance(x, str) or not x.strip() for x in labels)
+            or ("label" in rule and (not isinstance(label, str) or label not in LABELS))
         ):
-            raise ConfigError(key, f"Invalid {key} role, labels or exclusion for {pattern}")
+            raise ConfigError(key, f"Invalid {key} role, label or exclusion for {pattern}")
 
 
 def review_jobs(owner: ProjectConfig | ComponentConfig) -> dict[str, list[str]]:
@@ -82,14 +82,11 @@ def resolve(root: Path, data: Row, scope: str) -> dict[str, Row]:
     for path, patterns in sorted(matches.items()):
         winner = path if path in patterns else patterns[0]
         rule = rules[winner]
-        if (
-            path not in patterns
-            and len({(rules[p].get("role"), frozenset(rules[p].get("labels", []))) for p in patterns}) > 1
-        ):
+        if path not in patterns and len({(rules[p].get("role"), rules[p].get("label")) for p in patterns}) > 1:
             raise ConfigError(key, f"Conflicting {key} mappings for {path}: {patterns}")
         result[path] = {
             "role": rule.get("role"),
-            "labels": list(dict.fromkeys(rule.get("labels", []))),
+            "label": rule.get("label"),
             "status": "excluded" if rule.get("exclude") else "mapped",
             "rules": [winner, *[p for p in patterns if p != winner]],
         }
@@ -99,7 +96,7 @@ def resolve(root: Path, data: Row, scope: str) -> dict[str, Row]:
 def groups(entries: dict[str, Row]) -> dict[str, tuple[str, ...]]:
     labels: dict[str, list[str]] = {}
     for path, row in entries.items():
-        for label in row["labels"]:
+        if label := row["label"]:
             labels.setdefault(label, []).append(path)
     return {k: tuple(v) for k, v in labels.items()}
 
@@ -151,9 +148,8 @@ def packaging_file(path: str) -> bool:
     )
 
 
-def inventory(config: ProjectConfig, errors: list[OSError] | None = None) -> list[Row]:
-    root = config.paths.root
-    pages = {p for p in files(root, errors) if Path(p).suffix.lower() in DOC_TYPES or source_example(p)}
+def registrations(config: ProjectConfig) -> list[Row]:
+    """Describe configured sources and jobs without walking unrelated checkout files."""
     rows = []
     owners: dict[str, ProjectConfig | ComponentConfig] = {"repository": config}
     owners.update({f"component:{key}": item for key, item in config.components.items()})
@@ -162,12 +158,10 @@ def inventory(config: ProjectConfig, errors: list[OSError] | None = None) -> lis
         for label, paths in owner.canonical_docs.items():
             for path in paths:
                 if path not in owner.documentation:
-                    legacy = entries.setdefault(path, {"role": None, "labels": [], "status": "mapped", "rules": []})
-                    legacy["labels"].append(label)
+                    legacy = entries.setdefault(path, {"role": None, "label": None, "status": "mapped", "rules": []})
                     legacy["rules"].append("canonical_docs." + label)
         jobs = review_jobs(owner)
         for path in sorted(entries.keys() | jobs.keys()):
-            pages.discard(path)
             rows.append(
                 dict(
                     path=path,
@@ -177,6 +171,22 @@ def inventory(config: ProjectConfig, errors: list[OSError] | None = None) -> lis
                     **entries.get(path, unmapped()),
                 )
             )
+    return rows
+
+
+def authorities(config: ProjectConfig, *, include_jobs: bool = True) -> list[Row]:
+    """Include legacy registrations and explicit jobs, even without a primary label."""
+    return [
+        row
+        for row in registrations(config)
+        if row["label"] or (include_jobs and row["jobs"]) or (row["status"] == "mapped" and row["role"] is None)
+    ]
+
+
+def inventory(config: ProjectConfig, errors: list[OSError] | None = None) -> list[Row]:
+    rows = registrations(config)
+    pages = {p for p in files(config.paths.root, errors) if Path(p).suffix.lower() in DOC_TYPES or source_example(p)}
+    pages.difference_update(row["path"] for row in rows)
     for path in sorted(pages):
         scopes = [f"component:{k}" for k, c in config.components.items() if Path(path).is_relative_to(c.path)]
         for scope in scopes or ["repository"]:
@@ -185,7 +195,7 @@ def inventory(config: ProjectConfig, errors: list[OSError] | None = None) -> lis
 
 
 def unmapped() -> Row:
-    return {"role": None, "labels": [], "status": "unmapped", "rules": []}
+    return {"role": None, "label": None, "status": "unmapped", "rules": []}
 
 
 def _documented_paths(root: Path, row: Row) -> set[str]:
@@ -214,7 +224,7 @@ def _local_reasons(row: Row, change: str) -> list[str]:
     scope = row["scope"]
     if row["status"] == "unmapped":
         return [f"{change}: {scope} via {job}" for job in row["jobs"]]
-    if row["status"] != "mapped" or (row["role"] == "record" and not row["labels"]):
+    if row["status"] != "mapped" or (row["role"] == "record" and not row["label"]):
         return []
     if path.startswith("changes/briefs/") and row["role"] == "plan":
         return []
@@ -283,9 +293,14 @@ def workspace_objective_entries(config: ProjectConfig, objective: str) -> dict[s
     return result
 
 
-def objective_entries(config: ProjectConfig, objective: str) -> list[Row]:
+def objective_entries(config: ProjectConfig, objective: str, *, behavior_only: bool = False) -> list[Row]:
     """Narrow scoped candidates only when the request actually identifies a component."""
-    rows = inventory(config)
+    if behavior_only:
+        # Unmigrated authorities have no role or primary label. Their group
+        # names alone cannot determine whether they own a behavior contract.
+        rows = [r for r in authorities(config, include_jobs=False) if r["label"] in (None, "behavior")]
+    else:
+        rows = inventory(config)
     named = {
         f"component:{key}"
         for key, component in config.components.items()
@@ -298,8 +313,8 @@ def objective_entries(config: ProjectConfig, objective: str) -> list[Row]:
         or (
             row["status"] == "mapped"
             and (not named or row["scope"] == "repository" or row["scope"] in named)
-            and (row["labels"] or row["role"] != "record")
-            and not row["path"].startswith("changes/briefs/")
+            and (row["label"] or row["role"] != "record")
+            and (behavior_only or not row["path"].startswith("changes/briefs/"))
         )
     ]
 

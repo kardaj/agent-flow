@@ -53,7 +53,7 @@ Findings distinguish material gaps, guidance conflicts and optional suggestions,
 
 Existing mechanical checks are assessment evidence. A missing check, or one that exists but does not run in the normal verification path, is a gap. For each rule that can be checked automatically and is not, the report proposes a concrete check in the repository's existing tooling, such as an import-linter contract, a ruff banned-API rule, SwiftPM targets, an ESLint import restriction or an existing architecture test file.
 
-Documentation proposals name repository-relative Markdown paths, purposes and concrete changes. For an unregistered architecture document, the proposal recommends adding its path with the `architecture` label to the applicable root or component [documentation map](documentation-map.md). A mapped path without a label supplies context only. Alignment review uses labeled documents as canonical guidance. The review never writes documentation, configuration, workflow state or gates, never installs or runs checks, and never refactors code.
+Documentation proposals name repository-relative Markdown paths, purposes and concrete changes. For an unregistered architecture document, the proposal recommends adding its path with the `architecture` label to the applicable root or component [documentation map](documentation-map.md). A classified role-only entry supplies context. Alignment review uses labeled documents and unmigrated `canonical_docs` registrations as canonical guidance. Legacy registrations retain their standing even though the resolved map shows a null role and label. The review never writes documentation, configuration, workflow state or gates, never installs or runs checks, and never refactors code.
 
 ## Results
 

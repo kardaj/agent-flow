@@ -1,6 +1,6 @@
 ## Implementation Workflow
 
-1. Read the objective, relevant code, tests, and canonical docs before editing. Canonical docs are the source of truth when code and expected behavior disagree.
+1. Read the objective, relevant code, tests, and canonical docs before editing. Check discrepancies against adopted rules, supported guarantees and the objective. Distinguish an inaccurate description from an implementation defect or an intentional contract change.
 2. Make the smallest scoped change that follows repository conventions. Avoid broad refactors the objective does not require, preserve unrelated working-tree changes, and state any assumption that affects behavior.
 3. Add or update tests when behavior changes or canonical docs imply coverage, and run the project-required verification for what you touched.
 4. Record managed work with `{{ agent_cli }} workbook append --kind <kind> --title <title>`. In the `implementation` entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
