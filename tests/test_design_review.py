@@ -363,11 +363,19 @@ def test_design_review_requires_initialization_and_configuration(tmp_path: Path)
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
 def test_prompt_renders_rubric_documents_variants_and_inventory_without_capture(tmp_path: Path, mode: str) -> None:
-    design = DesignWorld(tmp_path, mode=mode)
+    rules = """
+[documentation]
+"docs/DESIGN.md"={role="standard",label="design"}
+"docs/BEHAVIORS.md"={role="reference",label="behavior"}
+"outside.md"={role="standard",label="design"}
+"""
+    design = DesignWorld(tmp_path, mode=mode, config=CONFIG + rules)
     before = design.source_files()
     empty = design.run("agent", "prompt", "design-review").stdout
     assert design.captures() == []
     assert "Cross-variant comparison" in empty and "`docs/DESIGN.md`" in empty
+    assert '"label": "design"' in empty and '"label": "behavior"' in empty
+    assert "outside.md" not in empty
     assert "`wide-light`: theme `light`, viewport `wide` at 1280x720 pixels, 0 images" in empty
 
     design.run("agent", "design-review")

@@ -51,6 +51,7 @@ _ROOT_TABLES = (
     "integration",
     "git",
     "canonical_docs",
+    "documentation",
     "test_review",
     "visual_moments",
     "components",
@@ -187,6 +188,9 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
     git_data = _table(data, "git")
 
     flavor = _string(project, "flavor", "project.flavor", "python-lib")
+    from agent_flow.documentation import groups, resolve
+
+    entries = resolve(root, data, "")
     components = _components(root, data)
     workflow = WorkflowSettings(
         sequence_digits=_integer(workflow_data, "sequence_digits", "workflow.sequence_digits", 4),
@@ -258,7 +262,8 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
             branch_prefix=_string(git_data, "branch_prefix", "git.branch_prefix", "change/"),
             create_branch_on_start=_boolean(git_data, "create_branch_on_start", "git.create_branch_on_start", False),
         ),
-        canonical_docs=_canonical_docs(data),
+        documentation=entries,
+        canonical_docs=groups(entries) if entries else _canonical_docs(data),
         test_review=_test_review_settings(data),
         components=components,
         design_review=_design_review_settings(root, data),
@@ -267,7 +272,7 @@ def config_from_data(root: Path, data: dict[str, Any]) -> ProjectConfig:
         ),
     )
     if components:
-        for doc_id, paths in config.canonical_docs.items():
+        for doc_id, paths in ({} if entries else config.canonical_docs).items():
             for path in paths:
                 _source_path(root, path, f"canonical_docs.{doc_id}.paths", directory=False)
         result = validate_test_review(config)
@@ -298,7 +303,7 @@ def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
         if not identifier.strip() or not isinstance(value, dict):
             raise ConfigError(key, f"{key} must be a named component table")
         for field in value:
-            if field not in {"path", "flavor", "canonical_docs", "test_review", "design_review"}:
+            if field not in {"path", "flavor", "canonical_docs", "test_review", "design_review", "documentation"}:
                 _reject_key(f"{key}.{field}", value[field])
         for field in ("path", "flavor"):
             if field not in value:
@@ -308,13 +313,21 @@ def _components(root: Path, data: dict[str, Any]) -> dict[str, ComponentConfig]:
         _source_path(root, path, f"{key}.path", directory=True)
         if flavor not in FLAVOR_SURFACES:
             raise ConfigError(f"{key}.flavor", f"{key}.flavor must be one of {', '.join(FLAVOR_SURFACES)}")
+        from agent_flow.documentation import groups, resolve
+
+        entries = resolve(root, value, key + ".")
         docs = _canonical_docs(value, prefix=key + ".")
         for doc_id, paths in docs.items():
             for document in paths:
                 _source_path(root, document, f"{key}.canonical_docs.{doc_id}.paths", directory=False)
         design_review = _component_design_review(root, identifier, value, flavor)
         result[identifier] = ComponentConfig(
-            path, flavor, docs, _test_review_settings(value, prefix=key + "."), design_review
+            path,
+            flavor,
+            groups(entries) if entries else docs,
+            _test_review_settings(value, prefix=key + "."),
+            design_review,
+            entries,
         )
     return result
 
@@ -1015,7 +1028,8 @@ def config_help() -> dict[str, Any]:
                 "fields": {
                     "path": "required existing source-relative package directory; '.' is valid",
                     "flavor": sorted(FLAVOR_SURFACES),
-                    "canonical_docs.<doc_id>.paths": "optional source-relative documentation paths",
+                    "canonical_docs.<doc_id>.paths": "legacy source-relative documentation paths",
+                    "documentation": "scoped path and glob rules with roles, one optional label or an exclusion",
                     "test_review.checklist_path": "required source-relative Markdown path when a component checklist is configured",
                     "test_review.checklist_section": "optional checklist heading",
                 },
@@ -1058,7 +1072,7 @@ def config_help() -> dict[str, Any]:
                 "use": "Configure the whole-UI design review: agent-flow empties its own screenshots directory, runs the repository's capture command once, requires images for every theme and viewport variant, then has independent read-only reviewers judge every screenshot in parallel: a taste lens against a canned visual rubric, and, when alignment docs are configured, a design-system alignment lens against the design system those docs describe and link. The report is satisfied only when every lens is. It is a standalone loop, not part of the implementation workflow. A web-app component may declare its own components.<id>.design_review table with the same fields, selected with --component <id>; its id must match [A-Za-z0-9][A-Za-z0-9._-]*.",
                 "fields": {
                     "capture": "required non-empty argv list run from the source root without a shell, also for component tables, so a component command names its directory; it must write each variant's images to the directory named in AGENT_FLOW_DESIGN_VARIANTS (JSON objects with id, theme, viewport, width, height and absolute directory) under AGENT_FLOW_SCREENSHOTS_DIR. There is no screenshots setting: the directory is changes/current/design-review/screenshots when embedded and design-review/screenshots under machine-local state in stealth, with component scopes under design-review/components/<id>/screenshots.",
-                    "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, shared by both lenses as authorities; they need not be registered in canonical_docs, and missing files fail when the review runs",
+                    "docs": "optional list of source-relative Markdown paths, such as design and behavior documents, shared by both lenses as authorities; lens inputs are independent of documentation labels, and missing files fail when the review runs",
                     "taste": "optional table with only docs: source-relative Markdown paths of local taste rules given only to the taste lens",
                     "alignment": "optional table with only a non-empty docs list: source-relative Markdown paths describing the design system (links such as a Figma library, which themes it covers directly and how others translate, component families, local components and deliberate deviations), given only to the alignment lens and enabling it; reviewers open linked sources with their own tools, and a needed but inaccessible source makes that lens incomplete",
                     "themes": 'optional non-empty list of unique ids matching [a-z][a-z0-9-]*; default ["light", "dark"]',
@@ -1149,15 +1163,22 @@ def config_help() -> dict[str, Any]:
                 },
             },
             {
+                "table": "documentation",
+                "fields": {
+                    "<quoted checkout-relative path or glob>": '{ role = "reference", label = "architecture" } or { exclude = true }'
+                },
+                "use": "Root or components.<id>.documentation. Exact entries replace globs. Choose one primary label (canonical, architecture, testing, design, behavior) for standing authority. Omit it for context. Roles: guide, reference, usage-example, standard, record, index, plan.",
+            },
+            {
                 "table": "canonical_docs.<id>",
-                "use": "Declare project documentation paths that agents should inspect when relevant to the workflow prompt they are following.",
+                "use": "Legacy input. Configure reviews each path in scope and preserves obligations and jobs. Resolve ambiguous authority before replacement.",
                 "fields": {
                     "paths": "list of project-relative documentation paths",
                 },
             },
             {
                 "table": "test_review",
-                "use": "Select per-scenario rules from a whole file or a heading and its subsections. PR and implementation reviews apply each applicable item to every new or edited test scenario. Alignment review applies it to all existing tests in scope. Register general testing guidance under canonical_docs.testing.",
+                "use": "Select per-scenario rules from a whole file or a heading and its subsections. PR and implementation reviews apply each applicable item to every new or edited test scenario. Alignment review applies it to all existing tests in scope. Use the testing label for general guidance.",
                 "fields": {
                     "checklist_path": "required project-relative Markdown checklist file path",
                     "checklist_section": "optional Markdown heading text inside checklist_path",

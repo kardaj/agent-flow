@@ -1,6 +1,6 @@
 ## Implementation Workflow
 
-1. Read the objective, relevant code, tests, and canonical docs before editing. Canonical docs are the source of truth when code and expected behavior disagree.
+1. Read the objective, relevant code, tests, and canonical docs before editing. Check discrepancies against adopted rules, supported guarantees and the objective. Distinguish an inaccurate description from an implementation defect or an intentional contract change.
 2. Make the smallest scoped change that follows repository conventions. Avoid broad refactors the objective does not require, preserve unrelated working-tree changes, and state any assumption that affects behavior.
 3. Add or update tests when behavior changes or canonical docs imply coverage, and run the project-required verification for what you touched.
 4. Record managed work with `{{ agent_cli }} workbook append --kind <kind> --title <title>`. In the `implementation` entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
@@ -34,7 +34,7 @@ Choose one review target, `<path>`, and use it for implementation, review, and g
 
 Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
 
-1. Run `{{ agent_cli }} review implementation --target <path> -o <log>`. It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
+1. Run `{{ agent_cli }} review implementation --target <path> -o <log>`. It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. When documentation is affected the command also launches an independent documentation reviewer. Use the combined readiness and printed review agent ID. Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
 2. For managed work, append a summarized `review` workbook entry with the gate iteration, review-agent id, readiness, actionable findings or `No findings`, and material scope notes, not the transcript.
 3. Resolve findings as above, then append a `review-resolution` workbook entry mapping each finding to its disposition, action, changed files, and verification evidence. Review again only when files changed, until the reviewer reports `ready`.
 4. On `ready`, record the gate with `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and confirm `{{ agent_cli }} gate status --gate implementation-review --target <path>` reports it fresh. Saved review output alone does not record the gate.

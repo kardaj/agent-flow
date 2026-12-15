@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_flow.components import canonical_groups, checklists, component_rows, instruction_paths
+from agent_flow.documentation import authorities
 from agent_flow.models import ProjectConfig
 from agent_flow.practice_review import (
     PracticeKind,
@@ -167,9 +168,10 @@ def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             "repository_sources": sorted(repository_document_sources(kind, config)),
             "component_sources": {key: source_rules(kind, config, key) for key in config.components},
             "checklists": checklists(config),
+            "testing_sources": authorities(config) if kind.test_checklists else [],
             "registered": {
-                "shared": registered_documents(config.canonical_docs),
-                **{key: registered_documents(component.canonical_docs) for key, component in config.components.items()},
+                "shared": registered_documents(config),
+                **{key: registered_documents(component) for key, component in config.components.items()},
             },
             "standards": [
                 {

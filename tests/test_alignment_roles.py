@@ -81,7 +81,7 @@ def test_documentation_prompt_checks_temporary_work_and_preserves_useful_lasting
 
     assert "docs/policy.md" in prompt
     for content in (
-        "active plans",
+        "active plans for individual tasks",
         "implementation progress",
         "unresolved task lists",
         "session notes",
@@ -99,6 +99,8 @@ def test_documentation_prompt_checks_temporary_work_and_preserves_useful_lasting
     ):
         assert detail in prompt
     assert "smallest removal, condensation or relocation" in prompt
+    assert "Keep transition constraints and retirement conditions in the migration plan" in prompt
+    assert "delivered behavior belongs in a maintained reference" in prompt
     assert "preserve any enduring rule or rationale" in prompt.lower()
     assert "Do not use implementation, tests, Git diffs, Change Briefs, or unconfigured documents" in prompt
     assert "Do not edit files, implement fixes, mark gates clean, or spawn agents" in prompt

@@ -39,6 +39,11 @@ def _fake_git(root: Path, files: list[str]) -> Path:
     git = directory / "git"
     git.write_text(
         "#!/bin/sh\n"
+        'if [ "$1 $2" = "rev-parse --show-toplevel" ]; then pwd -P; exit 0; fi\n'
+        'if [ "$1 $2" = "rev-parse --absolute-git-dir" ]; then echo "$PWD/.git"; exit 0; fi\n'
+        'if [ "$1 $2" = "rev-parse --verify" ]; then echo 1111111111111111111111111111111111111111; exit 0; fi\n'
+        'if [ "$1" = symbolic-ref ]; then echo refs/heads/main; exit 0; fi\n'
+        'if [ "$1" = remote ] || [ "$1" = diff ] || [ "$1 $2" = "ls-files --others" ]; then exit 0; fi\n'
         'if [ "$1 $2" = "ls-files --stage" ]; then exit 0; fi\n'
         'if [ "$1" = ls-files ]; then cat fake-git-files; exit 0; fi\n'
         "echo unsupported git request >&2\nexit 1\n"

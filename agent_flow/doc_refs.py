@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import stat
 import tokenize
 import tomllib
 from collections import Counter
@@ -37,6 +38,7 @@ class Reference:
     line: int
     target: str
     kind: Literal["explicit", "canonical", "literal", "comment", "scan_error"] = "explicit"
+    scope: str = "repository"
 
 
 @dataclass
@@ -134,17 +136,40 @@ def _python_comments(data: bytes) -> Page:
     return page
 
 
+def _map_key_line(text: str, component: str | None, path: str) -> int:
+    """Disambiguate repeated paths using the parsed scope, including inline and dotted tables."""
+    matches = list(re.finditer(re.escape(path), text))
+    for match in matches:
+        if len(matches) > 1:
+            # Only renaming the actual key removes it from this scope. Never write the probe.
+            probe = text[: match.start()] + "_probe_" + text[match.start() :]
+            try:
+                data = tomllib.loads(probe)
+            except tomllib.TOMLDecodeError:
+                continue
+            section = data if component is None else data.get("components", {}).get(component, {})
+            if path in section.get("documentation", {}):
+                continue
+        return text.count("\n", 0, match.start()) + 1
+    return 1
+
+
 def _config_page(text: str) -> Page:
     data = tomllib.loads(text)
     page = Page()
-    for section in (data, *data.get("components", {}).values()):
+    for component, section in [(None, data), *data.get("components", {}).items()]:
+        scope = "repository" if component is None else f"component:{component}"
+        for name, rule in section.get("documentation", {}).items():
+            if not rule.get("exclude") and not any(c in name for c in "*?["):
+                line = _map_key_line(text, component, name)
+                page.references.append(Reference(line, "/" + name, kind="canonical", scope=scope))
         for document in section.get("canonical_docs", {}).values():
             for path in document.get("paths", []):
                 line = next(
                     (i for i, value in enumerate(text.splitlines(), 1) if f'"{path}"' in value or f"'{path}'" in value),
                     1,
                 )
-                page.references.append(Reference(line, "/" + path, kind="canonical"))
+                page.references.append(Reference(line, "/" + path, kind="canonical", scope=scope))
     return page
 
 
@@ -207,19 +232,38 @@ def _base_commit(
     return None, None
 
 
-def _checkout_files(root: Path, git: SubprocessGitAdapter, checkout: CheckoutInfo | None) -> set[str]:
+def _checkout_files(
+    root: Path, git: SubprocessGitAdapter, checkout: CheckoutInfo | None, errors: list[OSError] | None = None
+) -> set[str]:
     if checkout:
         names = git.workspace_files()
     else:
         files: list[str] = []
-        for directory, subdirs, entries in root.walk():
-            subdirs[:] = [name for name in subdirs if not name.startswith(".")]
+        for directory, subdirs, entries in root.walk(on_error=errors.append if errors is not None else None):
+            subdirs[:] = [
+                name
+                for name in subdirs
+                if name not in {".git", ".hg", ".svn", ".venv", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+            ]
             files.extend(str((directory / name).relative_to(root)) for name in entries)
         names = tuple(files)
-    return {name for name in names if (root / name).is_file() and (root / name).resolve().is_relative_to(root)}
+    result = set()
+    for name in names:
+        path = root / name
+        try:
+            if stat.S_ISREG(path.stat().st_mode) and path.resolve().is_relative_to(root):
+                result.add(name)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # Tracked paths may have been deleted in the working tree.
+        except OSError as error:
+            if errors is not None:
+                errors.append(error)
+    return result
 
 
-def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any]:
+def validate_docs(
+    paths: ProjectPaths, base: str | None = None, *, workflow_path: Callable[[str], bool] | None = None
+) -> dict[str, Any]:
     if paths.workspace_id:
         raise ValueError("documentation validation is repository-scoped; select a member checkout")
     root = paths.root
@@ -229,7 +273,8 @@ def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any
         raise ValueError("documentation validation requires the repository root")
     ref, commit = _base_commit(git, checkout, base)
     tree = git.tree_files(commit) if commit else {}
-    current_files = _checkout_files(root, git, checkout)
+    errors: list[OSError] = []
+    current_files = _checkout_files(root, git, checkout, errors)
     config_name = str(paths.config.relative_to(root)) if paths.config.is_relative_to(root) else str(paths.config)
     external = paths.config if paths.external else None
     if external and external.is_file():
@@ -252,25 +297,46 @@ def validate_docs(paths: ProjectPaths, base: str | None = None) -> dict[str, Any
 
     old = Snapshot(tree, read_old, config_name)
     new = Snapshot(current_files, read_current, config_name)
-    findings = _findings(old, new, config_name)
+    findings = _findings(old, new, config_name, workflow_path)
+    for error in errors:
+        findings.append(
+            {
+                "source": str(Path(error.filename or root).relative_to(root)),
+                "line": 1,
+                "target": "",
+                "reason": f"Checkout scan failed: {error.strerror}",
+                "kind": "scan_error",
+                "introduced": True,
+                "blocking": True,
+            }
+        )
     return {"ok": not any(f["blocking"] for f in findings), "base": ref, "commit": commit, "findings": findings}
 
 
-def _findings(old: Snapshot, new: Snapshot, config_name: str) -> list[dict[str, Any]]:
+def _findings(
+    old: Snapshot, new: Snapshot, config_name: str, workflow_path: Callable[[str], bool] | None = None
+) -> list[dict[str, Any]]:
     findings = []
     for source in sorted(new.files):
+        if workflow_path and workflow_path(source):
+            continue
         if source != config_name and Path(source).suffix.lower() not in DOC_TYPES | {".py"}:
             continue
-        broken = [(r, issue) for r in new.page(source).references if (issue := new.issue(source, r))]
+        broken = [
+            (r, issue)
+            for r in new.page(source).references
+            if not (workflow_path and r.kind == "canonical" and workflow_path(r.target.lstrip("/")))
+            and (issue := new.issue(source, r))
+        ]
         if not broken:
             continue
         baseline = (
-            Counter((r.kind, r.target, old.issue(source, r)) for r in old.page(source).references)
+            Counter((r.kind, r.scope, r.target, old.issue(source, r)) for r in old.page(source).references)
             if source in old.files
             else Counter()
         )
         for reference, reason in broken:
-            key = reference.kind, reference.target, reason
+            key = reference.kind, reference.scope, reference.target, reason
             introduced = baseline[key] <= 0
             baseline[key] -= 1
             kind = reference.kind
@@ -278,6 +344,7 @@ def _findings(old: Snapshot, new: Snapshot, config_name: str) -> list[dict[str, 
             findings.append(
                 {
                     "source": source,
+                    **({"scope": reference.scope} if source == config_name else {}),
                     "line": reference.line,
                     "target": reference.target.lstrip("/") if source == config_name else reference.target,
                     "reason": reason,

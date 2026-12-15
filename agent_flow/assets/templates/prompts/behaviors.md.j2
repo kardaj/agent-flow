@@ -1,5 +1,13 @@
 # Generate behavior documentation for a Python backend
 
+Before editing, use the request and scope to identify applicable behavior authorities from the candidates below. Read each relevant source, including guides. If a selected authority is missing or unreadable, stop before editing any page or contributor pointer, name the path and request the missing evidence. Resume when it is available. An unrelated sibling does not block this work. With no registered behavior sources, proceed with first-time generation from the available evidence.
+
+Legacy canonical_docs registrations retain standing. Use the original groups in rules, the requested scope and the passages to identify applicable contracts even when the primary label is null.
+
+{{ behavior_sources | tojson }}
+
+Link to a guide that already owns a rule. Report corrections needed outside the authorized pages. Verify observations against code and tests and supported guarantees against contracts. Keep intended changes separate from observed behavior.
+
 Create or update the service's behavior reference in place at `docs/behaviors.md` and, for longer references, `docs/behaviors/`. Begin with the existing pages when present. Apply the user's requested scope and read related pages to preserve shared rules and cross-links. Limit checkout edits to the behavior reference and the contributor pointer described below. Write local links relative to the page containing them.
 
 Write for a product owner who needs to understand the rules and a new engineer who needs to learn the service. Explain what users, operators, and other systems can rely on it to do. Use the service's API specification as the authority for request and response contracts. Explain what the service does with an accepted request, what its results mean, and what happens across requests, background work, and failures.

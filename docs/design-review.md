@@ -26,7 +26,7 @@ docs = ["web/docs/DESIGN-SYSTEM.md"]
 ```
 
 - `capture`: required non-empty list of non-empty strings, run as argv from the source checkout root without a shell.
-- `docs`: optional list of checkout-relative Markdown (`.md`) paths inside the source checkout, shared by both lenses: features, behaviors, screen graph, journeys and shared UI conventions. They need not be registered in `canonical_docs`.
+- `docs`: optional list of checkout-relative Markdown (`.md`) paths inside the source checkout, shared by both lenses: features, behaviors, screen graph, journeys and shared UI conventions. Lens selection is independent of the [documentation map](documentation-map.md). A design input can serve a lens without a canonical label.
 - `taste.docs`: optional documents only the taste lens receives, such as local taste rules.
 - `alignment.docs`: documents describing the design system. A `[design_review.alignment]` table needs a non-empty `docs` list, and its presence enables the alignment lens; without it only the taste lens runs. The taste lens always runs.
 - `themes`: optional non-empty list of unique identifiers; defaults to `["light", "dark"]`. An app without a dark theme sets `["light"]`.

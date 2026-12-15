@@ -319,6 +319,8 @@ def render_prompt(scope: Scope, name: str = TASTE, inventory: Inventory | None =
     """Render one lens's prompt for `inventory`, or for the scope's current screenshots when none is given."""
     require_lens(scope, name)
     inventory = inventory if inventory is not None else take_inventory(scope)
+    from agent_flow.documentation import authorities
+
     view = lens(scope, name)
     component = scope.config.components[scope.component] if scope.component is not None else None
     return render_template(
@@ -329,6 +331,11 @@ def render_prompt(scope: Scope, name: str = TASTE, inventory: Inventory | None =
             "component": None if component is None else {"id": scope.component, "path": component.path},
             "directory": inventory.directory,
             "docs": view.docs,
+            "mapped_docs": [
+                {key: row[key] for key in ("path", "scope", "role", "label")}
+                for row in authorities(scope.config)
+                if row["path"] in view.docs and row["scope"] in {"repository", f"component:{scope.component}"}
+            ],
             "links": view.links,
             "variants": [
                 {**variant.row(), "images": inventory.images[variant.id]} for variant in variants(scope.settings)

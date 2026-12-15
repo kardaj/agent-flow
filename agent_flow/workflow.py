@@ -235,7 +235,72 @@ def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list
                 skill_dir.rmdir()
 
 
-def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None, ad_hoc: bool = False) -> str:
+def _document_context(config: ProjectConfig, mode: str, context: dict[str, Any], objective: str) -> None:
+    from agent_flow.documentation import authorities
+
+    if mode in {"alignment-review", "review-docs", "implement"} or (config.workspace and mode == "review"):
+        if config.workspace:
+            context["documentation_entries"] = json.dumps(
+                {
+                    m.member.name: [
+                        r
+                        for r in authorities(m.config, include_jobs=mode != "review-docs")
+                        if not m.owns_workflow_path(r["path"])
+                    ]
+                    for m in config.workspace.members
+                    if m.config
+                }
+            )
+        elif entries := authorities(config, include_jobs=mode != "review-docs"):
+            context["documentation_entries"] = json.dumps(entries)
+        return
+    if config.workspace and mode in {"review-brief", "clarify"} and objective:
+        from agent_flow.documentation import workspace_objective_entries
+
+        candidates = workspace_objective_entries(config, objective)
+        context["documentation_entries"] = json.dumps(candidates)
+        context["selected_members"] = set(candidates)
+        return
+    if (
+        mode in {"review", "review-brief", "clarify"}
+        and not config.workspace
+        and (
+            config.documentation
+            or config.canonical_docs
+            or any(component.documentation or component.canonical_docs for component in config.components.values())
+        )
+    ):
+        from agent_flow.documentation import affected, objective_entries
+
+        data = affected(config) if mode == "review" else {}
+        entries = data.get("entries", []) if data else objective_entries(config, objective)
+        context["documentation_entries"] = json.dumps(entries)
+        if data or objective:
+            selected = {(entry["scope"], entry["path"]) for entry in entries if "scope" in entry}
+            groups = canonical_groups(config, selected=selected)
+            context["canonical_docs"] = {key: {"paths": list(paths)} for key, paths in groups.items() if paths}
+
+
+def _check_documentation_pass(config: ProjectConfig, fingerprint: str, target_hash: str, review_agent_id: str) -> None:
+    receipt = config.paths.gate_dir.parent / "documentation-pass.json"
+    evidence = json.loads(receipt.read_text()) if receipt.exists() else {}
+    if not evidence.get("required"):
+        from agent_flow.documentation import review_context
+
+        if review_context(config):
+            raise ValueError("Missing documentation pass. Retry implementation review.")
+    else:
+        if (
+            evidence.get("fingerprint") != fingerprint
+            or evidence.get("target") != target_hash
+            or evidence.get("reviewer") != review_agent_id
+        ):
+            raise ValueError("Missing or stale combined verdict. Retry implementation and documentation review.")
+
+
+def render_prompt(
+    config: ProjectConfig, mode: str, *, review_provider: str | None = None, ad_hoc: bool = False, objective: str = ""
+) -> str:
     """Render one workflow prompt in memory from package templates.
 
     `ad_hoc` marks an explicit ad hoc objective, which never inherits the active brief's surfaces.
@@ -249,10 +314,15 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
         return render_template("prompts/review-behaviors.md.j2", {})
     if mode == "behaviors":
         from agent_flow.behaviors import record_directory
+        from agent_flow.documentation import objective_entries
 
         return render_template(
             "prompts/behaviors.md.j2",
-            {"agent_cli": agent_command(config.paths), "record_directory": record_directory(config.paths)},
+            {
+                "agent_cli": agent_command(config.paths),
+                "record_directory": record_directory(config.paths),
+                "behavior_sources": objective_entries(config, objective, behavior_only=True),
+            },
         )
     if mode in {"testing-review", "architecture-review"}:
         from agent_flow.practice_review import KINDS, render_review_prompt
@@ -272,7 +342,12 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
         context["workspace_alignment_limitations"] = workspace_alignment_limitations(config)
         context["documentation_review_contract"] = render_prompt(config, "review-docs")
+    _document_context(config, mode, context, objective)
     prompt = render_template(f"prompts/{mode}.md.j2", context)
+    if "documentation_entries" in context:
+        if mode != "review-docs":
+            prompt += "\n" + render_template("partials/authority.md.j2", {})
+        prompt += "\n" + context["documentation_entries"]
     return prompt + _prompt_scope(config, mode, context)
 
 
@@ -282,9 +357,15 @@ def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any]) -> 
         from agent_flow.workspace_context import template_members, validate_member_authorities
 
         validate_member_authorities(config.workspace, alignment=mode in {"alignment-review", "review-docs"})
+        members = template_members(config.workspace)
+        if "selected_members" in context:
+            for member in members:
+                if member["name"] not in context["selected_members"]:
+                    member["documents"] = []
+                    member["checklists"] = {}
         context.update(
             workspace=config.workspace.row(),
-            workspace_members=template_members(config.workspace),
+            workspace_members=members,
             workspace_edges=config.workspace.edges(),
         )
         prompt += "\n\n" + render_template("partials/workspace.md.j2", context)
@@ -861,6 +942,7 @@ def mark_gate_clean(
             active_brief_hash = _active_brief_hash(config)
         except (GitWorkspaceError, OSError) as exc:
             raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
+        _check_documentation_pass(config, fingerprint, target_hash, review_agent_id)
         record["workspace_fingerprint"] = fingerprint
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
@@ -1138,7 +1220,9 @@ def launch_plan(config: ProjectConfig, brief_path: Path | None = None, provider:
     }
 
 
-def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = None) -> dict[str, Any]:
+def gate_review_plan(
+    config: ProjectConfig, gate_name: str, agent: str | None = None, *, objective: str = ""
+) -> dict[str, Any]:
     """Return the configured isolated reviewer invocation for a quality gate."""
 
     try:
@@ -1146,8 +1230,14 @@ def gate_review_plan(config: ProjectConfig, gate_name: str, agent: str | None = 
     except ValueError as exc:
         known_gates = ", ".join(item.value for item in GateName)
         raise ValueError(f"unknown quality gate {gate_name!r}; expected one of: {known_gates}") from exc
-    plan = _review_plan(config, "review-brief" if gate is GateName.BRIEF_REVIEW else "review", agent)
+    plan = _review_plan(
+        config, "review-brief" if gate is GateName.BRIEF_REVIEW else "review", agent, objective=objective
+    )
     return {**plan, "gate": gate.value}
+
+
+def documentation_plan(config: ProjectConfig, agent: str | None) -> dict[str, Any]:
+    return _review_plan(config, "documentation-review", agent, render=False)
 
 
 def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[str, Any]:
@@ -1158,7 +1248,10 @@ def alignment_review_plan(config: ProjectConfig, agent: str | None = None) -> di
         and not any(config.canonical_docs.values())
         and not any(paths for component in config.components.values() for paths in component.canonical_docs.values())
     ):
-        raise ValueError("alignment-review requires documentation paths configured under canonical_docs.<id>.paths")
+        raise ValueError(
+            "alignment-review requires canonical guidance. Add a label to a document under [documentation] "
+            'or [components.<name>.documentation], for example label = "architecture".'
+        )
     return _review_plan(config, "alignment-review", agent)
 
 
@@ -1172,14 +1265,20 @@ def design_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[
     return _review_plan(config, "design-review", agent or "codex", render=False)
 
 
-def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None, *, render: bool = True) -> dict[str, Any]:
+def _review_plan(
+    config: ProjectConfig, prompt_mode: str, agent: str | None, *, render: bool = True, objective: str = ""
+) -> dict[str, Any]:
     """Resolve the shared read-only provider invocation and canned review prompt."""
 
     provider = agent if agent is not None else config.review.provider
     if provider not in PROVIDERS:
         raise ValueError(f"unknown review agent: {provider!r}; expected codex or claude")
     is_codex_alignment = prompt_mode == "alignment-review" and provider == "codex"
-    selection = codex_task_selection(prompt_mode, os.environ) if provider == "codex" else None
+    from agent_flow.defaults import LUNA
+
+    selection = None
+    if provider == "codex":
+        selection = LUNA if prompt_mode == "documentation-review" else codex_task_selection(prompt_mode, os.environ)
     settings = selection if selection is not None else getattr(config.review, provider)
     model = (settings.model or "").strip()
     if not model:
@@ -1189,7 +1288,8 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None, *, 
     if config.workspace and provider == "codex":
         extra_args.append("--skip-git-repo-check")
     if (
-        prompt_mode in {"alignment-review", "testing-review", "architecture-review", "design-review"}
+        prompt_mode
+        in {"alignment-review", "testing-review", "architecture-review", "design-review", "documentation-review"}
         and provider == "claude"
     ):
         reject_review_arguments(extra_args, provider, {"--json-schema"})
@@ -1205,7 +1305,7 @@ def _review_plan(config: ProjectConfig, prompt_mode: str, agent: str | None, *, 
             else PROVIDERS[provider].review_args(extra_args, model, effort)
         ),
         "model": model,
-        "prompt": render_prompt(config, prompt_mode, review_provider=provider) if render else "",
+        "prompt": render_prompt(config, prompt_mode, review_provider=provider, objective=objective) if render else "",
         "reasoning_effort": effort,
     }
 

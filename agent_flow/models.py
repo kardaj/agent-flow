@@ -223,6 +223,7 @@ class ComponentConfig:
     canonical_docs: dict[str, tuple[str, ...]] = field(default_factory=dict)
     test_review: TestReviewSettings | None = None
     design_review: DesignReviewSettings | None = None
+    documentation: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -248,6 +249,7 @@ class ProjectConfig:
     components: dict[str, ComponentConfig] = field(default_factory=dict)
     configured_flavor: str | None = None
     design_review: DesignReviewSettings | None = None
+    documentation: dict[str, dict[str, Any]] = field(default_factory=dict)
     architecture_design_review: bool = True
     workspace: WorkspaceContext | None = None
 

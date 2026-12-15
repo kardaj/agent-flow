@@ -2,7 +2,7 @@
 
 `agent-flow architecture-review` assesses a repository's architecture against a bundled hexagonal standard and proposes `<project-root>/ARCHITECTURE.md` changes, automatic boundary checks and a finite improvement backlog. It works before agent-flow initialization. Bundled standards support `python-lib`, `python-backend`, `swift-app`, `web-app`, and `typescript-backend`; monorepo assessment also inspects components without a bundled standard and reports that coverage limit.
 
-The review is the first step of a three-part loop. The review proposes architecture documentation and checks. A separate owner task adopts them and registers the document under `canonical_docs`. From then on, [alignment review](contact-surfaces.md#installed-review-providers-external_integrations) keeps the code aligned with that document, and the adopted checks run in the repository's normal verification path. Repository templates are the complement for new projects.
+The review is the first step of a three-part loop. The review proposes architecture documentation and checks. A separate owner task adopts them and registers the document with the `architecture` label. From then on, [alignment review](contact-surfaces.md#installed-review-providers-external_integrations) keeps the code aligned with that document, and the adopted checks run in the repository's normal verification path. Repository templates are the complement for new projects.
 
 ## Invocation
 
@@ -53,7 +53,7 @@ Findings distinguish material gaps, guidance conflicts and optional suggestions,
 
 Existing mechanical checks are assessment evidence. A missing check, or one that exists but does not run in the normal verification path, is a gap. For each rule that can be checked automatically and is not, the report proposes a concrete check in the repository's existing tooling, such as an import-linter contract, a ruff banned-API rule, SwiftPM targets, an ESLint import restriction or an existing architecture test file.
 
-Documentation proposals name repository-relative Markdown paths, purposes and concrete changes. When the proposed architecture document is not registered under the applicable root or component `canonical_docs`, the proposal also recommends registering it, because alignment review only reads configured documents. The review never writes documentation, configuration, workflow state or gates, never installs or runs checks, and never refactors code.
+Documentation proposals name repository-relative Markdown paths, purposes and concrete changes. For an unregistered architecture document, the proposal recommends adding its path with the `architecture` label to the applicable root or component [documentation map](documentation-map.md). A classified role-only entry supplies context. Alignment review uses labeled documents and unmigrated `canonical_docs` registrations as canonical guidance. Legacy registrations retain their standing even though the resolved map shows a null role and label. The review never writes documentation, configuration, workflow state or gates, never installs or runs checks, and never refactors code.
 
 ## Results
 
