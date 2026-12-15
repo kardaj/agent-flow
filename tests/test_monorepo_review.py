@@ -50,7 +50,7 @@ def scope(areas: list[dict[str, Any]], *, flavor: str | None = None) -> dict[str
     }
 
 
-TYPESCRIPT_BACKEND = {"id": "typescript-backend-testing", "version": 2}
+TYPESCRIPT_BACKEND = {"id": "typescript-backend-testing", "version": 3}
 
 
 def standard_scope(identifier: str, standard: dict[str, Any], size: int) -> dict[str, Any]:
@@ -580,10 +580,10 @@ def test_alignment_should_protect_component_authority_aliases_before_launch(tmp_
 @pytest.mark.parametrize(
     "flavor,standard,size",
     [
-        ("python-lib", {"id": "python-lib-testing", "version": 2}, 11),
-        ("python-backend", {"id": "python-backend-testing", "version": 1}, 14),
-        ("swift-app", {"id": "swift-app-testing", "version": 1}, 16),
-        ("web-app", {"id": "web-app-testing", "version": 2}, 16),
+        ("python-lib", {"id": "python-lib-testing", "version": 3}, 11),
+        ("python-backend", {"id": "python-backend-testing", "version": 2}, 14),
+        ("swift-app", {"id": "swift-app-testing", "version": 2}, 16),
+        ("web-app", {"id": "web-app-testing", "version": 3}, 16),
         ("typescript-backend", TYPESCRIPT_BACKEND, 14),
     ],
 )

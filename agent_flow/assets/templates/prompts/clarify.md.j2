@@ -1,5 +1,9 @@
 You are clarifying a repository change request into a Change Brief. The goal is not a full PRD: it is enough behavioral clarity, contact-surface awareness, acceptance criteria, and testable scenarios that an implementation agent can proceed without inventing material behavior.
 
+{% include "partials/testable-boundaries.md.j2" %}
+
+For integrations, inspect existing test support. Describe external conditions and observable outcomes in Behavioral Test Scenarios. Put material boundary choices in High-Level Implementation Notes. Distinguish initial characterization from repeatable acceptance checks.
+
 Writing the brief:
 
 - Keep the brief slug at most 64 characters after normalization, counting hyphens but excluding the sequence prefix and `.md`. Creation and `{{ agent_cli }} validate brief <path>` reject longer slugs; choose a shorter name instead of truncating it.

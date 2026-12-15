@@ -1030,6 +1030,8 @@ if mode == "review":
     assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":
         prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
+        assert "recurring live dependency" in prompt
+        assert "Keep checks of platform-owned outcomes separate" in prompt
         assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert "{{CANONICAL_DOCS}}" in prompt

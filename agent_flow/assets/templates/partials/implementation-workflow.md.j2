@@ -1,5 +1,9 @@
 ## Implementation Workflow
 
+{% include "partials/testable-boundaries.md.j2" %}
+
+When changing an integration, inspect existing controls and extend them as part of the change. Exercise the real path from external input to observable outcome, including relevant writes and recovery. If a defect reveals a new external condition, model it first, reproduce the defect with a failing regression test, then fix production code. Record which scenarios run locally and what any live check established.
+
 1. Read the objective, relevant code, tests, and canonical docs before editing. Check discrepancies against adopted rules, supported guarantees and the objective. Distinguish an inaccurate description from an implementation defect or an intentional contract change.
 2. Make the smallest scoped change that follows repository conventions. Avoid broad refactors the objective does not require, preserve unrelated working-tree changes, and state any assumption that affects behavior.
 3. Add or update tests when behavior changes or canonical docs imply coverage, and run the project-required verification for what you touched.
