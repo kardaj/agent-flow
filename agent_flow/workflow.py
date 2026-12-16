@@ -235,7 +235,14 @@ def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list
                 skill_dir.rmdir()
 
 
-def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | None = None, ad_hoc: bool = False) -> str:
+def render_prompt(
+    config: ProjectConfig,
+    mode: str,
+    *,
+    review_provider: str | None = None,
+    ad_hoc: bool = False,
+    managed_author: bool = False,
+) -> str:
     """Render one workflow prompt in memory from package templates.
 
     `ad_hoc` marks an explicit ad hoc objective, which never inherits the active brief's surfaces.
@@ -246,13 +253,22 @@ def render_prompt(config: ProjectConfig, mode: str, *, review_provider: str | No
     if config.workspace and mode in {"behaviors", "review-behaviors", "configure", "init-config"}:
         raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
     if mode == "review-behaviors":
-        return render_template("prompts/review-behaviors.md.j2", {})
+        from agent_flow.behaviors import reviewer_prompts
+
+        return "\n\n".join(reviewer_prompts().values())
     if mode == "behaviors":
-        from agent_flow.behaviors import record_directory
+        from agent_flow.behaviors import MAX_FOLLOW_UPS, record_directory
+        from agent_flow.defaults import SOL
 
         return render_template(
             "prompts/behaviors.md.j2",
-            {"agent_cli": agent_command(config.paths), "record_directory": record_directory(config.paths)},
+            {
+                "agent_cli": agent_command(config.paths),
+                "record_directory": record_directory(config.paths),
+                "managed_author": managed_author,
+                "investigator": SOL,
+                "max_follow_ups": MAX_FOLLOW_UPS,
+            },
         )
     if mode in {"testing-review", "architecture-review"}:
         from agent_flow.practice_review import KINDS, render_review_prompt

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +13,25 @@ from fakes import StructuredReviewProvider, WorkflowWorkspace
 REVIEW = ("agent", "review", "behaviors")
 INDEX = "docs/behaviors.md"
 TOPIC = "docs/behaviors/workflow.md"
+MODEL = {
+    "domain": "Jobs",
+    "kind": "lifecycle",
+    "rule": "The checkpoint survives a retry.",
+    "scenario": "A retry after checkpointing skips completed work.",
+    "change": "Before the checkpoint a retry starts over.",
+    "evidence": "Private checkpoint test",
+    "home": TOPIC + "#workflow",
+}
+EVIDENCE = (
+    "## Domain model\nJob attempts share the job identity and can resume from a checkpoint.\n"
+    f"## Behavior models\n```json\n{json.dumps([MODEL])}\n```\n"
+    "## Source coverage\nPrivate source evidence.\n## Domain audits\nChecked job retries.\n"
+    "## Documentation migration\nChecked README and docs.\n## Migration verification\nNo retired rules.\n"
+)
+FOLLOW_UP = "# Source check: VERIFIED\n\n## Reader-facing response\n\nB01: Commit clarified.\n\n" + EVIDENCE
 FINDING = {
     "id": "B01",
+    "paths": [TOPIC],
     "situation": "A reader starts a job.",
     "prediction": "The result may be immediate.",
     "consequence": "The reader may expect work to have committed.",
@@ -28,12 +44,13 @@ FINDING = {
 def setup_review(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewProvider, Path]:
     world = WorkflowWorkspace(tmp_path)
     provider = StructuredReviewProvider(tmp_path / "behavior-provider")
+    provider.complete(report())
     world.env["PATH"] = f"{provider.directory}{os.pathsep}{world.env['PATH']}"
     (world.source / TOPIC).parent.mkdir(parents=True)
     (world.source / INDEX).write_text("# Behavior reference\n")
     (world.source / TOPIC).write_bytes(b"# Workflow\r\nFrozen topic text.\r\n")
     author = tmp_path / "author.md"
-    author.write_text("# Source check: VERIFIED\n\n## Source coverage\n\nPrivate source evidence.\n")
+    author.write_text("# Source check: VERIFIED\n\n" + EVIDENCE)
     return world, provider, author
 
 
@@ -45,7 +62,6 @@ def report(*, revise: bool = False, follow_up: bool = False) -> dict[str, Any]:
             for path in (INDEX, TOPIC)
         ],
         "reader_priorities": "The main workflow.",
-        "repetition": "No material repetition.",
         "findings": [FINDING] if revise else [],
         "recheck": [{"id": "B01", "status": "resolved", "reason": "The draft explains the commit."}]
         if follow_up
@@ -54,7 +70,7 @@ def report(*, revise: bool = False, follow_up: bool = False) -> dict[str, Any]:
 
 
 def review_input(provider: StructuredReviewProvider) -> dict[str, Any]:
-    return json.loads(provider.prompt.read_text().rpartition("\n\n")[2])
+    return json.loads((provider.directory / "prompt-behavior").read_text().rpartition("\n\n")[2])
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -64,6 +80,20 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     result = world.run("agent", "behaviors", "Explain checkpoints")
     assert "Explain checkpoints" in result.stdout
     assert "in place at `docs/behaviors.md`" in result.stdout
+    assert "model `gpt-6.2-sol`, reasoning effort `high`" in result.stdout
+    assert "trace resource lifecycles and data flows" in result.stdout
+    assert "delete superseded behavior-only documents" in result.stdout
+    assert "In mixed documents replace migrated passages with links" in result.stdout
+    assert "audit the text that remains in mixed documents" in result.stdout
+    assert "## Documentation migration" in result.stdout
+    assert "## Domain audits" in result.stdout
+    assert "earliest output and later use" in result.stdout
+    assert "## Domain model" in result.stdout
+    assert "## Behavior models" in result.stdout
+    assert result.stdout.index("## Model the business") < result.stdout.index("## Write the reference")
+    assert "change one condition" in result.stdout
+    assert "## Migration verification" in result.stdout
+    assert "at most 4 follow-ups" in result.stdout
     assert "## Maintaining this reference" in result.stdout
     assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
     pre_review = result.stdout.split("Before each initial or follow-up review,")[1].split("## Independent review loop")[
@@ -72,11 +102,29 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     assert " validate docs`" in pre_review
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
     assert not provider.calls.exists()
-    provider.complete(
-        report(revise=True), report(follow_up=True), report(revise=True), report(follow_up=True), report()
+    provider.await_lenses("behavior", "domain")
+    provider.complete_lens(
+        "behavior", report(revise=True), report(follow_up=True), report(revise=True), report(follow_up=True)
     )
 
     first = world.json(*REVIEW, "--author-report", str(author))
+    domain_prompt = (provider.directory / "prompt-domain").read_text()
+    assert "Teach the domain" in domain_prompt and "change one input" not in domain_prompt
+    assert "secondary concept" in domain_prompt
+    assert "first producer" in domain_prompt
+    for lens in ("domain", "behavior"):
+        assert "explicit delegation of judgment" in (provider.directory / f"prompt-{lens}").read_text()
+    assert "first producer" not in (provider.directory / "prompt-behavior").read_text()
+    assert "secondary concept" not in (provider.directory / "prompt-behavior").read_text()
+    assert "Teach the domain" not in (provider.directory / "prompt-behavior").read_text()
+    assert json.loads(domain_prompt.rpartition("\n\n")[2]) == review_input(provider)
+    assert first["reviews"]["domain"]["report"]["verdict"] == "PASS"
+    assert first["reviews"]["behavior"]["report"]["verdict"] == "REVISE"
+    assert first["reviews"]["domain"]["reviewer_session"] != first["reviews"]["behavior"]["reviewer_session"]
+    assert "implementation README or another outside document" in (provider.directory / "prompt-behavior").read_text()
+    assert "change one input" in (provider.directory / "prompt-behavior").read_text()
+    assert MODEL["evidence"] not in provider.prompt.read_text()
+    assert MODEL["evidence"] in first["source_report"]
     assert first["state"] == "revise"
     assert review_input(provider) == {
         "documents": {INDEX: "# Behavior reference\n", TOPIC: "# Workflow\r\nFrozen topic text.\r\n"}
@@ -84,27 +132,27 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     review_workdir = Path(provider.cwd.read_text().strip())
     assert not review_workdir.exists()
     assert not review_workdir.is_relative_to(world.source)
-    args = provider.args.read_text().splitlines()
+    args = (provider.directory / "args-behavior").read_text().splitlines()
     assert args[args.index("--model") + 1] == "gpt-6-luna"
     assert args[args.index("--sandbox") + 1] == "read-only"
     assert 'model_reasoning_effort="xhigh"' in args
     assert not Path(args[args.index("--output-schema") + 1]).exists()
 
     (world.source / TOPIC).write_text("# Workflow\nThe job commits before it completes.\n")
-    author.write_text(
-        "# Source check: VERIFIED\n\n## Reader-facing response\n\nB01: Commit clarified.\n\n"
-        "## Source coverage\n\nPrivate source evidence.\n"
-    )
+    author.write_text(FOLLOW_UP)
     follow_up = world.json(*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
     assert follow_up["state"] == "needs_blind_review"
+    domain_check = json.loads((provider.directory / "prompt-domain").read_text().rpartition("\n\n")[2])
+    assert domain_check["regression_only"] and "follow_up" not in domain_check
     assert review_input(provider)["follow_up"] == {
-        "previous_review": report(revise=True),
+        "previous_review": {"findings": [FINDING]},
         "author_response": "B01: Commit clarified.",
     }
     assert "Private source evidence" not in provider.prompt.read_text()
 
     blind = world.json(*REVIEW, "--blind-after", follow_up["id"])
     assert blind["state"] == "revise"
+    assert blind["reviews"]["domain"]["carried_from"] == follow_up["id"]
     assert blind["fingerprint"] == follow_up["fingerprint"] != first["fingerprint"]
     assert set(review_input(provider)) == {"documents"}
     assert "Private source evidence" not in provider.prompt.read_text()
@@ -112,10 +160,10 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
 
     (world.source / TOPIC).write_text("# Workflow\nThe job commits before it completes. Failed work can retry.\n")
     follow_up = world.json(*REVIEW, "--follow-up", blind["id"], "--author-report", str(author))
-    assert follow_up["state"] == "needs_blind_review"
-    final = world.json(*REVIEW, "--blind-after", follow_up["id"])
+    final = follow_up
+    assert final["blind_done"] and final["follow_ups"] == 2
     assert final["state"] == "ready"
-    assert final["fingerprint"] == follow_up["fingerprint"] != blind["fingerprint"]
+    assert final["fingerprint"] != blind["fingerprint"]
     assert world.json(*REVIEW, "--status") == final
     record_path = Path(final["record_path"])
     assert record_path.is_relative_to(world.source) is (mode == "embedded")
@@ -127,22 +175,66 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     assert "requires a passing follow-up for the current draft" in stale_confirmation.stderr
 
 
+def test_domain_findings_can_block_and_resolve_independently(setup_review) -> None:
+    world, provider, author = setup_review
+    domain = report(revise=True)
+    domain["findings"] = [dict(FINDING, id="D01", prediction="An attempt may be the job itself.")]
+    resolved = report(follow_up=True)
+    resolved["recheck"][0]["id"] = "D01"
+    provider.complete_lens("domain", domain, resolved, report())
+    first = world.json(*REVIEW, "--author-report", str(author))
+    assert first["state"] == "revise"
+    assert first["report"]["findings"] == domain["findings"]
+    author.write_text(FOLLOW_UP.replace("B01", "D01"))
+    second = world.json(*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
+    assert second["state"] == "needs_blind_review"
+    final = world.json(*REVIEW, "--blind-after", second["id"])
+    assert final["state"] == "ready"
+    assert provider.lens_launches("behavior") == 1
+    assert provider.lens_launches("domain") == 3
+
+
+def test_failed_domain_review_cannot_publish_half_a_pass(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("domain", report(), returncode=1)
+    world.run(*REVIEW, "--author-report", str(author), ok=False)
+    assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
+    assert provider.lens_launches("behavior") == 1
+
+
+def test_two_open_reviews_keep_distinct_ids_and_responses(setup_review) -> None:
+    world, provider, author = setup_review
+    for lens, prefix in (("domain", "D"), ("behavior", "B")):
+        initial = report(revise=True)
+        initial["findings"] = [dict(FINDING, id=prefix + "01")]
+        closed = report(follow_up=True)
+        closed["recheck"][0]["id"] = prefix + "01"
+        provider.complete_lens(lens, initial, closed, report())
+    first = world.json(*REVIEW, "--author-report", str(author))
+    assert [f["id"] for f in first["report"]["findings"]] == ["D01", "B01"]
+    author.write_text(FOLLOW_UP.replace("B01:", "D01: Job defined.\nB01:"))
+    second = world.json(*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
+    assert "B01" not in (provider.directory / "prompt-domain").read_text()
+    assert "D01" not in (provider.directory / "prompt-behavior").read_text()
+    final = world.json(*REVIEW, "--blind-after", second["id"])
+    assert final["state"] == "ready"
+    assert provider.lens_launches("domain") == provider.lens_launches("behavior") == 3
+
+
 def test_blind_retry_returns_saved_result_and_preserves_latest_review(setup_review) -> None:
     world, provider, author = setup_review
-    author.write_text(
-        "# Source check: VERIFIED\n## Reader-facing response\nCommit clarified.\n## Source coverage\nTests.\n"
-    )
-    provider.complete(report(revise=True), report(follow_up=True))
+    author.write_text(FOLLOW_UP)
+    provider.complete_lens("behavior", report(revise=True), report(follow_up=True))
     initial = world.json(*REVIEW, "--author-report", str(author))
     parent = world.json(*REVIEW, "--follow-up", initial["id"], "--author-report", str(author))
     blind = (*REVIEW, "--blind-after", parent["id"])
-    provider.complete(report(), returncode=1)
+    provider.complete_lens("behavior", report(), returncode=1)
     world.run(*blind, ok=False)
     assert world.json(*REVIEW, "--status") == parent
-    provider.complete(report(revise=True))
+    provider.complete_lens("behavior", report(revise=True))
     completed = world.json(*blind)
     assert completed["state"] == "revise"
-    provider.complete(report())
+    provider.complete_lens("behavior", report())
     calls = provider.calls.read_bytes()
     assert world.json(*blind) == completed
     assert provider.calls.read_bytes() == calls
@@ -159,12 +251,10 @@ def test_blind_retry_returns_saved_result_and_preserves_latest_review(setup_revi
     assert world.json(*REVIEW, "--status") == later
 
 
-@pytest.mark.parametrize("field", ["question", "assessment", "reader_priorities", "repetition", "reason"])
+@pytest.mark.parametrize("field", ["question", "assessment", "reader_priorities", "reason"])
 def test_review_rejects_blank_assessment_text(setup_review, field: str) -> None:
     world, provider, author = setup_review
-    author.write_text(
-        "# Source check: VERIFIED\n## Reader-facing response\nCommit clarified.\n## Source coverage\nTests.\n"
-    )
+    author.write_text(FOLLOW_UP)
     invalid = report(follow_up=True)
     if field in {"question", "assessment"}:
         invalid["coverage"][1][field] = " \t"
@@ -172,18 +262,132 @@ def test_review_rejects_blank_assessment_text(setup_review, field: str) -> None:
         invalid["recheck"][0][field] = " \t"
     else:
         invalid[field] = " \t"
-    provider.complete(report(revise=True), invalid)
+    provider.complete_lens("behavior", report(revise=True), invalid)
     previous = world.json(*REVIEW, "--author-report", str(author))
     result = world.run(*REVIEW, "--follow-up", previous["id"], "--author-report", str(author), ok=False)
     assert field in result.stderr
     assert world.json(*REVIEW, "--status") == previous
 
 
+@pytest.mark.parametrize(
+    "heading", ["Domain model", "Behavior models", "Domain audits", "Documentation migration", "Migration verification"]
+)
+def test_review_requires_audit_evidence_before_launch(setup_review, heading: str) -> None:
+    world, provider, author = setup_review
+    author.write_text(author.read_text().replace(f"## {heading}\n", f"## {heading}\n  \n## Other\n"))
+    result = world.run(*REVIEW, "--author-report", str(author), ok=False)
+    assert heading in result.stderr
+    assert not provider.calls.exists()
+
+
+@pytest.mark.parametrize(
+    ("models", "error"),
+    [
+        ("[]", "at least one model"),
+        ("[", "invalid Behavior models JSON"),
+        (json.dumps([dict(MODEL, change=" ")]), "change must be nonblank"),
+        (json.dumps([dict(MODEL, home="README.md#workflow")]), "reference page and heading"),
+        (json.dumps([dict(MODEL, home=TOPIC + "#obsolete")]), "reference page and heading"),
+    ],
+)
+def test_model_errors_prevent_reader_launch(setup_review, models: str, error: str) -> None:
+    world, provider, author = setup_review
+    author.write_text(author.read_text().replace(json.dumps([MODEL]), models))
+    result = world.run(*REVIEW, "--author-report", str(author), ok=False)
+    assert error in result.stderr
+    assert not provider.calls.exists()
+
+
+def test_follow_up_rechecks_model_homes_after_heading_changes(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("behavior", report(revise=True), report(follow_up=True))
+    first = world.json(*REVIEW, "--author-report", str(author))
+    (world.source / TOPIC).write_text("# Job checkpoints\n")
+    author.write_text(FOLLOW_UP)
+    args = (*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
+    assert "reference page and heading" in world.run(*args, ok=False).stderr
+    author.write_text(FOLLOW_UP.replace("#workflow", "#job-checkpoints"))
+    assert world.json(*args)["state"] == "needs_blind_review"
+    assert MODEL["evidence"] not in provider.prompt.read_text()
+
+
+def test_follow_up_limits_scope_but_checks_full_draft_freshness(setup_review) -> None:
+    world, provider, author = setup_review
+    author.write_text(FOLLOW_UP)
+    changed = "docs/behaviors/storage.md"
+    unrelated = "docs/behaviors/permissions.md"
+    initial = report(revise=True)
+    focused = report(follow_up=True)
+    for path in (changed, unrelated):
+        (world.source / path).write_text("# Topic\n")
+        initial["coverage"].append(dict(initial["coverage"][0], path=path))
+    focused["coverage"].append(initial["coverage"][2])
+    provider.complete_lens(
+        "domain", dict(report(), coverage=initial["coverage"]), dict(report(), coverage=focused["coverage"][::2])
+    )
+    provider.complete_lens("behavior", initial, focused)
+    first = world.json(*REVIEW, "--author-report", str(author))
+    (world.source / changed).write_text("# Checkpoints\n")
+    second = world.json(*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
+    assert set(second["reviewed_paths"]) == set(review_input(provider)["documents"]) == {INDEX, TOPIC, changed}
+    assert unrelated not in (provider.directory / "prompt-behavior").read_text()
+    (world.source / unrelated).write_text("# Roles\n")
+    assert world.json(*REVIEW, "--status")["state"] == "stale"
+
+
+def test_unresolved_reviews_stop_with_open_findings(setup_review) -> None:
+    world, provider, author = setup_review
+    author.write_text(FOLLOW_UP)
+    unresolved = report(revise=True, follow_up=True)
+    unresolved["recheck"][0].update(status="open", reason="Still ambiguous.")
+    provider.complete_lens(
+        "behavior", report(revise=True), report(follow_up=True), report(revise=True), *[unresolved] * 3
+    )
+    result = world.json(*REVIEW, "--author-report", str(author))
+    parent = world.json(*REVIEW, "--follow-up", result["id"], "--author-report", str(author))
+    result = world.json(*REVIEW, "--blind-after", parent["id"])
+    for count in range(2, 5):
+        result = world.json(*REVIEW, "--follow-up", result["id"], "--author-report", str(author))
+        assert result["follow_ups"] == count
+    assert result["state"] == "review_limit"
+    assert result["report"]["findings"] == [FINDING]
+    world.run(*REVIEW, "--follow-up", result["id"], "--author-report", str(author), ok=False)
+    assert provider.lens_launches("behavior") == 6
+    assert provider.lens_launches("domain") == 1
+    assert world.json(*REVIEW, "--status") == result
+
+
+def test_follow_up_only_sends_current_findings_for_recheck(setup_review) -> None:
+    world, provider, author = setup_review
+    author.write_text(FOLLOW_UP)
+    revised = report(follow_up=True, revise=True)
+    revised["findings"] = [dict(FINDING, id="B03")]
+    resolved = report(follow_up=True)
+    resolved["recheck"][0]["id"] = "B03"
+    provider.complete_lens("behavior", report(revise=True), revised, resolved)
+    first = world.json(*REVIEW, "--author-report", str(author))
+    second = world.json(*REVIEW, "--follow-up", first["id"], "--author-report", str(author))
+    author.write_text(FOLLOW_UP.replace("B01", "B03"))
+    world.json(*REVIEW, "--follow-up", second["id"], "--author-report", str(author))
+    previous = review_input(provider)["follow_up"]["previous_review"]
+    assert previous["findings"] == revised["findings"]
+    assert "B01" not in json.dumps(previous)
+    assert json.loads(Path(second["record_path"]).read_text())["reviews"]["behavior"]["report"] == revised
+
+
+def test_review_rejects_findings_outside_draft(setup_review) -> None:
+    world, provider, author = setup_review
+    invalid = report(revise=True)
+    invalid["findings"] = [dict(FINDING, paths=["README.md"])]
+    provider.complete_lens("behavior", invalid)
+    assert "affected supplied pages" in world.run(*REVIEW, "--author-report", str(author), ok=False).stderr
+
+
 def test_review_change_during_independent_pass_leaves_stale_record(setup_review) -> None:
     world, provider, author = setup_review
     topic = world.source / TOPIC
     provider.change_during_review(topic, topic.read_text() + "Concurrent edit.\n")
-    provider.complete(report())
+    provider.complete_lens("behavior", report())
     result = world.json(*REVIEW, "--author-report", str(author))
     assert result["state"] == "stale"
     assert result["report"]["verdict"] == "PASS"
@@ -197,35 +401,102 @@ def test_initial_pass_completes_and_invalid_review_cannot_replace_it(setup_revie
     world, provider, author = setup_review
     invalid = report()
     invalid["coverage"].pop()
-    provider.complete(report(), invalid)
+    provider.complete_lens("behavior", report(), invalid)
     initial = world.json(*REVIEW, "--author-report", str(author))
     assert initial["state"] == "ready"
     bad = world.run(*REVIEW, "--author-report", str(author), ok=False)
     assert "cover every supplied page" in bad.stderr
     assert not Path(provider.cwd.read_text().strip()).exists()
-    provider.complete(report(), returncode=1)
+    provider.complete_lens("behavior", report(), returncode=1)
     failed = world.run(*REVIEW, "--author-report", str(author), ok=False)
     assert "configured reviewer exited" in failed.stderr
     assert not Path(provider.cwd.read_text().strip()).exists()
     assert world.json(*REVIEW, "--status") == initial
 
 
-def test_root_command_launches_sol_in_project(setup_review) -> None:
-    world, provider, _ = setup_review
-    provider.complete(report())
-    owner = subprocess.run(
-        ["agent-flow", "behaviors", "Explain current job behavior"],
-        cwd=world.source,
-        env=world.env,
-        capture_output=True,
-        text=True,
-    )
-    assert owner.returncode == 0, owner.stderr
-    assert Path(provider.cwd.read_text().strip()) == world.source.resolve()
-    assert "Explain current job behavior" in provider.prompt.read_text()
-    args = provider.args.read_text().splitlines()
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_root_command_launches_sol_in_project(setup_review, mode) -> None:
+    world, provider, author = setup_review
+    world.run("init", "--mode", mode, "--no-agent")
+    provider.complete_lens("author", {"state": "submitted", "summary": "Updated jobs"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    (provider.directory / "author-2").write_text(FOLLOW_UP)
+    provider.complete_lens("behavior", report(revise=True), report(follow_up=True), report())
+    owner = world.run("behaviors", "Explain current job behavior")
+    assert "Behavior reference ready" in owner.stdout
+    assert provider.lens_launches("author") == 2
+    assert provider.lens_launches("behavior") == 3
+    assert Path((provider.directory / "cwd-author").read_text().strip()) == world.source.resolve()
+    prompt = (provider.directory / "prompt-author").read_text()
+    assert "Explain current job behavior" in prompt
+    assert "previous review" in prompt
+    assert "review behaviors --author-report" not in prompt
+    assert world.json(*REVIEW, "--status")["blind_done"]
+    if mode == "stealth":
+        assert not (world.source / "changes").exists()
+    args = (provider.directory / "args-author").read_text().splitlines()
+    assert args[0] == "exec"
     assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
+
+
+def test_resume_retries_failed_review_without_rerunning_author(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("author", {"state": "submitted", "summary": "Updated jobs"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.complete_lens("behavior", report(), returncode=1)
+    assert "--resume" in world.run("behaviors", ok=False).stderr
+    assert provider.lens_launches("behavior") == 2
+    provider.complete_lens("behavior", report())
+    world.run("behaviors", "--resume")
+    world.run("behaviors", "--resume")
+    assert provider.lens_launches("author") == 1
+    assert provider.lens_launches("behavior") == 3
+
+
+def test_interrupted_revision_rechecks_partial_report_on_original_chain(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("author", {"state": "submitted", "summary": "Updated jobs"}, {"state": "unfinished"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    (provider.directory / "author-2").write_text("partial work")
+    provider.complete_lens("behavior", report(revise=True), report(follow_up=True), report())
+    world.run("behaviors", ok=False)
+    initial = world.json(*REVIEW, "--status")
+    directory = Path(initial["record_path"]).parent
+    pending = json.loads((directory / "run.json").read_text())["pending_author"]
+    partial = directory / f"{pending}.txt"
+    assert partial.read_text() == "partial work"
+    provider.complete_lens("author", {"state": "submitted", "summary": "Fixed"})
+    (provider.directory / "author-3").write_text(FOLLOW_UP)
+    world.run("behaviors", "--resume")
+    prompt = (provider.directory / "prompt-author").read_text()
+    assert str(partial) in prompt and initial["record_path"] in prompt
+    final = world.json(*REVIEW, "--status")
+    assert final["state"] == "ready" and final["blind_done"]
+    assert json.loads((directory / f"{final['previous']}.json").read_text())["previous"] == initial["id"]
+
+
+def test_author_decision_stops_before_readers(setup_review) -> None:
+    world, provider, _ = setup_review
+    provider.complete_lens("author", {"state": "needs_decision", "summary": "Which policy applies?"})
+    result = world.run("behaviors", ok=False)
+    assert "Which policy applies?" in result.stdout
+    assert provider.lens_launches("behavior") == 0
+
+
+def test_only_behavior_review_scopes_existing_link_debt(setup_review) -> None:
+    world, _, author = setup_review
+    old = "[Old](missing.md)\n"
+    (world.source / "README.md").write_text(old)
+    world.docs_baseline("origin/develop", "c" * 40, {"README.md": old, INDEX: old}, ["README.md", INDEX, TOPIC])
+    ready = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
+    assert ready["state"] == "ready"
+    assert not ready["reference_check"]["findings"][0]["blocking"]
+    assert not world.json("agent", "validate", "docs", "--base", "origin/develop", ok=False)["ok"]
+    (world.source / INDEX).write_text(old)
+    blocked = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
+    assert blocked["state"] == "references_blocked"
+    assert [r["source"] for r in blocked["reference_check"]["findings"] if r["blocking"]] == [INDEX]
 
 
 def test_ready_depends_on_references_outside_reviewed_pages(setup_review) -> None:
@@ -255,4 +526,4 @@ def test_ready_depends_on_references_outside_reviewed_pages(setup_review) -> Non
         ("removed_literal", True),
         ("literal", False),
     ]
-    assert provider.calls.read_text().splitlines() == ["launch"]
+    assert provider.lens_launches("domain") == provider.lens_launches("behavior") == 1

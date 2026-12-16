@@ -248,6 +248,7 @@ class StructuredReviewProvider:
                 f'cp "$tmp" {shlex.quote(str(self.prompt))}\n'
                 "lens=$(sed -n 's/^Lens: `\\([a-z]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
+                'if grep -q "^## Author handoff$" "$tmp"; then lens=author; pwd > "$dir/cwd-author"; fi\n'
                 'events="$dir/events-$launch.jsonl"\n'
                 f'[ -f "$events" ] || events={shlex.quote(str(self.events))}\n'
                 f"status_file={shlex.quote(str(self.exit_status))}\n"
@@ -256,6 +257,10 @@ class StructuredReviewProvider:
                 '  cp "$dir/args.$$" "$dir/args-$lens"\n'
                 '  printf "%s\\n" launch >> "$dir/calls-$lens"\n'
                 '  count=$(wc -l < "$dir/calls-$lens" | tr -d " ")\n'
+                '  if [ "$lens" = author ] && [ -f "$dir/author-$count" ]; then\n'
+                '    dest=$(sed -n "s/^Report path: //p" "$dir/prompt-author" | head -n 1)\n'
+                '    cp "$dir/author-$count" "$dest" || exit $?\n'
+                "  fi\n"
                 '  [ -f "$dir/events-$lens-$count.jsonl" ] && events="$dir/events-$lens-$count.jsonl"\n'
                 '  [ -f "$dir/exit-status-$lens" ] && status_file="$dir/exit-status-$lens"\n'
                 '  : > "$dir/started-$lens"\n'
