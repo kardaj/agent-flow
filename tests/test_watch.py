@@ -1422,6 +1422,8 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     assert "never start a watch" in prompt
     setup = world.run("agent", "prompt", "configure").stdout
     assert setup.index("finish --check") < setup.index("--archive-current")
+    assert "Do not edit the previous implementation unless the user chooses to resume it." in setup
+    assert "Agents require explicit user authorization for that flag." in setup
     for rendered in (setup, prompt[feedback:]):
         assert "Run required verification before fresh independent review, even with an empty diff" in rendered
     assert "operator command offers a confirmation" in setup
