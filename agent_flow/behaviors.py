@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, resolve_executable
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
+from agent_flow.behavior_discovery import DECISIONS, check_decisions, discover, plan_discovery
 from agent_flow.doc_refs import Snapshot, validate_docs
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
@@ -444,16 +445,19 @@ def _author_step(
     previous: dict[str, Any],
     feedback: str,
     report_path: Path,
+    *,
+    consolidating: bool,
 ) -> dict[str, Any]:
     prompt = author.prompt + f"\nReport path: {report_path}\n"
     if previous:
         prompt += f"Read the previous review and source_report from {previous['record_path']}.\n"
     if feedback:
         prompt += f"Repair the previous submission in place. Validation feedback follows.\n{feedback}\n"
-    result = adapter.review(replace(author, prompt=prompt), AUTHOR_SCHEMA)
+    schema = object_schema(**AUTHOR_SCHEMA["properties"], decisions=DECISIONS) if consolidating else AUTHOR_SCHEMA
+    result = adapter.review(replace(author, prompt=prompt), schema)
     if result.returncode or result.error or result.log_error:
         raise RuntimeError(f"Author failed: {result.error or result.log_error or result.returncode}")
-    validate_report_schema(result.report, AUTHOR_SCHEMA, label="behavior author")
+    validate_report_schema(result.report, schema, label="behavior author")
     return {**result.report, "usage": result.usage, "session": result.session_id}
 
 
@@ -468,6 +472,16 @@ def _checkpoint_author(
 ) -> None:
     directory = checkpoint.parent
     pending = run.get("pending_author")
+    consolidating = "discovery" in run and not prior
+    if consolidating:
+        audit = run["discovery"]
+        if not pending and _current_fingerprint(paths.root) != run["fingerprint"]:
+            raise ValueError("behavior draft changed before consolidation; start a new run")
+        instructions = render_template(
+            "prompts/consolidate-behaviors.md.j2",
+            {"draft": str(directory / f"{_validated_id(audit['draft'])}.txt"), "rules": audit["rules"]},
+        )
+        author = replace(author, prompt=author.prompt + "\n" + instructions)
     if pending:
         previous = directory / f"{_validated_id(pending)}.txt"
         progress(f"Resuming interrupted author step {pending}")
@@ -482,13 +496,57 @@ def _checkpoint_author(
     run["pending_author"] = step
     write_json(checkpoint, run)
     progress(f"Starting Sol author step {step}")
-    outcome = _author_step(author, adapter, prior, run.get("feedback", ""), directory / f"{step}.txt")
+    outcome = _author_step(
+        author, adapter, prior, run.get("feedback", ""), directory / f"{step}.txt", consolidating=consolidating
+    )
     run["authors"].append({**outcome, "step": step})
     del run["pending_author"]
     if outcome["state"] == "submitted":
         run.update(stage="validate", step=step, fingerprint=_current_fingerprint(paths.root))
+    elif consolidating:
+        run["fingerprint"] = _current_fingerprint(paths.root)
     write_json(checkpoint, run)
     progress(outcome["summary"])
+
+
+def _validate_submission(paths: ProjectPaths, run: dict[str, Any], prior: dict[str, Any], report_path: Path) -> str:
+    documents = _read_draft(paths.root)
+    if run["fingerprint"] != _fingerprint(documents):
+        raise ValueError("draft changed after submission, verify it again")
+    _, response = _source_report(report_path, documents, follow_up=bool(prior))
+    _review_answers(prior, response)
+    refs = _reference_check(paths, None)
+    if not refs["ok"]:
+        raise ValueError(json.dumps([row for row in refs["findings"] if row["blocking"]]))
+    if "discovery" in run and not prior:
+        decisions = run["authors"][-1]["decisions"]
+        changed = check_decisions(run["discovery"], decisions, documents, run["fingerprint"])
+        return f"Sol added or corrected {changed} of {len(decisions)} independently investigated rules"
+    return ""
+
+
+def _prepare_author(
+    author: AgentCliInvocation,
+    adapter: StructuredReviewAdapter,
+    run: dict[str, Any],
+    checkpoint: Path,
+    progress: Callable[[str], None],
+) -> AgentCliInvocation:
+    if "discovery" not in run and not run["reviews"]:
+        if "structure" not in run:
+            progress("Mapping storage, background work and domain entry points with Sol")
+            run["structure"] = plan_discovery(author, adapter, run["request"])
+            write_json(checkpoint, run)
+        plan = run["structure"]
+        progress(
+            f"Identified {len(plan['persistence'])} persistence items and {len(plan['background'])} background processes"
+        )
+        author = replace(
+            author, prompt=author.prompt + "\nInitial source inventory (verify as evidence):\n" + json.dumps(plan)
+        )
+    if run["request"]:
+        author = replace(author, prompt=author.prompt + "\nUser request: " + run["request"] + "\n")
+    return author
 
 
 def _submit_draft(
@@ -502,10 +560,7 @@ def _submit_draft(
 ) -> dict[str, Any] | None:
     directory = checkpoint.parent
     if run["stage"] == "author":
-        objective = run["request"] or ""
-        author = author_for(objective)
-        if objective:
-            author = replace(author, prompt=author.prompt + "\nUser request: " + objective + "\n")
+        author = _prepare_author(author_for(run["request"] or ""), adapter, run, checkpoint, progress)
         _checkpoint_author(paths, author, adapter, prior, run, checkpoint, progress)
         outcome = run["authors"][-1]
         if outcome["state"] != "submitted":
@@ -514,14 +569,7 @@ def _submit_draft(
     report_path = directory / f"{step}.txt"
     check_write_paths(paths, report_path)
     try:
-        documents = _read_draft(paths.root)
-        if run["fingerprint"] != _fingerprint(documents):
-            raise ValueError("draft changed after submission, verify it again")
-        _, response = _source_report(report_path, documents, follow_up=bool(prior))
-        _review_answers(prior, response)
-        refs = _reference_check(paths, None)
-        if not refs["ok"]:
-            raise ValueError(json.dumps([row for row in refs["findings"] if row["blocking"]]))
+        summary = _validate_submission(paths, run, prior, report_path)
     except (FileNotFoundError, ValueError) as exc:
         retried = "feedback" in run
         run["stage"] = "author"
@@ -532,7 +580,9 @@ def _submit_draft(
         progress(f"Requesting a corrected submission: {exc}")
         return None
     run.pop("feedback", None)
-    run.update(stage="review", step=step, fingerprint=_fingerprint(documents))
+    if summary:
+        progress(summary)
+    run["stage"] = "review" if prior or "discovery" in run else "discover"
     write_json(checkpoint, run)
     return None
 
@@ -578,6 +628,23 @@ def _run_readers(
     write_json(checkpoint, run)
 
 
+def _run_discovery(
+    paths: ProjectPaths,
+    author: AgentCliInvocation,
+    adapter: StructuredReviewAdapter,
+    run: dict[str, Any],
+    checkpoint: Path,
+    progress: Callable[[str], None],
+) -> None:
+    if _current_fingerprint(paths.root) != run["fingerprint"]:
+        raise ValueError("behavior draft changed before discovery; start a new run")
+    progress("Investigating behavior independently from code and tests with Sol")
+    discover(author, adapter, run, checkpoint)
+    run["stage"] = "author"
+    write_json(checkpoint, run)
+    progress(f"Consolidating {len(run['discovery']['rules'])} source scenarios with Sol")
+
+
 def run_behaviors(
     paths: ProjectPaths,
     author_for: Callable[[str], AgentCliInvocation],
@@ -616,5 +683,7 @@ def run_behaviors(
                 stopped = _submit_draft(paths, author_for, adapter, prior, run, checkpoint, progress)
                 if stopped:
                     return stopped
+            elif stage == "discover":
+                _run_discovery(paths, author_for(run["request"] or ""), adapter, run, checkpoint, progress)
             else:
                 _run_readers(paths, readers, adapter, prior, run, checkpoint, progress)

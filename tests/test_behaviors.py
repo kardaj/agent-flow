@@ -13,6 +13,28 @@ from fakes import StructuredReviewProvider, WorkflowWorkspace
 REVIEW = ("agent", "review", "behaviors")
 INDEX = "docs/behaviors.md"
 TOPIC = "docs/behaviors/workflow.md"
+PLAN = {
+    "assignments": ["Job lifecycle"],
+    "scope_evidence": "Checked jobs.py and dispatch.py",
+    "persistence": [],
+    "background": [],
+}
+STORE = {"name": "job.owner -> users", "evidence": "models.py:Job"}
+JOB = {"name": "notify_owner", "evidence": "worker.py:notify"}
+SCENARIO = {
+    "scenario": "Restart a job",
+    "outcome": "Skip committed work",
+    "variation": "Retry earlier work",
+    "evidence": "jobs.py:restart",
+}
+DECISION = {
+    "id": "S1.1",
+    "status": "covered",
+    "reason": "The workflow explains restart",
+    "home": TOPIC + "#workflow",
+    "retained_id": "",
+}
+CONSOLIDATED = {"state": "submitted", "summary": "Checked restart", "decisions": [DECISION]}
 MODEL = {
     "domain": "Jobs",
     "kind": "lifecycle",
@@ -45,6 +67,7 @@ def author_project(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewP
     world = WorkflowWorkspace(tmp_path)
     provider = StructuredReviewProvider(tmp_path / "behavior-provider")
     provider.complete(report())
+    provider.complete_lens("scope", PLAN)
     world.env["PATH"] = f"{provider.directory}{os.pathsep}{world.env['PATH']}"
     return world, provider
 
@@ -57,6 +80,9 @@ def setup_review(tmp_path: Path, author_project) -> tuple[WorkflowWorkspace, Str
     (world.source / TOPIC).write_bytes(b"# Workflow\r\nFrozen topic text.\r\n")
     author = tmp_path / "author.md"
     author.write_text("# Source check: VERIFIED\n\n" + EVIDENCE)
+    provider.complete_lens("first", {"rules": [SCENARIO]})
+    provider.complete_lens("consolidation", CONSOLIDATED)
+    (provider.directory / "consolidation-1").write_text(author.read_text())
     return world, provider, author
 
 
@@ -532,7 +558,19 @@ def test_root_command_launches_sol_in_project(setup_review, mode) -> None:
     provider.complete_lens("behavior", report(revise=True), report(follow_up=True), report())
     owner = world.run("behaviors", "Explain current job behavior")
     assert "Behavior reference ready" in owner.stdout
+    assert provider.lens_launches("persistence") == provider.lens_launches("background") == 0
     assert provider.lens_launches("author") == 2
+    for lens in ("scope", "first", "consolidation"):
+        assert provider.lens_launches(lens) == 1
+    for lens in ("scope", "first"):
+        args = (provider.directory / f"args-{lens}").read_text().splitlines()
+        assert args[args.index("--sandbox") + 1] == "read-only"
+        assert "gpt-6.2-sol" in args
+        discovery = (provider.directory / f"prompt-{lens}").read_text()
+        assert "Explain current job behavior" in discovery and "Do not open the behavior reference" in discovery
+        assert "Frozen topic text" not in discovery and "Private checkpoint test" not in discovery
+    assert "jobs.py:restart" in (provider.directory / "prompt-consolidation").read_text()
+    assert "jobs.py:restart" not in (provider.directory / "prompt-domain").read_text()
     assert provider.lens_launches("behavior") == 3
     assert Path((provider.directory / "cwd-author").read_text().strip()) == world.source.resolve()
     prompt = (provider.directory / "prompt-author").read_text()
@@ -546,6 +584,113 @@ def test_root_command_launches_sol_in_project(setup_review, mode) -> None:
     assert args[0] == "exec"
     assert args[args.index("--model") + 1] == "gpt-6.2-sol"
     assert 'model_reasoning_effort="high"' in args
+
+
+def test_discovery_recovers_only_failed_batch_then_consolidates(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.complete_lens("scope", dict(PLAN, assignments=["Jobs", "Notifications"]))
+    provider.await_lenses("first", "second")
+    provider.complete_lens("second", {"rules": [dict(SCENARIO, evidence=" ")]})
+    assert "Missing scenario or evidence" in world.run("behaviors", ok=False).stderr
+    assert provider.lens_launches("consolidation") == 0
+    provider.complete_lens("second", {"rules": [dict(SCENARIO, evidence="events.py:send")]})
+    provider.complete_lens(
+        "consolidation", dict(CONSOLIDATED, decisions=[DECISION, dict(DECISION, id="S2.1", status="added")])
+    )
+    (provider.directory / "change-consolidation").write_text("# Workflow\nA restart skips delivered notifications.")
+    (provider.directory / "change-path-consolidation").write_text(str(world.source / TOPIC))
+    result = world.run("behaviors", "--resume")
+    assert "added or corrected 1 of 2" in result.stdout
+    assert [provider.lens_launches(lens) for lens in ("author", "scope", "first", "second", "consolidation")] == [
+        1,
+        1,
+        1,
+        2,
+        1,
+    ]
+    assert "delivered notifications" in (provider.directory / "prompt-domain").read_text()
+
+
+@pytest.mark.parametrize(
+    "decisions",
+    [
+        [],
+        [DECISION, DECISION],
+        [dict(DECISION, status="added")],
+        [dict(DECISION, home="unknown.md")],
+        [dict(DECISION, home=TOPIC + "#missing")],
+        [dict(DECISION, status="merged", retained_id="S1.1")],
+    ],
+)
+def test_unaccounted_discovery_blocks_luna(setup_review, decisions) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    (provider.directory / "consolidation-2").write_text(author.read_text())
+    provider.complete_lens("consolidation", dict(CONSOLIDATED, decisions=decisions))
+    world.run("behaviors", ok=False)
+    assert provider.lens_launches("consolidation") == 2
+    assert provider.lens_launches("behavior") == provider.lens_launches("domain") == 0
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_structure_drives_author_and_independent_workers(setup_review, mode) -> None:
+    world, provider, author = setup_review
+    world.run("init", "--mode", mode, "--no-agent")
+    provider.complete_lens("scope", dict(PLAN, persistence=[STORE], background=[JOB]))
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.await_lenses("first", "persistence", "background")
+    rule = dict(SCENARIO, producer="job completion", consumer="notification recipient")
+    provider.complete_lens("persistence", {"rules": [dict(rule, items=["P1"])]})
+    provider.complete_lens("background", {"rules": [dict(rule, items=["B2"])]})
+    failure = world.run("behaviors", "Job scope", ok=False)
+    assert "Missing ['B1'], unknown ['B2']" in failure.stderr
+    assert provider.lens_launches("consolidation") == provider.lens_launches("domain") == 0
+    provider.complete_lens("background", {"rules": [dict(rule, items=["B1"])]})
+    provider.complete_lens(
+        "consolidation",
+        dict(
+            CONSOLIDATED,
+            decisions=[
+                DECISION,
+                dict(DECISION, id="S2.1"),
+                dict(DECISION, id="S3.1", status="merged", retained_id="S2.1"),
+            ],
+        ),
+    )
+    world.run("behaviors", "--resume")
+    for lens in ("scope", "author", "first", "persistence", "consolidation"):
+        assert provider.lens_launches(lens) == 1
+    assert provider.lens_launches("background") == 2
+    for lens in ("author", "consolidation"):
+        prompt = (provider.directory / f"prompt-{lens}").read_text()
+        assert "job.owner" in prompt and "notify_owner" in prompt
+    for lens, key in (("background", "worker.py:notify"), ("persistence", "models.py:Job")):
+        prompt = (provider.directory / f"prompt-{lens}").read_text()
+        assert key in prompt and "Job scope" in prompt and "Frozen topic text" not in prompt
+        assert "read-only" in (provider.directory / f"args-{lens}").read_text()
+    assert "worker.py:notify" not in (provider.directory / "prompt-domain").read_text()
+    directory = Path(world.json(*REVIEW, "--status")["record_path"]).parent
+    audit = json.loads((directory / "run.json").read_text())["discovery"]
+    assert audit["rules"]["S3.1"]["items"] == ["notify_owner"]
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        dict(PLAN, scope_evidence=" "),
+        dict(PLAN, persistence=[STORE, STORE]),
+        dict(PLAN, background=[dict(JOB, evidence="")]),
+    ],
+)
+def test_invalid_structure_stops_before_author(setup_review, plan) -> None:
+    world, provider, _ = setup_review
+    provider.complete_lens("scope", plan)
+    world.run("behaviors", ok=False)
+    assert provider.lens_launches("scope") == 1 and provider.lens_launches("author") == 0
 
 
 def test_resume_retries_failed_review_without_rerunning_author(setup_review) -> None:
