@@ -1,10 +1,12 @@
 """Reconciliation through the installed CLI, with real local Git and stand-in providers."""
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
+from fakes import StructuredReviewProvider
 from test_workspaces import (
     create_workspace,
     flow,
@@ -79,16 +81,244 @@ def test_stacked_pr_merge_and_retry(feature, fork, entry):
         git(seed, "push", str(root / "other.git"), "stack")
     else:
         git(seed, "push", "origin", "stack")
-    set_prs(root, repository, pr("stack"))
+    set_prs(root, repository, dict(pr("stack"), draft=True))
     result = flow(feature, *entry, "commit-and-publish")
     assert f"{repository}/stack" in result.stdout and "Review required" in result.stdout
     assert git(feature, "show", "-s", "--format=%P") == f"{original} {new}"
     assert "feature" not in remote_branches(root / "library.git")
     assert not (root / "resolver-calls").exists()
     tip = git(feature, "rev-parse", "HEAD")
+    draft = dict(pr("stack"), draft=True)
+    draft["head"]["sha"] = tip
+    set_prs(root, repository, draft)
+    saved = (root / f"{repository}.prs").read_bytes()
     flow(feature, *entry, "commit-and-publish")
     assert remote_branches(root / "library.git")["feature"] == tip
-    assert "nothing to publish" in flow(feature, *entry, "commit-and-publish").stdout
+    retry = flow(feature, *entry, "commit-and-publish")
+    assert "nothing to publish" in retry.stdout
+    if entry:
+        assert "existing PR #1" in retry.stdout
+    assert (root / f"{repository}.prs").read_bytes() == saved
+    assert not (root / "attempts").exists()
+
+
+@pytest.mark.parametrize("already_published", [False, True])
+def test_standalone_agent_publish_never_creates_a_pr(feature, already_published):
+    head = commit_file(feature, "change", "standalone")
+    if already_published:
+        git(feature, "push", "origin", "feature")
+    flow(feature, "agent", "commit-and-publish")
+    assert remote_branches(feature.parent / "library.git")["feature"] == head
+    assert not (feature.parent / "attempts").exists()
+
+
+def review_implementation(feature, *, ad_hoc=False, provider=None):
+    current = Path(json.loads(flow(feature, "agent", "paths").stdout)["current"])
+    current.mkdir(parents=True, exist_ok=True)
+    contract = current / ("objective.md" if ad_hoc else "CHANGE.md")
+    if (feature / ".git").is_dir():
+        (feature / ".git/info/exclude").write_text("changes/current/\n")
+    contract.write_text("Publish reviewed work")
+    if provider:
+        with pytest.MonkeyPatch.context() as environment:
+            environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+            flow(feature, "agent", "review", "implementation", "--target", str(contract))
+    flow(
+        feature,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(contract),
+        "--review-agent-id",
+        "test-review-session" if provider else "test-reviewer",
+    )
+    return contract
+
+
+@pytest.mark.parametrize("already_published", [False, True])
+def test_standalone_stale_review_blocks_pending_push_but_allows_noop(feature, already_published):
+    review_implementation(feature, ad_hoc=True)
+    head = commit_file(feature, "change", "after review")
+    if already_published:
+        git(feature, "push", "origin", "feature")
+    result = flow(feature, "agent", "commit-and-publish", ok=already_published)
+    branches = remote_branches(feature.parent / "library.git")
+    if already_published:
+        assert "nothing to publish" in result.stdout
+        assert branches["feature"] == head
+    else:
+        assert "review required" in result.stderr
+        assert "feature" not in branches
+    assert not (feature.parent / "attempts").exists()
+
+
+def test_only_explicit_reviewed_ad_hoc_target_enables_creation(feature, monkeypatch):
+    commit_file(feature, "change", "reviewed")
+    contract = review_implementation(feature, ad_hoc=True)
+    flow(feature, "agent", "commit-and-publish")
+    assert not (feature.parent / "attempts").exists()
+    with monkeypatch.context() as denied:
+        denied.setenv("TEST_DENY_PR", "example/library")
+        failure = flow(feature, "agent", "commit-and-publish", "--target", str(contract))
+    assert "Retry the same command with all original options" in failure.stderr and "--target" in failure.stderr
+    result = flow(feature, "agent", "commit-and-publish", "--target", str(contract))
+    assert "created PR #42" in result.stdout
+    activity = contract.with_name(contract.name + ".activity.md").read_text()
+    assert failure.stderr.strip() in activity
+    assert "created PR #42 https://github.com/example/library/pull/42" in activity
+
+
+@pytest.mark.parametrize("trunk", ["integrated", "advanced", "unavailable"])
+def test_pr_closed_during_push_requires_integrated_trunk(feature, trunk):
+    root = feature.parent
+    seed = root / "seed-library"
+    git(seed, "push", "origin", "HEAD:stack")
+    if trunk == "advanced":
+        commit_file(seed, "upstream", "new trunk work")
+        git(seed, "push")
+    set_prs(root, "example/library", pr("stack"))
+    closed = dict(pr("stack"), state="closed")
+    (root / "closed.prs").write_text(json.dumps(closed) + "\n")
+    hook = root / "library.git/hooks/post-receive"
+    hook.write_text(
+        '#!/bin/sh\ncp "$TEST_OPERATOR_DIRECTORY/closed.prs" "$TEST_OPERATOR_DIRECTORY/example/library.prs"\n'
+    )
+    if trunk == "unavailable":
+        with hook.open("a") as script:
+            script.write('touch "$TEST_OPERATOR_DIRECTORY/deny-read-library"\n')
+    hook.chmod(0o755)
+    head = commit_file(feature, "local", "feature work")
+    review_implementation(feature)
+    result = flow(feature, "agent", "commit-and-publish")
+    assert remote_branches(root / "library.git")["feature"] == head
+    assert git(feature, "rev-parse", "HEAD") == head
+    if trunk == "unavailable":
+        assert "Warning:" in result.stderr and "catalog trunk could not be verified" in result.stderr
+        assert "Retry" in result.stderr and not (root / "attempts").exists()
+    elif trunk == "advanced":
+        assert "catch-up" in result.stderr and "review" in result.stderr
+        assert not (root / "attempts").exists()
+    else:
+        assert "created PR #42" in result.stdout
+        created = json.loads((root / "example/library.prs").read_text().splitlines()[-1])
+        assert created["base"]["ref"] == "main" and created["head"]["sha"] == head
+
+
+def test_agent_creates_one_pr_for_reviewed_commits_against_catalog_trunk(feature):
+    root = feature.parent
+    set_prs(root, "example/library", dict(pr("main"), state="closed"))
+    (root / "example/library.json").write_text('{"default_branch":"other"}')
+    commit_file(feature, "first", "one")
+    head = commit_file(feature, "second", "two")
+    review_implementation(feature)
+    result = flow(feature, "agent", "commit-and-publish")
+    assert remote_branches(root / "library.git")["feature"] == head
+    row = json.loads((root / "example/library.prs").read_text().splitlines()[-1])
+    assert row["head"] == {"ref": "feature", "sha": head, "repo": {"full_name": "example/library"}}
+    assert row["base"]["ref"] == "main" and not row["draft"]
+    assert row["title"] == "Update second" and row["body"] == "- Update second\n- Update first"
+    assert "created PR #42 https://github.com/example/library/pull/42" in result.stdout
+    retry = flow(feature, "agent", "commit-and-publish")
+    assert "existing PR #42 https://github.com/example/library/pull/42" in retry.stdout
+    assert (root / "attempts").read_text().splitlines() == ["example/library"]
+    assert (root / "transport-events").read_text().count("git-receive-pack") == 1
+
+
+@pytest.mark.parametrize("error", ["connection reset", "HTTP 422: pull request already exists"])
+def test_uncertain_create_reconciles_without_duplicate(feature, monkeypatch, error):
+    monkeypatch.setenv("TEST_PR_FAILURE", error)
+    commit_file(feature, "change", "one")
+    review_implementation(feature)
+    for _ in range(2):
+        result = flow(feature, "agent", "commit-and-publish")
+        assert "existing PR #42" in result.stdout
+    assert (feature.parent / "attempts").read_text().splitlines() == ["example/library"]
+
+
+def test_uncertain_create_warns_if_recovered_pr_head_advanced(feature, monkeypatch):
+    monkeypatch.setenv("TEST_PR_FAILURE", "connection reset")
+    monkeypatch.setenv("TEST_PR_HEAD", "b" * 40)
+    published = commit_file(feature, "change", "reviewed")
+    review_implementation(feature)
+    result = flow(feature, "agent", "commit-and-publish")
+    assert remote_branches(feature.parent / "library.git")["feature"] == published
+    assert "PR #42" not in result.stdout
+    assert "Warning:" in result.stderr and "head" in result.stderr and "Retry" in result.stderr
+    retry = flow(feature, "agent", "commit-and-publish")
+    assert "PR #42" not in retry.stdout and "head" in retry.stderr
+    assert (feature.parent / "attempts").read_text().splitlines() == ["example/library"]
+
+
+@pytest.fixture
+def publication_reviewer(workspace_root):
+    provider = StructuredReviewProvider(workspace_root.parent / "test-publication-review")
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    return provider
+
+
+def test_pr_only_for_changed_content_in_reviewed_workspace(workspace_root, monkeypatch, publication_reviewer):
+    root = Path(create_workspace(workspace_root)["path"])
+    world = workspace_root.parent
+    enable_transport(world, ("library", "api"), monkeypatch)
+    git(root / "library", "commit", "--allow-empty", "-m", "No tree change")
+    commit_file(root / "api", "tracked", "new work")
+    review_implementation(root, provider=publication_reviewer)
+    result = flow(root, "agent", "commit-and-publish")
+    assert "example/library feature/feature-work: no changes against main, skipping PR" in result.stdout
+    assert "example/api feature/feature-work: created PR #42" in result.stdout
+    assert (world / "attempts").read_text().splitlines() == ["example/api"]
+    assert "feature/feature-work" not in remote_branches(world / "infra.git")
+
+
+def test_pr_denial_preserves_workspace_pushes_and_allows_retry(workspace_root, monkeypatch, publication_reviewer):
+    root = Path(create_workspace(workspace_root)["path"])
+    world = workspace_root.parent
+    enable_transport(world, ("library", "api"), monkeypatch)
+    for member in ("library", "api"):
+        commit_file(root / member, "tracked", "new work")
+    contract = review_implementation(root, provider=publication_reviewer)
+    with monkeypatch.context() as denied:
+        denied.setenv("TEST_DENY_PR", "example/library")
+        result = flow(world, "agent", "--workspace", "feature-work", "commit-and-publish")
+    assert "example/library feature/feature-work" in result.stderr
+    assert "Retry the same command with all original options" in result.stderr and "--workspace" in result.stderr
+    assert "example/api feature/feature-work: created PR #42" in result.stdout
+    activity = contract.with_name("WORKBOOK.md").read_text()
+    assert result.stderr.strip() in activity
+    assert "created PR #42 https://github.com/example/api/pull/42" in activity
+    for member in ("library", "api"):
+        assert remote_branches(world / f"{member}.git")["feature/feature-work"] == git(
+            root / member, "rev-parse", "HEAD"
+        )
+    contract.write_text("Updated publication objective")
+    blocked = flow(root, "agent", "commit-and-publish", ok=False)
+    assert "review required" in blocked.stderr
+    assert (world / "attempts").read_text().splitlines() == ["example/library", "example/api"]
+    assert (world / "transport-events").read_text().count("git-receive-pack") == 2
+    review_implementation(root, provider=publication_reviewer)
+    retry = flow(root, "agent", "commit-and-publish")
+    assert "example/library feature/feature-work: created PR #42" in retry.stdout
+    assert "example/api feature/feature-work: existing PR #42" in retry.stdout
+    assert (world / "attempts").read_text().splitlines() == ["example/library", "example/api", "example/library"]
+    assert (world / "transport-events").read_text().count("git-receive-pack") == 2
+
+
+def test_no_pr_for_empty_member_catch_up_rejected_push_or_operator(feature):
+    root = feature.parent
+    flow(feature, "agent", "commit-and-publish")
+    commit_file(feature, "change", "one")
+    flow(feature, "agent", "catch-up")
+    hook = root / "library.git/hooks/pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    flow(feature, "agent", "commit-and-publish", ok=False)
+    hook.unlink()
+    flow(feature, "commit-and-publish")
+    assert not (root / "attempts").exists()
 
 
 @pytest.mark.parametrize("failure", ["ambiguous", "outage", "missing base", "inaccessible base"])
@@ -116,6 +346,7 @@ def test_lookup_failure_keeps_work_commit(feature, failure, entry):
     (feature / "tracked").write_text("local work")
     result = flow(feature, *entry, "commit-and-publish", ok=False)
     assert "catch-up failed" in result.stderr
+    assert not (root / "attempts").exists()
     assert git(feature, "show", "-s", "--format=%P") == before
     assert not (feature / "upstream-only").exists()
     if failure == "inaccessible base":
@@ -258,8 +489,9 @@ def test_fast_forward_then_base_conflict_preserves_first_step_on_failure(feature
         flow(feature, *mark, *target_args)
         assert "active brief" in flow(feature, *publish, ok=False).stderr
         assert remote_branches(root / "library.git")["feature"] == feature_tip
+        assert not (root / "attempts").exists()
         flow(feature, *mark, "--target", str(current / "CHANGE.md"))
-        flow(feature, *publish)
+        assert "created PR #42" in flow(feature, *publish).stdout
         assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
 
 
@@ -428,9 +660,7 @@ def test_protected_operator_retry_preserves_invalidated_gate(feature):
     assert json.loads(status.stdout)["record"]["readiness"] == "invalidated"
 
 
-@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
-def test_fast_forward_invalidates_stealth_gate(feature, entry):
-    root = feature.parent
+def activate_stealth(feature):
     flow(feature, "init", "--mode", "stealth", "--no-agent")
     brief = Path(flow(feature, "new", "Catch up feature").stdout.strip())
     flow(
@@ -448,7 +678,39 @@ def test_fast_forward_invalidates_stealth_gate(feature, entry):
     flow(feature, "agent", "implement", str(brief))
     paths = json.loads(flow(feature, "agent", "paths").stdout)
     contract = Path(paths["current"]) / "CHANGE.md"
-    gate = ("--gate", "implementation-review", "--target", str(contract))
+    return ("--gate", "implementation-review", "--target", str(contract))
+
+
+def test_stealth_commit_requires_fresh_review_of_new_head(feature):
+    gate = activate_stealth(feature)
+    (feature / "tracked").write_text("pending")
+    mark = ("agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-reviewer")
+    flow(feature, *mark)
+    assert "QUALITY_GATE_FRESH" in flow(feature, "agent", "gate", "status", *gate).stdout
+    before = git(feature, "rev-parse", "HEAD")
+    result = flow(feature, "agent", "commit-and-publish", ok=False)
+    assert "review required" in result.stderr and git(feature, "rev-parse", "HEAD") != before
+    assert "feature" not in remote_branches(feature.parent / "library.git")
+    assert not (feature.parent / "attempts").exists()
+    flow(feature, *mark)
+    assert "created PR #42" in flow(feature, "agent", "commit-and-publish").stdout
+
+
+def test_stale_review_skips_already_published_empty_commit(feature):
+    gate = activate_stealth(feature)
+    flow(feature, "agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-reviewer")
+    git(feature, "commit", "--allow-empty", "-m", "Same tree")
+    git(feature, "push", "origin", "feature")
+    assert "QUALITY_GATE_REQUIRED" in flow(feature, "agent", "gate", "status", *gate).stdout
+    result = flow(feature, "agent", "commit-and-publish")
+    assert "skipping PR" in result.stdout and "Warning:" not in result.stderr
+    assert not (feature.parent / "attempts").exists()
+
+
+@pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
+def test_fast_forward_invalidates_stealth_gate(feature, entry):
+    root = feature.parent
+    gate = activate_stealth(feature)
     flow(feature, "agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-reviewer")
     assert json.loads(flow(feature, "agent", "gate", "status", *gate).stdout)["state"] == "QUALITY_GATE_FRESH"
     seed = root / "seed-library"
@@ -462,6 +724,8 @@ def test_fast_forward_invalidates_stealth_gate(feature, entry):
     status = json.loads(flow(feature, "agent", "gate", "status", *gate).stdout)
     assert status["record"]["readiness"] == "invalidated"
     assert not (feature / "changes").exists()
+    assert "review required" in flow(feature, "agent", "commit-and-publish", ok=False).stderr
+    assert not (root / "attempts").exists()
     commit_file(feature, "another-change", "needs review")
     assert "review required" in flow(feature, "agent", "commit-and-publish", ok=False).stderr
     assert remote_branches(root / "library.git")["feature"] == tip
