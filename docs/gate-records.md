@@ -1,6 +1,14 @@
 # Gate record compatibility and migration
 
-Gate schema version 2 requires agent-flow **0.2.0 or later**. The compatible Git revision will be assigned when this change is committed/released; the implementation currently exists as uncommitted source, so there is no compatible commit identifier to install yet. For revision-based installs, use the eventual commit/release containing this reader, not an earlier 0.1.0 revision. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Older binaries are not assumed to understand version 2. Upgraded readers continue accepting legacy records without requiring migration first.
+Gate schema version 2 requires agent-flow **0.2.0 or later**. Commit `ecf5ae8baa829294707dd5a4de8e292611e9ed2e` introduced the compatible reader. For revision-based installs, verify that the selected revision includes this reader. Version 0.1.0 lacks schema 2 support. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Upgraded readers continue accepting legacy records without requiring migration first.
+
+## Evidence for guarded completion
+
+Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.
+
+Managed implementation review starts a new attempt in `completion.json` beside the active gates directory. Embedded mode keeps it in `changes/current/` and guarded finish copies it to `changes/done/<brief-id>/`. In stealth and workspace modes the receipt stays in machine-local execution state. A failed, interrupted or superseded attempt cannot supply sign-off. The command records a ready independent verdict after checking the final inputs and any [required documentation pass](documentation-map.md#reviews) on the same snapshot. The owner still marks the implementation gate clean with that reviewer ID. Legacy gates remain readable and require a new independent review before guarded completion.
+
+The receipt binds the target, active revision, execution, workspace, artifacts and substantive workbook evidence. Embedded activation can supply the start time and branch after the queued review. Even an optional workbook needs an implementation entry and independent approval for agent finish. The exact “Ready sign-off” acknowledgement is excluded only as the last substantive entry. See the [external review workflow](external-review.md#workflow) for feedback and triage.
 
 ## Representation
 

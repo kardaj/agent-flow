@@ -255,7 +255,7 @@ def test_uncertain_create_warns_if_recovered_pr_head_advanced(feature, monkeypat
 @pytest.fixture
 def publication_reviewer(workspace_root):
     provider = StructuredReviewProvider(workspace_root.parent / "test-publication-review")
-    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete({"readiness": "ready", "report": "Source checked", "workbook": "incomplete", "delivery": []})
     provider.complete_documentation()
     return provider
 
