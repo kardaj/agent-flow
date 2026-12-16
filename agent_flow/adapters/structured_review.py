@@ -29,6 +29,7 @@ class StructuredReviewResult:
     session_id: str | None = None
     error: str | None = None
     log_error: str | None = None
+    usage: dict[str, int] | None = None
 
 
 TranscriptOpener = Callable[[Path, bool], BinaryIO]
@@ -57,6 +58,7 @@ class ReviewEvents:
         self.report: Any = None
         self.last_message: str | None = None
         self.completed = False
+        self.usage: dict[str, int] | None = None
         self.error: str | None = None
 
     def accept(self, line: bytes) -> None:
@@ -80,6 +82,9 @@ class ReviewEvents:
             if isinstance(item, dict) and item.get("type") == "agent_message":
                 self.last_message = item.get("text")
         elif kind == "turn.completed":
+            usage = event.get("usage")
+            if isinstance(usage, dict):
+                self.usage = {key: value for key, value in usage.items() if isinstance(value, int)}
             self.completed = True
             self.report = json.loads(self.last_message or "")
         elif kind == "turn.failed":
@@ -101,7 +106,7 @@ class ReviewEvents:
             error = f"configured reviewer exited with status {returncode}"
         elif not self.completed or self.report is None:
             error = error or "reviewer did not return a final structured report"
-        return StructuredReviewResult(returncode, self.report, self.session_id, error, log_error)
+        return StructuredReviewResult(returncode, self.report, self.session_id, error, log_error, self.usage)
 
 
 def structured_output_args(adapter: str, schema: dict[str, Any], directory: Path) -> list[str]:

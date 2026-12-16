@@ -36,7 +36,7 @@ def test_finish_help_explains_both_forms_and_output(managed, command):
     for required in (
         "agent finish --check",
         "agent finish BRIEF",
-        "agent finish 0042",
+        "agent finish 0042-guard-agent-finish-and-recover-merged-briefs",
         "--local-only",
         "explicit user request",
         "eligible",

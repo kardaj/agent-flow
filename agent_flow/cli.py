@@ -10,6 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,7 @@ from agent_flow.adapters.structured_review import (
     SubprocessStructuredReviewAdapter,
 )
 from agent_flow.alignment import ALIGNMENT_SCHEMA, human_alignment_report, validate_alignment_report
-from agent_flow.behaviors import review_behaviors
+from agent_flow.behaviors import review_behaviors, reviewer_prompts, run_behaviors
 from agent_flow.behaviors import review_status as behavior_review_status
 from agent_flow.brief import is_numbered_brief_reference, resolve_brief_path, validate_brief
 from agent_flow.catalog import Catalog
@@ -216,7 +217,7 @@ def agent_workspace_commands() -> None:
 def workspace_create(
     workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...], branch: str | None
 ) -> None:
-    """Clone the selected repositories for a new workspace."""
+    """Clone the selected repositories and their submodules recursively for a new workspace."""
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
@@ -232,7 +233,7 @@ def workspace_create(
 @click.option("--repo", "changed", multiple=True)
 @click.option("--reference", "references", multiple=True)
 def workspace_add(workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...]) -> None:
-    """Clone more members or promote a reference member."""
+    """Clone new members with submodules recursively or promote a reference member."""
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
@@ -593,8 +594,9 @@ def new_command(slug: str) -> None:
 
 @cli.command()
 @click.argument("request", required=False)
-def behaviors(request: str | None) -> None:
-    """Open a behavior documentation loop with a Codex author."""
+@click.option("--resume", is_flag=True, help="Continue the last interrupted behavior run with its original request.")
+def behaviors(request: str | None, resume: bool) -> None:
+    """Consolidate behavior docs with Sol and run independent Luna reviews through completion."""
 
     config = _config()
     if config.workspace:
@@ -605,10 +607,29 @@ def behaviors(request: str | None) -> None:
     plan = launch_plan(config, provider="codex")
     if not _confirm_agent_launch(plan, "behaviors", config.paths.root):
         return
-    plan["args"].extend(
-        ["--model", BEHAVIORS_AUTHOR.model, "-c", f"model_reasoning_effort={json.dumps(BEHAVIORS_AUTHOR.effort)}"]
-    )
-    _run_owner_agent(config, "behaviors", plan, None, request, True, None)
+    try:
+        run = run_behaviors(
+            config.paths,
+            partial(_behavior_author, config, plan),
+            _behavior_readers(config),
+            _adapters().structured_review,
+            request,
+            resume=resume,
+            progress=click.echo,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(f"{exc}. Use agent-flow behaviors --resume to continue an interrupted run.") from exc
+    record = run["record"]
+    if record:
+        click.echo(f"Review record: {record['record_path']}")
+        for finding in record.get("reference_check", {}).get("findings", []):
+            severity = "Blocking" if finding["blocking"] else "Advisory"
+            click.echo(f"{severity}: {finding['source']}:{finding['line']} → {finding['target']}")
+    if run["state"] != "ready":
+        for issue in record.get("report", {}).get("findings", []):
+            click.echo(f"{issue['id']}: {issue['fix']}")
+        raise click.ClickException(f"Behavior run incomplete: {run['state']}")
+    click.echo("Behavior reference ready: docs/behaviors.md")
 
 
 @cli.command()
@@ -773,7 +794,7 @@ and canonical (external).
 \b
 Examples
 agent-flow agent finish --check
-agent-flow agent finish 0042
+agent-flow agent finish 0042-guard-agent-finish-and-recover-merged-briefs
 """
 
 
@@ -834,10 +855,15 @@ def agent_finish(brief: str | None, check: bool, local_only: bool) -> None:
         raise click.ClickException(str(exc)) from exc
 
 
-@agent.command("commit-and-publish")
+@agent.command("commit-and-publish", short_help="Commit, catch up, push and create or report a PR when eligible.")
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
-    """Commit pending work, catch up, and publish an eligible reviewed branch."""
+    """Commit pending work, catch up, publish and create or report a PR when eligible.
+
+    Only active implementations with fresh review can open a non-draft PR against catalog trunk.
+    Report the number and URL of a created or existing PR. If creation cannot be confirmed,
+    warn without undoing a successful push.
+    """
     _publication(target, publish=True, agent_operation=True)
 
 
@@ -1016,7 +1042,7 @@ def agent_clarify(brief_or_request: str | None, ad_hoc: bool) -> None:
 @agent.command("behaviors")
 @click.argument("request", required=False)
 def agent_behaviors(request: str | None) -> None:
-    """Print the behavior documentation workflow for this session."""
+    """Print the behavior documentation and migration workflow for this session."""
 
     _echo_session_prompt(_config(), "behaviors", None, request)
 
@@ -1295,6 +1321,40 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
     _run_review(GateName.IMPLEMENTATION_REVIEW.value, target, review_agent, output)
 
 
+def _behavior_author(config: ProjectConfig, plan: dict[str, Any], objective: str) -> AgentCliInvocation:
+    args = list(plan["args"])
+    if plan["mode"] != "exec":
+        args.insert(0, "exec")
+    if not any(arg in {"--sandbox", "-s"} or arg.startswith("--sandbox=") for arg in args):
+        args.extend(["--sandbox", "workspace-write"])
+    args.extend(
+        ["--model", BEHAVIORS_AUTHOR.model, "-c", f"model_reasoning_effort={json.dumps(BEHAVIORS_AUTHOR.effort)}"]
+    )
+    return AgentCliInvocation(
+        adapter="codex",
+        command=plan["command"],
+        args=args,
+        cwd=config.paths.root,
+        prompt=render_prompt(config, "behaviors", objective=objective, managed_author=True),
+        mode="behaviors",
+        prompt_via_stdin=True,
+    )
+
+
+def _behavior_readers(config: ProjectConfig) -> dict[str, AgentCliInvocation]:
+    return {
+        lens: AgentCliInvocation(
+            adapter="codex",
+            command=config.adapters.codex.command,
+            args=codex_review_args(["--skip-git-repo-check"], LUNA.model, LUNA.effort),
+            prompt=prompt,
+            mode="review-behaviors",
+            prompt_via_stdin=True,
+        )
+        for lens, prompt in reviewer_prompts().items()
+    }
+
+
 @agent_review.command("behaviors")
 @click.option("--base", help="Local comparison ref for the documentation reference check.")
 @click.option(
@@ -1308,7 +1368,7 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
 def agent_review_behaviors(
     author_report: Path | None, follow_up: str | None, blind_after: str | None, status_only: bool, base: str | None
 ) -> None:
-    """Review a frozen behavior reference with the canned Luna reviewer."""
+    """Review domain comprehension and behavioral reasoning in parallel with Luna."""
 
     config = _config()
     try:
@@ -1319,18 +1379,10 @@ def agent_review_behaviors(
             return
         if blind_after is not None and (author_report is not None or follow_up is not None):
             raise ValueError("--blind-after uses the prior follow-up as its only review input")
-        invocation = AgentCliInvocation(
-            adapter="codex",
-            command=config.adapters.codex.command,
-            args=codex_review_args(["--skip-git-repo-check"], LUNA.model, LUNA.effort),
-            prompt=render_prompt(config, "review-behaviors"),
-            mode="review-behaviors",
-            prompt_via_stdin=True,
-        )
         _json(
             review_behaviors(
                 config.paths,
-                invocation,
+                _behavior_readers(config),
                 _adapters().structured_review,
                 author_report=author_report,
                 follow_up=follow_up,

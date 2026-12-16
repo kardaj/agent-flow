@@ -2,10 +2,10 @@
 id: 0040-map-documentation-and-scope-it-to-reviews
 sequence: 40
 slug: map-documentation-and-scope-it-to-reviews
-status: todo
+status: done
 created_at: 2026-12-11T16:04:29+01:00
 started_at: 2026-12-12T08:24:42+01:00
-finished_at:
+finished_at: 2026-12-15T16:35:52+01:00
 branch: more-structured-docs
 project_flavor: python-lib
 contact_surfaces:
