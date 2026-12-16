@@ -4,9 +4,9 @@ sequence: 42
 slug: scoped-stealth-configuration-overlays
 status: todo
 created_at: 2026-12-15T18:46:23+01:00
-started_at:
+started_at: 2026-12-15T21:55:57+01:00
 finished_at:
-branch:
+branch: config-and-stealth
 project_flavor: python-lib
 contact_surfaces:
   - public_api
@@ -77,6 +77,8 @@ Bulk orchestration belongs to 0043. No embedded installation migration, automati
 None outstanding.
 
 ## Accepted Assumptions / Risks
+
+Shared rollout remains open until every participating reader and writer, including automation, supports scoped configuration. Follow the [storage guide](../../docs/storage-modes.md#scoped-stealth-configuration) to verify `--effective` on each installation and the [gate compatibility guidance](../../docs/gate-records.md#scoped-reader-compatibility) to renew reviews without comparable evidence. Preserve authority and review jobs when migrating legacy groups under [0040](../briefs/0040-map-documentation-and-scope-it-to-reviews.md). These are deployment prerequisites. Local implementation requires no live migration or deployment.
 
 The shared configuration must work on the catalog trunk. Older branches can still need scoped adjustments. The approved scope order gives a checkout preference priority over a branch preference where both set the same key.
 

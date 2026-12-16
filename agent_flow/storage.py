@@ -301,6 +301,7 @@ def resolve_paths(root: Path) -> ProjectPaths:
         gate_dir=gates,
         artifacts_registry=current / "artifacts.json",
         mode="stealth",
+        layered=options.config is None,
         project_id=record["id"],
         remote=remote,
         branch=checkout.branch,
@@ -430,7 +431,9 @@ def register_project(root: Path, *, name: str | None, flavor: str) -> ProjectPat
     with project_registration(checkout) as directory:
         config = migrate_registered_config(directory)
         if not config.exists() and not (directory / "project.json").exists():
-            write_bytes_atomic(config, initial_config_text(name or checkout.root.name, flavor).encode())
+            write_bytes_atomic(
+                config, initial_config_text(name or checkout.root.name, flavor, implicit_surfaces=True).encode()
+            )
     token = OPTIONS.set(replace(OPTIONS.get(), mode="stealth"))
     try:
         return resolve_paths(checkout.root)
@@ -460,7 +463,9 @@ def cli_command(paths: ProjectPaths) -> str:
     if paths.workspace_id:
         args = ["agent-flow", "--workspace", paths.workspace_id, "--home", str(paths.work_home)]
     else:
-        args = ["agent-flow", "--mode", "stealth", "--home", str(paths.work_home), "--config", str(paths.config)]
+        args = ["agent-flow", "--mode", "stealth", "--home", str(paths.work_home)]
+        if not paths.layered:
+            args += ["--config", str(paths.config)]
     if OPTIONS.get().execution:
         args += ["--execution", paths.execution_id]
     return shlex.join(args)

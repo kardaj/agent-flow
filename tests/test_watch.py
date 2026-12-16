@@ -1391,7 +1391,7 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     feedback = prompt.index("## External Feedback")
     args = ["agent-flow", "agent"]
     if mode == "stealth":
-        args.extend(["--mode", "stealth", "--home", str(world.world.home), "--config", world.paths["config"]])
+        args.extend(["--mode", "stealth", "--home", str(world.world.home)])
     command = shlex.join([*args, "commit-and-publish"])
     assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
     assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]

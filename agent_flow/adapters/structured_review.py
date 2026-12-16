@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Protocol
@@ -152,6 +155,7 @@ class SubprocessStructuredReviewAdapter:
                 stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                start_new_session=invocation.timeout_seconds is not None,
             ) as process:
                 assert process.stdout is not None and process.stderr is not None
 
@@ -167,20 +171,46 @@ class SubprocessStructuredReviewAdapter:
                     assert process.stdin is not None
                     feeder = threading.Thread(target=_feed_review_prompt, args=(process.stdin, invocation.prompt))
                     feeder.start()
-                for line in process.stdout:
-                    sink.write(line)
-                    if line.strip():
-                        events.accept(line)
-                if feeder is not None:
-                    feeder.join()
-                stderr_thread.join()
-                returncode = process.wait()
+                with _deadline(process.pid, invocation.timeout_seconds):
+                    for line in process.stdout:
+                        sink.write(line)
+                        if line.strip():
+                            events.accept(line)
+                    if feeder is not None:
+                        feeder.join()
+                    stderr_thread.join()
+                    returncode = process.wait()
+
         except FileNotFoundError as exc:
             error = AgentCliCommandNotFoundError(invocation.command)
             sink.write(f"{error}: {exc}\n".encode(), stream="stderr")
             raise error from exc
         sink.close()
         return events.result(returncode, sink.error)
+
+
+@contextmanager
+def _deadline(group: int, seconds: float | None) -> Iterator[None]:
+    """Bound the whole isolated provider group, including children holding output pipes."""
+    if seconds is None:
+        yield
+        return
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        with suppress(ProcessLookupError):
+            os.killpg(group, signal.SIGKILL)
+            timed_out.set()
+
+    timer = threading.Timer(seconds, expire)
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+    if timed_out.is_set():
+        raise TimeoutError("Provider timed out")
 
 
 class _Transcript:

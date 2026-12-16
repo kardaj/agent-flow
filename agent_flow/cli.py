@@ -16,6 +16,7 @@ from typing import Any
 import click
 
 from agent_flow import design_review as design
+from agent_flow import scoped_config
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
@@ -60,6 +61,7 @@ from agent_flow.project import Project
 from agent_flow.review_schema import ReportViolations
 from agent_flow.storage import LockOpener, local_lock
 from agent_flow.templates import render_template
+from agent_flow.trunk import CatalogGit, TrunkGit
 from agent_flow.workflow import (
     PROMPT_NAMES,
     ActiveChangeExistsError,
@@ -177,7 +179,7 @@ def config_commands() -> None:
 @config_commands.command("import")
 @click.option("--force", is_flag=True, help="Replace a divergent portable copy.")
 def config_import(force: bool) -> None:
-    """Copy the checkout config into the selected work home."""
+    """Verify the checkout config on catalog trunk before importing into the work home."""
     from agent_flow.config_transfer import transfer_config
 
     click.echo(transfer_config("import", force=force))
@@ -529,19 +531,143 @@ def init(
             click.echo("Agent-assisted configuration did not run; the default initialized workflow remains usable.")
 
 
-@cli.command()
-@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
-def configure(provider: str | None) -> None:
-    """Launch an agent-assisted configuration session."""
+def _catalog_options(command):
+    command = click.option("--repo", multiple=True, help="Filter by OWNER/NAME. Repeatable.")(command)
+    command = click.option("--org", multiple=True, help="Filter by organization. Repeatable.")(command)
+    return click.option("--all", "all_projects", is_flag=True, help="Select catalog trunks in fresh isolated clones.")(
+        command
+    )
 
-    config, load_error = _config_or_default()
+
+def _catalog_run(operation, org, repo, **kwargs):
+    from agent_flow.catalog_config import run
+    from agent_flow.catalog_runs import Selection
+
+    adapters = _adapters()
+    result = run(
+        operation,
+        Selection(org, repo, adapters.clock),
+        adapters.trunk_git,
+        adapters.structured_review,
+        lambda text: click.echo(text, err=True),
+        **kwargs,
+    )
+    scoped_config.emit(result)
+    if not result["ok"]:
+        raise click.exceptions.Exit(1)
+
+
+@config_commands.command("audit")
+@_catalog_options
+def audit(all_projects: bool, org: tuple[str, ...], repo: tuple[str, ...]) -> None:
+    """Audit external configuration against catalog trunks without writes or agents."""
+    _catalog_run("audit", org, repo, invalid=not all_projects)
+
+
+@cli.command()
+@_catalog_options
+@click.option("--workers", multiple=True, help="One positive concurrency limit for --all. Defaults to four.")
+@click.option("--dry-run", is_flag=True, help="Validate fresh proposals without publishing or saving retry history.")
+@click.option(
+    "--retry-failed",
+    is_flag=False,
+    flag_value="",
+    default=None,
+    metavar="[RUN-ID]",
+    help="Retry only failures from the latest matching actual run or a named matching run.",
+)
+@click.option("--provider", type=click.Choice(["codex", "claude"]), default=None, help="Agent provider to launch.")
+@click.option(
+    "--scope",
+    type=click.Choice(scoped_config.SCOPES),
+    help="Registered stealth defaults to local. Project writes verify trunk.",
+)
+@click.option("--member", help="Workspace member OWNER/NAME.")
+@click.option("--intended", type=click.Path(path_type=Path), help="Complete intended layer including inheritance.")
+@click.option("--patch", type=click.Path(path_type=Path), help="Sparse TOML changes.")
+@click.option("--remove", multiple=True, help="Remove an inherited dotted key.")
+@click.option("--approve", help="Apply a matching preview token.")
+def configure(
+    all_projects: bool,
+    org: tuple[str, ...],
+    repo: tuple[str, ...],
+    workers: tuple[str, ...],
+    dry_run: bool,
+    retry_failed: str | None,
+    provider: str | None,
+    scope: str | None,
+    member: str | None,
+    intended: Path | None,
+    patch: Path | None,
+    remove: tuple[str, ...],
+    approve: str | None,
+) -> None:
+    """Launch configuration, approve a scoped update or run one configuration agent per catalog trunk with --all."""
+    if all_projects or org or repo or workers or dry_run or retry_failed is not None:
+        _catalog_run(
+            "configure",
+            org,
+            repo,
+            provider=provider,
+            dry=dry_run,
+            retry=retry_failed,
+            workers=workers,
+            invalid=not all_projects or any((intended, patch, remove, approve, scope, member)),
+        )
+        return
+    if intended or patch or remove:
+        scoped_config.emit(
+            scoped_config.edit(
+                "configure",
+                scope or "local",
+                member,
+                approve,
+                intended=intended,
+                patch=patch,
+                remove=remove,
+                git=_adapters().trunk_git,
+            )
+        )
+        return
+    if approve:
+        raise ValueError("Supply the previewed changes with --approve")
+
+    config, load_error = _config_or_default(member)
     if load_error is not None:
         click.echo(
             "Warning: agent-flow.config could not be loaded; "
             "launching configure with repair context so the agent can repair it.",
             err=True,
         )
-    _launch_adapter(config, "configure", provider=provider, config_status=_config_status(load_error))
+    status_text = _config_status(load_error)
+    member_dirs: tuple[Path, ...] = ()
+    if scope or member or config.paths.layered or config.workspace:
+        layers = scoped_config.select(member)
+        scope = scope or "local"
+        target = layers.require(scope)
+        if config.workspace:
+            paths = layers.paths
+            assert paths.project_store and paths.local_state and paths.work_home
+            member_dirs = (
+                paths.project_store,
+                paths.local_state,
+                paths.config.parent,
+                paths.work_home / "config/projects" / paths.project_id,
+            )
+        click.echo(f"Configuration scope {scope} at {target}", err=True)
+        status_text = (
+            (status_text or "")
+            + f"\nUse agent config diff --scope {scope} and agent configure --scope {scope} for {target}."
+            + (f" Include --member {member}." if member else "")
+        )
+    _launch_adapter(
+        config,
+        "configure",
+        provider=provider,
+        config_status=status_text,
+        selection=(scope or "local", member),
+        member_dirs=member_dirs,
+    )
 
 
 @cli.command()
@@ -1041,6 +1167,13 @@ def agent_config() -> None:
     """Configuration commands."""
 
 
+scoped_config.install(config_commands)
+scoped_config.install(agent_config)
+agent.add_command(configure)
+agent_config.add_command(audit)
+scoped_config.describe(agent, configure, audit)
+
+
 @agent_config.command("help")
 def agent_config_help() -> None:
     """Print machine-readable config edit guidance."""
@@ -1048,6 +1181,11 @@ def agent_config_help() -> None:
     from agent_flow.storage import agent_command
 
     data = config_help()
+    data["catalog"] = {
+        "audit": "agent-flow agent config audit --all [--org ORG] [--repo OWNER/NAME]",
+        "configure": "agent-flow agent configure --all [--org ORG] [--repo OWNER/NAME] [--workers N] [--dry-run] [--retry-failed [RUN-ID]]",
+        "scope": "Shared project only. Each successful clone launches one agent for configure, including preview. Audit never launches agents.",
+    }
     config = _config()
     if config.paths.external:
         command = agent_command(config.paths)
@@ -1063,6 +1201,21 @@ def agent_config_help() -> None:
         ]
         data["do_not_edit_directly"] = [
             "Execution snapshots; edit and review the canonical brief, then adopt its revision."
+        ]
+    if config.paths.layered or config.workspace:
+        data["safe_update_flow"] = [
+            *(
+                [
+                    f"Use --member {item.member.repository} for {item.config.paths.config}."
+                    for item in config.workspace.members
+                    if item.config and item.config.paths.layered
+                ]
+                if config.workspace
+                else [f"Inspect {config.paths.config}."]
+            ),
+            "Inspect config show --effective and config diff --scope local. Select a registered workspace member with --member OWNER/NAME.",
+            "Preview agent configure --scope local --patch FILE or --remove KEY. Use --member in a workspace.",
+            "Repeat with --approve TOKEN after approval. Use config promote --to project to verify sharing against trunk.",
         ]
     _json(data)
 
@@ -2203,7 +2356,7 @@ def _config() -> ProjectConfig:
         raise click.ClickException(str(exc)) from exc
 
 
-def _config_or_default() -> tuple[ProjectConfig, str | None]:
+def _config_or_default(member: str | None = None) -> tuple[ProjectConfig, str | None]:
     """Return the loaded config, or a repair config plus the load error message."""
 
     root = discover_root()
@@ -2216,6 +2369,10 @@ def _config_or_default() -> tuple[ProjectConfig, str | None]:
             raise click.ClickException(f"missing configuration: {config_path}")
         return default_config(root), f"missing {CONFIG_FILE_NAME}: {config_path}"
     try:
+        if member and paths.workspace_id:
+            from agent_flow.workspace_context import load_workspace_config
+
+            return load_workspace_config(paths, member), None
         return load_config(root), None
     except (OSError, ValueError) as exc:
         if paths.workspace_id:
@@ -2276,7 +2433,9 @@ def _existing_valid_config(*, review_agent: str | None = None, alignment: bool =
 
         validate_member_authorities(config.workspace, alignment=alignment)
         return config
-    result = validate_config(root, config_path, current_flavor=config.flavor, review_provider=review_agent)
+    from agent_flow.config import validate_settings
+
+    result = validate_settings(config, config.flavor, review_provider=review_agent)
     if not result.ok:
         raise click.ClickException(json.dumps(result.to_dict(), indent=2, sort_keys=True))
     return config
@@ -2295,10 +2454,14 @@ def _launch_adapter(
     required: bool = True,
     provider: str | None = None,
     config_status: str | None = None,
+    selection: tuple[str, str | None] | None = None,
+    member_dirs: tuple[Path, ...] = (),
     archive_current: bool = False,
 ) -> bool:
     _prepare_launch_workspace(config, mode, brief_path)
-    plan = launch_plan(config, brief_path, provider=provider)
+    for directory in member_dirs:
+        directory.mkdir(parents=True, exist_ok=True)
+    plan = launch_plan(config, brief_path, provider=provider, member_dirs=member_dirs)
     if not _confirm_agent_launch(plan, mode, config.paths.root):
         return False
 
@@ -2317,7 +2480,7 @@ def _launch_adapter(
 
     if mode == "implement":
         click.echo("Implementation is not complete after non-workbook changes until a clean quality gate is recorded.")
-    return _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status)
+    return _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status, selection)
 
 
 def _prepare_launch_workspace(config: ProjectConfig, mode: str, brief_path: Path | None = None) -> None:
@@ -2332,8 +2495,10 @@ def _prepare_launch_workspace(config: ProjectConfig, mode: str, brief_path: Path
         config.paths.project_store.mkdir(parents=True, exist_ok=True)
 
 
-def _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status) -> bool:
-    prompt = _launch_prompt(config, mode, brief_path=brief_path, objective=objective, config_status=config_status)
+def _run_owner_agent(config, mode, plan, brief_path, objective, required, config_status, selection=None) -> bool:
+    prompt = _launch_prompt(
+        config, mode, brief_path=brief_path, objective=objective, config_status=config_status, selection=selection
+    )
     invocation = AgentCliInvocation(
         adapter=str(plan["adapter"]),
         command=str(plan["command"]),
@@ -2373,6 +2538,7 @@ class CliAdapters:
     codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
     activity_opener: ActivityOpener = field(default=open_activity)
     acquire_lock: LockOpener = field(default=local_lock)
+    trunk_git: TrunkGit = field(default_factory=CatalogGit)
 
 
 def _adapters() -> CliAdapters:
@@ -2437,10 +2603,12 @@ def _launch_prompt(
     brief_path: Path | None = None,
     objective: str | None = None,
     config_status: str | None = None,
+    selection: tuple[str, str | None] | None = None,
 ) -> str:
     prompt = render_prompt(
         config,
         mode,
+        configure_selection=selection,
         ad_hoc=brief_path is None and objective is not None,
         objective=brief_path.read_text() if mode == "clarify" and brief_path else objective or "",
     )

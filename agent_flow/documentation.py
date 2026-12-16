@@ -57,17 +57,25 @@ def review_jobs(owner: ProjectConfig | ComponentConfig) -> dict[str, list[str]]:
     return jobs
 
 
-def resolve(root: Path, data: Row, scope: str) -> dict[str, Row]:
+def resolve(root: Path, data: Row, scope: str, *, partial: bool = False) -> dict[str, Row]:
     from agent_flow.config import ConfigError
 
     rules = data.get("documentation", {})
     key = scope + "documentation"
     if not isinstance(rules, dict) or ("documentation" in data and "canonical_docs" in data):
-        raise ConfigError(key, f"{key} must be a table replacing legacy canonical_docs")
+        raise ConfigError(
+            key,
+            f"{key} must be a table replacing legacy canonical_docs. Preserve roles and review jobs and migrate the owning scope before adding map overlays.",
+        )
     matches: dict[str, list[str]] = {}
     inventory = files(root) if rules else set()
     for pattern, rule in rules.items():
-        validate_rule(root, pattern, rule, key)
+        try:
+            validate_rule(root, pattern, rule, key)
+        except ConfigError:
+            if not partial:
+                raise
+            continue
         if any(c in pattern for c in "*?["):
             try:
                 for candidate in root.glob(pattern):
@@ -78,11 +86,20 @@ def resolve(root: Path, data: Row, scope: str) -> dict[str, Row]:
                 raise ConfigError(key, str(exc)) from exc
         else:
             matches.setdefault(pattern, []).append(pattern)
+    return _resolve_matches(matches, rules, key, partial)
+
+
+def _resolve_matches(matches: dict[str, list[str]], rules: Row, key: str, partial: bool) -> dict[str, Row]:
+    from agent_flow.config import ConfigError
+
     result = {}
     for path, patterns in sorted(matches.items()):
         winner = path if path in patterns else patterns[0]
         rule = rules[winner]
         if path not in patterns and len({(rules[p].get("role"), rules[p].get("label")) for p in patterns}) > 1:
+            if partial:
+                result[path] = {**unmapped(), "status": "uninspected"}
+                continue
             raise ConfigError(key, f"Conflicting {key} mappings for {path}: {patterns}")
         result[path] = {
             "role": rule.get("role"),

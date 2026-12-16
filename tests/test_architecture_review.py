@@ -919,7 +919,8 @@ def test_monorepo_web_components_apply_the_disabled_recommendation(tmp_path: Pat
     world.run("init", "--mode", "embedded", "--no-agent")
     config = Path(world.json("agent", "paths")["config"])
     data = tomlkit.parse(config.read_text())
-    del data["surfaces"]
+    if "surfaces" in data:
+        del data["surfaces"]
     data["components"] = {"web": {"path": "web", "flavor": "web-app"}}
     if disable == "setting":
         data["architecture_review"] = {"design_review": False}

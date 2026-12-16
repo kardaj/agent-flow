@@ -781,8 +781,7 @@ def installed_prompts(tmp_path: Path, storage: str, flavor: str, *modes: str) ->
     world.run("init", "--mode", storage, "--flavor", flavor, "--no-agent")
     agent_cli = "agent-flow agent"
     if storage == "stealth":
-        config = world.json("agent", "paths")["config"]
-        agent_cli = f"agent-flow agent --mode stealth --home {world.home} --config {config}"
+        agent_cli = f"agent-flow agent --mode stealth --home {world.home}"
     return agent_cli, [world.run("agent", "prompt", mode).stdout for mode in modes]
 
 

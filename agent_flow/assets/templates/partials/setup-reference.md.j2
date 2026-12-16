@@ -1,10 +1,16 @@
 Mechanics:
 
+- For an explicitly requested catalog operation, use `agent-flow agent config audit --all` for model-free trunk checks or `agent-flow agent configure --all --dry-run` for one proposal per prepared clone. Both take repeated --org and --repo filters. Only run `agent-flow agent configure --all` without preview on explicit authorization to publish shared settings. Use --workers once to limit concurrency and --retry-failed with the original filters to retry actual failures. Read JSON results and errors even on nonzero exit. Never expand a single-project request into a catalog operation.
+
 - Inspect state with `{{ agent_cli }} status`, setup diagnostics (including deprecated legacy prompt artifacts) with `{{ agent_cli }} doctor`, paths with `{{ agent_cli }} paths`, and exact model-facing prompts with `{{ agent_cli }} prompt <mode>`.
+{% if config.paths.layered or config.workspace %}
+- Keep shared configuration intact. Inspect `{{ agent_cli }} config show --effective{{ member_option }}` and `{{ agent_cli }} config diff --scope {{ configure_scope }}{{ member_option }}`. Prepare a sparse TOML patch outside source. Preview `{{ agent_cli }} configure --scope {{ configure_scope }} --patch FILE{{ member_option }}`, optionally with repeated --remove KEY. Show differences and impact before repeating with --approve TOKEN on approval. Use project only on explicit request. {% if configure_scope != 'project' %}Check sharing with `{{ agent_cli }} config promote --to project --scope {{ configure_scope }}{{ member_option }}`.{% endif %} Never replace the shared file directly.
+{% else %}
 - Apply changes in this order: write the intended config to a temporary file in the resolved workflow workspace, run `{{ agent_cli }} validate config --intended <path>{{ validate_flags }}`, replace `{{ paths.config }}` only when validation returns `ok: true`, then run `{{ agent_cli }} sync`. {% if config.paths.mode == "stealth" %}Sync removes legacy Codex policy from the external config only; do not install files in the source checkout.{% else %}Sync removes legacy Codex policy, refreshes workflow directories and ignore entries, and removes retired installation files and managed repository instructions.{% endif %}
 
+{% endif %}
 - If validation or sync fails, report the failure and do not claim {{ completion_noun }} is complete.
-{% if config.paths.mode == "embedded" %}- The checked-out config is active. When the user wants to synchronize the portable copy, hand them the operator command `agent-flow config import` to copy this config to the work home or `agent-flow config apply` to bring the portable copy into this checkout.
+{% if config.paths.mode == "embedded" %}- The checked-out config is active. When the user wants to synchronize the portable copy, hand them the operator command `agent-flow config import` to verify this config on catalog trunk before copying it to the work home or `agent-flow config apply` to bring the portable copy into this checkout.
 {% endif %}
 
 Policy facts:

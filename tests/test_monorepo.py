@@ -28,7 +28,8 @@ def monorepo(tmp_path: Path, mode: str, *, documents: bool = False) -> tuple[Wor
     world.run("init", "--mode", mode, "--no-agent")
     config = Path(world.json("agent", "paths")["config"])
     data = tomlkit.parse(config.read_text())
-    del data["surfaces"]
+    if "surfaces" in data:
+        del data["surfaces"]
     data["components"] = {
         "sdk": {"path": ".", "flavor": "swift-lib"},
         "server": {"path": "server", "flavor": "typescript-backend"},
@@ -106,12 +107,12 @@ def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
         )
     else:
         data["surfaces"] = {"enabled": ["ui", "accessibility"]}
-    original_surfaces = data["surfaces"]["enabled"]
+    original_surfaces = data.get("surfaces")
     data["components"] = {"app": {"path": ".", "flavor": "web-app" if root_flavor == "python-lib" else root_flavor}}
     config.write_text(tomlkit.dumps(data))
     assert world.json("agent", "validate", "config", "--intended", str(config))["ok"]
     assert tomlkit.parse(config.read_text())["project"]["flavor"] == root_flavor
-    assert tomlkit.parse(config.read_text())["surfaces"]["enabled"] == original_surfaces
+    assert tomlkit.parse(config.read_text()).get("surfaces") == original_surfaces
     for name in ("clarify", "review-brief"):
         prompt = world.run("agent", "prompt", name).stdout
         assert "copy, layout and user flows under the affected component in `Component Changes`" in prompt

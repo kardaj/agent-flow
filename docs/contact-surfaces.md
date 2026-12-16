@@ -16,6 +16,8 @@ A change may select both `api` and `backend_integration` when it changes an owne
 
 `configure` distinguishes missing configuration from saved explicit flavor and surface choices. Its prompt inspects repository metadata, docs and existing workflow prompts before selecting supported settings. The initial assistant launched by `init` treats bootstrap values as suggestions; later configure sessions preserve saved explicit preferences during repairs and migrations. Defaulted values are not user preferences, and an explicit surface list keeps its valid values and ordering unless the user requests a change or an ID is retired. Configuration validation checks supported settings, not whether the selected flavor or surfaces match the repository.
 
+Interactive registered stealth edits use [scoped previews and approvals](storage-modes.md#scoped-stealth-configuration). An authorized [catalog configure run](workspaces.md#catalog-configuration) applies valid trunk-checked proposals automatically unless previewed with `--dry-run`. The following complete-file procedure applies to embedded configuration and explicit `--config` selections.
+
 `agent validate config --intended <path>` allows flavor selection when no explicit current flavor exists and protects a saved explicit flavor from accidental replacement. Use `--initial` during first-run tailoring or `--allow-flavor-change` when the user requests a correction to a saved flavor. Both flags validate without replacing the config; apply it only after `ok: true`, then sync. Setup does not launch an independent testing assessment unless requested.
 
 ## Implementation Launch
