@@ -170,7 +170,29 @@ class SubprocessGitAdapter:
             )
         return bool(self._workspace_result(["rev-list", "--max-count=1", f"{destination}..{tip}"]).stdout)
 
-    def local_work(self) -> tuple[list[str], bool]:
+    def local_work(self, prefix: str = "") -> tuple[list[str], bool]:
+        """Include private refs and stashes invisible to the parent checkout's status."""
+        findings, ignored = self._checkout_work()
+        if prefix:
+            findings = [f"{prefix}: {finding}" for finding in findings]
+        root = self.root.resolve()
+        for relative in self.workspace_gitlinks():
+            path = root / relative
+            label = f"{prefix}/{relative}" if prefix else relative
+            if path.resolve() != path or not (path / ".git").exists():
+                findings.append(f"{label}: cannot verify submodule checkout")
+                continue
+            nested = SubprocessGitAdapter(path, self._runner)
+            checkout = nested.checkout_info()
+            if checkout is None or checkout.root != path:
+                findings.append(f"{label}: cannot verify submodule checkout")
+                continue
+            child_findings, child_ignored = nested.local_work(label)
+            findings.extend(child_findings)
+            ignored = ignored or child_ignored
+        return findings, ignored
+
+    def _checkout_work(self) -> tuple[list[str], bool]:
         findings = []
         if self.has_changes():
             findings.append("uncommitted or untracked changes")

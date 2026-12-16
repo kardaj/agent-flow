@@ -35,7 +35,7 @@ If either reconciliation step advances HEAD, hold all pending pushes for this in
 
 ## Context
 
-The root commands are operator entry points. The existing single-checkout publisher stops on an empty diff, while the workspace publisher can already retry existing local commits. Brief 0040 introduced the agent reconciliation path, disposable merge worktrees and review holds. The catalog also distinguishes the operator’s legacy unlisted Git-configured push from a listed same-named branch push. See [workspace publication](../../docs/workspaces.md).
+The root commands are operator entry points. The existing single-checkout publisher stops on an empty diff, while the workspace publisher can already retry existing local commits. Brief 0040 introduced the agent reconciliation path, disposable merge worktrees and review holds. The catalog also distinguishes the operator’s legacy unlisted Git-configured push from a listed same-named branch push. See [workspace publication](../../../docs/workspaces.md).
 
 ## Edge Cases
 
