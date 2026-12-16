@@ -1,0 +1,5 @@
+Design integrations so all application-owned behavior can be exercised deterministically without the real external system. Model relevant external facts, events and failures in the smallest reusable stateful fake or controlled local equivalent. Place it at the lowest practical side-effect boundary to preserve production adapters, decisions and state transitions.
+
+Use real devices and live services when needed to discover an external contract, investigate discrepancies, or revalidate changed assumptions. Capture what you learn in the fake and regression tests without duplicating application policy.
+
+Routine regression tests for application-owned behavior must run without physical devices, live credentials or external services. Whenever verification requires live access or hardware, investigate whether a fake is missing or the boundary is misplaced. Keep checks of platform-owned outcomes separate and name what only the real system can establish. Follow repository verification requirements and call out any that need revision.

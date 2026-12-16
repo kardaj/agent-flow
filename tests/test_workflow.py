@@ -786,6 +786,23 @@ def installed_prompts(tmp_path: Path, storage: str, flavor: str, *modes: str) ->
 
 
 @pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_integration_guidance_follows_the_brief_without_a_project_checklist(tmp_path: Path, storage: str) -> None:
+    _, prompts = installed_prompts(tmp_path, storage, "python-lib", "clarify", "review-brief", "implement", "review")
+    for prompt in prompts:
+        assert "Use real devices and live services when needed to discover" in prompt
+        assert "lowest practical side-effect boundary" in prompt
+        assert "preserve production adapters, decisions and state transitions" in prompt
+        assert "investigate whether a fake is missing or the boundary is misplaced" in prompt
+        assert "without physical devices, live credentials or external services" in prompt
+        assert "Keep checks of platform-owned outcomes separate" in prompt
+    clarify, brief_review, implement, review = prompts
+    assert "Distinguish initial characterization from repeatable acceptance checks" in clarify
+    assert "require repeated live access for application decisions" in brief_review
+    assert "model it first, reproduce the defect with a failing regression test" in implement
+    assert "a substitute bypasses it without equivalent coverage elsewhere" in review
+
+
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
 def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path: Path, storage: str) -> None:
     agent_cli, (clarify_prompt, implement_prompt) = installed_prompts(
         tmp_path, storage, "python-lib", "clarify", "implement"

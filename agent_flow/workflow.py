@@ -307,6 +307,7 @@ def render_prompt(
     ad_hoc: bool = False,
     objective: str = "",
     configure_selection: tuple[str, str | None] | None = None,
+    managed_author: bool = False,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
 
@@ -318,9 +319,12 @@ def render_prompt(
     if config.workspace and mode in {"behaviors", "review-behaviors", "init-config"}:
         raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
     if mode == "review-behaviors":
-        return render_template("prompts/review-behaviors.md.j2", {})
+        from agent_flow.behaviors import reviewer_prompts
+
+        return "\n\n".join(reviewer_prompts().values())
     if mode == "behaviors":
-        from agent_flow.behaviors import record_directory
+        from agent_flow.behaviors import MAX_FOLLOW_UPS, record_directory
+        from agent_flow.defaults import SOL
         from agent_flow.documentation import objective_entries
 
         return render_template(
@@ -328,6 +332,9 @@ def render_prompt(
             {
                 "agent_cli": agent_command(config.paths),
                 "record_directory": record_directory(config.paths),
+                "managed_author": managed_author,
+                "investigator": SOL,
+                "max_follow_ups": MAX_FOLLOW_UPS,
                 "behavior_sources": objective_entries(config, objective, behavior_only=True),
             },
         )

@@ -19,11 +19,11 @@ from agent_flow.review_schema import ReportViolations
 
 COMMANDS = [("testing-review",), ("agent", "testing-review"), ("agent", "review", "testing")]
 STANDARDS = {
-    "python-lib": ({"id": "python-lib-testing", "version": 2}, 11),
-    "python-backend": ({"id": "python-backend-testing", "version": 1}, 14),
-    "swift-app": ({"id": "swift-app-testing", "version": 1}, 16),
-    "web-app": ({"id": "web-app-testing", "version": 2}, 16),
-    "typescript-backend": ({"id": "typescript-backend-testing", "version": 2}, 14),
+    "python-lib": ({"id": "python-lib-testing", "version": 3}, 11),
+    "python-backend": ({"id": "python-backend-testing", "version": 2}, 14),
+    "swift-app": ({"id": "swift-app-testing", "version": 2}, 16),
+    "web-app": ({"id": "web-app-testing", "version": 3}, 16),
+    "typescript-backend": ({"id": "typescript-backend-testing", "version": 3}, 14),
 }
 
 
@@ -135,7 +135,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
     assert "provider diagnostic" not in result.stdout + result.stderr
     if command[0] == "agent":
         report = json.loads(result.stdout)
-        assert report["standard"] == {"id": "python-lib-testing", "version": 2}
+        assert report["standard"] == {"id": "python-lib-testing", "version": 3}
         assert report["reviewer"] == {
             "provider": "codex",
             "model": "gpt-6.2-sol",
@@ -145,7 +145,7 @@ def test_uninitialized_assessment_uses_sol_high_and_leaves_repository_unchanged(
         }
     else:
         assert "Testing: satisfied" in result.stdout
-        assert "python-lib-testing v2" in result.stdout
+        assert "python-lib-testing v3" in result.stdout
         assert "docs/testing.md" in result.stdout
 
 
@@ -234,6 +234,8 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
     assert f"Repository: `{root}`" in result.stdout
     assert "the outcome its assertions can distinguish" in result.stdout
     assert "Consider introducing or extending a fake" in result.stdout
+    assert "Identify recurring live checks" in result.stdout
+    assert "without physical devices, live credentials or external services" in result.stdout
     standard, size = STANDARDS[flavor]
     assert f"{standard['id']} v{standard['version']}" in result.stdout
     assert f"Apply all {size} numbered checklist items" in result.stdout
@@ -280,9 +282,9 @@ def test_backend_flavor_reviews_against_the_backend_standard(
     result = invoke(repository, "agent", "testing-review", "--flavor", "python-backend")
 
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["standard"] == {"id": "python-backend-testing", "version": 1}
+    assert json.loads(result.stdout)["standard"] == {"id": "python-backend-testing", "version": 2}
     prompt = provider.prompt.read_text()
-    assert "python-backend-testing v1" in prompt
+    assert "python-backend-testing v2" in prompt
     assert "Apply all 14 numbered checklist items" in prompt
     assert "checklist items `1` through `14` exactly once" in prompt
     assert "4. **Build worlds through product events.**" in prompt
@@ -329,11 +331,11 @@ def test_typescript_backend_should_review_against_its_standard_without_changing_
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     prompt = provider.prompt.read_text()
-    assert "typescript-backend-testing v2" in prompt
+    assert "typescript-backend-testing v3" in prompt
     assert "Apply all 14 numbered checklist items" in prompt
     assert "python-backend-testing" not in prompt
     report = json.loads(result.stdout)
-    assert report["standard"] == {"id": "typescript-backend-testing", "version": 2}
+    assert report["standard"] == {"id": "typescript-backend-testing", "version": 3}
     assert [entry["item"] for entry in report["areas"][0]["checklist"]] == [str(number) for number in range(1, 15)]
 
 
@@ -490,7 +492,7 @@ def test_inconsistent_report_is_repaired_once_with_its_located_violations(
     repair_prompt = provider.prompt.read_text()
     assert f"- {violation}" in repair_prompt
     assert json.dumps(inconsistent, indent=2) in repair_prompt
-    assert "python-lib-testing v2" in repair_prompt
+    assert "python-lib-testing v3" in repair_prompt
     assert "Review report has 1 contract violation; requesting one repair." in result.stderr
     report = json.loads(result.stdout)
     assert report["findings"] == [gap()]
@@ -600,7 +602,7 @@ def test_testing_prompt_identifies_selected_standard_without_project_name(reposi
     result = invoke(repository, "agent", "prompt", "testing-review", "--flavor", "python-lib")
 
     assert result.returncode == 0, result.stderr
-    assert "python-lib-testing v2" in result.stdout
+    assert "python-lib-testing v3" in result.stdout
     assert "Sensitive Name" not in result.stdout and "python-backend" not in result.stdout
     assert snapshot(repository) == before
 

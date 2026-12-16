@@ -1,0 +1,1504 @@
+{
+  "active_brief_hash": "d86b6bfe58466bdff20ca67be07c3ff7d29ef5b9e8ebeb8cd875b6755dd66b94",
+  "gate": "implementation-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-15T15:50:33+01:00",
+  "review_agent_id": "01a27a1f-c2f5-7071-b09d-2a61ec9c577c",
+  "schema_version": 2,
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "d86b6bfe58466bdff20ca67be07c3ff7d29ef5b9e8ebeb8cd875b6755dd66b94",
+  "workspace_files": {
+    ".github/workflows/ci.yml": {
+      "sha256": "e974c737a2c38992d15445cdd967910ead52e6ddb63570a721240133d0f7ec91"
+    },
+    ".gitignore": {
+      "sha256": "874e563ba27561e7c6e3a34ab9e133fde0cf5ba1c392df2f6793534f7b5009a3"
+    },
+    "AGENTS.md": {
+      "sha256": "5a7776c3642f7c862aff8c4fa919406f70558e1bb605e70f6b16118a6c932e99"
+    },
+    "agent-flow.config": {
+      "sha256": "23b0c3c3c032b4cb48b45975c9e13d4012c5a2f991e164d3cc088db61612958a"
+    },
+    "agent_flow/__init__.py": {
+      "sha256": "0e5be059df90ce12b8af4611f9555c39c0439d2ac8a092c567453e8bc20d0b07"
+    },
+    "agent_flow/activity.py": {
+      "sha256": "bf9a6f4675e7a3b0d18d1dbefa107f7ef13b810fa6f0cb981f8b942f82482b3c"
+    },
+    "agent_flow/adapters/__init__.py": {
+      "sha256": "99258e2f78cc0808ec92c4900dabd5d1805879a7e3a1c93430f6be7cb5ccb042"
+    },
+    "agent_flow/adapters/agent_cli.py": {
+      "sha256": "fafd48eda0cf0aa85f50f20211ec50252a870e77fbdf34feb81d21e8a4a19278"
+    },
+    "agent_flow/adapters/capture.py": {
+      "sha256": "0b2b2bb6972b54885b6b8e3531c05b99646baee845b7b0c79491734c68ec3c62"
+    },
+    "agent_flow/adapters/clock.py": {
+      "sha256": "b70065a14d005874379ffb932aff873b9ced95b0cc6a03a84e46c3115d4c1777"
+    },
+    "agent_flow/adapters/codex_wake.py": {
+      "sha256": "047f144ea44e541d776e671939e9384198b9ffb344d0ff9ba2b683269ea7f06f"
+    },
+    "agent_flow/adapters/commit_subject.py": {
+      "sha256": "46552605edbbac27b0ece4a8d5f2ab18dec2fb29c6c44031bd7186565470c759"
+    },
+    "agent_flow/adapters/git.py": {
+      "sha256": "58a92dcda2e70cc9de5e3d0a0937f5b0bae1cdfb85105f4c55cd8985956ae417"
+    },
+    "agent_flow/adapters/git_write.py": {
+      "sha256": "1b7e625826b92e80be27268dcbaaba0b174e6e79175acc3f20a2d10e11260cae"
+    },
+    "agent_flow/adapters/github.py": {
+      "sha256": "f729f9d00fb40edb12a1ea8bc22964833a394ecbab0a0ad811c01df952afb6ed"
+    },
+    "agent_flow/adapters/kardaj_review.py": {
+      "sha256": "17953989aa1a6e1ca8cb3fb619e632eedff5f9359ab3d982192fe1f7187474f7"
+    },
+    "agent_flow/adapters/personal_review.py": {
+      "sha256": "6971ce8216c91cdce853a4ac2093dad9ce634d278bf46e181b0e4007b2fbedf1"
+    },
+    "agent_flow/adapters/pr_preview.py": {
+      "sha256": "5405337317dab8b5368f5123395a12a6005f3aa93bc4f854cf1e27375003b582"
+    },
+    "agent_flow/adapters/structured_review.py": {
+      "sha256": "a83b277696cb2b729cc0d73d1593981dacd782de9ff53eb8131526376a032050"
+    },
+    "agent_flow/alignment.py": {
+      "sha256": "acfbd2f93ef7d466687d71401a79f600e1d7f0738bae416c2edf26a937fedb7b"
+    },
+    "agent_flow/api_surface.py": {
+      "sha256": "603d4a0d1aa55051c1bb827d3f2ffda18aed2f25d7cc072a49fddef4041d4ed3"
+    },
+    "agent_flow/assets/__init__.py": {
+      "sha256": "35c79d047fc0c0c731d1efc1e18990087dd5c625e7dc77007bab9aee564e6db7"
+    },
+    "agent_flow/assets/templates/__init__.py": {
+      "sha256": "5a98dd064eae9b9b5efe5a7f17d441aeefcb46edb73d2f4913364419c81ea97d"
+    },
+    "agent_flow/assets/templates/briefs/__init__.py": {
+      "sha256": "1dc66ab01b5c260b32f809ee0dfa8eb8d780dc15b9b4513bcc71f5b96bfe9d13"
+    },
+    "agent_flow/assets/templates/briefs/change.md.j2": {
+      "sha256": "fc06ce8d5d333ed323dd5d3ea27a2d795557342669cd2a9e7688f4fa208eb3b4"
+    },
+    "agent_flow/assets/templates/briefs/summary.md.j2": {
+      "sha256": "c2db581b191f217014625dbe072c5d147f1eed955203baae8cbfecf9f96a1d97"
+    },
+    "agent_flow/assets/templates/briefs/workbook.md.j2": {
+      "sha256": "e332f1a3068af4ea6528898c3338921fa8496ec939d02e59ffb559239a639993"
+    },
+    "agent_flow/assets/templates/partials/__init__.py": {
+      "sha256": "5835771760145bec445b6c706e752a8857e002089bde6ad577035c610d4e8f34"
+    },
+    "agent_flow/assets/templates/partials/authority.md.j2": {
+      "sha256": "1ebbdd2f59f0c4fb6677974e7618cb606b1fd1fb50d212e5d13c5b850635fc28"
+    },
+    "agent_flow/assets/templates/partials/behavior-maintenance.md.j2": {
+      "sha256": "549f787788d91516d4be65a994064bd50e2de86ba3ddcad416c82e52545510ba"
+    },
+    "agent_flow/assets/templates/partials/brief-deployments.md.j2": {
+      "sha256": "cf6577693fdd2e885228fe578d5be4292d54c9c05d93a59e466e20541dbd02d3"
+    },
+    "agent_flow/assets/templates/partials/components.md.j2": {
+      "sha256": "c1627363c05d29dd75508b2465d61ebe35411baee794e4a43575d6d5d6bba626"
+    },
+    "agent_flow/assets/templates/partials/contact-surface-contract.md.j2": {
+      "sha256": "abd1222383295026f58a0ccf82a8bd05aba2a9c446e7e9d156390e8922e3788b"
+    },
+    "agent_flow/assets/templates/partials/design-review-recommendation.md.j2": {
+      "sha256": "1228dac21481bb277a1513beb0132baf2991dde98a6bb16d095a2c04df51a9ad"
+    },
+    "agent_flow/assets/templates/partials/documentation.md.j2": {
+      "sha256": "c077d6b1eab8df109e7b50b4098b5e2f5ecf769206292f9e6678490705d823ae"
+    },
+    "agent_flow/assets/templates/partials/flavor-focus.md.j2": {
+      "sha256": "500895ff607dbbbbb34bd1796f20fba613aaae695ab149a033716d362cb34c4f"
+    },
+    "agent_flow/assets/templates/partials/implementation-workflow.md.j2": {
+      "sha256": "40616a06fb6c4abb7ac7786f40c05ba4322f3d24849968eb50d22839bdc896e4"
+    },
+    "agent_flow/assets/templates/partials/pr-review-context.md.j2": {
+      "sha256": "91c9d10297691dd6aac4d9c8728419e2c296e0a1dd3f5cc95d897068c06db87c"
+    },
+    "agent_flow/assets/templates/partials/pr-review-finalize.md.j2": {
+      "sha256": "b38a0ade3aa7e2aa8fb414773f94efe68a585968f7fc3f36f493ae3f4c9c56ad"
+    },
+    "agent_flow/assets/templates/partials/pr-test-design.md.j2": {
+      "sha256": "f2f44bd1c2273b41da4c548b52075b6ba8ef2be47d8688b95276dff46a227df8"
+    },
+    "agent_flow/assets/templates/partials/review-output.md.j2": {
+      "sha256": "0bd11b4510009627123426aaf09146a717db6fe2f1bac97e71a78e2cdb079c46"
+    },
+    "agent_flow/assets/templates/partials/setup-reference.md.j2": {
+      "sha256": "dd0d8fb8881274228e09c1d15eca0a2c22e8334feb9d81d632392a863ba67293"
+    },
+    "agent_flow/assets/templates/partials/testing-review-boundaries.md.j2": {
+      "sha256": "da624d2843b066c353bb9a39ce60407e54fb2d1d2bee9f98eef38ee4687ca94e"
+    },
+    "agent_flow/assets/templates/partials/workbook.md.j2": {
+      "sha256": "ee4c23065004cd192916b16fc1baa2f7aa0900ac6a7faf8e522be255f960ab48"
+    },
+    "agent_flow/assets/templates/partials/workspace-conversation.md.j2": {
+      "sha256": "79bb66378b6c0b20ba33274d89beaf65dd06f7ce09e968141cc4323a65130c14"
+    },
+    "agent_flow/assets/templates/partials/workspace.md.j2": {
+      "sha256": "536d76ad1e907e4803bd14196a01a7cff257af315d687d4b379f8c6c608aecdc"
+    },
+    "agent_flow/assets/templates/prompts/__init__.py": {
+      "sha256": "564001676d382acf9bcb0d88c584e8697a3da789d00e1606a471e7c6f5ee74cd"
+    },
+    "agent_flow/assets/templates/prompts/alignment-review.md.j2": {
+      "sha256": "e3e13d2b005a3728cbe937747a3d25c03191b76c9839b3d8cfde7a5b9d472286"
+    },
+    "agent_flow/assets/templates/prompts/architecture-review.md.j2": {
+      "sha256": "1fe7a74baecbd933943df5c53c2eb86700592cb285d2589b8b1492de2dd9ed06"
+    },
+    "agent_flow/assets/templates/prompts/behaviors.md.j2": {
+      "sha256": "dfaf910e1bce8a1e142e687c8ba03be6f7396ed30ab2c676e527081271f1318d"
+    },
+    "agent_flow/assets/templates/prompts/clarify.md.j2": {
+      "sha256": "99f8ac2c02aac97132898762ab5eecfdf2ca5c63b79c0f3602cc32e14cd8491a"
+    },
+    "agent_flow/assets/templates/prompts/configure.md.j2": {
+      "sha256": "445cacb29b8637449a253952ecee8de5323b2329c8e1000b9f1464b8eb4ee712"
+    },
+    "agent_flow/assets/templates/prompts/design-review.md.j2": {
+      "sha256": "8cdc7865ac3f755d49afcd34b70805b722184726f15b17d6181dac4dce637eec"
+    },
+    "agent_flow/assets/templates/prompts/documentation-review.md.j2": {
+      "sha256": "185210585a8ba25a205bdc9f10b297f9608c99e2a90a43f315872ee517b7d4f0"
+    },
+    "agent_flow/assets/templates/prompts/implement.md.j2": {
+      "sha256": "e2139962ff3f592ed513a0e8c309e2322962070d91524e75aee30d2ec1a12bc4"
+    },
+    "agent_flow/assets/templates/prompts/init-config.md.j2": {
+      "sha256": "3af9e3621944205dc9c62caeb91080f8340fcb6670be1e15b58c423f0df8a216"
+    },
+    "agent_flow/assets/templates/prompts/monorepo-architecture-review.md.j2": {
+      "sha256": "6b4c987f681a5fb78cf45dd9574add58e898ef01b9684f69e448db7517b8e30d"
+    },
+    "agent_flow/assets/templates/prompts/monorepo-testing-review.md.j2": {
+      "sha256": "8daba3eb458da86a9888a8c91aa6986c6762862e8e6c4b5130c81851ac4dbfbd"
+    },
+    "agent_flow/assets/templates/prompts/report-repair.md.j2": {
+      "sha256": "7c7fc3742e64697ae9f8b59d2ce5ecf9ed44d183c5ee6930449e0e225b63347d"
+    },
+    "agent_flow/assets/templates/prompts/review-behaviors.md.j2": {
+      "sha256": "94d3a8e2349b54fadf2804c348b9f7032d16aa9c3a59cca91f5e2d947df319b3"
+    },
+    "agent_flow/assets/templates/prompts/review-brief.md.j2": {
+      "sha256": "44d1e7fc8104e72f7befed5543a5cfc04d2c9f60a1aca8c0423b9c3804416683"
+    },
+    "agent_flow/assets/templates/prompts/review-docs.md.j2": {
+      "sha256": "1c14d23e9d48e33a88029e2354a9d2c52601e64caf4f0b518e84d875a8c68c1b"
+    },
+    "agent_flow/assets/templates/prompts/review.md.j2": {
+      "sha256": "3fb8a27845d4bba28ca4a85c574299b185f2b65f72f637f48f37b32677cdfc3b"
+    },
+    "agent_flow/assets/templates/prompts/testing-review.md.j2": {
+      "sha256": "eed03a645d3dc8e50164f8b533bbfa89049b591a92fb86e686ee077111f34066"
+    },
+    "agent_flow/assets/templates/standards/partials/architecture-core.md.j2": {
+      "sha256": "3bbece3c4e910bd958a86c224a644c609a39264a409d4413d27e563c476dbffd"
+    },
+    "agent_flow/assets/templates/standards/partials/shared-server-world.md.j2": {
+      "sha256": "9ff8dfe3d9bb7c3c65aa4b1fe1b2a7be99bfd51d11076a6824e522fc3b787b15"
+    },
+    "agent_flow/assets/templates/standards/python-backend-architecture.md.j2": {
+      "sha256": "5ad2bc042d52be79c24e15d9ec5fa63e103a0cf75703b127dfadcaecffaaea13"
+    },
+    "agent_flow/assets/templates/standards/python-backend-testing.md.j2": {
+      "sha256": "15b2b0003c0fdfd89861d14d1b710dc6f2cc85bfd07991a2231d22b7546db5b2"
+    },
+    "agent_flow/assets/templates/standards/python-lib-architecture.md.j2": {
+      "sha256": "16363b04a5e08963477767c1d2bc9c484ebb2726acfb34eb2cf35dff7647cd6c"
+    },
+    "agent_flow/assets/templates/standards/python-lib-testing.md.j2": {
+      "sha256": "fff9c31301f6f47c39e2a0a07f6172b32827bdc1e6fa3c52199ea7b0a58e2dbf"
+    },
+    "agent_flow/assets/templates/standards/swift-app-architecture.md.j2": {
+      "sha256": "ebdd184472380d904d0df9ae0672dbe23a2b70334d10df8b0f70410e055b6a0c"
+    },
+    "agent_flow/assets/templates/standards/swift-app-testing.md.j2": {
+      "sha256": "7951be21115f8738495a4c0690277f73f1fbe5b9a859701ae9e5b02c6b4a8ea2"
+    },
+    "agent_flow/assets/templates/standards/typescript-backend-architecture.md.j2": {
+      "sha256": "60f61136df0c92b61e61134acf6f8c95753e1aeff26c08959e0ba626bff9d177"
+    },
+    "agent_flow/assets/templates/standards/typescript-backend-testing.md.j2": {
+      "sha256": "da9c23815c42ff44ef49e1cd875d143b2ac3cced3e4e3a65fb81f03a601695e4"
+    },
+    "agent_flow/assets/templates/standards/web-app-architecture.md.j2": {
+      "sha256": "888bc71aa18b5c8b0a74cade24aea51db054c4d9ebe32cda815113035d5f4f91"
+    },
+    "agent_flow/assets/templates/standards/web-app-testing.md.j2": {
+      "sha256": "8b1c5ee4d95308c1520824ce1698da41d7877e301fb6cccbc08f1627371c5451"
+    },
+    "agent_flow/behaviors.py": {
+      "sha256": "dcd62b0d41b85f0c298d4150e55cdd6b9587aa0cf94d0de60eb1ee6d6c9d17ec"
+    },
+    "agent_flow/brief.py": {
+      "sha256": "91e986de332127ea7c30faa76e7cf343165b5cd8b0f66e500988676192b0bd1f"
+    },
+    "agent_flow/catalog.py": {
+      "sha256": "d3460fc4b3c78918f8dac09e348114596b3c45d0c965d8fae2881a045ec57459"
+    },
+    "agent_flow/cli.py": {
+      "sha256": "1e1eacec7be2af3cb956896377aa3e9c102039bf23a28ff0282df8cde188b59a"
+    },
+    "agent_flow/commits.py": {
+      "sha256": "63910a6f778f5997cc634689254d4eff93e971df71fd8c957ad490f51afefd1d"
+    },
+    "agent_flow/components.py": {
+      "sha256": "92b8c95d49eb4f08cba58c512c4ced86b198412097d8a133d21ed209cb891b5f"
+    },
+    "agent_flow/config.py": {
+      "sha256": "a76cc91bb28cf887668e7d92c15cb16c2aafae4ba7a74421282d5f039e14ec9c"
+    },
+    "agent_flow/config_transfer.py": {
+      "sha256": "898c33f131cda82ef95c2c28e21dd2606507ac048cf80c550b335b53bd3fb4fd"
+    },
+    "agent_flow/defaults.py": {
+      "sha256": "aef865f378bfc94b6ef04d364fc780cd69ec2bf6ee30cbaeeda58aebf3b6d827"
+    },
+    "agent_flow/design_review.py": {
+      "sha256": "f357a72d2731f5aad793826e97387ffaed760e8040f20828acff505aae0b322e"
+    },
+    "agent_flow/diff_review.py": {
+      "sha256": "41e31a8e396af226d576fc1eecc62d3c24724258fa53360a8985661c12bb8415"
+    },
+    "agent_flow/doc_refs.py": {
+      "sha256": "7b04d96201b68295e58668872e93f699f942fc1624c07e0a469a44fa91f0a74a"
+    },
+    "agent_flow/documentation.py": {
+      "sha256": "21d1241b5ad78faf9c7008340b5ffd43dbae4cea8494c195a71f6a4147fd31dd"
+    },
+    "agent_flow/executions.py": {
+      "sha256": "6ca699ebdf02f0a61f4851e057216613364c4c5dc627395be8b4c46b5110b01d"
+    },
+    "agent_flow/flavors.py": {
+      "sha256": "87e9503ea2c08c514a902fd0e89474c1160df7e05fec436be9a034a44e652c76"
+    },
+    "agent_flow/gate_records.py": {
+      "sha256": "31e52103b62e0367bc94a8ba97cc8ce7fe10eeb793365d57f1c5cc3e4ec1fa88"
+    },
+    "agent_flow/harness.py": {
+      "sha256": "4c79dabd21cbef351791347e0948d6922eed7ef19009b94097d93f6872ea030c"
+    },
+    "agent_flow/models.py": {
+      "sha256": "8e67b2a73b17fceb3786c95c5b9f5bd9851f8151a451e85c25c27ae9e1347698"
+    },
+    "agent_flow/monorepo_review.py": {
+      "sha256": "41000ae0e296ca5233a5445a9fd3d6e9ee9d5e947ff6cc6b4545a416b95d5305"
+    },
+    "agent_flow/paths.py": {
+      "sha256": "e794ae8b31ade55f3d15b9e71163161e67b632c29f48c3aac893e4a9588d7d18"
+    },
+    "agent_flow/pr_review.py": {
+      "sha256": "5a9c55c6b5d3796a2b53997f08c29c42bc9cd9882c5fdb03e34d94f12eeeaa84"
+    },
+    "agent_flow/pr_review_finalization.py": {
+      "sha256": "d3b646a4137f7d9f05336f4ef776eba9289d80d49f89a462a1c8a8999a5917f1"
+    },
+    "agent_flow/practice_review.py": {
+      "sha256": "add281ee09604aff66b138f241b656d19491c1c159d609b35ba9ce9fe3bd03f5"
+    },
+    "agent_flow/project.py": {
+      "sha256": "932c27d02e31b75cacb9ae4b553ac7c652598236a442ed3114a66b10ca916993"
+    },
+    "agent_flow/review_schema.py": {
+      "sha256": "f538769bf920c4250216ce66e03e10ae448a492ea181b85796fc0039f690b709"
+    },
+    "agent_flow/storage.py": {
+      "sha256": "8df95d62b89f5ef952097644838f021add5d6d915d73fb254b7e415dc09559fd"
+    },
+    "agent_flow/structured_surfaces.py": {
+      "sha256": "f27e7f91fa8733038bb077137cf8c1c7701c41f4fb24af9a6f48b5a3e2a4aea5"
+    },
+    "agent_flow/templates.py": {
+      "sha256": "2ff97ef473c988411551e91a22709f28119eb3146f2c2b27485c210fc4352818"
+    },
+    "agent_flow/user_settings.py": {
+      "sha256": "42c7c97d962670ced0dd79850ea0c39b34cd5760d2b08db168d3bfcc21c50141"
+    },
+    "agent_flow/watch.py": {
+      "sha256": "ccb9e45cf92f7087700d6756ce12419e109f88c387d124a2d8714a7625d379e0"
+    },
+    "agent_flow/workflow.py": {
+      "sha256": "18db5864b0aee30159f0b5f0ba3fd6f035ac5fcbef2022716818b205fd271693"
+    },
+    "agent_flow/workspace_context.py": {
+      "sha256": "75ddee27d725a63a37521459bc0b7eb96fea486a3b475d68c3cfa012ca0d29a5"
+    },
+    "agent_flow/workspace_records.py": {
+      "sha256": "a483260fbb9b5659bf4dccfcd732ef0cbc8d703b0a0070d3359d6758646aaffe"
+    },
+    "agent_flow/workspaces.py": {
+      "sha256": "a5913d124c53e116f84643a901bdbc584126f3a1378f84f072da82388c2f5e1e"
+    },
+    "brainstorm/CLARIFIED.md": {
+      "sha256": "1226275c2db2a97d09a821b4f5c3ed5710549131d6a58f5fdb8488800d0a2b7f"
+    },
+    "brainstorm/FEEDBACK.md": {
+      "sha256": "da575652ef7b9055e6a5be5a5caa624bc3ac19b4f6ca43bea1a7e083426621a8"
+    },
+    "brainstorm/IDEA.md": {
+      "sha256": "07ef1491b035c411aaaf258e7ded4272c5fc2507ef2e676c2b8caafdb77c97e6"
+    },
+    "changes/briefs/0012-clarify-loop-integration-test-harness.md": {
+      "sha256": "de222889408044b0a70580e2a61cc31909603a4d7dae9a40cf47ca0aa3043840"
+    },
+    "changes/briefs/0016-address-valid-in-scope-pr-findings.md": {
+      "sha256": "7fc658a4d8cfcebda998c1c33c16f176ca1baf1aee59df7064ef48a15dde411c"
+    },
+    "changes/briefs/0023-per-brief-review-records.md": {
+      "sha256": "791094e4b8d41bb43403c3a24e3ce3e91e485285edef2948388af0bb1ce59cd9"
+    },
+    "changes/briefs/0024-agent-help-single-page-reference.md": {
+      "sha256": "19c35ee8a992e0cea96bf1917824c7ac3ff4c0417ce6f6b256d0951a1b80aecd"
+    },
+    "changes/briefs/0027-explicit-fingerprints-in-agent-flow-gate-records.md": {
+      "sha256": "b70e8f11fa3ad35879934467354fc556183fce8954e97f2d327b4bee5bcdde23"
+    },
+    "changes/briefs/0028-monorepo-components-with-repository-wide-briefs.md": {
+      "sha256": "d891e34dcaab22fe257e88a65df3c627c9c87b30e04dfd7a07a22e070adf6af0"
+    },
+    "changes/briefs/0037-journey-contact-sheets-and-scoped-runs.md": {
+      "sha256": "9979402301d4636ec155489dc81bd0d7edbb7b1f1dac6dc93ad51fb0b148526e"
+    },
+    "changes/briefs/0039-keep-feature-briefs-cohesive-across-operator-deployments.md": {
+      "sha256": "886e0812e3f1be0ab512da4040e373cb540a9682f1b6a4e2af1a7b59582a8b7c"
+    },
+    "changes/briefs/0040-map-documentation-and-scope-it-to-reviews.md": {
+      "sha256": "d86b6bfe58466bdff20ca67be07c3ff7d29ef5b9e8ebeb8cd875b6755dd66b94"
+    },
+    "changes/done/0001-embedded-local-cli-install-modes/CHANGE.md": {
+      "sha256": "09e5595da2323fa57c83247cef6041fb6a853593b7798526a8c911fab90c4d41"
+    },
+    "changes/done/0001-embedded-local-cli-install-modes/SUMMARY.md": {
+      "sha256": "d7dc1e42c1e54c78032bb0450e50b8a744da42875d8ebe173a2bed457620e61a"
+    },
+    "changes/done/0001-embedded-local-cli-install-modes/WORKBOOK.md": {
+      "sha256": "691c0e6833c87965db19f91855b179df2d9d43e3925600574ca5efff9c15b899"
+    },
+    "changes/done/0002-add-config-assistant/CHANGE.md": {
+      "sha256": "de680135caba51176c72c179b82a03f2d86376b5e4ff1a9d59ffe293b813b521"
+    },
+    "changes/done/0002-add-config-assistant/SUMMARY.md": {
+      "sha256": "81edf894df31ff827036ab8d0072ac77059f243e562c9072d59880fff33f59c4"
+    },
+    "changes/done/0002-add-config-assistant/WORKBOOK.md": {
+      "sha256": "13d2af88e3b2aa6162e1a84632acf96c1296624b8c62afe1714ec7b32dd8072c"
+    },
+    "changes/done/0002-add-config-assistant/gates/brief-review.json": {
+      "sha256": "d51786e7a2f9dbd0546a17cb6b315d2245a2e8d5507027f7fc4ad4c651ec13c3"
+    },
+    "changes/done/0002-add-config-assistant/gates/implementation-review.json": {
+      "sha256": "81b173f5d33554a3c458beb6859b8f73545d1add474d244bb67b76912ede2e4a"
+    },
+    "changes/done/0003-configurable-test-review-checklist/CHANGE.md": {
+      "sha256": "5cd099ccc7a6292a2de987d44fff1e51e3abbfd074f8d62ea7b0e4b3162219b4"
+    },
+    "changes/done/0003-configurable-test-review-checklist/SUMMARY.md": {
+      "sha256": "e12e10a2528fc8f06f722726f4ff39f0cc3aa331ae292d1d5bbf673711c24fb0"
+    },
+    "changes/done/0003-configurable-test-review-checklist/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0003-configurable-test-review-checklist/gates/brief-review.json": {
+      "sha256": "bf065123a99832c5c97df377cfa8bb86ef84a661012c305a78c46cfa7ca86c09"
+    },
+    "changes/done/0003-configurable-test-review-checklist/gates/implementation-review.json": {
+      "sha256": "97678925e67765c8e259eade8d7d1af554c223f75db87462075ff992fbfd97ee"
+    },
+    "changes/done/0004-independent-canned-quality-gate-prompts/CHANGE.md": {
+      "sha256": "63fe8e5981627c75cab81b5efd69540e4ed62841dbe7b9a966ac9acd02fa1e68"
+    },
+    "changes/done/0004-independent-canned-quality-gate-prompts/SUMMARY.md": {
+      "sha256": "59d2a0200c5032d8143e5b194d3f76ac5fd6e4d379dfbe94c533da176775507e"
+    },
+    "changes/done/0004-independent-canned-quality-gate-prompts/WORKBOOK.md": {
+      "sha256": "7104b308932d50fb08413d549eb26c6345568e99ec53cc10adb77b47e54d9ceb"
+    },
+    "changes/done/0004-independent-canned-quality-gate-prompts/gates/brief-review.json": {
+      "sha256": "66418f374c5b64870ae7a4c368dc316da038e04c80ac12737439ad9f7254f440"
+    },
+    "changes/done/0004-independent-canned-quality-gate-prompts/gates/implementation-review.json": {
+      "sha256": "4c0404b87fa15daebd5ab7baa1243b4abd53f7a62c6b06309fdaf6716c5a4353"
+    },
+    "changes/done/0005-stop-materializing-default-templates.md": {
+      "sha256": "d30af4cfb90e0b84a0fcc97c8b83a5731575ae8245499c58ce1d94e3f585b126"
+    },
+    "changes/done/0006-remove-canonical-doc-control-fields/CHANGE.md": {
+      "sha256": "edeaac0a80f408c198d7956644475fbd55e63fb5f8f8d7c5fd95f0613ddd2c56"
+    },
+    "changes/done/0006-remove-canonical-doc-control-fields/SUMMARY.md": {
+      "sha256": "e2f7ff6a637e749ad584c5af7d3a2784820af8bf32818934cbcf883a6b8093f0"
+    },
+    "changes/done/0006-remove-canonical-doc-control-fields/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0006-remove-canonical-doc-control-fields/gates/brief-review.json": {
+      "sha256": "18c45bb24d6bf286843429c3f8d69ed5e708f84e966daa1b270b5173a91383bc"
+    },
+    "changes/done/0006-remove-canonical-doc-control-fields/gates/implementation-review.json": {
+      "sha256": "e4acc0c7dd28b70b3ef1435537825a554c4cd5f09690afa447ff91deb543861d"
+    },
+    "changes/done/0007-contact-surface-contracts/CHANGE.md": {
+      "sha256": "454c2fbc08c7ea982b028667d44862e5ddbc1b3b95ca3b15d553ca141cb0dbe4"
+    },
+    "changes/done/0007-contact-surface-contracts/SUMMARY.md": {
+      "sha256": "fa592d5a0e432c55c9be1b03fee3edf7df5cc08f559f3ef3be0a9a1c033c2bc8"
+    },
+    "changes/done/0007-contact-surface-contracts/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0007-contact-surface-contracts/gates/brief-review.json": {
+      "sha256": "36b34b1208e6e16ef9b90378b2e612c6c18be3cdf16e7c1e6cc1607bf59bbbd3"
+    },
+    "changes/done/0007-contact-surface-contracts/gates/implementation-review.json": {
+      "sha256": "e98e47a6d287e8750428896df00eb088ae699ffe6478de5ab396f99234c76550"
+    },
+    "changes/done/0008-concise-contact-surface-briefs/CHANGE.md": {
+      "sha256": "a297e0598c034a0bba9a151d0de7cd459c78f470eae98ffb4932831ab0874e3c"
+    },
+    "changes/done/0008-concise-contact-surface-briefs/SUMMARY.md": {
+      "sha256": "22e9226f11630ccf6dda642fa1abdc02120ecb5ea3a4c9e6a5b44a5f50e5589f"
+    },
+    "changes/done/0008-concise-contact-surface-briefs/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0008-concise-contact-surface-briefs/gates/brief-review.json": {
+      "sha256": "ea2fdf76280ae9c6f11927b0966211d7e08d6656a3e5d9e2200ede628ebb1630"
+    },
+    "changes/done/0008-concise-contact-surface-briefs/gates/implementation-review.json": {
+      "sha256": "258b5876c196a66ba0453950e4583d09dabc4949a918d887f82446afefae235d"
+    },
+    "changes/done/0009-bluf-readable-briefs/CHANGE.md": {
+      "sha256": "64a57e1e5e7c9f7381d72f12caeb53465b6406802add5b10d2b9a6520253d059"
+    },
+    "changes/done/0009-bluf-readable-briefs/SUMMARY.md": {
+      "sha256": "410b701f8ac435a875678376061d1fe50324be7a375216f70bc30f096c6905cd"
+    },
+    "changes/done/0009-bluf-readable-briefs/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0009-bluf-readable-briefs/gates/brief-review.json": {
+      "sha256": "c988f103e090a1d26574482604adb06c93efb08fbb078bd83ba45b9d210cd33d"
+    },
+    "changes/done/0009-bluf-readable-briefs/gates/implementation-review.json": {
+      "sha256": "df9f3ae341c303937cb1f0e5ff4d234135bced358f1f2557726e2b3c4f758ed7"
+    },
+    "changes/done/0010-idempotent-sync-github-remote/CHANGE.md": {
+      "sha256": "9018777983ba4f7c748847beb0b372ab38298d1d35662e47b8a46e5cfa861440"
+    },
+    "changes/done/0010-idempotent-sync-github-remote/SUMMARY.md": {
+      "sha256": "04a9638ab363ea8df2043f30809d3afcb2ccee3a95850a00244e6db30864fae3"
+    },
+    "changes/done/0010-idempotent-sync-github-remote/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0010-idempotent-sync-github-remote/gates/brief-review.json": {
+      "sha256": "68f77cf50174f68949273348b3d8122552e574328c3e794354386729708641ae"
+    },
+    "changes/done/0010-idempotent-sync-github-remote/gates/implementation-review.json": {
+      "sha256": "423259559934c64ac11723a31a3ab080bd5478bb4939d1cf82010f7554f083ad"
+    },
+    "changes/done/0011-strengthen-brief-review-readability/CHANGE.md": {
+      "sha256": "90033d6b4060102a0cc11a53dce185b21615d57ce33386b6aeaecebe976a2961"
+    },
+    "changes/done/0011-strengthen-brief-review-readability/SUMMARY.md": {
+      "sha256": "92f6c31c671ddce54397789cc4958e5641d43dc2d0049acc9e0f482710334a9f"
+    },
+    "changes/done/0011-strengthen-brief-review-readability/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0011-strengthen-brief-review-readability/gates/brief-review.json": {
+      "sha256": "cda88fe92ec0b14a5f3a884d1c2440cae30ccaeaa6a98d5ca6bc93b89ae338de"
+    },
+    "changes/done/0011-strengthen-brief-review-readability/gates/implementation-review.json": {
+      "sha256": "9ef373f838d3d219deb30fe04b333f8648b098dc11005e6454383a126100dd95"
+    },
+    "changes/done/0013-structured-contact-surface-validation/CHANGE.md": {
+      "sha256": "9e8f4915a2c624c8f905bcf9a566a3c281bec28e83be37f39654e5d810e703ec"
+    },
+    "changes/done/0013-structured-contact-surface-validation/SUMMARY.md": {
+      "sha256": "4658f092cec88d6d3589a9a7fc0de6a92eb69aaa98efd36d349874d7813d4e6d"
+    },
+    "changes/done/0013-structured-contact-surface-validation/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0013-structured-contact-surface-validation/gates/brief-review.json": {
+      "sha256": "626a11cdb6df217caf9f93d80b0a1162857ea5dd7b50705fb0e37d7ecb4cabe4"
+    },
+    "changes/done/0013-structured-contact-surface-validation/gates/implementation-review.json": {
+      "sha256": "5577026864fab43587a41d29e216bc28afab7573bfc7c068a226cd30ca313efb"
+    },
+    "changes/done/0014-api-contact-surface-bullet-grammar/CHANGE.md": {
+      "sha256": "ed69a43a6f7960c9e3c4d693dee88671ae2e3e8caa5f7999c1ead211a8431577"
+    },
+    "changes/done/0014-api-contact-surface-bullet-grammar/SUMMARY.md": {
+      "sha256": "e4140718c4d6cbfb279116f6842b4b9b725148346bb7e270b82b05c579d1c787"
+    },
+    "changes/done/0014-api-contact-surface-bullet-grammar/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0014-api-contact-surface-bullet-grammar/gates/brief-review.json": {
+      "sha256": "ed83fcd409c02d94b616880f2c6969479c09f91ea806ed78f3bcf2ac0065f826"
+    },
+    "changes/done/0014-api-contact-surface-bullet-grammar/gates/implementation-review.json": {
+      "sha256": "c71a92042da3f1a4f939fd46afb2793924c6d19fc8c2e79a7ceefee8e42d8ba2"
+    },
+    "changes/done/0015-post-review-clarify-user-approval/CHANGE.md": {
+      "sha256": "6025c85e68d9dcbbabbb2a38a51fec37045f596b102dbb71d93dd3c0fee5fad5"
+    },
+    "changes/done/0015-post-review-clarify-user-approval/SUMMARY.md": {
+      "sha256": "add4b251283a78e4cd62f38a7d305b50034573d29bb585637391502a35b2a064"
+    },
+    "changes/done/0015-post-review-clarify-user-approval/WORKBOOK.md": {
+      "sha256": "bba55298fc5b3ee108e68e876b3c90bf6f3241d67553e1c8d9f8a71a180e047a"
+    },
+    "changes/done/0015-post-review-clarify-user-approval/gates/brief-review.json": {
+      "sha256": "53e8a39909850e83a23649577931cc6cd3801360936ece0184be82441a6dc53b"
+    },
+    "changes/done/0015-post-review-clarify-user-approval/gates/implementation-review.json": {
+      "sha256": "ef808e656c650df771bdca8785d773b14b1a0d8d7d55c7f8e061783ea8636c36"
+    },
+    "changes/done/0017-add-backend-integration-contact-surface/CHANGE.md": {
+      "sha256": "7c5debdc33da8bd3c9f337603d04c6e981d31ff724661870b2790e224fb47f26"
+    },
+    "changes/done/0017-add-backend-integration-contact-surface/SUMMARY.md": {
+      "sha256": "3faa3acedcc4df27fc1302547743b5e4eda7c318e038f35d9a27cea8e39a2f4d"
+    },
+    "changes/done/0017-add-backend-integration-contact-surface/WORKBOOK.md": {
+      "sha256": "38e0fa44afe40aa2e580591aa4ba1904cd174724931633e6d961ba31624b9886"
+    },
+    "changes/done/0017-add-backend-integration-contact-surface/gates/brief-review.json": {
+      "sha256": "8d93523f90dd335152409c6dac60401babdf529cabf1f771c45047c258405a97"
+    },
+    "changes/done/0017-add-backend-integration-contact-surface/gates/implementation-review.json": {
+      "sha256": "13fb8dbb40ca5a86ce901b7a02783660adc97474d446337f15a906a01c772405"
+    },
+    "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/CHANGE.md": {
+      "sha256": "37d69960099beb8299ec040df44cf564536af37abcd979fed44f3d47942faa58"
+    },
+    "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/SUMMARY.md": {
+      "sha256": "1928b7840734a2c3371407d03de13c7628ede3ae6865f76d859a3c407bc56807"
+    },
+    "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/WORKBOOK.md": {
+      "sha256": "9595d1977bad42515369d55feca38d7b7b317cb88046fbfb1e3fd2586f807bf3"
+    },
+    "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/gates/brief-review.json": {
+      "sha256": "6c544a47dade5e2053f5e88d7f911d63dd7d7937f988f4cec0821eadede53e9c"
+    },
+    "changes/done/0018-enforce-canonical-doc-alignment-in-implementation-review/gates/implementation-review.json": {
+      "sha256": "2828f4653b7f3a8973b852286b30bd11004d845ba5e7d8fb12ca042d6f5dc56e"
+    },
+    "changes/done/0018-external-host-work-store/CHANGE.md": {
+      "sha256": "7c3c826b0f4fe94d09816408f99d9381b9124dd16838a6b0fe374a8c746ca24a"
+    },
+    "changes/done/0018-external-host-work-store/SUMMARY.md": {
+      "sha256": "45051dee1e0c65a116201dfd364687832b197175d33f3144f1d034cbfdb70035"
+    },
+    "changes/done/0018-external-host-work-store/WORKBOOK.md": {
+      "sha256": "c938899d25617a3ba0a04f8cb2556d94cea83fae252d14dccd82ccbd41aac471"
+    },
+    "changes/done/0018-external-host-work-store/gates/brief-review.json": {
+      "sha256": "d9f997c2a21940f7eefa54b66ff1bca21882747f1883e759572a084037855b82"
+    },
+    "changes/done/0018-external-host-work-store/gates/implementation-review.json": {
+      "sha256": "7d2592c4643b639a694a710d44590cb8fd9b84722371e2f50df206c968f6f511"
+    },
+    "changes/done/0019-agent-flow-local-only-stealth-installation/CHANGE.md": {
+      "sha256": "231a78b144448490bb4477a10385353400896321e6e4235aa692aef50ba5a671"
+    },
+    "changes/done/0019-agent-flow-local-only-stealth-installation/SUMMARY.md": {
+      "sha256": "a588597089c1dd7e87c6055eadbb39b9e7db1482d5d93ce1b3d3a2bdcf8b939e"
+    },
+    "changes/done/0019-agent-flow-local-only-stealth-installation/WORKBOOK.md": {
+      "sha256": "574da756476944e031e0926faae4c2de9c5eedbbab5197edbe19bfa5379a30e7"
+    },
+    "changes/done/0019-agent-flow-local-only-stealth-installation/gates/brief-review.json": {
+      "sha256": "a559802b9351869119dbbb4a13a78d7460b587bd11c2596f07d7a844ea5cb26c"
+    },
+    "changes/done/0019-agent-flow-local-only-stealth-installation/gates/implementation-review.json": {
+      "sha256": "d8a0aebb4883448cda1259a26664884adcc18df49d481a45f6111b48a8d83fec"
+    },
+    "changes/done/0020-provider-aware-review-output/CHANGE.md": {
+      "sha256": "5e6e5afc392f1bb28c2648b0370614439c2a22e64138b12ec3c625fdf030a7bb"
+    },
+    "changes/done/0020-provider-aware-review-output/SUMMARY.md": {
+      "sha256": "6e5b5f1edcb518a326d1bb82d60da12fdc1f083c9344f8c5c297ceb2bafb6256"
+    },
+    "changes/done/0020-provider-aware-review-output/WORKBOOK.md": {
+      "sha256": "07990d7416a49cd93dbfdc1b291dbd27ac2ccd23e79791bbded3cdc0c0e28c36"
+    },
+    "changes/done/0020-provider-aware-review-output/gates/brief-review.json": {
+      "sha256": "c2633059b4d411a42a7a69ccce57ada125931800b02fb3fe88f087d836d39595"
+    },
+    "changes/done/0020-provider-aware-review-output/gates/implementation-review.json": {
+      "sha256": "c1dad63baefc55028b5410fbc467c646c014f319492022285c8d82a71cf7cb72"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/CHANGE.md": {
+      "sha256": "595b1a0f0b7cc4a28207c55ea901af4eb42710fb9ee239f9ae9cd5a5d5308b3c"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/SUMMARY.md": {
+      "sha256": "41cd8f2164763ef830dbd0430451941b55bd6cbe96cee2f89c23f6d97fa702b1"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/WORKBOOK.md": {
+      "sha256": "56093c4243d19c5f53a9321dd91339bea83394b7442c226ff2accf3c1f4504f4"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/artifacts/0020-contact-surface-check.md": {
+      "sha256": "406eae962f6ac51c611c21238345fe9f2c61ab157b10e970217394c3c46ea3e0"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/gates/brief-review.json": {
+      "sha256": "fe2bc22d2d7f5d42323361e55e42ed722fe5b6a7c9b47c813649b2866c198b10"
+    },
+    "changes/done/0021-user-centered-contact-surfaces/gates/implementation-review.json": {
+      "sha256": "f014c57c45ae3a04623b0173eca214f7f4051c758288f8c9fd1f2663feea9381"
+    },
+    "changes/done/0022-pennybird-migration-readiness/CHANGE.md": {
+      "sha256": "e719c7b3b2321827937cf8c41a4719ca1a3b6114872224513d2cf7ec9a0171e4"
+    },
+    "changes/done/0022-pennybird-migration-readiness/SUMMARY.md": {
+      "sha256": "fb7f8bbcfbad1dc982321d07fd64e0d8177b1f2b30918cd99dfc54e84bc214f3"
+    },
+    "changes/done/0022-pennybird-migration-readiness/WORKBOOK.md": {
+      "sha256": "0a4a2df4b09a0660b48964d9d97556948fc3de8c4ef2c5bd9cbf8b592fcff2ca"
+    },
+    "changes/done/0022-pennybird-migration-readiness/gates/brief-review.json": {
+      "sha256": "a59ce6708d2e1f584ceb218a419cf0fcccdddc77e59a1e3f9c9080bc6eae992f"
+    },
+    "changes/done/0022-pennybird-migration-readiness/gates/implementation-review.json": {
+      "sha256": "ff61b01ff0fc3df8d8d75330ca22563276cfec4b2a9afb8634ccebf4d2b02957"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/CHANGE.md": {
+      "sha256": "5830ef869b1e03491b15621f844f1c2c137b6bd81ab04075ccc08338f0d7800f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/SUMMARY.md": {
+      "sha256": "bb225241cf8900e12a542cccee7458078e1357ffaf1ce6123f01493efc8fa515"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/WORKBOOK.md": {
+      "sha256": "3808e683fe9eacc46db1b104cc2505c09aec15272b736ce9a076143196e2a40e"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/ci-interpreter-objective.md": {
+      "sha256": "2456619497ac1b411794cdff892579ab5dd10d99bd89b653b45b590c87708fea"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/ci-interpreter-review-console.log": {
+      "sha256": "f0c0501c810a160199cdabcdf21c557af63d65b2c4663445a30ca67eacd39039"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/ci-interpreter-review.log": {
+      "sha256": "0303ef5f5cacbf4f3cebd1762c3a2ff84e728e251d9601a480f21071f4104ce4"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-checks.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-checks.log": {
+      "sha256": "b45af77179357e1837622189566600b79aed8b4ac719b914566fdf47546239b7"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-consumer-check.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-consumer-check.log": {
+      "sha256": "15f1cd50c41ddc24a8c809c45e293462e1383fe86026fa4134288a30cac48776"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-consumer-check.py": {
+      "sha256": "9767af141ea1eadf613914ddbead1573322b7ba8878eaab8f249a43912784de3"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-final-gate.json": {
+      "sha256": "29937fd5711e0dfd0dc0097bfa05d5d385e9c0146e1fb40ff8d8e34e2f6c5bdc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-fix.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-fix.log": {
+      "sha256": "97da2a1a45b2010c7f70eca8fbb5bcd1cdef0371edc064e86863aecff78cd698"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-objective.md": {
+      "sha256": "ca630aaf99e1e25637e798ea327082360bbfad40171505a55eab8d1f6fc20da5"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-review-1.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-review-1.launch.log": {
+      "sha256": "2ac3928d962ed22e81c014821d53c7446087a57b96f6106584d9dd31c8404ccf"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/harness-review-1.log": {
+      "sha256": "9ee7e7ad201728c81199a5801e0d1fd37fb6661c237716a3aa41e22be330d977"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-override-checks.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-override-checks.log": {
+      "sha256": "193245f2dbb9ccbb260cbe54cd49f0d37c265c39ea5c6fd701f8bf6940f657f9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-override-checks.sh": {
+      "sha256": "5348f9662040770f316bacc4677f09351bf9f86e95d5d3122f2fe6c3d857c4d4"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-override-objective.md": {
+      "sha256": "d25438452f04699189a451767f07ed303bd185e2bf41333ecd362c1377c7c037"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-recovery-checks.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-recovery-checks.log": {
+      "sha256": "8ae41852b17ebd595f461024fd85ec604877fc7bea1e68ce5e29f2834c45538f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-recovery-checks.sh": {
+      "sha256": "f17882f1be9db318b935ea28d96a19461fb65e0b95874090244122b4156c7bcd"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-recovery-objective.md": {
+      "sha256": "cb7475a3985dc4ba9adfecd1874681fe62e4b953dd595425694befedd0972384"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-1.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-1.launch.log": {
+      "sha256": "a6335026cdd281710830c3a589b504ee6bce2533322794828c5875aa3e608ece"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-1.log": {
+      "sha256": "a6fa52ef503a497b9554de5edfbcc2a45903dc8d4eda768df8e3a9c19442db4b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-2.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-2.launch.log": {
+      "sha256": "826081365db5fa2e7b36e6dfeaa55c5e3b19541b254e197d0dc315c7246f2d1b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-2.log": {
+      "sha256": "f9047da48c0e3463e4a5359f1cbd3a2ae998bff169a171565cdd233d90f17ecf"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-3.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-3.launch.log": {
+      "sha256": "2b7c092b279fdf5d05fdf39876bffc839e4190411104d87b02b39089cbece89e"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-3.log": {
+      "sha256": "c33fd432088a42417f385047fbb1367a6a5cf6f7357a2dcbf8dd6337cc0cdb98"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-4.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-4.launch.log": {
+      "sha256": "1472fc3b42590cb6e0473eb6d0e578a51bb215325f5fdcda23e7b75b85e1b78e"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-review-4.log": {
+      "sha256": "aa1a3d51f19813bf4306c9964e2b3a464cfc6dc463bc4719523afb856380c31b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-tests.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/implementation-tests.log": {
+      "sha256": "8684ade03a75b7b8d5ee65deae094a085a64557e40ba4464869f18ae053e2897"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/package-build.log": {
+      "sha256": "84564cad25979301ec53acae7f81c163d0d8d13a77fa601d61f24ac72e7bf5b5"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/package-inspection.log": {
+      "sha256": "0188b4227a2d686d9b805bb254afb1d71eda038eb090671df7dbf69fd765cffb"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-checks.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-checks.sh": {
+      "sha256": "a5f7fe8c8bd07444a07a0cb8070c5960b1ed559cbed1a30bbeb329bfd812ddd5"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-fixes-objective.md": {
+      "sha256": "51ad3372b94d82c820d441655a78531aa603c99ef5346048e9cbd888354efd50"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-format.log": {
+      "sha256": "3d41acb6048a396bead1604bacd0a2b871ce531cb5cc2dd5fbab7572abf5f31f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-gate-record.json": {
+      "sha256": "30161c6a64110642c38891ce750c8ca44cbb0534b19b1ffc56bc9e82b6afa063"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-gate-status.json": {
+      "sha256": "16fb1391d6f227114b0a4a661111fdf714c617d6fa7f2219b9ec72379f313208"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-lint.log": {
+      "sha256": "8e8491336bdad9a20275730532eb04842fd491656c2a3beea3188389df5b393b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-review-driver.log": {
+      "sha256": "186749ff2a0f0edb0178ee2e07cd72fd0b7283ce23ac8516f6861df4b79a53b5"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-review.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-review.log": {
+      "sha256": "f0fb55ad9cb5ebbe2ce3adccd222ff7adf704633a3ca8708c319814d08898b37"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-review.sh": {
+      "sha256": "b32f0dcce459dc4cc47314e906bdadb64482b5c47e8175a64797398d26dab734"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-tests.log": {
+      "sha256": "d258526cb745ba2eec80d2db09cd197c913792fa0fcd78dd576cd284b21cfe7b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-audit-types.log": {
+      "sha256": "1170dd90b9d20cfa586c2f75e9e498611e883366044bbc45187d971f04d382dc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-simplification-objective.md": {
+      "sha256": "21c9baaa3923b624a6b7acb9e4a5ff28cd7d8f3262587f6072cb51371129f9e9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-assets.log": {
+      "sha256": "c91e95d74e19e9d8b8849a1cc43e632ee267934c569ad2833ffc017d539e8b30"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-checks.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-checks.sh": {
+      "sha256": "6414c569902bd9926ad6a32ef9413f37ee859745359ae52292398aa709917523"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-format.log": {
+      "sha256": "3d41acb6048a396bead1604bacd0a2b871ce531cb5cc2dd5fbab7572abf5f31f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-gate-record.json": {
+      "sha256": "30161c6a64110642c38891ce750c8ca44cbb0534b19b1ffc56bc9e82b6afa063"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-gate-status.json": {
+      "sha256": "cba82ee9e33b9c6a5c9a37ec4b10790bd53a8ea6425760a8dc943a9080d4dcb9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-lint.log": {
+      "sha256": "8e8491336bdad9a20275730532eb04842fd491656c2a3beea3188389df5b393b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-objective.md": {
+      "sha256": "6434a98a0d6a718165f1b4c866aaa67c8df2c9f7a63951a4e93da482882b1323"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-regression-after.log": {
+      "sha256": "790bdbff3578bda0848f7f9e3389f5b598df039a29930d3a32f71f460a5974e5"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-regression-before.log": {
+      "sha256": "fb800d9085841fc83be822dee5f61735b77b8f4ce0b45bd1a45e9d82a105737d"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-review-driver.log": {
+      "sha256": "eaa71d09a401c3181f8dad63e81f52640549d97627a2ff5fc4a95a51558369c9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-review.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-review.log": {
+      "sha256": "144eb9e8282461b8d909e6f20b783a7f46d5aae904230247b9f87869b6fcb0de"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-review.sh": {
+      "sha256": "c3bd332bcffbc109654e1bd001e40c734c6513c18d92cad776b964b333fa1cf7"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-sync.log": {
+      "sha256": "3d0cff3e04851bd758d4ace0633ab1b1e9777b2d8c7fbddea81f673dc655fd7a"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-tests.log": {
+      "sha256": "6968da43c2bc59a9052d77ffac5928bf7645c0513fb121ddb9a5f50d547317e7"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-tweak-types.log": {
+      "sha256": "1170dd90b9d20cfa586c2f75e9e498611e883366044bbc45187d971f04d382dc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/prompt-wording-trim-objective.md": {
+      "sha256": "3647333fbd04eee1927a0616c283a79b78b3979f889192f2c35e1af0992ab32f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-access-full.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-access-full.log": {
+      "sha256": "521858b411787f5bfc1b9440c25b996182bb86336b5e52ae30a1884ec280e180"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-access-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-access-repro.log": {
+      "sha256": "7a331ede473c01ede2540421b7800448b463abfd226cd61920b39aba4f0720d1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-boundaries-full.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-boundaries-full.log": {
+      "sha256": "140b7cd722345e4684a833341405fe4d857acd1dd6d21993255416f8829dbe65"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-boundaries-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-boundaries-repro.log": {
+      "sha256": "acf9b115cb5f0d02f15c5a03ee91308c01c5305ca3f5ae86883e24fbb463ef61"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-checks.exit": {
+      "sha256": "38eba645a7cf069d4a44a1838d23eb0562bb4959a6ec25f3c0161c8df9b5f8d4"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-checks.log": {
+      "sha256": "70cf769d01542b57ca9f30de27c4b54ce73840e251d162543d17ce393ea08a6e"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-config-fix.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-config-fix.log": {
+      "sha256": "a469feb429203d7caeb736a86337f372bc9e06911e93e09d300450480e876677"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-config-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-config-repro.log": {
+      "sha256": "1c43489f1840551d9e6ed4dff827e557915e2443adf4ca3ade70eed8acbe6597"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-final-full.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-final-full.log": {
+      "sha256": "551c312acee391ea1718009c437f4b6a451b2d33ea4b84a8395ac3537261cd5f"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-final-gate.json": {
+      "sha256": "9eff3c9bc28de8860c10420cd85aa7f93eda06c1b7ae1dc8ab4de14aba3b4911"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-format.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-format.log": {
+      "sha256": "0c9faa2c52d506b16f697dfe01274a6f41aa54c1baf9455751870bc87b61469d"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-full.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-full.log": {
+      "sha256": "2961762d3bb81e16d2f9209b96998d518cee0d5515106f5b8a1964c2158a3efb"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-init-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-init-repro.log": {
+      "sha256": "455112073dd829b594fcb824ec0b04ae620dd76f5775bed33891c11becfa6b64"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-objective.md": {
+      "sha256": "b34a31ad10711e2e79dfbe92c8eb226357a1d5e0d7dca028b5b1bf1cdded2379"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-repair-full.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-repair-full.log": {
+      "sha256": "0043fe58f4021c19aade33424665aa7e7d760504f743795ea5af866f8dc37832"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-repair-prompt-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-repair-prompt-repro.log": {
+      "sha256": "244c4b4b36eaf02556ba4249b9d6b2cdafda03d4e475ec0334588ed5c313fec3"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-1.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-1.launch.log": {
+      "sha256": "451ba19c06bc87b0fb752ebbc6a0ab8d10151adb1fcacd25e78f9e2fd6d1031b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-1.log": {
+      "sha256": "ec1af324b1f5079cfca6fdf008c546848cdac52c86a66433b2a8bf9037af4b7b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-2.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-2.launch.log": {
+      "sha256": "0804c3dcae31eb699d60cf7cb53f3e1ea1646a57a4c2c48431321fb761e135a3"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-2.log": {
+      "sha256": "d920112b8d491427ca58ef33c278eccde79bcd62cbef5977382e9dc75a6605bf"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-3.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-3.launch.log": {
+      "sha256": "32ff687de7053883cba587e8fe231c068c7d4ca29a7c7183d14e80feb1060543"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-3.log": {
+      "sha256": "3dc58d6faff80cbdedbb0d23f58208d5daca4f035c3752f61d2b2af3e436c4f2"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-4.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-4.launch.log": {
+      "sha256": "b3ac1e59fae75ef31cd2784ba7263a9c168b045b846a57dbd6ea3d51af99daae"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-4.log": {
+      "sha256": "05d596c46434ee92b93bf1dec4ff70245a23aa7100e1b04d96abeb34c5daad1a"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-5.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-5.launch.log": {
+      "sha256": "a638f3b21aebd851ed7c3b541729f7b597c874b8a20d7c4f7293fb95cb2175f8"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-5.log": {
+      "sha256": "06a6fcdde191ac65047f20ab0137efcf545f081d809c78248c4c3fe85b2ad846"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-6.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-6.launch.log": {
+      "sha256": "8299b182fbbf55b63c137cc2ad96ef5182a2b4cdad0efd825c50d80f7948fed9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-6.log": {
+      "sha256": "48951c9bac5a69f5ce05d00519eb1cbe1082858d50673c137b588384f5500785"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-7.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-7.launch.log": {
+      "sha256": "563d6c327b44ed1b4711d8ff0109303e3fd4046ed8c6c29c357d33a2af8dec27"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-7.log": {
+      "sha256": "a7b5be2d42b0c140923383feecbaf8911996362fcd3534379d19f0509a33cb0a"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-fix.exit": {
+      "sha256": "16dbb8a77e2dc8644665b1bf5efef854794d5d4ae0b9d0da4212176561181ccc"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-fix.log": {
+      "sha256": "951ef5d036376ea6f98db5bedd9bfcc735fc7765bb5558a31a79c90cc6726f11"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-repro.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-repro.log": {
+      "sha256": "24ec0213d747879be462b7dc4f27a7224b86f3e8709772ddf18699743f011a3b"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-review-resolution.md": {
+      "sha256": "19112af4e0e40b038cbaaa3b66008d50cbf277c6f5dab77ef1b31f75a583e286"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-tests.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/stealth-tests.log": {
+      "sha256": "a5a31229c655ee02b85aa9d97e57344de73be7da62fad7c6552737b8ff8bf414"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-checks.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-checks.log": {
+      "sha256": "2ec952a500bd36b988f4565337cb41749c4f9d5a7f1c17eb23fe9c2149d1b3a3"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-final-gate.json": {
+      "sha256": "e25819d6438560d6b3ff9ce5228a9cfbb6a83c927e4004e5587218b243a04dc0"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-final-tests.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-final-tests.log": {
+      "sha256": "25ff815af65fea072383eecd1f317136da2b5c393fe4d20eb63ccd2457578984"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-fix-objective.md": {
+      "sha256": "10e92dedee8437d1d568fca6dc7514248861cd74e54b658fce11f1bfecd45d29"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-fix-status.json": {
+      "sha256": "287b543819d0602d24cc1297d44da2d55f7464d81e02eb7246f7e6e430502b86"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-focused.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-focused.log": {
+      "sha256": "e9f546500f44dba0e07b481e18006ba0ef26b5b022c90a4f137b9d6d8f173c83"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-investigation.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-investigation.log": {
+      "sha256": "5a556561201ecdf361a3ad93446e85d62782692d6a3a8fda6c31d14ce5b78466"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-real-checkout.json": {
+      "sha256": "19b4261d55145c6bd565e3517e09a2e33f9abbfb7ad30fb23db63213ad6f9ae6"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-reproduction.exit": {
+      "sha256": "fd86984764ab6bbeb1f4cd8e4d124a8ac8ac92236cb3fbe0149155f52881ae73"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-reproduction.log": {
+      "sha256": "6648602e675bab7c8956baf53c2b40a97455b6ac12b5082ce75d2b47d88de324"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-1-launcher.log": {
+      "sha256": "7656d38623aedfa535f49e54e10204ca4d90e694e63e3935b9c3db29ff46e310"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-1.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-1.log": {
+      "sha256": "abdc120550451e91770d0d8f58637867bc00810aab958bbe7038c4bcdf203c07"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-2-launcher.log": {
+      "sha256": "8cf1a9330909d41abbe43e5fbecb8f81c482fa0bf131feeb1d9ec2455bf25c08"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-2.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-review-2.log": {
+      "sha256": "07004f8a443980f4ed1f1835d1605f1e25b32109c31697cbb50a67d07b341734"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-sync.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-sync.log": {
+      "sha256": "9352fc448e78c19f04b9f8b2556e6e6868856b13bfe2fd6ae222ff35a69efba3"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-tool-refresh.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/submodule-tool-refresh.log": {
+      "sha256": "f59cadbe05b35d6fcd338d224cf6ccace635e0c779f7dd323cd798db90b1b3b2"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/test-practice-alignment-objective.md": {
+      "sha256": "d1bfdd5bd996403c87944c60f3d8b76f50ec3c3141bff4eda573986be59c827c"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/test-suite-cleanup-objective.md": {
+      "sha256": "a382feeec19f4f03c51459a0ea9a56b93d280f0175ab52ca5c72eb187c1f4340"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/testing-checklist-objective.md": {
+      "sha256": "0f68991b51bf909977e2522e1d7edbedd474c2d0c688d130b1193245165fda68"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-final-gate.json": {
+      "sha256": "b7eb9cd4c90afe9e89e4bf13f6c6ded616da1cf40279f4837d5cd743f015f276"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-objective.md": {
+      "sha256": "987bf4b713629a06e5f3d902f84423a78e321b3e5ce9d452791ffab934aaca22"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review-2.console.log": {
+      "sha256": "15841f8dc7c285aa803309a44299938d398f10ad65f37968792333a6df1fbe62"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review-2.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review-2.log": {
+      "sha256": "039113d4935d713f1746ad9c902f9541e1d3ffaa3ac385a95cb2007fe5666479"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review-resolution.md": {
+      "sha256": "5c5031188117f9fec98ef5ea6c56fa9ff37bb9fbf548ac9b3baaece688bd11e1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-review.log": {
+      "sha256": "e12d2d60014de333323d64235ed6d5e17d2e653df53396b0366a20f2eec612dd"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-smoke.exit": {
+      "sha256": "39315dc995610b5904e3a04ce2d5cb2e3f81ec306eec0999bf383004d7e390f1"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-smoke.log": {
+      "sha256": "1731012b322b0ad91ca8b1aefc4f9ad2d8f52930153d37acfd3d6bdc54f2a8b9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/unlocked-dependencies-status.json": {
+      "sha256": "5c6fb865216e0c1b406ab4fcda50f5fa54bab3acef0c9d0dd46ff4010d33e184"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/artifacts/user-invoked-skills-request.md": {
+      "sha256": "a1e8c95dbd8c43510986de80a67338b6ce60c0876e0477ae7901def7fa412e71"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/gates/brief-review.json": {
+      "sha256": "962f9ddfdd88fd68ba2f969d93d1302680337a2a92db32bced427996e94fe4e9"
+    },
+    "changes/done/0025-installed-cli-only-embedded-mode/gates/implementation-review.json": {
+      "sha256": "71571d59a3fc3b650a7a1900dc87fc7c5b54855ffc1cca1a1c0703bd829fedf3"
+    },
+    "changes/done/0026-centralize-task-model-policy/CHANGE.md": {
+      "sha256": "5885055cfffa352296e82486944bb338d2698d237b37a337ac1080f638ed2c70"
+    },
+    "changes/done/0026-centralize-task-model-policy/SUMMARY.md": {
+      "sha256": "3059d68164e6973db0ca39b7bc00f607b654950845c7b19b368604fc386f3604"
+    },
+    "changes/done/0026-centralize-task-model-policy/WORKBOOK.md": {
+      "sha256": "3060e7a5b6a013625a49938ac610cb1e17117d618463acf9707de5ad7ccd2787"
+    },
+    "changes/done/0026-centralize-task-model-policy/gates/brief-review.json": {
+      "sha256": "9161fb8c13b36505341e5c2a0dc71371a0bb9381f19679520a4471e86de7c3ff"
+    },
+    "changes/done/0026-centralize-task-model-policy/gates/implementation-review.json": {
+      "sha256": "0a7c0299fe496fcc8d70d8b03c32195dab8e1ae0bab4d7c49bd2aa704d5ac322"
+    },
+    "changes/done/0029-add-architecture-practices-review/CHANGE.md": {
+      "sha256": "75a8f2c23d594284ff763995410440efbdc1947a95064921d691fc0ec36d6924"
+    },
+    "changes/done/0029-add-architecture-practices-review/SUMMARY.md": {
+      "sha256": "bba4b3962de5449db8e11eeac0e39abc8952f1056bdb94fe1648330a109e6535"
+    },
+    "changes/done/0029-add-architecture-practices-review/WORKBOOK.md": {
+      "sha256": "1396f359645da69a944a7f1ee32e7fc1b46897ab0142e7544c6fae2b721a0636"
+    },
+    "changes/done/0029-add-architecture-practices-review/artifacts.json": {
+      "sha256": "9fb10df4e1a21720a909a32732a9508b36270dd281d0e10215db35d3f3f6cc78"
+    },
+    "changes/done/0029-add-architecture-practices-review/gates/brief-review.json": {
+      "sha256": "f0f47463c97da02e301680fc7a9e99d7b1f012378ea7f373a74587171916ef0d"
+    },
+    "changes/done/0029-add-architecture-practices-review/gates/implementation-review.json": {
+      "sha256": "cd2f46eaafe367a67e45e1b465cf5cac3e9fa360761e030955bf3a67f6eb3d38"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/CHANGE.md": {
+      "sha256": "b90b77e4f9ecfdfeb634b6699918201360931a860e36aa78477a1ce5a1c3b22b"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/SUMMARY.md": {
+      "sha256": "8cb0f8608b54c5f53504ade2176fcd6cf4dba1894249c1eff59ee0a76165eaf1"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/WORKBOOK.md": {
+      "sha256": "7fd84c46b1242b81fc0ef29ce598d559c3b840c893c4f03f4f03507f2b6668e6"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/artifacts.json": {
+      "sha256": "f176640c94f3dad6d51bda85d211e04489dc4fbb2207465fa527dd474973b290"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/gates/brief-review.json": {
+      "sha256": "343f7971a206b7f9f1bc8cd9edee6d23d0289eef68509ebff6817fdb29c00973"
+    },
+    "changes/done/0030-add-typescript-backend-testing-review-standard/gates/implementation-review.json": {
+      "sha256": "75968bccfa335c5ca974b922bb00fbb032ff56592f726f2fee574eb8ff778894"
+    },
+    "changes/done/0031-add-design-review-loop/CHANGE.md": {
+      "sha256": "7b6d1069509dea492e43d8ddbcb91b56713816f58b7dc64f496276930bae6d75"
+    },
+    "changes/done/0031-add-design-review-loop/SUMMARY.md": {
+      "sha256": "269aefcb604681c85823452bd6b1674e061d9533aad3a600cac827b9203af109"
+    },
+    "changes/done/0031-add-design-review-loop/WORKBOOK.md": {
+      "sha256": "51c1a2d6f86a1ed2cc8893bf7b539b78ca2adb4c1eff312d0a020e1f88d52101"
+    },
+    "changes/done/0031-add-design-review-loop/gates/brief-review.json": {
+      "sha256": "1750ea60182909305a146e71712ea6a5e28019ffdba99a331d1f2b866c8cd034"
+    },
+    "changes/done/0031-add-design-review-loop/gates/implementation-review.json": {
+      "sha256": "8e839f11538ba47125d655c0cfb9548694eca565849d7c761d0381ef1e01be03"
+    },
+    "changes/done/0032-watch-external-review-feedback/CHANGE.md": {
+      "sha256": "d75a7c441a3d51fbd2a109c7d4277ac50f3dc9c3187bb76f8487d4f4a6168ba5"
+    },
+    "changes/done/0032-watch-external-review-feedback/SUMMARY.md": {
+      "sha256": "70d322254dbe1644d3de5d9c3651efc1a01295e5cf1b410b9a545d8d387f60cc"
+    },
+    "changes/done/0032-watch-external-review-feedback/WORKBOOK.md": {
+      "sha256": "0026a1a0cab4c6c78e8d48ef299b7cd2dc977022e67e6dd4aa99c93c81ffb345"
+    },
+    "changes/done/0032-watch-external-review-feedback/gates/brief-review.json": {
+      "sha256": "c894e9192592439b03df4d5d7497ed4fe9eaaf6798679b133d7e2104a33ca379"
+    },
+    "changes/done/0032-watch-external-review-feedback/gates/implementation-review.json": {
+      "sha256": "5e60a9e64ba6c3c5f83a032d0c77e246b3198ac446942460d50b81734041d1ef"
+    },
+    "changes/done/0033-component-design-review/CHANGE.md": {
+      "sha256": "9939a39b82be2b2b1e50fe7bcabb1ee97b4a58d4b4c6d080830ec0ac663155be"
+    },
+    "changes/done/0033-component-design-review/SUMMARY.md": {
+      "sha256": "32415e72166084014d579af48dadd5b2ed78e17185baad0e63e1bbeae1ace5c2"
+    },
+    "changes/done/0033-component-design-review/WORKBOOK.md": {
+      "sha256": "7933f7369db5de76fe3fc716f498dc896ce798b212411d16bba86953ef2dc99f"
+    },
+    "changes/done/0033-component-design-review/gates/brief-review.json": {
+      "sha256": "805af7ca79dc7454454849a94fb656a0035e3a4ec2ad2e01ea8bfcca5f471632"
+    },
+    "changes/done/0033-component-design-review/gates/implementation-review.json": {
+      "sha256": "1b918517d52ea14d54d229d4aca4113421ab7ac26da4ecf6b126335d5a7d6f2f"
+    },
+    "changes/done/0034-two-lens-design-review-with-design-system-alignment/CHANGE.md": {
+      "sha256": "da4086eeb3a8968b1e06a90ef1669334b4764644eb63a6b1c4efc29d2ab08475"
+    },
+    "changes/done/0034-two-lens-design-review-with-design-system-alignment/SUMMARY.md": {
+      "sha256": "b5cd4c04335c21a20deb9950f84ade1a2a014c1700da074d0b709edd2f1a657b"
+    },
+    "changes/done/0034-two-lens-design-review-with-design-system-alignment/WORKBOOK.md": {
+      "sha256": "a499f9a6653b5d0f721430a1ef34211cec690ecc5acffc352901d8f394186949"
+    },
+    "changes/done/0034-two-lens-design-review-with-design-system-alignment/gates/brief-review.json": {
+      "sha256": "0f821647e9f6cf1b84871956e7513eb2bdb0597ae7592e7e951beb653722442f"
+    },
+    "changes/done/0034-two-lens-design-review-with-design-system-alignment/gates/implementation-review.json": {
+      "sha256": "05e4b95d8e98029e14485eb2bf1dd083c3e6e0c21a6da9f756ce8d6b01f1a03d"
+    },
+    "changes/done/0035-watch-the-default-branch-without-waiting-for-a-pull-request/CHANGE.md": {
+      "sha256": "4ff26981f864d4e39a4533f55eae045b2da9d232ef4c88ae5842e9d53bf256b5"
+    },
+    "changes/done/0035-watch-the-default-branch-without-waiting-for-a-pull-request/SUMMARY.md": {
+      "sha256": "6bc877af627be29508df25dff0b1b4dd0db62ea91c62ade465499b12b6ce1bd9"
+    },
+    "changes/done/0035-watch-the-default-branch-without-waiting-for-a-pull-request/WORKBOOK.md": {
+      "sha256": "37b9f7d5fe8c50dacf941ee6e9e3ac06b015e2a790f89d0844c470579522b5aa"
+    },
+    "changes/done/0035-watch-the-default-branch-without-waiting-for-a-pull-request/gates/brief-review.json": {
+      "sha256": "f8ba240af4c3c5c0318728231c56805ec7efe9b04cf71d8b49f14d5b149a00f5"
+    },
+    "changes/done/0035-watch-the-default-branch-without-waiting-for-a-pull-request/gates/implementation-review.json": {
+      "sha256": "53b6ad70d3896d7e4bc97bf7ceb41f11e05b89ebf241c638fcf4f20851b33c45"
+    },
+    "changes/done/0036-make-watch-compatible-with-restricted-personal-access-tokens/CHANGE.md": {
+      "sha256": "b6e9e9278fa0424864da62dbe0278dfe7bef0c1b5f968bda63bd1965a7436b4b"
+    },
+    "changes/done/0036-make-watch-compatible-with-restricted-personal-access-tokens/SUMMARY.md": {
+      "sha256": "4778067f68a5969ed87a88948dc535411e485daa46ac1c6308c02fc391c6431d"
+    },
+    "changes/done/0036-make-watch-compatible-with-restricted-personal-access-tokens/WORKBOOK.md": {
+      "sha256": "b2808e7745cbc68a783b81c8a4c0ff14748131984ff01697a721f2b20f7af918"
+    },
+    "changes/done/0036-make-watch-compatible-with-restricted-personal-access-tokens/gates/brief-review.json": {
+      "sha256": "4c1996ef05a06ad9fa15c0a09dfb7b038cc70f477fb976d141349352351b8ba9"
+    },
+    "changes/done/0036-make-watch-compatible-with-restricted-personal-access-tokens/gates/implementation-review.json": {
+      "sha256": "0b4923cbe95e914c0255a377a09c6b870a9f3c41118743263be6386bb5a049d2"
+    },
+    "changes/done/0038-multi-repo-workspaces/CHANGE.md": {
+      "sha256": "8b944177cafdb6305bd7f5f0d08382e8fcd111260eeb7ac9156c784f5fca4200"
+    },
+    "changes/done/0038-multi-repo-workspaces/SUMMARY.md": {
+      "sha256": "f59c4ed5d6825dfa525495ba9ea562b0ba5e5a91d917d1d194922dee7abc54ef"
+    },
+    "changes/done/0038-multi-repo-workspaces/WORKBOOK.md": {
+      "sha256": "548f73eee1cef4fc839a8b1c15145608b9de2616275d771a46dfd637d2e0b3b4"
+    },
+    "changes/done/0038-multi-repo-workspaces/gates/brief-review.json": {
+      "sha256": "7f073f17914f436cb68e211c42f83d4dd50169349e56ce1c7968610b148156c8"
+    },
+    "changes/done/0038-multi-repo-workspaces/gates/implementation-review.json": {
+      "sha256": "c98be73be32391cff40a02be13730d72778ea6c82fbb692ad4618b104565d0bd"
+    },
+    "docs/architecture-review.md": {
+      "sha256": "d5cfa5bc349761ad53185820f7bbfab5dddbdc87653c5a0c2b2eb27a0894d3a2"
+    },
+    "docs/contact-surfaces.md": {
+      "sha256": "339d520b6be115f458870b09274d4babe3cf1c6b4f241fffe27fc49b07d45363"
+    },
+    "docs/design-review.md": {
+      "sha256": "02c2c706907103998d013323fd6b1430fb812552677f7c7ee5d7c6f9a2a6cb72"
+    },
+    "docs/documentation-map-discussion.md": {
+      "sha256": "0b5996ddca4dcd4cdaf50f6602796bafc914767891b67af8fb01324118a58d38"
+    },
+    "docs/documentation-map.md": {
+      "sha256": "2afd281ac49b09365f555017698fb1a0226a6563fea900a382de9cc74dc11c97"
+    },
+    "docs/external-review.md": {
+      "sha256": "c59beea2818db600bad77c5e059e9d71ea47c898a9976ca4e28928814cbb7a26"
+    },
+    "docs/gate-records.md": {
+      "sha256": "9c886329689882543f535bd390420787d5752b364138cb35bd5c9d4e07913761"
+    },
+    "docs/harness-integration.md": {
+      "sha256": "bf343e8cf9382a31ffb371d8fa958b1175f638596d711038c969757bb7e2c067"
+    },
+    "docs/monorepos.md": {
+      "sha256": "97a9458c44b71317190e61d7af9f47972a3a5c883b39adfe7ea7f45a614f268c"
+    },
+    "docs/prompt-workflow-philosophy.md": {
+      "sha256": "305f8a21393330d6632608efe2a659a70eaf28aa304d63588919e7f89d8afe1c"
+    },
+    "docs/storage-modes.md": {
+      "sha256": "761fade7ce96dce77ebb7ccee26a6051c818aec86d169f0c26731ff6ce172ab5"
+    },
+    "docs/testing-review.md": {
+      "sha256": "2da8e4424ec463b1bd5b60ae053e5267f3cd2ded2b4941b243637786eb238153"
+    },
+    "docs/testing.md": {
+      "sha256": "67313766ea788ebdfd88745fac04c03a1431eae13ec615cf7cef28280a70475c"
+    },
+    "docs/workspaces.md": {
+      "sha256": "1588628975873ae46c73d8483f4fb9553ff90c65a28d4abed0fe31dcc1ac81d1"
+    },
+    "pyproject.toml": {
+      "sha256": "6dd354f90e9ac17ae66cf487e18df11c7b6d3fcd2713adbb02bbe60bea603c34"
+    },
+    "tests/conftest.py": {
+      "sha256": "32938c78e031ada9777651db3757ed46122128f1381aa0dac298bc7e4a436746"
+    },
+    "tests/fakes.py": {
+      "sha256": "4d456b8ba79c3d208a6905e8f4568cb781a852253f7aae6908753db5e4bcd7d9"
+    },
+    "tests/fixtures/gate-records/fingerprints.json": {
+      "sha256": "5a6be07ff1c4bd5e793610f4336501c7c083c473ae8fbf781cfc588b5e9c8490"
+    },
+    "tests/fixtures/gate-records/provenance.json": {
+      "sha256": "f3c5d8e6557de0209b5afba381e654982667f147c5614fad96e8a40c7e37b66d"
+    },
+    "tests/fixtures/gate-records/qucit-betterleaks.toml": {
+      "sha256": "1248442b5ef750cc5431b5f94473022c3f2baf083740f8c1cce47a18c6b923dd"
+    },
+    "tests/test_alignment_roles.py": {
+      "sha256": "18cddde0c7e48bbd93e119a2f6a0de1f346523118477ee758d470ee7d05f2021"
+    },
+    "tests/test_architecture_review.py": {
+      "sha256": "55b3af22d9c3b6031db4b3b3765f6b4ef8d37e5a6a0138f26eeb451523ca6973"
+    },
+    "tests/test_behaviors.py": {
+      "sha256": "0207300f10fdaa411a088da5a8b8ea8db0d0555126bdfa8cacae27a354e448b2"
+    },
+    "tests/test_component_design_review.py": {
+      "sha256": "b7e739f8dc16da4b323047ae571406397d59802d2d808a0237a4bdfff5775971"
+    },
+    "tests/test_configuration.py": {
+      "sha256": "cc5c5bf6a32bdd7e4f41582d37de6470b1d2ab79c2ca2eda925e792c2682791f"
+    },
+    "tests/test_design_review.py": {
+      "sha256": "e5217306c45e3a0a9654952a910f543b824ee8a847db94e6098d657bc880fb34"
+    },
+    "tests/test_design_review_lenses.py": {
+      "sha256": "272f5e125bcb03876301b50ed49cb63776712e7745a4433332edd4639c7730c5"
+    },
+    "tests/test_doc_refs.py": {
+      "sha256": "b34875e83d3ff7ea55c27e582be3668cf87a69d3b7855154f2b020c2d54bbfcc"
+    },
+    "tests/test_gate_records.py": {
+      "sha256": "d0281c2daa5f31897babdd56c7770d65daaec0ff7d6710914bebc474cc458f24"
+    },
+    "tests/test_gate_scanner.py": {
+      "sha256": "9bd0812a48e0d81f4cfcb072b5d1ee88d078fdafe8465f9278ac831d61b01e29"
+    },
+    "tests/test_gate_submodules.py": {
+      "sha256": "fae61a0b5d94b7eea6fa23ce9fe118711407e900872d7588be0f05e6bc44caf8"
+    },
+    "tests/test_git_upstream.py": {
+      "sha256": "9b0aa927a41c8b0f6e70be48c955988fc0bb9b7109d7a9c882b9957447a5c264"
+    },
+    "tests/test_github_adapter.py": {
+      "sha256": "a478df805552b54952a814c24ff103298efa82a39ac28245b8f8915bf6efb38e"
+    },
+    "tests/test_harness.py": {
+      "sha256": "757ac6b6c17442d4e09a5c0b667e31ccef195a192d8eae681394a9ec8a6751fe"
+    },
+    "tests/test_implementation_launch.py": {
+      "sha256": "70f73f1e869af46d958051cd2c75fbfdc745b62f596b87e9c2b446edebdf2711"
+    },
+    "tests/test_installed_only.py": {
+      "sha256": "f949821b96bb676d5072a220e8617fb2e76b398f782b61bfe836e60a58c7fb8b"
+    },
+    "tests/test_migration_readiness.py": {
+      "sha256": "0ff4402cc4ff0861b654fe8f0e117f89d94570a1cb540eae627f93e3713b8add"
+    },
+    "tests/test_model_defaults.py": {
+      "sha256": "550c0a0f3b87320ced083acc89ab0737c95e0ea279212bd25654cb9a62303b87"
+    },
+    "tests/test_monorepo.py": {
+      "sha256": "4049530137167d20a147283094c29a388a40ae05be180c9de8c97cf6124017c3"
+    },
+    "tests/test_monorepo_review.py": {
+      "sha256": "879664dd6d03203ac41a53417d314bb2e9d24ea246918c6cdea6b448b312f4d2"
+    },
+    "tests/test_per_brief_review_records.py": {
+      "sha256": "692e1fb869a4aa09a026afb1e8893503f5fa781332976916f4397e82e8a3384c"
+    },
+    "tests/test_pr_review.py": {
+      "sha256": "a328441c4e7686cba039e95affd0e9f4992b0c2143e947633ada1f40cfb2cfa7"
+    },
+    "tests/test_provider_cli_contract.py": {
+      "sha256": "8683b4f73f39cb9fda70bd93bbac500b335200fb247963e50eb8a60258818697"
+    },
+    "tests/test_release_artifact.py": {
+      "sha256": "0f55855b2308a4f7adcbd3793cca22a34a3b4bbbfb9865df7d7f146999eb6356"
+    },
+    "tests/test_reviews.py": {
+      "sha256": "662793605d8a398d2e1c2d522666760bd64ee5977abeffd2eac9d1167f7b59dc"
+    },
+    "tests/test_stealth.py": {
+      "sha256": "a8ed94e3b4dc67631265165a639b5e9d0c58cc08c07486891870365867e76585"
+    },
+    "tests/test_task_policy.py": {
+      "sha256": "77a0bda89e738df70aded9364829a3b907985b1766565cab8d6fc01a5455ee49"
+    },
+    "tests/test_testing_review.py": {
+      "sha256": "f075f923b0890a039a76fe6c114c9ae267c4f2d24b2962c64f109e23c0bfa150"
+    },
+    "tests/test_watch.py": {
+      "sha256": "93b8e3f16a175cbc01f59847dad180a4967081f07837a399b02a16285fc32d83"
+    },
+    "tests/test_workflow.py": {
+      "sha256": "2a8b3e9c8e119ee513e08d771c45bf3f04466997dcfe7b58e97d8747d7fdb515"
+    },
+    "tests/test_workspaces.py": {
+      "sha256": "5e0f0ee4ed54e17ccab8414064d1cf66880a2ef6ac83f58edeec9c4d07396df2"
+    },
+    "tool-manifest.toml": {
+      "sha256": "bcbfc9c6c544202b197406d0a0e85aa838bf23254f6cbd8aa165b1c15cb722a8"
+    }
+  },
+  "workspace_fingerprint": "c9c6f322f4f636017a45eb793c32cafdec7e3b5eea8b19603e68ecad2eb46611"
+}

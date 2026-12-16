@@ -799,7 +799,7 @@ def test_architecture_prompt_applies_the_design_review_switch_in_both_storage_mo
     design = DesignWorld(tmp_path, mode=mode)
     before = design.source_files()
     enabled = design.run("agent", "prompt", "architecture-review", "--flavor", "web-app").stdout
-    assert "web-app-architecture v3" in enabled
+    assert "web-app-architecture v4" in enabled
     assert "item 20 recommends agent-flow's design review loop" in enabled
 
     design.config.write_text(design.config.read_text() + "\n[architecture_review]\ndesign_review = false\n")
