@@ -1,0 +1,17 @@
+Objective: Support testing-review for swift-app using the existing read-only assessment workflow and a bundled versioned standard.
+
+Sources inspected: current GitHub docs/TESTING.md from kardaj-hq/PennyBird (develop), kardaj-hq/CreatineCoach (develop), and kardaj-hq/WarbleNotes (main), compared with local checkouts. Representative local evidence: PennyBird application entitlement tests, base composition and UI transaction journey; CreatineCoach notification coordinator fake and scenarios; WarbleNotes permission scenarios and shared test-device lifecycle.
+
+Design: Preserve the shared scenario/harness/boundary philosophy. Add Swift layer ownership, native journeys, deterministic asynchronous cleanup, real migration and adapter contracts, platform/visual evidence limits, and explicit test-plan coverage. Report conflicting repository policies rather than adopting app-specific helpers or weakening coverage. Register swift-app-testing v1 with 16 items for single-project and component reviews.
+
+Before change: uv run --active agent-flow agent prompt testing-review --flavor swift-app exited 1 with unsupported-flavor error.
+
+Local Verification (no dependency metadata changed; uv sync --python 3.12 omitted under AGENTS.md exception):
+- uv run --active ruff format --check agent_flow tests: passed, 53 files already formatted.
+- uv run --active ruff check agent_flow tests: passed.
+- uv run --active mypy agent_flow: passed, no issues in 32 source files.
+- uv run --active pytest tests: passed in the combined Swift/web verification run, 951 passed, 3 skipped, exit 0. The earlier Swift-only process was terminated intentionally after scope expanded; its partial output remains in swift-app-testing-review-tests.log. Final verification is recorded in web-app-testing-review-objective.txt and web-app-testing-review-tests.log.
+
+After change: uv run --active agent-flow agent prompt testing-review --flavor swift-app exited 0. Inspected the rendered standard and report contract in swift-app-testing-review-prompt.txt.
+
+Scope of verification: installed CLI subprocess scenarios use disposable projects and the existing fake structured provider. No app suite or live model assessment is claimed.

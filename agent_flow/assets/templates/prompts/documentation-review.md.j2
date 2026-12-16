@@ -3,6 +3,7 @@ Perform an independent read-only documentation review. Never edit files, delegat
 {% if standalone %}
 Inspect all entries. Report one migration finding per configuration for legacy canonical_docs registrations. Include each affected scope and its paths in that finding. Group uncovered families and identify uninspected paths and limitations. Report confirmed missing targets as missing-file, broken headings as content. Include coverage gaps even without a diff. Return the structured assessment.
 {% else %}
+For a managed implementation, read the active workbook's scope decisions and finding dispositions alongside the brief. Check those decisions against the target and current files. Distinguish unrelated preserved work from changes made for this target and report conflicts with the brief.
 Review every changed document and affected guidance, including untouched pages. Compare the final implementation to the target, reported examples and promises. Ignore unrelated existing problems for readiness. Set `inspection` to `complete` only after checking all required evidence. If any required inspection is incomplete, set `inspection` to `incomplete` and `readiness` to `blocked`. Explain what could not be verified and what is needed to retry.
 {% endif %}
 {{ evidence }}

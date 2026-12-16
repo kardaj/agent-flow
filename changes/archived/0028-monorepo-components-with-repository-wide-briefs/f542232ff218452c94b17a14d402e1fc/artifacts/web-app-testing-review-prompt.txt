@@ -1,0 +1,70 @@
+You are assessing this repository's testing practices, read-only, against the bundled web-app standard web-app-testing v1 below. Repository: `/Volumes/ExtSSD/Projects/kardaj/agent-flow`.
+
+Do not edit files, initialize agent-flow, refactor tests, mark gates clean, or start further agents. Return an evidence-backed assessment and documentation proposal for a separate owner task.
+
+## Review procedure
+
+1. Read repository instructions, package metadata, test/CI configuration and existing testing guidance. These known guidance paths are discovery inputs; inspect relevant additional documents too:
+   - `AGENTS.md`
+   - `docs/testing.md`
+   - `docs/prompt-workflow-philosophy.md`
+   - `docs/contact-surfaces.md`
+   - `docs/storage-modes.md`
+   - `docs/monorepos.md`
+2. Inventory every test area, including existing unchanged tests, shared fixtures, public entry points and outside-world dependencies. Inspect representative scenarios and shared machinery in each area; disclose unsampled or unverified behavior. Git status and diffs are discovery aids and never narrow the assessment to a current change. If tests are absent, inventory that absence explicitly.
+3. Apply all 16 numbered checklist items to each area. Record satisfied, needs work, not applicable with a reason, or unverified with a limitation. Explain dependency seams, fakes, real adapter verification and uncontrolled side effects. Keep style suggestions separate from material weaknesses; a line-count preference alone is not a gap. Public workflows and focused internal/adapter tests may have different applicable rules.
+4. Cite concrete test and harness locations for each finding, the affected checklist items, existing behavior/coverage that must survive, the smallest correction, and a verification that establishes its benefit. Findings should form a finite refactoring backlog; do not invent abstractions merely to create more work. Preserve public interface compatibility and existing useful assertions. Reconcile earlier assessment findings when available without silently reopening satisfied items for preferences alone.
+5. Identify conflicts between repository guidance and the bundled standard. Report the decision needed instead of silently overriding the repository's behavioral contracts or treating its current practices as the ideal. Distinguish confirmed gaps, guidance conflicts and optional suggestions. Safe read-only checks are allowed; do not run suites that write files, start services or access live dependencies. State what was and was not verified.
+6. Propose minimal repository-relative Markdown documentation changes, reusing existing destinations and cross-links. Keep the generic checklist separate from repository-specific harness/boundary and verification guidance. Distinguish implemented helpers from proposed capabilities; do not describe planned refactoring as already available. Recommendations may include configuring the existing test-review checklist after adoption; this assessment never changes configuration. Include no usage examples or speculative policy additions.
+
+## Bundled standard
+
+# Testing Guidelines
+
+A test reads as a short user scenario: a minimal outside world, a rendered application or feature, realistic interaction, and an observable result. Keep application decisions real and replace external effects at their boundaries.
+
+## Test Scenario Quality Checklist
+
+1. **Tests are living documentation.** Name the feature, user-visible condition or action, and expected outcome. Prefer BDD-style `describe("<Feature>")`, `describe("when <condition>")`, and `it("should <behavior>")`, or the runner's equivalent. Names describe user behavior rather than hook calls or internal state changes; follow existing framework conventions without requiring a runner migration.
+
+2. **Keep scenarios focused and readable.** Aim for 7–15 lines of meaningful setup, action, and assertions; clarity takes precedence over length. A journey may contain several steps toward one outcome, with a visible assertion at each step. Split distinct endings and rule variations into independently reported cases. Extract plumbing when it obscures the story, not merely to satisfy a line count.
+
+3. **Reuse the shared application harness.** Centralize real application composition, routing, providers, browser substitutes, rendering, and cleanup. Inject external adapters through production seams while keeping views, view models, hooks, state transitions, and validation real. Scenarios should not reassemble dependency graphs or mock child components and application internals to manufacture the result.
+
+4. **Seed a minimal, coherent outside world.** Backend records and existing sessions are external starting facts; create them through shared fake-adapter seed helpers. Helpers may fill routine defaults and resolve related entities by reference, failing clearly for missing references. Keep asserted values, permissions, and important relationships explicit. Reach application-created state through supported user actions; do not inject hook state, mutate view-model caches, or install impossible relationships. Malformed or legacy inputs belong in scenarios explicitly testing those conditions.
+
+5. **Keep scenarios isolated.** Each scenario owns fresh adapter state, DOM roots, router history, storage, subscriptions, timers, and outstanding work. Cleanup unmounts the application, restores replaced browser/transport globals, releases held requests, and disposes owned resources even on failure. Tests pass alone and in any order under supported parallel execution; deliberate reload and session-persistence scenarios preserve only the state their contract requires.
+
+6. **Exercise behavior through rendered public interfaces.** Drive interactions with the framework's realistic user-event tools: typing, clicking, selecting, tabbing, submitting, and dismissing. Query by accessible role, name, and label, scoped to the relevant region; use stable identifiers when semantics cannot disambiguate. Avoid calling handlers, hooks, or view-model actions directly in user scenarios. Focused model, adapter, or infrastructure tests need their own distinct contract and must not stand in for missing rendered integration coverage.
+
+7. **Use thin stateful fakes at external boundaries.** Model HTTP/backend services, sessions, storage, navigation handoffs, clipboard, downloads, clocks, and other browser capabilities through small purpose-specific interfaces. Fakes preserve the relevant data relationships, authorization states, errors, and accepted mutations without duplicating application policy. Share safe parsing and validation with production where practical. Encode newly discovered external failures in the fake before fixing the regression; do not scatter per-test method replacement or mock internal modules when a reusable boundary control can express the condition.
+
+8. **Assert the behavioral contract.** Check visible content, accessible state, enabled actions, errors, navigation, and what the external world accepted or preserved. Mutations should be observable in the resulting UI and fake state where both matter; a recorded call alone does not prove the UI updated. Failure assertions preserve drafts, unrelated data, and a usable recovery path. Avoid snapshots, CSS classes, implementation call counts, and private state as the sole proof; exact transport details belong in adapter contracts.
+
+9. **Helpers should reveal intent.** Use small composable seed and interaction helpers whose names state the user or external event. Keep consequential setup and expected outcomes visible, and distinguish state preparation from assertions. Avoid broad fixture worlds, hidden navigation, duplicated nested records, context bags, and wrappers that obscure which behavior the scenario actually exercises.
+
+10. **Verify real adapters separately from application fakes.** Exercise production request construction, authentication/context headers, serialization, response mapping, pagination, cancellation, and error handling through a controlled transport. Check real/fake consistency for the port behaviors application scenarios depend on. Use authoritative API contracts when available; types or fake success alone do not prove wire compatibility. Keep live-service checks opt-in and distinguish them from deterministic adapter tests. Do not duplicate the backend's own validation or authorization suite as frontend permutations.
+
+11. **Cover meaningful variations.** Include normal, empty, invalid, denied, unavailable, partial-failure, retry, and repeated-action outcomes where applicable. Cover drafts, save/cancel semantics, preserved unrelated state, and relevant boundary values. Parameterize equivalent inputs as independently reported cases; give distinct workflows their own scenarios. Dates, locales, timezones, sorting, pagination, and filters need explicit inputs when they affect the product contract.
+
+12. **Control asynchronous conditions at the boundary.** Provide harness controls for global and per-operation request gates, failures, and completion order. Hold the relevant request before triggering it, assert loading content, disabled actions, or busy state while held, then release it and assert recovery. Cover stale responses, cancellation, replacement, and preserved content during refresh when relevant. Use observable-state waits and browser auto-waiting; do not use guessed sleeps, repeated actions inside retrying assertions, or a longer timeout to mask missing synchronization. Advance controlled time only for behavior that actually depends on time.
+
+13. **Verify navigation, session, and access behavior.** Cover supported deep links, URL-backed selection and filters, browser back/forward, reload, login/logout, expired sessions, and denied actions where applicable. Assert both the rendered destination and relevant URL or persisted session state. Start route scenarios at legitimate external entry URLs; follow user navigation when navigation itself is the claim. Fake permissions test frontend affordances and error handling, not server-side enforcement. Prevent stale responses or caches from leaking data across users, tenants, or selected contexts.
+
+14. **Use a real browser for browser-dependent contracts.** A DOM simulator cannot establish layout, clipping, overlay stacking, hit-testing, native focus behavior, scrolling, or responsive geometry. Cover relevant risks with focused browser tests or representative journeys through normal application composition, using controlled external adapters. Verify that important controls can actually be reached and used, not merely found in the DOM. Prefer shared primitive and critical-flow coverage over repeating every DOM scenario; select browsers and viewports from supported product requirements rather than imposing an arbitrary matrix.
+
+15. **Keep accessibility and visual evidence explicit.** Assert meaningful labels, values, errors, keyboard actions, focus return, and dialog behavior at a layer that can establish them. DOM role queries alone do not prove focus trapping, screen-reader usability, visual parity, or animation quality. Retain and inspect relevant browser captures, responsive states, accessibility results, and manual assistive-technology evidence before making those claims. Contact sheets and snapshots supplement behavioral assertions; neither a passing DOM suite nor an uninspected image establishes visual correctness.
+
+16. **Account for the actual verification path.** Inventory package scripts, runner discovery, DOM preloads/polyfills, browser projects, CI commands, selectors, skips, and tool-only captures. Distinguish unit/model, rendered behavior, adapter, real-browser, live-service, and visual-inspection coverage. Record what each command actually executes; a build, type check, high coverage percentage, zero-test run, or DOM-only command does not establish browser coverage. Keep required regressions in normal verification, document opt-in checks and their limits, and respect existing runtime budgets without hiding failures through retries or exclusions.
+
+## Repository Guide
+
+Bind this checklist to the repository's existing framework and test runner, app harness, seed helpers, fake controls, routing/session setup, transport tests, DOM environment, and cleanup APIs. Record suite ownership, supported browser/viewport checks, verification commands, visual/accessibility evidence, and approved narrow exceptions with reasons. Reuse existing documentation and distinguish proposed helpers from implemented capabilities.
+
+Report material guidance conflicts rather than silently replacing repository contracts. The standard does not require React, Bun, Happy DOM, Playwright, a particular architecture's class names, or another application's harness APIs.
+
+## Final response contract
+
+Return only one JSON object matching the supplied schema. Use schema_version 1, flavor `web-app` and standard id `web-app-testing`, version 1. Each uniquely named area accounts for all checklist items `1` through `16` exactly once with evidence or a reason. Findings have unique stable IDs, refer to an inventoried area and checklist items, and include concrete evidence, preservation requirements, corrections and verification. Every needs-work checklist outcome has a gap or guidance-conflict finding. Before returning, check each needs-work outcome against the findings: a matching finding uses the identical area name and lists that item number.
+
+Documentation entries propose paths, purposes and concrete changes; they do not claim files were written. Conclude `needs work` when gaps or guidance conflicts remain, including any coverage limitations. Otherwise conclude `incomplete` when an area or item is unverified or coverage is missing, and `satisfied` only with complete assessment coverage and no actionable findings. Optional suggestions alone do not prevent `satisfied`. Disclose limits of static inspection without claiming tests ran or that behavior is proven. This is an assessment of testing practices, not a test-suite pass or quality gate.

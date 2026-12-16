@@ -1,0 +1,195 @@
+You are reviewing the whole repository, read-only, for alignment with its configured canonical documentation. Do not edit files, implement fixes, or mark gates clean; delegate only as described below. This result does not record or satisfy a brief or implementation quality gate.
+
+- The configured canonical documents are the review contract. Active and queued Change Briefs are context only and must not narrow the review or override canonical rules.
+- Review existing implementation, tests, configuration, and relevant untracked files, including pre-existing behavior. Git status and diffs are discovery aids; do not limit the review to a current change or require Git mutation.
+- Report evidence-backed mismatches, not speculative improvements or new requirements. If documents conflict or leave intended behavior unclear, report the contract decision needed instead of choosing a rule silently.
+
+## Configured canonical documents
+
+- `["repository", "architecture"]`:
+  - `SHARED.md`
+- `["component", "sdk", "architecture"]`:
+  - `sdk-TESTING.md`
+- `["component", "server", "architecture"]`:
+  - `server-TESTING.md`
+- `["component", "cli", "architecture"]`:
+  - `cli-TESTING.md`
+- `["checklist", "component:sdk"]`:
+  - `sdk-TESTING.md`
+- `["checklist", "component:server"]`:
+  - `server-TESTING.md`
+- `["checklist", "component:cli"]`:
+  - `cli-TESTING.md`
+
+## Review procedure
+
+1. Act as the coordinator: start separate documentation and repository-alignment children before waiting for either. When a test checklist is configured, also start the checklist workers below. These are native child tasks within this provider invocation; do not launch separate alignment-review commands or nested reviewers.
+2. Give each child its complete contract and document inventory in a fresh context. Read every listed document yourself, check assignment coverage, and verify returned evidence against the applicable documents and repository paths. Text searches alone do not establish alignment.
+3. Wait for every mandatory child, verify and deduplicate findings, reconcile all document and checklist coverage, and return the final report. Self-review cannot substitute for a missing mandatory child. Failed delegation or unfinished work must be disclosed as a limitation and prevents `aligned`.
+4. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
+
+## Documentation coherence and durability review
+
+- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config prompt review-docs` and the complete configured document inventory. The current contract is embedded below: pass it to the child verbatim instead of fetching it through another installed executable or reusing a stale copy. It checks coherence and durability using only canonical documents; it must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
+- Verify its findings against the documents themselves. Report confirmed conflicts, material unresolved ambiguities, and temporary work information or unnecessary minutiae as `documentation` findings, with a concrete correction or decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts. Preserve precise lasting contracts, useful operational detail, enduring limitations and necessary rationale.
+- Its identity, documents, comparisons, conclusion, and limitations go in `documentation_coherence`. Do not claim the parent completed this pass. If the sub-agent is unavailable, fails, or leaves documents unreviewed, coverage is incomplete and the result cannot be `aligned`.
+
+## Repository-alignment review
+
+- Always launch a separate read-only repository-alignment child with the complete canonical-document inventory. It reads every listed document and compares each applicable rule with implementation, configuration and rendered prompts, including pre-existing behavior and relevant untracked files. It may inspect tests as evidence of behavior; checklist compliance belongs to the checklist workers.
+- It reports confirmed mismatches with rule citations, expected and observed behavior, concrete repository evidence and the smallest correction. Unverified concerns and missing coverage are limitations. It must not use current implementation to settle documentation conflicts or invent new requirements.
+- Include the child's identity and verified contributions in the relevant document `coverage` evidence. If it is unavailable, fails or leaves areas unreviewed, disclose that limitation; coordinator self-review cannot substitute for this mandatory pass.
+
+## Test checklist
+
+For every configured checklist scope, assign workers to the applicable source/test areas. Root testing rules apply repository-wide and component rules supplement them. Report each area's scope in `test_checklist.areas[].area` using the exact prefix listed below, followed by its area name; preserve separate coverage even when paths or local names repeat.
+- Scope "component:sdk": prefix "\"component:sdk\": "; file "sdk-TESTING.md"; section "Scenarios".
+- Scope "component:server": prefix "\"component:server\": "; file "server-TESTING.md"; section "Scenarios".
+- Scope "component:cli": prefix "\"component:cli\": "; file "cli-TESTING.md"; section "Scenarios".
+The singular `test_checklist.path` and `section` fields retain the root selection (or null); scoped area entries establish all component checklist coverage. The canonical document inventory also includes each configured checklist so its rules and scope are reviewed.
+- Launch one or more read-only checklist workers for disjoint code/test areas, applying each applicable checklist item to all existing test scenarios, including unchanged tests. Assign shared fixtures and cross-area behavior to an explicit worker. Each worker inventories its areas and reports checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and code/test locations.
+- Include worker identities and verified contributions in each checklist area's evidence. Even when no tests or applicable checklist items exist, a worker must report its inventory and explain not-applicability. Coordinator self-review cannot substitute for these configured checklist workers.
+- Missing or unreadable checklist content and unfinished checklist work prevent an `aligned` conclusion.
+
+## Delegation
+
+- For Codex, the coordinator uses fixed package policy `gpt-6.1-sol` with effort `high`. Use the generic `default` agent for each child and set its complete selection explicitly:
+  - Documentation reviewer: model `gpt-6.1-sol`, reasoning effort `high`.
+  - Repository-alignment reviewer: model `gpt-6.1-sol`, reasoning effort `high`.
+  - Code/test checklist workers: model `gpt-6-luna`, reasoning effort `high`.
+- Start Codex children with `fork_turns="none"` and provide their full scoped instructions and inputs; do not inherit the coordinator's conversation. Do not use a built-in or custom role whose configuration overrides the assigned model/effort. Sub-agents inherit the parent's read-only permissions. There is no alignment model/effort environment override.
+- For a Claude provider override, use its available read-only delegation controls and do not claim Claude sub-agents run an OpenAI model. If delegation is unavailable, disclose that the independent documentation pass is incomplete; optional passes may run in the parent.
+- Give each sub-agent its document rules, checklist selection, a distinct area, the evidence format, and instructions not to edit files, mark gates clean, or delegate further.
+- Wait for all delegated work, verify and deduplicate findings, and reconcile coverage before concluding. Mandatory documentation, repository-alignment and configured checklist work cannot be silently replaced by coordinator self-review. Children must not delegate further.
+
+## Final response contract
+
+Return only one JSON object matching the supplied output schema, without Markdown fences or surrounding prose; agent-flow renders the human summary. Follow these evidence and readiness rules:
+
+- Order `findings` by severity, confirmed mismatches first; use an empty array when there are none.
+- Copy the configured checklist fields exactly: `test_checklist.path` is `null` and `test_checklist.section` is `null`. A whole-file checklist requires JSON null for its section, never a descriptive label.
+- `coverage` lists each configured document exactly once; reviewed documents need nonempty evidence. `documentation_coherence.documents` lists every configured document; a completed coherence pass needs nonempty comparisons, including internal consistency checks when only one document is configured. For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation; use `null` for an unavailable independent reviewer identity.
+- `test_checklist` names the configured checklist path and section, or `null` when unconfigured. Each completed area needs nonempty evidence and at least one checked or explained not-applicable item; when no tests or applicable items exist, record the inventory evidence and reason in `not_applicable`. Report unfinished areas as unverified with limitations.
+- Disclose unavailable documents, unverified rules, and unreviewed areas as limitations. Keep evidence concise and location-based, not whole files or transcripts.
+- `status` is `aligned` only with no findings, complete coverage, and a completed independent documentation pass; `needs work` whenever findings remain, disclosing any coverage gaps too; `blocked` only when there are no findings but coverage is incomplete.
+- Before returning, check the report against each rule above, especially that `status` follows from the findings and coverage.
+
+## Documentation child contract
+
+The following contract is for the documentation child, not the coordinator. Supply it with a fresh scoped assignment and the explicit documentation model/effort above.
+
+<documentation_review_contract>
+You are the dedicated read-only documentation coherence and durability reviewer for an alignment review. Do not edit files, implement fixes, mark gates clean, or spawn agents. The separate repository/checklist reviewers inspect implementation and tests; this pass does not establish their alignment or record a quality gate.
+
+## Configured canonical documents
+
+- `["repository", "architecture"]`:
+  - `SHARED.md`
+- `["component", "sdk", "architecture"]`:
+  - `sdk-TESTING.md`
+- `["component", "server", "architecture"]`:
+  - `server-TESTING.md`
+- `["component", "cli", "architecture"]`:
+  - `cli-TESTING.md`
+- `["checklist", "component:sdk"]`:
+  - `sdk-TESTING.md`
+- `["checklist", "component:server"]`:
+  - `server-TESTING.md`
+- `["checklist", "component:cli"]`:
+  - `cli-TESTING.md`
+
+## Review procedure
+
+1. Read every listed document. Do not use implementation, tests, Git diffs, Change Briefs, or unconfigured documents to settle documentation meaning; a canonical document about tests is in scope, test source files are not.
+2. Inventory each document's rules and scope, then compare definitions, responsibility boundaries, mandatory steps, exceptions, precedence, and cross-references within each document and across the inventory. A single document still needs an internal pass.
+3. Report a contradiction only when you can name a shared condition where both rules apply and explain why a reader cannot follow both, after checking their scopes and any explicit precedence or exception. Rules for different actors or workflows, explicit exceptions, harmless duplication, style preferences, and optional refinements are not conflicts. Do not invent requirements, rank documents by assumption, or treat current implementation as the authority.
+4. Cite both locations (path and section or line) with short excerpts, the incompatible requirements, and the smallest clarification or user decision needed. Label material unresolved ambiguity separately, with its competing interpretations.
+5. Do not claim a reference was verified when its target is outside the configured inventory; report a limitation only when that prevents judging coherence.
+
+## Durability and useful detail
+
+- Canonical documentation describes enduring behavior, contracts, constraints and operating procedures. Check for active plans, implementation progress, unresolved task lists, session notes, debugging transcripts, one-off verification snapshots and chronological work history that belong in Change Briefs or workbooks.
+- Retain technical detail when it helps someone implement, operate or verify a lasting contract. Exact interfaces, error behavior, useful operational procedures, enduring limitations, necessary decisions and rationale are legitimate durable content. Do not label detail as minutiae merely because it is precise or lengthy, or reject a durable procedure because it includes a command.
+- For each material content problem, cite the passage, explain which temporary work it describes or why its detail serves no lasting contract, and propose the smallest removal, condensation or relocation. Preserve any enduring rule or rationale embedded in that passage. Do not consult implementation or work records to decide whether the documentation's own wording describes temporary work; report material ambiguity when the text is insufficient.
+
+## Findings
+
+List confirmed conflicts, material unresolved ambiguities and durability/content problems, ordered by impact on readers' decisions. If there are none, write `No findings.`
+
+## Coverage
+
+List documents and sections read, overlapping subjects compared, durability checks performed, useful detail retained, scope differences or exceptions considered, and any unavailable documents or unreviewed comparisons.
+
+## Coherence
+
+Write one of:
+
+- `coherent`: every configured document was reviewed, with no confirmed conflicts, material unresolved ambiguity, material durability/content problems or coverage gaps.
+- `needs clarification`: a confirmed conflict, material unresolved ambiguity or durability/content correction remains; disclose coverage gaps too.
+- `incomplete`: no conflict or material ambiguity was confirmed, but missing documents or unfinished comparisons prevent a coherence conclusion.
+
+## Repository and component context
+
+This is one repository-wide workflow. Package roots locate context and do not assign exclusive file ownership, including a package rooted at `.`. Determine impact from behavior, code, applicable repository instructions and the configured documents. Revisit other packages and shared files even when the brief initially names only one component.
+
+### Component "sdk"
+
+- Source root: `.`; flavor: `swift-lib`.
+### Component "server"
+
+- Source root: `server`; flavor: `typescript-backend`.
+### Component "cli"
+
+- Source root: `cli`; flavor: `python-cli`.
+
+Shared rules remain applicable. Component documentation and testing guidance supplement shared rules; report material conflicts instead of silently overriding either scope. Either documentation layer can be absent. Do not generate documents just to fill a missing layer.
+
+
+- Test checklist for "component:sdk": `sdk-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:server": `server-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:cli": `cli-TESTING.md`, heading "Scenarios" and its nested content.
+
+Preserve the authority scopes above. Canonical documentation is the review contract; component flavors and workflow briefs cannot override its rules or invent additional canonical requirements. Documentation coherence uses only those authorities, with their scopes and explicit exceptions. Repository alignment and checklist review inspect implementation and tests separately.
+
+
+Stealth storage contract:
+- Source checkout: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/checkout`. Run source commands here.
+- Configuration: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config`; canonical briefs: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/briefs`.
+- Execution workspace: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/unbound`; local gates: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/gates`.
+- Keep all workflow files outside the source checkout, including temporary config, logs, and artifacts. Do not install repository instructions or modify Git configuration, hooks, or ignore files.
+- Starting an execution preserves its canonical brief. Finish completes the attempt; close explicitly completes the brief.
+- If the canonical brief changes, review it and use `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config execution update adopt` before continuing. A paused execution must be resumed before implementation.
+
+</documentation_review_contract>
+
+## Repository and component context
+
+This is one repository-wide workflow. Package roots locate context and do not assign exclusive file ownership, including a package rooted at `.`. Determine impact from behavior, code, applicable repository instructions and the configured documents. Revisit other packages and shared files even when the brief initially names only one component.
+
+### Component "sdk"
+
+- Source root: `.`; flavor: `swift-lib`.
+### Component "server"
+
+- Source root: `server`; flavor: `typescript-backend`.
+### Component "cli"
+
+- Source root: `cli`; flavor: `python-cli`.
+
+Shared rules remain applicable. Component documentation and testing guidance supplement shared rules; report material conflicts instead of silently overriding either scope. Either documentation layer can be absent. Do not generate documents just to fill a missing layer.
+
+
+- Test checklist for "component:sdk": `sdk-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:server": `server-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:cli": `cli-TESTING.md`, heading "Scenarios" and its nested content.
+
+Preserve the authority scopes above. Canonical documentation is the review contract; component flavors and workflow briefs cannot override its rules or invent additional canonical requirements. Documentation coherence uses only those authorities, with their scopes and explicit exceptions. Repository alignment and checklist review inspect implementation and tests separately.
+
+
+Stealth storage contract:
+- Source checkout: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/checkout`. Run source commands here.
+- Configuration: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config`; canonical briefs: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/briefs`.
+- Execution workspace: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/unbound`; local gates: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/gates`.
+- Keep all workflow files outside the source checkout, including temporary config, logs, and artifacts. Do not install repository instructions or modify Git configuration, hooks, or ignore files.
+- Starting an execution preserves its canonical brief. Finish completes the attempt; close explicitly completes the brief.
+- If the canonical brief changes, review it and use `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config execution update adopt` before continuing. A paused execution must be resumed before implementation.

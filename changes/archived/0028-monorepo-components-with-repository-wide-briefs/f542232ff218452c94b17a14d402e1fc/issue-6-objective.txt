@@ -1,0 +1,38 @@
+## Current state
+
+`agent-flow` already exports `lockdown` and `instructions`. The dotfiles still hold the `AGENT_FLOW_HOME` variable, the writable folders (`~/Projects/agent-work` and `~/.local/state/agent-flow`) and a backup rule set used when the CLI isn't installed.
+
+The manifest should declare `AGENT_FLOW_HOME` in `vars`, and write its writable folders portably: the work home from `AGENT_FLOW_HOME`, and the state folder as its default under `~/.local/state`.
+
+## Goal
+
+Publish this CLI's agent-harness integration from the CLI itself, with the shared schema from [kardaj/harness-factory](https://github.com/kardaj/harness-factory), instead of having the dotfiles harness keep a copy of it in `harness/config/tools/`.
+
+## Requested changes
+
+1. **Depend on `harness-manifest`.** It's stdlib-only (Python 3.11+). Add it as a Git subdirectory source pinned to a tag or commit:
+   ```toml
+   [tool.uv.sources]
+   harness-manifest = { git = "ssh://git@github.com/kardaj/harness-factory.git", subdirectory = "packages/harness-manifest", rev = "<tag-or-commit>" }
+   ```
+2. **Add `tool-manifest.toml` at the repo root.** It describes the tool: `name`, the environment variables it needs (`vars`), its command rules (`rules`, inline), `writable_roots`, `network_domains`, and `instructions`. Ship it in the package (or build it from the same data) so the installed CLI can read it.
+3. **Add a `manifest` command** that prints the manifest as versioned JSON with `harness_manifest.to_json(...)`. The harness reads `<cli> manifest` and checks it with `harness_manifest.from_json`.
+4. **Keep the existing exports for now.** Keep any existing `lockdown` / `instructions` commands until the harness reads `manifest` instead; remove them in a later release.
+5. **Add a test** that loads `tool-manifest.toml`, round-trips it through `to_json` / `from_json`, and checks that `<cli> manifest` prints it.
+
+## Constraints
+
+- No user- or machine-specific values: no `/Users/...` paths, environment names, or secrets. Each environment supplies the values of the variables listed in `vars`.
+- Allow rules and sandbox exclusions may only cover this CLI's own commands. Deny rules may name anything.
+- The install source (package name, Git URL, Python version) stays in the dotfiles. The harness needs it before the CLI is installed.
+
+## Depends on (harness-factory)
+
+- The loader must accept the fixed filename `tool-manifest.toml` with an explicit `name`. Today `load_manifest` requires the name to match the file name.
+- Manifests need a portable way to write writable folders, such as `~/`, a folder taken from one of the tool's variables, or an XDG-style default.
+- The harness needs one generic import of `<cli> manifest` to replace the per-CLI entries in the dotfiles' `harness/exports.py`.
+
+Items 1, 2 and 5 can start now. Item 3's output becomes useful once the harness-side import exists.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+

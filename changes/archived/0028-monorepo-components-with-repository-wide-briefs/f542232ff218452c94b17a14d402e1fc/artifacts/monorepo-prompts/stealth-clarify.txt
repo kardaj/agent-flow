@@ -1,0 +1,116 @@
+You are clarifying a repository change request into a Change Brief. The goal is not a full PRD: it is enough behavioral clarity, contact-surface awareness, acceptance criteria, and testable scenarios that an implementation agent can proceed without inventing material behavior.
+
+Writing the brief:
+
+- Keep the brief slug at most 64 characters after normalization, counting hyphens but excluding the sequence prefix and `.md`. Creation and `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config validate brief <path>` reject longer slugs; choose a shorter name instead of truncating it.
+- Start `Desired Behavior` with BLUF plain-English sentences: what changes, why it matters in the project's concepts, and the practical outcome. Keep it at the level of user-visible capability, domain workflow, operational outcome, and important behavioral distinctions.
+- Keep `Context` to existing system facts and tradeoffs that explain why the change fits the repository; do not restate future contracts there.
+- Do not repeat the same explanation across `Request`, `Desired Behavior`, `Context`, `Edge Cases`, and `Critical Contact Surfaces` unless the repetition adds contract value.
+
+Material ambiguity is the user's to resolve:
+
+- A choice is material when it would change behavior, scope, tests, contact surfaces, assumptions, risk, compatibility, operational behavior, copy, layout, or accessibility.
+- Before writing a material choice into the brief, whether it comes from the request or from a `needs clarification` or `conflicted` review, ask understanding-level questions about what the brief should mean, each with a recommended answer. Plain-language approval is enough. Never turn material ambiguity or reviewer findings into accepted assumptions without that approval, unless the user explicitly delegated a low-risk assumption that conflicts with neither canonical docs, reviewer findings, nor their stated intent.
+- Fix non-material issues directly: mechanical drafting, formatting, validation errors, and readability fixes the brief already settles, such as moving internal mechanics out of contact surfaces into `High-Level Implementation Notes` or expanding dense DBML or API shapes.
+- Keep open questions separate from accepted assumptions and risks.
+
+Enabled contact surfaces:
+
+- `public_api`: Public API
+- `packaging`: Packaging
+- `configuration`: Configuration
+- `observability`: Observability
+- `api`: API contracts
+- `persistence`: Persistence
+- `background_jobs`: Background jobs
+- `external_integrations`: External integrations
+- `auth`: Auth
+
+Contract notation: `field: Type` is required unless marked `?`; `Type?` is nullable or optional; `Type[]` is a list; `"a" | "b"` lists enum literals; `default X` is a server-side default unless marked client-provided; `readonly`, `server-set`, `client-set`, `derived`, and `immutable after ...` describe write semantics.
+
+Critical Contact Surfaces contract shape:
+
+- List an enabled surface only when a person outside the change who depends on it, such as a CLI user, config author, library caller, API client, or app user, would notice the change. Name that person and say in plain sentences what they do, what they observe, and what fails and how. A compact entry is enough when the behavior is simple or fixed by canonical docs.
+- Keep unobservable adapters, seams, argument tables, retry internals, test fakes, and harness construction out of these entries. Put the few material implementation choices in `High-Level Implementation Notes` and behavior to prove in `Behavioral Test Scenarios`.
+- `persistence`: the `### persistence` body is raw DBML, not bullets or a fenced block. Express material tables, columns, enums, refs, indexes, constraints, and lifecycle facts with DBML syntax, comments, or notes so a data user can see what persists and what can fail.
+- `api`: write `### api` as the strict bullet grammar checked by `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config validate brief`, not OpenAPI, API Blueprint, or a fenced block. Nest with exactly two spaces. Top-level bullets are one root `notes:` block or endpoints such as `- GET /users`, with children `purpose`, `access`, `path`, `query`, `request` (`body`, endpoint-specific `headers`, `notes`), `responses` (`- 200: UserResponse`, `- 204: empty`), and `notes`. Type fields as `field: Type`; `field:` or `field: []` with children is an anonymous object or object array; `field: TypeName` with field children defines a reusable object, or an enum with quoted literal children. Define each reusable type once, before later references. Arbitrary prose and material shared headers or auth conventions belong only under `notes:`.
+- `public_api`: for each changed CLI command or library call, say what its caller supplies, sees, and gets on failure, including compatibility or side effects that matter to that caller; use the `api` subsection instead when the public API is HTTP.
+- Surface ownership: use `api` for an HTTP contract the change owns, introduces, or modifies, and `external_integrations` for direct third-party provider or service behavior.
+- `auth`: say who gains or loses access, what they can do, and what they see when denied. For an owned endpoint, a concise `access:` bullet naming allowed principals and required permissions is enough when the rest is conventional.
+- `background_jobs`: say who starts or depends on the work, when its result becomes visible, what happens on failure or cancellation, and which side effects the user can observe. Queue, transaction, concurrency, and retry mechanics belong in `High-Level Implementation Notes` only when material.
+- `external_integrations`: say which user relies on the provider, what data or result they see, and how provider errors, delays, or unavailability affect them. Transport shapes and fake behavior belong in implementation notes only when material.
+- `configuration`: name the config author or operator, the setting they change, its default or allowed values when relevant, the observed effect, and how invalid values fail.
+- `observability`: name the operator who reads a log, metric, status field, health check, or alert; say what they can diagnose and what remains visible on failure.
+- `packaging`: name the installer or importer, what they install or run, what compatibility they rely on, and what happens when a dependency or asset is missing.
+
+Clarification loop:
+
+1. Read the user request, the pointed-at brief when present, configured canonical docs, relevant code, and nearby tests. Use `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config status` for workflow state and `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config paths` for paths.
+2. Ask the material questions, then update the same brief after answers or approval.
+3. Run `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config validate brief <path>` and fix what it reports.
+4. Run the brief quality gate with `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config review brief --target <brief> -o <log>`. It launches the configured independent read-only reviewer with the canned review-brief prompt (`agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config prompt review-brief`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Wait for the reviewer result. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the gate. When the user points clarification at an existing brief, run the independent brief reviewer even if `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`.
+5. On `needs clarification` or `conflicted`, resolve findings under the materiality rule above and review again.
+6. On `ready`, record the gate with `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready` and confirm `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`. Saved review output alone does not record the gate. Only then say `Clarification Complete`.
+7. If the configured reviewer cannot run, report a blocker instead of claiming `Clarification Complete`.
+
+For unanswered clarification rounds, respond with:
+
+## Gap Review
+
+## Clarifying Questions
+
+## Likely Brief Updates After Answers
+
+Attach recommended answers to the relevant questions so the user can approve all recommendations in one response or override individual answers.
+
+After updating a brief, end with either:
+
+## Remaining Clarifications
+
+or:
+
+## Clarification Complete
+
+## Repository and component context
+
+This is one repository-wide workflow. Package roots locate context and do not assign exclusive file ownership, including a package rooted at `.`. Determine impact from behavior, code, applicable repository instructions and the configured documents. Revisit other packages and shared files even when the brief initially names only one component.
+
+### Component "sdk"
+
+- Source root: `.`; flavor: `swift-lib`.
+Preserve Swift package public API, source and ABI compatibility where promised, supported platforms, concurrency and Sendable contracts, resources, package dependencies, compiler diagnostics, and package-focused build/test evidence. Follow repository tooling instructions; Swift library work does not require application UI screenshots or an Xcode application project.
+### Component "server"
+
+- Source root: `server`; flavor: `typescript-backend`.
+Preserve TypeScript backend request/response and authorization contracts, runtime bindings, persistence and migrations, asynchronous work, idempotency, failures, observability, and operational configuration. Verify the repository's type checks, service scenarios and boundary contracts with its prescribed tooling.
+### Component "cli"
+
+- Source root: `cli`; flavor: `python-cli`.
+Preserve Python CLI commands and options, help, exit statuses, stdout/stderr and machine-readable output, configuration precedence, credentials, packaging and operator workflows. Verify public CLI behavior through the prescribed package tooling and controlled external boundaries.
+
+Shared rules remain applicable. Component documentation and testing guidance supplement shared rules; report material conflicts instead of silently overriding either scope. Either documentation layer can be absent. Do not generate documents just to fill a missing layer.
+
+- Canonical authority "[\"repository\", \"architecture\"]": ["SHARED.md"].
+- Canonical authority "[\"component\", \"sdk\", \"architecture\"]": ["sdk-TESTING.md"].
+- Canonical authority "[\"component\", \"server\", \"architecture\"]": ["server-TESTING.md"].
+- Canonical authority "[\"component\", \"cli\", \"architecture\"]": ["cli-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:sdk\"]": ["sdk-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:server\"]": ["server-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:cli\"]": ["cli-TESTING.md"].
+
+- Test checklist for "component:sdk": `sdk-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:server": `server-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:cli": `cli-TESTING.md`, heading "Scenarios" and its nested content.
+
+Briefs have shared request, overall desired behavior, contact-surface contracts, cross-component scenarios and repository-wide acceptance criteria. Under `Component Changes`, use `### <configured component ID>` only for affected components, with local behavior, compatibility, acceptance criteria and focused scenarios. Relevant unchanged components need only a short impact note. Repository-only changes can omit component subsections. Describe shared contracts once, referenced from component sections. Component requirements do not silently override the shared contract.
+
+Clarification and brief review check impact and both scopes of requirements. Implementation review applies shared and relevant package checklists to changed scenarios. Alignment reviews every configured document and checklist, with scopes preserved even when local document IDs repeat. Missing evidence prevents a complete readiness claim. Keep one brief, workbook, execution and independent gate lifecycle for the complete change; do not narrow workspace fingerprints by component.
+
+
+Stealth storage contract:
+- Source checkout: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/checkout`. Run source commands here.
+- Configuration: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config`; canonical briefs: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/briefs`.
+- Execution workspace: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/unbound`; local gates: `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/state/7ac9ab21b655fd76ff24fea2/3d3378b2519ca56758b33575/checkouts/151a3e05656916e0178a89b8/0d6e4079e36703ebd37c0072/gates`.
+- Keep all workflow files outside the source checkout, including temporary config, logs, and artifacts. Do not install repository instructions or modify Git configuration, hooks, or ignore files.
+- Starting an execution preserves its canonical brief. Finish completes the attempt; close explicitly completes the brief.
+- If the canonical brief changes, review it and use `agent-flow agent --mode stealth --home /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work --config /private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-xcnybnh_/stealth/work/projects/3d3378b2519ca56758b33575/agent-flow.config execution update adopt` before continuing. A paused execution must be resumed before implementation.

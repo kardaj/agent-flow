@@ -41,6 +41,23 @@ def pull_request_line(number: int, state: str, head: str, merged_at: str | None)
     )
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"merge_commit_sha": "d" * 40}, "d" * 40),
+        ({}, None),
+        ({"merge_commit_sha": None}, None),
+        ({"merge_commit_sha": "invalid"}, None),
+    ],
+)
+def test_merged_request_distinguishes_merge_commit_from_topic_head(fields, expected):
+    raw = json.loads(pull_request_line(5, "closed", MERGED_HEAD, "2026-11-01T09:00:00Z"))
+    gh = RecordingGh(json.dumps({**raw, **fields}))
+    (request,) = GhGitHubAdapter(runner=gh).pull_requests(REPO, "fork-owner", "feature/work")
+    assert request.state == "merged" and request.head == MERGED_HEAD
+    assert request.merge_commit == expected
+
+
 def test_pull_request_lookup_requests_every_state_across_all_pages_of_the_routed_repository() -> None:
     # `gh api --paginate --jq '.[]'` concatenates one JSON object per line from every page;
     # the first page holds the open request, a later page the merged and closed ones.

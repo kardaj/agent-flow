@@ -578,6 +578,8 @@ def test_a_default_branch_head_reports_its_settled_checks_without_a_pull_request
     [saved] = (world.source / "changes" / "current" / "watch").glob("*.json")
     assert json.loads(saved.read_text()) == {
         "schema_version": 1,
+        "repository": REPO,
+        "pr": 0,
         "branch": "main",
         "head": H1,
         "cursor": clock.stamp(5),
@@ -1351,11 +1353,12 @@ def test_a_required_aggregate_permission_denial_cannot_degrade_to_no_checks(worl
 EXTERNAL_FEEDBACK = [
     "## External Feedback",
     " watch` in the background",
-    "Unless the user said not to watch",
+    "If the user said not to watch, never start a watch",
     "end the turn without polling",
     "`External review <n>`",
     "`pr-comment` entry",
-    "skipping comments already recorded by URL",
+    "skipping only unchanged comments already recorded by URL",
+    "Record any edited feedback or updated check result received separately before closure and repeat review",
     "never as passing checks",
     "Schema-2 `check_summary`",
     "An empty `checks` list alone does not mean no CI ran or passed",
@@ -1373,7 +1376,7 @@ EXTERNAL_FEEDBACK = [
     "on the default branch without a PR it carries `pull_request: null`",
     "repeat the independent local review",
     "publish the reviewed fix with",
-    "when the summary has a PR, watch again",
+    "If watching remains enabled and the summary has a PR, watch again",
     "With a PR, keep watching until the PR is merged or closed",
     "A `checks_finished` summary with `pull_request: null` and nothing actionable ends the watching",
     "A `merged` or `closed` summary ends the watching, but first record its comments as in step 2",
@@ -1404,19 +1407,23 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     assert prompt.index("## Completion Rule") < feedback
     for text in EXTERNAL_FEEDBACK:
         assert text in prompt[feedback:], text
-    if mode == "embedded":
-        assert "ready to close with `agent-flow finish`, which archives and closes it" in prompt
-        assert "agent-flow close" not in prompt
-    else:
-        assert "--mode stealth" in prompt[feedback:]
-        assert "finish`, then `" in prompt and " close <brief>`, because stealth `finish`" in prompt
+    assert f"{shlex.join(args)} finish --check" in prompt[feedback:]
+    assert f"{shlex.join(args)} finish <brief>" in prompt[feedback:]
+    assert "merge ends CI waiting immediately" in prompt
+    assert "never start a watch" in prompt
+    setup = world.run("agent", "prompt", "configure").stdout
+    assert setup.index("finish --check") < setup.index("--archive-current")
+    for rendered in (setup, prompt[feedback:]):
+        assert "Run required verification before fresh independent review, even with an empty diff" in rendered
+    assert "operator command offers a confirmation" in setup
+    assert "agent-flow close" not in prompt
     assert "After a merge of ad hoc work, only report the merge." in prompt
 
 
 def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(world: WatchWorld) -> None:
     prompt = world.run("agent", "implement", "Tidy the README wording").stdout
 
-    assert "After a merge of managed work, tell the user the brief is ready to close" in prompt
+    assert "For managed work, merge ends CI waiting immediately" in prompt
     assert "After a merge of ad hoc work, only report the merge." in prompt
     assert "Mode: ad hoc implementation" in prompt
 

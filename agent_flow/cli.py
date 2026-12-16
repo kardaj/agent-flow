@@ -751,7 +751,33 @@ def finish() -> None:
     click.echo(json.dumps(result, indent=2))
 
 
-@cli.group()
+_AGENT_FINISH_HELP = """
+Guarded completion
+
+\b
+agent-flow agent finish --check [--local-only]
+agent-flow agent finish BRIEF [--local-only]
+
+Use --check for a read-only assessment. A blocked assessment exits zero.
+Otherwise supply the active managed BRIEF by ID or unique padded sequence.
+Finish rechecks eligibility and exits nonzero on refusal. Both flags default
+to off. Delivery is required by default. Use --local-only only on explicit
+user request to waive delivery for this brief. Independent review and workbook
+approval remain required. Neither form publishes changes.
+
+JSON includes brief, eligible, reasons, next_actions, basis and delivery.
+A verified sign-off adds review_attempt. Successful closure adds closed,
+git_action, remaining_changes and either archive (embedded) or execution
+and canonical (external).
+
+\b
+Examples
+agent-flow agent finish --check
+agent-flow agent finish 0042
+"""
+
+
+@cli.group(epilog=_AGENT_FINISH_HELP)
 @click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
 @click.option("--config", "config_path", type=click.Path(path_type=Path), help="Explicit external configuration.")
 @click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
@@ -785,6 +811,27 @@ def agent(
 agent.add_command(execution_commands)
 agent.add_command(sync)
 agent.add_command(agent_workspace_commands)
+
+
+@agent.command("finish", epilog=_AGENT_FINISH_HELP)
+@click.argument("brief", required=False)
+@click.option("--check", is_flag=True, help="Assess current work without closing it.")
+@click.option("--local-only", is_flag=True, help="Waive delivery only when explicitly requested by the user.")
+def agent_finish(brief: str | None, check: bool, local_only: bool) -> None:
+    """Assess or finish independently reviewed managed work. Supply BRIEF to close it."""
+    from agent_flow.completion import assess, finish
+
+    if check == (brief is not None):
+        raise click.UsageError("Supply either --check or an explicit brief reference")
+    config = _existing_valid_config()
+    try:
+        adapters = _adapters()
+        if brief is None:
+            _json(assess(config, adapters.github, adapters.clock, local_only))
+        else:
+            _json(finish(config, adapters.github, adapters.clock, local_only, brief))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @agent.command("commit-and-publish")
@@ -1148,7 +1195,18 @@ def agent_workbook() -> None:
 def agent_workbook_append(kind: str, title: str, body: str) -> None:
     """Append a workbook entry."""
 
-    _json({"path": str(workbook_append(_config(), kind, title, body))})
+    config = _config()
+    if kind == "review" and title == "Ready sign-off" and not body:
+        from agent_flow.completion_review import read_receipt, ready_summary
+
+        try:
+            receipt = read_receipt(config)
+            if receipt.get("workbook") != "approved":
+                raise ValueError("No ready workbook sign-off")
+            body = ready_summary(receipt["reviewer"])
+        except (OSError, ValueError, KeyError) as exc:
+            raise click.ClickException(str(exc)) from exc
+    _json({"path": str(workbook_append(config, kind, title, body))})
 
 
 @agent_workbook.command("validate")
@@ -1848,11 +1906,14 @@ def _run_alignment(
 
 
 def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, resolved_target: Path | None) -> bool:
+    from agent_flow import completion_review
     from agent_flow.documentation import review_context
     from agent_flow.storage import check_write_paths, write_json
 
     if resolved_target is None and (config.paths.current / "CHANGE.md").is_file():
         resolved_target = config.paths.current / "CHANGE.md"
+    managed = resolved_target == config.paths.current / "CHANGE.md"
+    attempt = completion_review.begin(config) if managed else None
     evidence = review_context(config)
     if evidence and invocation.output_path:
         contexts = evidence if config.workspace else {str(config.paths.root): evidence}
@@ -1862,9 +1923,10 @@ def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, res
     if evidence or receipt.exists():
         check_write_paths(config.paths, receipt)
         write_json(receipt, {"required": bool(evidence)})
-    if evidence:
-        _combined_review(config, invocation, resolved_target, evidence, receipt)
-    return bool(evidence)
+    if evidence or attempt:
+        _combined_review(config, invocation, resolved_target, evidence, receipt, attempt)
+        return True
+    return False
 
 
 def _pass_assessment(value: dict[str, Any]) -> dict[str, Any]:
@@ -1879,38 +1941,63 @@ def _pass_assessment(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+def _implementation_pass(
+    job: AgentCliInvocation, adapter: StructuredReviewAdapter, attempt: str | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    from agent_flow import completion_review
+    from agent_flow.review_schema import TEXT, enum_schema, object_schema, validate_report_schema
+
+    fields = {"readiness": enum_schema("ready", "needs work", "blocked"), "report": TEXT}
+    if job.mode == "documentation-review":
+        fields["inspection"] = enum_schema("complete", "incomplete")
+    elif attempt:
+        fields.update(completion_review.REVIEW_FIELDS)
+    schema = object_schema(**fields)
+
+    def validate(value: dict[str, Any]) -> dict[str, Any]:
+        validate_report_schema(value, schema, label=job.mode)
+        return _pass_assessment(value)
+
+    try:
+        return _validated_review(job, schema, validate, label=job.mode, verbose=False, adapter=adapter)
+    except (RuntimeError, OSError, ValueError, AgentCliCommandNotFoundError) as exc:
+        raise ValueError(f"{job.mode} failed, retry combined review: {exc}") from exc
+
+
 def _combined_review(
-    config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None, evidence: dict[str, Any], receipt: Path
+    config: ProjectConfig,
+    invocation: AgentCliInvocation,
+    target: Path | None,
+    evidence: dict[str, Any],
+    receipt: Path,
+    attempt: str | None,
 ) -> None:
     from tempfile import TemporaryDirectory
 
+    from agent_flow import completion_review
     from agent_flow.pr_review import review_temp_root
-    from agent_flow.review_schema import TEXT, enum_schema, object_schema, validate_report_schema
     from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
 
-    plan = documentation_plan(config, invocation.adapter)
     adapter = _adapters().structured_review
 
     def snapshot() -> tuple[str, str | None]:
         return _workspace_fingerprint(config)[0], _hash_workspace_path(target, str(target)) if target else None
 
     before = snapshot()
+    inputs = completion_review.snapshot(config, before[0]) if attempt else {}
 
     def run_pass(job: AgentCliInvocation) -> tuple[dict[str, Any], dict[str, Any]]:
-        fields = {"readiness": enum_schema("ready", "needs work", "blocked"), "report": TEXT}
-        if job.mode == "documentation-review":
-            fields["inspection"] = enum_schema("complete", "incomplete")
-        schema = object_schema(**fields)
+        return _implementation_pass(job, adapter, attempt)
 
-        def validate(value: dict[str, Any]) -> dict[str, Any]:
-            validate_report_schema(value, schema, label=job.mode)
-            return _pass_assessment(value)
+    if not evidence:
+        primary, meta = run_pass(invocation)
+        reviewer = meta.get("session_id")
+        if primary["readiness"] == "ready" and attempt:
+            completion_review.complete(config, attempt, inputs, primary, reviewer or "", None)
+        click.echo(f"{primary['report']}\nReview agent ID: {reviewer}\n## Readiness\n{primary['readiness']}")
+        return
 
-        try:
-            return _validated_review(job, schema, validate, label=job.mode, verbose=False, adapter=adapter)
-        except (RuntimeError, OSError, ValueError, AgentCliCommandNotFoundError) as exc:
-            raise ValueError(f"{job.mode} failed, retry combined review: {exc}") from exc
-
+    plan = documentation_plan(config, invocation.adapter)
     with TemporaryDirectory(dir=review_temp_root()) as directory:
         log = Path(directory) / "documentation.log" if invocation.output_path else None
         docs = replace(
@@ -1940,6 +2027,8 @@ def _combined_review(
     if before != snapshot():
         raise ValueError("Stale snapshot. Retry implementation and documentation review.")
     assessment = _documentation_assessment(config, evidence, assessment)
+    if attempt and primary["readiness"] == assessment["readiness"] == "ready":
+        completion_review.complete(config, attempt, inputs, primary, meta.get("session_id") or "", doc_meta)
     _combined_verdict(primary, meta, assessment, doc_meta, before, receipt)
 
 
@@ -2055,6 +2144,7 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
 
 def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None) -> list[Path]:
     protected = [target] if target is not None else []
+    protected.append(config.paths.gate_dir.parent / "completion.json")
     protected.append(config.paths.gate_dir.parent / "documentation-pass.json")
     active_brief = config.paths.current / "CHANGE.md"
     if review_name in {"alignment-review", GateName.IMPLEMENTATION_REVIEW.value} and active_brief.is_file():
@@ -2406,7 +2496,23 @@ def _activate_implementation(
             ) from exc
         except ActiveChangeExistsError as exc:
             if not interactive:
-                raise click.ClickException(str(exc)) from exc
+                from agent_flow.storage import agent_command
+
+                command = agent_command(config.paths)
+                active_id = (current(config) or {}).get("id")
+                if not active_id:
+                    raise click.ClickException("Active change moved. Retry implementation.") from exc
+                raise click.ClickException(
+                    f"another change is active: {active_id}. Run `{command} finish --check`. "
+                    "For apparently delivered work, recover only substantiated evidence and triage received feedback. "
+                    "Run required verification even with no diff and record the results. "
+                    f"Use `{command} prompt implement` to refresh missing or stale independent reviews and gates, "
+                    f"then reassess with `{command} finish --check`. "
+                    "Do not edit the old implementation or overwrite a divergent brief. "
+                    f"If eligible, run `{command} finish {active_id}`, then retry `{command} implement {shlex.quote(brief_path.stem)}`. "
+                    "Otherwise report blockers and ask whether to resume or preserve unfinished work. "
+                    "Use --archive-current only with explicit user authorization."
+                ) from exc
             click.echo(str(exc))
             if not click.confirm("Archive the current unfinished work and implement this brief?", default=False):
                 return None

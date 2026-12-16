@@ -1,0 +1,10 @@
+The branch-tracking follow-up is now on `main` in [4166b2f](https://github.com/kardaj/agent-flow/commit/4166b2f4db2402450dd2b65993f4c1d463afb583). It was published directly to `main`, so there is no remaining branch diff for a PR.
+
+`harness-manifest` now uses `branch = "main"` with an unconstrained requirement. `uv lock --upgrade-package harness-manifest` resolved it to `5788b5de237df0d6e0ec7774c19f63ef9a480f62`. The tool name, rule-set name, and declared variables are unchanged.
+
+Validation:
+- `agent-flow manifest` parses and validates with `harness_manifest.from_json` from the resolved main revision and matches `tool-manifest.toml`.
+- `uv run --active pytest tests -n 4`: **696 passed, 1 skipped**.
+- Ruff lint and formatting checks pass.
+
+Leaving this issue open until the dotfiles render from the manifest.

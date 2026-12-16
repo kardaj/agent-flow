@@ -1,0 +1,467 @@
+bringing up nodes...
+bringing up nodes...
+
+..FFFFFFFF                                                               [100%]
+=================================== FAILURES ===================================
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-queued-embedded] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bd3b610>, mode = 'embedded'
+stored = 'queued', operation = 'validate'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+>       result = w.run(*arguments, ok=False)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_stealth.py:499: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_stealth.Workspace object at 0x10bd3b610>, cwd = None, ok = False
+input_text = 'y\n', args = ('agent', 'validate', 'brief', '0001')
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            input=input_text,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+>           assert result.returncode != 0, result.stdout
+E           AssertionError: {
+E               "errors": [
+E                 {
+E                   "code": "filename_sequence_mismatch",
+E                   "message": "filename must contain the frontmatter sequence and slug or be changes/current/CHANGE.md",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "id_mismatch",
+E                   "message": "frontmatter id must match the numbered filename",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"
+E                 }
+E               ],
+E               "ok": false,
+E               "warnings": [
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Acceptance Criteria",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Behavioral Test Scenarios",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Review Checklist",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"
+E                 }
+E               ]
+E             }
+E             
+E           assert 0 != 0
+E            +  where 0 = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo...ytest-61/popen-gw0/test_sequence_rejects_active_s0/checkout/changes/briefs/0001-other.md"\n    }\n  ]\n}\n', stderr='').returncode
+
+tests/test_stealth.py:110: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-queued-stealth] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bcf0b00>, mode = 'stealth'
+stored = 'queued', operation = 'validate'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+>       result = w.run(*arguments, ok=False)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_stealth.py:499: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_stealth.Workspace object at 0x10bcf0b00>, cwd = None, ok = False
+input_text = 'y\n', args = ('agent', 'validate', 'brief', '0001')
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            input=input_text,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+>           assert result.returncode != 0, result.stdout
+E           AssertionError: {
+E               "errors": [
+E                 {
+E                   "code": "filename_sequence_mismatch",
+E                   "message": "filename must contain the frontmatter sequence and slug or be changes/current/CHANGE.md",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "id_mismatch",
+E                   "message": "frontmatter id must match the numbered filename",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"
+E                 }
+E               ],
+E               "ok": false,
+E               "warnings": [
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Acceptance Criteria",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Behavioral Test Scenarios",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Review Checklist",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"
+E                 }
+E               ]
+E             }
+E             
+E           assert 0 != 0
+E            +  where 0 = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo...t_sequence_rejects_active_s1/work/projects/3d3378b2519ca56758b33575/briefs/0001-other.md"\n    }\n  ]\n}\n', stderr='').returncode
+
+tests/test_stealth.py:110: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-archived-embedded] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bcf1220>, mode = 'embedded'
+stored = 'archived', operation = 'validate'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+>       result = w.run(*arguments, ok=False)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_stealth.py:499: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_stealth.Workspace object at 0x10bcf1220>, cwd = None, ok = False
+input_text = 'y\n', args = ('agent', 'validate', 'brief', '0001')
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            input=input_text,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+>           assert result.returncode != 0, result.stdout
+E           AssertionError: {
+E               "errors": [
+E                 {
+E                   "code": "filename_sequence_mismatch",
+E                   "message": "filename must contain the frontmatter sequence and slug or be changes/current/CHANGE.md",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "id_mismatch",
+E                   "message": "frontmatter id must match the numbered filename",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"
+E                 }
+E               ],
+E               "ok": false,
+E               "warnings": [
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Acceptance Criteria",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Behavioral Test Scenarios",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Review Checklist",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"
+E                 }
+E               ]
+E             }
+E             
+E           assert 0 != 0
+E            +  where 0 = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo.../pytest-61/popen-gw0/test_sequence_rejects_active_s2/checkout/changes/done/0001-other.md"\n    }\n  ]\n}\n', stderr='').returncode
+
+tests/test_stealth.py:110: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-archived-stealth] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bd1a330>, mode = 'stealth'
+stored = 'archived', operation = 'validate'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+>       result = w.run(*arguments, ok=False)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_stealth.py:499: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <test_stealth.Workspace object at 0x10bd1a330>, cwd = None, ok = False
+input_text = 'y\n', args = ('agent', 'validate', 'brief', '0001')
+
+    def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
+        result = subprocess.run(
+            [sys.executable, "-c", "from agent_flow.cli import main; main()", *args],
+            cwd=cwd or self.source,
+            env=self.env,
+            text=True,
+            input=input_text,
+            capture_output=True,
+        )
+        if ok:
+            assert result.returncode == 0, result.stderr + result.stdout
+        else:
+>           assert result.returncode != 0, result.stdout
+E           AssertionError: {
+E               "errors": [
+E                 {
+E                   "code": "filename_sequence_mismatch",
+E                   "message": "filename must contain the frontmatter sequence and slug or be changes/current/CHANGE.md",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "id_mismatch",
+E                   "message": "frontmatter id must match the numbered filename",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"
+E                 }
+E               ],
+E               "ok": false,
+E               "warnings": [
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Acceptance Criteria",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Behavioral Test Scenarios",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"
+E                 },
+E                 {
+E                   "code": "section_empty",
+E                   "message": "section is empty: Review Checklist",
+E                   "path": "/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-61/popen-gw0/test_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"
+E                 }
+E               ]
+E             }
+E             
+E           assert 0 != 0
+E            +  where 0 = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo...est_sequence_rejects_active_s3/work/projects/3d3378b2519ca56758b33575/done/0001-other.md"\n    }\n  ]\n}\n', stderr='').returncode
+
+tests/test_stealth.py:110: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-queued-embedded] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bceb350>, mode = 'embedded'
+stored = 'queued', operation = 'implement'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+        result = w.run(*arguments, ok=False)
+>       assert "ambiguous brief reference: 0001" in result.stderr
+E       AssertionError: assert 'ambiguous brief reference: 0001' in 'Error: another change is active; finish or abandon it before implementing this brief\n'
+E        +  where 'Error: another change is active; finish or abandon it before implementing this brief\n' = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo... gate is recorded.\n', stderr='Error: another change is active; finish or abandon it before implementing this brief\n').stderr
+
+tests/test_stealth.py:500: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-queued-stealth] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10bceb680>, mode = 'stealth'
+stored = 'queued', operation = 'implement'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+        result = w.run(*arguments, ok=False)
+>       assert "ambiguous brief reference: 0001" in result.stderr
+E       AssertionError: assert 'ambiguous brief reference: 0001' in 'Error: execution is paused or its brief changed; resume or review and adopt before implementation\n'
+E        +  where 'Error: execution is paused or its brief changed; resume or review and adopt before implementation\n' = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo...rded.\n', stderr='Error: execution is paused or its brief changed; resume or review and adopt before implementation\n').stderr
+
+tests/test_stealth.py:500: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-archived-embedded] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10c41c550>, mode = 'embedded'
+stored = 'archived', operation = 'implement'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+        result = w.run(*arguments, ok=False)
+>       assert "ambiguous brief reference: 0001" in result.stderr
+E       AssertionError: assert 'ambiguous brief reference: 0001' in 'Error: another change is active; finish or abandon it before implementing this brief\n'
+E        +  where 'Error: another change is active; finish or abandon it before implementing this brief\n' = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo... gate is recorded.\n', stderr='Error: another change is active; finish or abandon it before implementing this brief\n').stderr
+
+tests/test_stealth.py:500: AssertionError
+_ test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-archived-stealth] _
+[gw0] darwin -- Python 3.14.3 /Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3
+
+workspace = <test_stealth.Workspace object at 0x10c41ca50>, mode = 'stealth'
+stored = 'archived', operation = 'implement'
+
+    @pytest.mark.parametrize("mode", ["embedded", "stealth"])
+    @pytest.mark.parametrize("stored", ["queued", "archived"])
+    @pytest.mark.parametrize("operation", ["validate", "implement"])
+    def test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief(workspace, mode, stored, operation):
+        w = workspace
+        w.run("init", "--mode", mode, "--no-agent")
+        brief = w.brief("first")
+        w.run("implement", brief.stem)
+        paths = w.json("agent", "paths")
+        current = w.json("agent", "current")
+        original = brief.read_text()
+        brief.unlink()
+        directory = Path(paths["briefs"] if stored == "queued" else paths["done"])
+        directory.mkdir(parents=True, exist_ok=True)
+        other = directory / "0001-other.md"
+        other.write_text(original.replace("0001-first", "0001-other"))
+        arguments = ("agent", "validate", "brief", "0001") if operation == "validate" else ("implement", "0001")
+        provider_before = Path(w.env["FAKE_PROVIDER_LOG"]).read_bytes()
+        result = w.run(*arguments, ok=False)
+>       assert "ambiguous brief reference: 0001" in result.stderr
+E       AssertionError: assert 'ambiguous brief reference: 0001' in 'Error: execution is paused or its brief changed; resume or review and adopt before implementation\n'
+E        +  where 'Error: execution is paused or its brief changed; resume or review and adopt before implementation\n' = CompletedProcess(args=['/Volumes/ExtSSD/Projects/kardaj/agent-flow/.venv/bin/python3', '-c', 'from agent_flow.cli impo...rded.\n', stderr='Error: execution is paused or its brief changed; resume or review and adopt before implementation\n').stderr
+
+tests/test_stealth.py:500: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-queued-embedded]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-queued-stealth]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-archived-embedded]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[validate-archived-stealth]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-queued-embedded]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-queued-stealth]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-archived-embedded]
+FAILED tests/test_stealth.py::test_sequence_rejects_active_snapshot_collision_without_selecting_stored_brief[implement-archived-stealth]
+8 failed, 2 passed in 12.86s

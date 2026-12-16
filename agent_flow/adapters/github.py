@@ -33,6 +33,7 @@ class PullRequest:
     head_repository: str | None = None
     head_branch: str | None = None
     base_branch: str | None = None
+    merge_commit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -407,6 +408,7 @@ def _pull_request(raw: dict[str, Any], repository: str, endpoint: str) -> PullRe
         head_repo.get("full_name") if isinstance(head_repo, dict) else None,
         head.get("ref") if isinstance(head, dict) else None,
         base.get("ref") if isinstance(base, dict) else None,
+        raw.get("merge_commit_sha") if _valid_sha(raw.get("merge_commit_sha")) else None,
     )
 
 

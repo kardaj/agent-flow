@@ -1,0 +1,77 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.3, pytest-8.4.2, pluggy-1.7.0
+rootdir: /Volumes/ExtSSD/Projects/kardaj/agent-flow
+configfile: pyproject.toml
+plugins: mypy-1.0.1, ruff-0.5, cov-7.1.0, xdist-3.8.0, black-0.6.0
+collected 291 items / 281 deselected / 10 selected
+
+tests/test_reviews.py FFFF                                               [ 40%]
+tests/test_architecture_review.py FFFFFF                                 [100%]
+
+=================================== FAILURES ===================================
+_ test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[False-codex] _
+tests/test_reviews.py:584: in test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence
+    assert f"- {violation}\n" in prompt
+E   assert "- alignment report must account for every configured document exactly once: expected ['docs/policy.md', 'docs/unavailable.md'], got ['docs/wrong.md', 'docs/unavailable.md']\n" in 'agent-flow rejected your alignment report because it violates the report contract. Return one corrected report. Repos...t\n\nReview: alignment-review\n\n</original_instructions>\n\nReturn only one JSON object matching the supplied schema.'
+_ test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[False-claude] _
+tests/test_reviews.py:584: in test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence
+    assert f"- {violation}\n" in prompt
+E   assert "- alignment report must account for every configured document exactly once: expected ['docs/policy.md', 'docs/unavailable.md'], got ['docs/wrong.md', 'docs/unavailable.md']\n" in 'agent-flow rejected your alignment report because it violates the report contract. Return one corrected report. Repos...t\n\nReview: alignment-review\n\n</original_instructions>\n\nReturn only one JSON object matching the supplied schema.'
+_ test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[True-codex] _
+tests/test_reviews.py:584: in test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence
+    assert f"- {violation}\n" in prompt
+E   assert "- alignment report must account for every configured document exactly once: expected ['docs/policy.md', 'docs/unavailable.md'], got ['docs/wrong.md', 'docs/unavailable.md']\n" in 'agent-flow rejected your alignment report because it violates the report contract. Return one corrected report. Repos...t\n\nReview: alignment-review\n\n</original_instructions>\n\nReturn only one JSON object matching the supplied schema.'
+_ test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[True-claude] _
+tests/test_reviews.py:584: in test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence
+    assert f"- {violation}\n" in prompt
+E   assert "- alignment report must account for every configured document exactly once: expected ['docs/policy.md', 'docs/unavailable.md'], got ['docs/wrong.md', 'docs/unavailable.md']\n" in 'agent-flow rejected your alignment report because it violates the report contract. Return one corrected report. Repos...t\n\nReview: alignment-review\n\n</original_instructions>\n\nReturn only one JSON object matching the supplied schema.'
+_ test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[architecture-embedded] _
+tests/test_architecture_review.py:755: in test_repair_should_check_valid_components_when_a_sibling_component_is_malformed
+    assert report["reviewer"]["repair"]["violations"] == [
+E   assert ['invalid mon...omponents[0]'] == ['invalid mon... 'satisfied'"]
+E     
+E     Right contains one more item: "component 'server': findings and local/shared coverage require status 'satisfied'"
+E     Use -v to get more diff
+_ test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[architecture-stealth] _
+tests/test_architecture_review.py:755: in test_repair_should_check_valid_components_when_a_sibling_component_is_malformed
+    assert report["reviewer"]["repair"]["violations"] == [
+E   assert ['invalid mon...omponents[0]'] == ['invalid mon... 'satisfied'"]
+E     
+E     Right contains one more item: "component 'server': findings and local/shared coverage require status 'satisfied'"
+E     Use -v to get more diff
+_ test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[testing-embedded] _
+tests/test_architecture_review.py:755: in test_repair_should_check_valid_components_when_a_sibling_component_is_malformed
+    assert report["reviewer"]["repair"]["violations"] == [
+E   assert ['invalid mon...omponents[0]'] == ['invalid mon... 'satisfied'"]
+E     
+E     Right contains one more item: "component 'server': findings and local/shared coverage require status 'satisfied'"
+E     Use -v to get more diff
+_ test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[testing-stealth] _
+tests/test_architecture_review.py:755: in test_repair_should_check_valid_components_when_a_sibling_component_is_malformed
+    assert report["reviewer"]["repair"]["violations"] == [
+E   assert ['invalid mon...omponents[0]'] == ['invalid mon... 'satisfied'"]
+E     
+E     Right contains one more item: "component 'server': findings and local/shared coverage require status 'satisfied'"
+E     Use -v to get more diff
+_ test_repair_should_check_valid_fields_within_malformed_areas_and_documentation[architecture] _
+tests/test_architecture_review.py:779: in test_repair_should_check_valid_fields_within_malformed_areas_and_documentation
+    assert any("must account for all" in violation for violation in violations)
+E   assert False
+E    +  where False = any(<generator object test_repair_should_check_valid_fields_within_malformed_areas_and_documentation.<locals>.<genexpr> at 0x109dd7ac0>)
+_ test_repair_should_check_valid_fields_within_malformed_areas_and_documentation[testing] _
+tests/test_architecture_review.py:779: in test_repair_should_check_valid_fields_within_malformed_areas_and_documentation
+    assert any("must account for all" in violation for violation in violations)
+E   assert False
+E    +  where False = any(<generator object test_repair_should_check_valid_fields_within_malformed_areas_and_documentation.<locals>.<genexpr> at 0x109dd52f0>)
+=========================== short test summary info ============================
+FAILED tests/test_reviews.py::test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[False-codex]
+FAILED tests/test_reviews.py::test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[False-claude]
+FAILED tests/test_reviews.py::test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[True-codex]
+FAILED tests/test_reviews.py::test_repair_reports_document_inventory_mismatch_despite_invalid_coverage_evidence[True-claude]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[architecture-embedded]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[architecture-stealth]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[testing-embedded]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_components_when_a_sibling_component_is_malformed[testing-stealth]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_fields_within_malformed_areas_and_documentation[architecture]
+FAILED tests/test_architecture_review.py::test_repair_should_check_valid_fields_within_malformed_areas_and_documentation[testing]
+====================== 10 failed, 281 deselected in 3.75s ======================

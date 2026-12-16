@@ -1,0 +1,45 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.3, pytest-8.4.2, pluggy-1.7.0
+rootdir: /Volumes/ExtSSD/Projects/kardaj/agent-flow
+configfile: pyproject.toml
+plugins: mypy-1.0.1, ruff-0.5, cov-7.1.0, xdist-3.8.0, black-0.6.0
+collected 460 items / 379 deselected / 81 selected
+
+tests/test_reviews.py ..............                                     [ 17%]
+tests/test_architecture_review.py ...................................... [ 64%]
+............FFFFFF........                                               [ 96%]
+tests/test_testing_review.py ...                                         [100%]
+
+=================================== FAILURES ===================================
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[flavor-architecture] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'architecture report flavor and standard must match the selected review' in ['invalid architecture report field: report.flavor', 'invalid architecture report field: report.standard.id']
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[flavor-testing] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'testing report flavor and standard must match the selected review' in ['invalid testing report field: report.flavor', 'invalid testing report field: report.standard.id']
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_id-architecture] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'architecture report flavor and standard must match the selected review' in ['invalid architecture report field: report.flavor', 'invalid architecture report field: report.standard.id']
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_id-testing] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'testing report flavor and standard must match the selected review' in ['invalid testing report field: report.flavor', 'invalid testing report field: report.standard.id']
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_version-architecture] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'architecture report flavor and standard must match the selected review' in ['invalid architecture report field: report.standard.id', 'invalid architecture report field: report.standard.version']
+_ test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_version-testing] _
+tests/test_architecture_review.py:817: in test_repair_checks_each_selected_practice_value_despite_malformed_metadata
+    assert f"{kind} report flavor and standard must match the selected review" in violations
+E   AssertionError: assert 'testing report flavor and standard must match the selected review' in ['invalid testing report field: report.standard.id', 'invalid testing report field: report.standard.version']
+=========================== short test summary info ============================
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[flavor-architecture]
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[flavor-testing]
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_id-architecture]
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_id-testing]
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_version-architecture]
+FAILED tests/test_architecture_review.py::test_repair_checks_each_selected_practice_value_despite_malformed_metadata[standard_version-testing]
+================ 6 failed, 75 passed, 379 deselected in 26.38s =================

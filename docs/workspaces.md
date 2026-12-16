@@ -73,6 +73,8 @@ An implementation gate covers every member, including references. It tracks memb
 
 To select a member's own project, run from that clone and pass `--mode embedded`, `--mode stealth` or `--config`. Standalone testing, architecture, design and behavior workflows require this repository scope. [Documentation map inspection and standalone documentation review](documentation-map.md) also require a selected member and reject workspace-root invocation. Implementation and alignment reviews support workspace scope.
 
-Workspace `finish` completes the attempt after a fresh implementation review. Run `close <brief>` to mark the brief done. Both preserve the clones.
+For operators, workspace `agent-flow finish` completes the attempt after a fresh implementation review. Run `agent-flow close <brief>` to mark the brief done. Both preserve the clones.
+
+For agents, `agent-flow agent --workspace <id> finish --check` assesses the shared execution. Each changed member needs confirmed delivery, even when one member has already merged. Reference members participate in review but need no delivery. Once eligible, `agent-flow agent --workspace <id> finish <brief>` completes the execution and closes the canonical brief while retaining all clones. See [guarded completion](storage-modes.md#guarded-agent-completion) for explicit local completion.
 
 Once changed members have local commits beyond trunk, `agent-flow agent watch` follows their branches on GitHub and returns one schema-3 report. [External review](external-review.md) describes the member summaries, retries and timeout.

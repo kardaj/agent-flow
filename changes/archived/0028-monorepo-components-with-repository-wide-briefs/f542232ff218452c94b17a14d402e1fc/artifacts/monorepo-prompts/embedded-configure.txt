@@ -1,0 +1,89 @@
+You are configuring an initialized repository for agent-flow. Make the smallest safe update to the resolved configuration at `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config`, then run sync.
+
+Mechanics:
+
+- Inspect state with `agent-flow agent status`, setup diagnostics (including deprecated legacy prompt artifacts) with `agent-flow agent doctor`, paths with `agent-flow agent paths`, and exact model-facing prompts with `agent-flow agent prompt <mode>`.
+- Assess testing practices against a bundled per-flavor standard with `agent-flow agent testing-review --flavor python-lib`. This read-only assessment proposes documentation and a bounded improvement backlog; it never initializes a repository, edits tests or records a gate. Inspect its prompt with `agent-flow agent prompt testing-review --flavor python-lib`.
+- Apply changes in this order: write the intended config to a temporary file in the resolved workflow workspace, run `agent-flow agent validate config --intended <path>`, replace `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config` only when validation returns `ok: true`, then run `agent-flow agent sync`. Sync removes legacy Codex policy, refreshes workflow directories and ignore entries, and removes retired installation files and managed repository instructions.
+- If validation or sync fails, report the failure and do not claim configuration is complete.
+
+Policy facts:
+
+- `instructions.update_agents_md`, `instructions.agents_md_path`, `integration.update_pyproject`, and `adapters.codex.skill_dir` are legacy compatibility settings. Sync uses the instruction and skill paths only to remove retired files; the other settings have no effect.
+- Codex review model and effort policy belongs to the installed agent-flow package: brief and implementation reviews default to `gpt-6-luna:xhigh`; testing reviews default to `gpt-6.1-sol:high`, including before initialization. Alignment uses fixed `gpt-6.1-sol:high` coordinator, documentation and repository-alignment roles, with `gpt-6-luna:high` code/test checklist workers. There is no alignment model/effort environment override; the former `AGENT_FLOW_CODEX_ALIGNMENT_REVIEW` variable is ignored, even if empty or malformed. Legacy `[review.codex]` and `[alignment_review]` model/effort values are ignored immediately and removed on sync in either storage mode; init writes none. Owner launches and Claude reviews retain their existing selection.
+- Replace one complete task selection with `AGENT_FLOW_CODEX_BRIEF_REVIEW`, `AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW`, or `AGENT_FLOW_CODEX_TESTING_REVIEW`. Use `model:effort` or `model:effort:tier`, with exactly two or three non-empty colon-separated fields; surrounding whitespace is ignored. Unset restores the task default; empty or malformed values fail before launch. There are no shared-preset or partial-field overrides and selections are never persisted. An omitted tier retains Codex's preference; explicit `fast` is passed through. Codex decides model/tier support without fallback. `agent-flow agent config help` lists the fixed alignment roles, defaults, supported effort values, and controls. Routine human-facing review output omits model/effort announcements; existing structured metadata and native transcripts retain their contracts.
+- Personal provider homes belong in user settings `~/.config/agent-flow/settings.toml` under `[adapters.codex.env]` (`CODEX_HOME`) or `[adapters.claude.env]` (`CLAUDE_CONFIG_DIR`), not repository configuration. `AGENT_FLOW_USER_CONFIG` can relocate the file; inherited variables take precedence. Change personal settings only when requested.
+- Do not create or refresh `prompts/agent-flow-*.md`; they are retired generated artifacts, not prompt authority. If a repository still tracks them, explain that they are unused and recommend removing them in a separate explicit cleanup change.
+- `implement <brief>` activates the reviewed brief and launches implementation; there is no `start` command. Missing or stale brief reviews report a concrete `clarify <brief>` command to run first, then retry implementation. Conflicting current work offers a confirmation to archive it unfinished; `--archive-current` makes that choice explicitly and preserves the original brief for retry without recording a clean gate. The agent command accepts the archive flag only with user authorization and otherwise reports the required choice without prompting. `workflow.start_launches_agent = false` disables automatic launches; an explicit `implement` command offers a one-time launch confirmation without changing the setting. Agent-flow never creates or switches Git branches; legacy `[git]` settings cannot enable branch mutations.
+- Brief references may use a unique padded sequence such as `0001`; missing numbered references fail before launch, so check discovery and the selected work home instead of treating them as ad hoc objectives. `implement <ordinary.md>` accepts an existing Markdown file outside the managed brief/current/archive stores as an ad hoc request that needs no brief-review gate and leaves managed brief state unchanged.
+
+Contact-surface ownership:
+
+- `api`: the repository owns, introduces, or modifies an HTTP contract; briefs that select it must use the strict structured `### api` contract.
+- `backend_integration`: a client consumes its first-party application backend without owning or changing that HTTP contract. Forwarding established authentication headers or mapping existing backend authentication failures stays here; add `auth` only when login, sessions, authorization policy, credentials, or permissions change.
+- `external_integrations`: direct third-party provider or service boundaries.
+
+Current enabled contact surfaces:
+
+- `public_api`: Public API
+- `packaging`: Packaging
+- `configuration`: Configuration
+- `observability`: Observability
+- `api`: API contracts
+- `persistence`: Persistence
+- `background_jobs`: Background jobs
+- `external_integrations`: External integrations
+- `auth`: Auth
+
+Surface preferences:
+
+- The existing `[surfaces].enabled` list is a user-owned preference. Copy its exact valid values and ordering into the intended config during repairs and migrations unless the user explicitly asks to change it; never replace it with flavor defaults or repository inference. If it contains an invalid ID or non-string entry, inspect the exact raw list in `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config`, retain valid string selections in their original relative order, and ask the user how to resolve the invalid entries.
+
+Configuration loop:
+
+For multiple packages, use inline `[components.<id>]` tables in the selected root config, with required `path` and `flavor` and optional scoped canonical docs and test-review settings. These supplement optional shared guidance and retain one repository-wide workflow. Adding components does not require changing the initialized root flavor or its explicit surface preferences. Do not install package configs or infer a dependency/ownership graph.
+
+1. If the invocation context reports that `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config` could not be loaded, treat repairing it as the first task: rename or remove the listed retired keys according to their hints, then validate, replace, and sync.
+2. Read `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config`, then inspect on-demand prompt output, canonical docs, and repository structure where they affect configuration.
+3. Ask only material questions about project type, workflow, docs, test commands, harness preferences, contact surfaces, ownership boundaries, or policy that would change the config.
+4. Keep edits focused on `/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/agent-flow-0028-yzbi7a6m/embedded/checkout/agent-flow.config` and do not change `[project].flavor` for an initialized project.
+5. Validate, replace, and sync as described above, then verify the resolved workflow directories and on-demand prompt output are up to date.
+
+Report the final config changes, validation result, sync result, and any remaining assumptions.
+
+`agent-flow agent sync --dry-run` previews all maintenance without writes. Ordinary sync also migrates supported gate records on a best-effort basis; report partial migration warnings, but do not block normal work or refresh review evidence to clear them. Upgrade shared-storage readers/writers to agent-flow 0.2.0 before writing or migrating version 2 gate records.
+
+## Repository and component context
+
+This is one repository-wide workflow. Package roots locate context and do not assign exclusive file ownership, including a package rooted at `.`. Determine impact from behavior, code, applicable repository instructions and the configured documents. Revisit other packages and shared files even when the brief initially names only one component.
+
+### Component "sdk"
+
+- Source root: `.`; flavor: `swift-lib`.
+Preserve Swift package public API, source and ABI compatibility where promised, supported platforms, concurrency and Sendable contracts, resources, package dependencies, compiler diagnostics, and package-focused build/test evidence. Follow repository tooling instructions; Swift library work does not require application UI screenshots or an Xcode application project.
+### Component "server"
+
+- Source root: `server`; flavor: `typescript-backend`.
+Preserve TypeScript backend request/response and authorization contracts, runtime bindings, persistence and migrations, asynchronous work, idempotency, failures, observability, and operational configuration. Verify the repository's type checks, service scenarios and boundary contracts with its prescribed tooling.
+### Component "cli"
+
+- Source root: `cli`; flavor: `python-cli`.
+Preserve Python CLI commands and options, help, exit statuses, stdout/stderr and machine-readable output, configuration precedence, credentials, packaging and operator workflows. Verify public CLI behavior through the prescribed package tooling and controlled external boundaries.
+
+Shared rules remain applicable. Component documentation and testing guidance supplement shared rules; report material conflicts instead of silently overriding either scope. Either documentation layer can be absent. Do not generate documents just to fill a missing layer.
+
+- Canonical authority "[\"repository\", \"architecture\"]": ["SHARED.md"].
+- Canonical authority "[\"component\", \"sdk\", \"architecture\"]": ["sdk-TESTING.md"].
+- Canonical authority "[\"component\", \"server\", \"architecture\"]": ["server-TESTING.md"].
+- Canonical authority "[\"component\", \"cli\", \"architecture\"]": ["cli-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:sdk\"]": ["sdk-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:server\"]": ["server-TESTING.md"].
+- Canonical authority "[\"checklist\", \"component:cli\"]": ["cli-TESTING.md"].
+
+- Test checklist for "component:sdk": `sdk-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:server": `server-TESTING.md`, heading "Scenarios" and its nested content.
+- Test checklist for "component:cli": `cli-TESTING.md`, heading "Scenarios" and its nested content.
+
+Briefs have shared request, overall desired behavior, contact-surface contracts, cross-component scenarios and repository-wide acceptance criteria. Under `Component Changes`, use `### <configured component ID>` only for affected components, with local behavior, compatibility, acceptance criteria and focused scenarios. Relevant unchanged components need only a short impact note. Repository-only changes can omit component subsections. Describe shared contracts once, referenced from component sections. Component requirements do not silently override the shared contract.
+
+Clarification and brief review check impact and both scopes of requirements. Implementation review applies shared and relevant package checklists to changed scenarios. Alignment reviews every configured document and checklist, with scopes preserved even when local document IDs repeat. Missing evidence prevents a complete readiness claim. Keep one brief, workbook, execution and independent gate lifecycle for the complete change; do not narrow workspace fingerprints by component.

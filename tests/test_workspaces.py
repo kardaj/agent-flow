@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FailingActivityFile, FakeClock, FakeGitHub, StructuredReviewProvider
+from fakes import FailingActivityFile, FakeClock, FakeGitHub, StructuredReviewProvider, complete_workbook_entry
 
 from agent_flow.cli import CliAdapters, cli
 
@@ -1228,6 +1228,113 @@ def test_workspace_alignment_requires_disclosure_of_members_without_guidance(
     provider.complete(report)
     accepted = flow(root, "agent", "alignment-review")
     assert json.loads(accepted.stdout)["status"] == "blocked"
+
+
+def record_verified_workspace_implementation(root: Path, book: Path) -> None:
+    flow(root, "agent", "workbook", "append", "--kind", "implementation", "--title", "Scenarios")
+    assert not json.loads(flow(root, "agent", "workbook", "validate").stdout)["ok"]
+    complete_workbook_entry(
+        book,
+        "Updated both members.",
+        "Both member contracts are covered.",
+        "Verified both members.",
+        "None.",
+        "Both deliveries are required.",
+        "None.",
+    )
+    assert json.loads(flow(root, "agent", "workbook", "validate").stdout)["ok"]
+
+
+def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, monkeypatch, github):
+    root = Path(create_workspace(workspace_root)["path"])
+    flow(root / "library", "--mode", "embedded", "init", "--no-agent")
+    (root / "library" / "changed.md").write_text("# Changed library contract")
+    git(root / "library", "add", ".")
+    git(root / "library", "commit", "-m", "Document the changed library contract")
+    brief = draft_workspace_brief(root)
+    add_member_contracts(brief)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    current = json.loads(flow(root, "agent", "current").stdout)
+    target = current["brief_path"]
+    book = Path(current["workbook_path"])
+    record_verified_workspace_implementation(root, book)
+    provider = StructuredReviewProvider(workspace_root.parent / "reviewer")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    rows = []
+    for member in ("library", "api"):
+        repo, head = "example/" + member, git(root / member, "rev-parse", "HEAD")
+        rows.append({"repository": repo, "branch": root.name, "head": head, "pr": 3})
+        github.open_pull_request(repo, 3, f"example:{root.name}", head=head)
+        github.close_pull_request(3, merged=True)
+        provider.complete({"readiness": "ready", "report": "Reviewed", "workbook": "approved", "delivery": rows})
+        provider.complete_documentation()
+        reviewed = flow(root, "agent", "review", "implementation", "--target", target)
+        assert "## Documentation" in reviewed.stdout
+        flow(
+            root,
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            target,
+            "--review-agent-id",
+            "test-review-session",
+        )
+        result = json.loads(flow(root, "agent", "finish", "--check").stdout)
+        if member == "library":
+            assert not result["eligible"] and "example/api" in str(result["reasons"])
+    assert result["eligible"], result
+    member_record = root / "library" / "changes" / "briefs" / "0002-member.md"
+    member_record.parent.mkdir(parents=True, exist_ok=True)
+    member_record.write_text("Separate member workflow")
+    assert "changes/" in git(root / "library", "status", "--porcelain")
+    assessment = json.loads(flow(root, "agent", "finish", "--check").stdout)
+    assert assessment["eligible"], assessment
+    source = root / "library" / "changed.md"
+    original = source.read_bytes()
+    source.write_text("Undelivered source edit")
+    assert not json.loads(flow(root, "agent", "finish", "--check").stdout)["eligible"]
+    flow(root, "agent", "finish", "0001", ok=False)
+    assert book.is_file() and member_record.is_file()
+    source.write_bytes(original)
+    gates = Path(json.loads(flow(root, "agent", "paths").stdout)["gates"])
+    receipt = gates.parent / "completion.json"
+    saved = receipt.read_bytes()
+    for metadata in ({}, None, {"session_id": "other", "repair": None}):
+        receipt.write_text(json.dumps({**json.loads(saved), "documentation": metadata}))
+        assessment = json.loads(flow(root, "agent", "finish", "--check").stdout)
+        assert not assessment["eligible"] and "documentation" in str(assessment["reasons"])
+        flow(root, "agent", "finish", "0001", ok=False)
+        assert book.is_file() and "status: todo" in brief.read_text()
+    receipt.write_bytes(saved)
+    assert json.loads(flow(root, "agent", "finish", "--check").stdout)["eligible"]
+    provider.complete_documentation(inspection="incomplete")
+    blocked = flow(root, "agent", "review", "implementation", "--target", target)
+    assert blocked.stdout.strip().endswith("blocked")
+    assert not json.loads(flow(root, "agent", "finish", "--check").stdout)["eligible"]
+    flow(root, "agent", "finish", "0001", ok=False)
+    assert book.is_file() and "status: todo" in brief.read_text()
+    provider.complete_documentation()
+    flow(root, "agent", "review", "implementation", "--target", target)
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        target,
+        "--review-agent-id",
+        "test-review-session",
+    )
+    flow(root, "agent", "finish", "0001")
+    assert "status: done" in brief.read_text() and book.is_file()
+    assert member_record.read_text() == "Separate member workflow"
+    assert all((root / name).is_dir() for name in ("infra", "library", "api"))
 
 
 def test_workspace_loop_validation_selection_and_gate_coverage(workspace_root: Path) -> None:

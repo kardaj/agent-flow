@@ -1,0 +1,38 @@
+   Updating ssh://git@github.com/kardaj/harness-factory.git (main)
+    Updated ssh://git@github.com/kardaj/harness-factory.git (f8bb7434eb0a8149d5dc74ee1eef240c7ab59b0f)
+============================= test session starts ==============================
+platform darwin -- Python 3.14.3, pytest-8.4.2, pluggy-1.7.0
+rootdir: /Volumes/ExtSSD/Projects/kardaj/agent-flow
+configfile: pyproject.toml
+plugins: mypy-1.0.1, ruff-0.5, cov-7.1.0, xdist-3.8.0, black-0.6.0
+collected 147 items / 115 deselected / 32 selected
+
+tests/test_architecture_review.py FFFF............................       [100%]
+
+=================================== FAILURES ===================================
+_ test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-architecture-embedded] _
+tests/test_architecture_review.py:865: in test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage
+    assert bool(scope_errors) is (not malformed_owner and not multiple_owners)
+E   assert False is ((not False and not False))
+E    +  where False = bool([])
+_ test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-architecture-stealth] _
+tests/test_architecture_review.py:865: in test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage
+    assert bool(scope_errors) is (not malformed_owner and not multiple_owners)
+E   assert False is ((not False and not False))
+E    +  where False = bool([])
+_ test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-testing-embedded] _
+tests/test_architecture_review.py:865: in test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage
+    assert bool(scope_errors) is (not malformed_owner and not multiple_owners)
+E   assert False is ((not False and not False))
+E    +  where False = bool([])
+_ test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-testing-stealth] _
+tests/test_architecture_review.py:865: in test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage
+    assert bool(scope_errors) is (not malformed_owner and not multiple_owners)
+E   assert False is ((not False and not False))
+E    +  where False = bool([])
+=========================== short test summary info ============================
+FAILED tests/test_architecture_review.py::test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-architecture-embedded]
+FAILED tests/test_architecture_review.py::test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-architecture-stealth]
+FAILED tests/test_architecture_review.py::test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-testing-embedded]
+FAILED tests/test_architecture_review.py::test_shared_source_checks_depend_on_its_owners_linkage_not_unrelated_linkage[id-False-False-testing-stealth]
+================ 4 failed, 28 passed, 115 deselected in 16.92s =================

@@ -1,0 +1,45 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.3, pytest-8.4.2, pluggy-1.7.0
+rootdir: /Volumes/ExtSSD/Projects/kardaj/agent-flow
+configfile: pyproject.toml
+plugins: mypy-1.0.1, ruff-0.5, cov-7.1.0, xdist-3.8.0, black-0.6.0
+collected 151 items / 148 deselected / 3 selected
+
+tests/test_stealth.py FFF                                                [100%]
+
+=================================== FAILURES ===================================
+_ test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[paused] _
+tests/test_stealth.py:560: in test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate
+    assert record != managed_gate and record.is_relative_to(w.state)
+E   AssertionError: assert (PosixPath('/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-90/test_unrelated_ad_hoc_...79ad552af96bf5c/3d3378b2519ca56758b33575/executions/bed630bf3a36434398c6a28add708f2c/gates/implementation-review.json') != PosixPath('/private/var/folders/4r/hgz1xg4d3z76fpg7r233szq40000gn/T/pytest-of-hassene/pytest-90/test_unrelated_ad_hoc_...79ad552af96bf5c/3d3378b2519ca56758b33575/executions/bed630bf3a36434398c6a28add708f2c/gates/implementation-review.json'))
+_ test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[canonical-changed] _
+tests/test_stealth.py:556: in test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate
+    record = Path(w.mark("implementation-review", objective)["record"])
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/fakes.py:233: in mark
+    return self.json(
+tests/fakes.py:221: in json
+    return json.loads(self.run(*args, **kwargs).stdout)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/fakes.py:212: in run
+    assert result.returncode == 0, result.stderr + result.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Error: brief changed; review and adopt the current revision first
+_ test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[snapshot-changed] _
+tests/test_stealth.py:556: in test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate
+    record = Path(w.mark("implementation-review", objective)["record"])
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/fakes.py:233: in mark
+    return self.json(
+tests/fakes.py:221: in json
+    return json.loads(self.run(*args, **kwargs).stdout)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/fakes.py:212: in run
+    assert result.returncode == 0, result.stderr + result.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Error: brief changed; review and adopt the current revision first
+=========================== short test summary info ============================
+FAILED tests/test_stealth.py::test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[paused]
+FAILED tests/test_stealth.py::test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[canonical-changed]
+FAILED tests/test_stealth.py::test_unrelated_ad_hoc_work_can_complete_review_without_replacing_the_managed_gate[snapshot-changed]
+====================== 3 failed, 148 deselected in 6.90s =======================

@@ -1,0 +1,110 @@
+{
+  "schema_version": 2,
+  "name": "agent-flow",
+  "installs": [],
+  "vars": [
+    "AGENT_FLOW_HOME"
+  ],
+  "rules": {
+    "name": "agent-flow",
+    "description": null,
+    "tags": [],
+    "sandbox_excluded_commands": [
+      "agent-flow agent *",
+      ".agent-flow/cli.sh agent *",
+      "./.agent-flow/cli.sh agent *",
+      "agent-flow/cli.sh agent *",
+      "./agent-flow/cli.sh agent *"
+    ],
+    "sandbox_exclusion_reason": "configured reviewers need their provider home and native sandbox; stealth state is external",
+    "rules": [
+      {
+        "effect": "allow",
+        "command": [
+          [
+            "agent-flow",
+            ".agent-flow/cli.sh",
+            "./.agent-flow/cli.sh",
+            "agent-flow/cli.sh",
+            "./agent-flow/cli.sh"
+          ],
+          "agent"
+        ],
+        "justification": "agent-flow agent workflow operations",
+        "match": [],
+        "not_match": [],
+        "tags": []
+      },
+      {
+        "effect": "deny",
+        "command": [
+          [
+            "agent-flow",
+            ".agent-flow/cli.sh",
+            "./.agent-flow/cli.sh",
+            "agent-flow/cli.sh",
+            "./agent-flow/cli.sh"
+          ],
+          [
+            "alignment-review",
+            "clarify",
+            "configure",
+            "finish",
+            "implement",
+            "instructions",
+            "lockdown",
+            "manifest",
+            "new",
+            "status",
+            "sync",
+            "--help",
+            "-h"
+          ]
+        ],
+        "justification": "operator-only entry point; agents must use the agent group with options after agent",
+        "match": [],
+        "not_match": [],
+        "tags": []
+      },
+      {
+        "effect": "deny",
+        "command": [
+          "agent-flow",
+          [
+            "close",
+            "home",
+            "init",
+            "install",
+            "remote-alias",
+            "--home",
+            "--config",
+            "--mode",
+            "--execution"
+          ]
+        ],
+        "justification": "operator-only entry point; agents must use the agent group with options after agent",
+        "match": [],
+        "not_match": [],
+        "tags": []
+      }
+    ]
+  },
+  "writable_roots": [
+    "${AGENT_FLOW_HOME}",
+    "~/.local/state/agent-flow"
+  ],
+  "network_domains": [],
+  "instructions": {
+    "name": "agent-flow",
+    "harnesses": [
+      "codex",
+      "claude"
+    ],
+    "blocks": [
+      {
+        "title": "Agent workflow (agent-flow)",
+        "body": "- Before repository work, run `agent-flow agent discover` (or `.agent-flow/cli.sh agent discover` for an embedded installation). If configured, follow its returned instruction; otherwise continue normally without initializing agent-flow.\n- Use only the `agent` command group, with storage options after `agent`. Use `agent current` and `agent paths` to find the current brief, execution, and workflow files; repeat discovery after changing checkout or branch. Keep stealth workflow files outside the source checkout.\n- Root commands are operator-only. Do not work around a denied command or a discovery error.\n"
+      }
+    ]
+  }
+}
