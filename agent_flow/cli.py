@@ -197,12 +197,18 @@ def workspace_commands() -> None:
     """Create, inspect and retire multi-repository workspaces."""
 
 
-@click.group("workspace")
+WORKSPACE_GUIDANCE = (
+    "Use the current checkout by default. If changes span multiple repositories, "
+    "propose a workspace to coordinate them. Create one only when the user explicitly requests or approves it."
+)
+
+
+@click.group("workspace", short_help="Use only on explicit request or approval.", epilog=WORKSPACE_GUIDANCE)
 def agent_workspace_commands() -> None:
-    """Create a workspace or add members."""
+    """Coordinate changes across repositories in separate clones."""
 
 
-@workspace_commands.command("create")
+@workspace_commands.command("create", epilog=WORKSPACE_GUIDANCE)
 @click.argument("workspace_id")
 @click.option("--repo", "changed", multiple=True)
 @click.option("--reference", "references", multiple=True)

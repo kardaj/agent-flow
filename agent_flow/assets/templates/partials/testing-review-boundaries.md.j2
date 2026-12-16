@@ -1,5 +1,7 @@
 ## Assessing behavioral coverage
 
+Identify recurring live checks and separate the application decisions they exercise from platform guarantees. Recommend how to reproduce those decisions locally, preserving distinct platform checks.
+
 For representative scenarios, identify the behavior a caller relies on, the production decisions the test exercises, and the outcome its assertions can distinguish. Where a test substitutes an external dependency, judge how faithfully that substitute models the conditions that matter to this behavior. Consider evidence from related scenarios and adapter tests before reporting a gap.
 
 Explain a material mismatch through its consequence: what could change in production while the test still passed, or what correct behavior could the test reject? Recommend the smallest correction consistent with the project's testing philosophy. Preserve simple fixtures, focused tests and existing fakes where they serve the contract.

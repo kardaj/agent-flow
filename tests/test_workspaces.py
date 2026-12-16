@@ -32,6 +32,15 @@ def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess
     return result
 
 
+def test_agent_workspace_help_explains_when_to_create_a_workspace(tmp_path: Path) -> None:
+    assert "explicit request or approval" in flow(tmp_path, "agent", "--help").stdout
+    for args in [("workspace",), ("workspace", "create")]:
+        help_text = " ".join(flow(tmp_path, "agent", *args, "--help").stdout.split())
+        assert "current checkout by default" in help_text
+        assert "multiple repositories" in help_text
+        assert "user explicitly requests or approves" in help_text
+
+
 @pytest.fixture
 def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_config) -> Path:
     catalog = tmp_path / "repos.toml"

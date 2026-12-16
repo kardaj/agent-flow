@@ -4,6 +4,8 @@ A test reads as a short user scenario: a minimal outside world, a rendered appli
 
 {% include "standards/partials/shared-server-world.md.j2" %}
 
+{% include "partials/testable-boundaries.md.j2" %}
+
 ## Test Scenario Quality Checklist
 
 1. **Tests are living documentation.** Name the feature, user-visible condition or action, and expected outcome. Prefer BDD-style `describe("<Feature>")`, `describe("when <condition>")`, and `it("should <behavior>")`, or the runner's equivalent. Names describe user behavior rather than hook calls or internal state changes; follow existing framework conventions without requiring a runner migration.
