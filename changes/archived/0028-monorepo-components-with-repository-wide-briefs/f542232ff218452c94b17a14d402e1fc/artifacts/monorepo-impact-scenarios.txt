@@ -1,2 +1,0 @@
-embedded: SDK-only brief valid; shared protocol edit stales the repository gate; shared-only brief valid; one active lifecycle preserved.
-stealth: SDK-only brief valid; shared protocol edit stales the repository gate; shared-only brief valid; one active lifecycle preserved.

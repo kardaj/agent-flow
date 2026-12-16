@@ -1,8 +1,0 @@
-{
-  "gate": "brief-review",
-  "readiness": "ready",
-  "recorded_at": "2026-11-05T09:13:54+01:00",
-  "review_agent_id": "01a1aac2-1f0e-77f0-99db-1f922c1e1347",
-  "target": "changes/briefs/0028-monorepo-components-with-repository-wide-briefs.md",
-  "target_hash": "9c90ec78d9de44f62b907c4690dedc2b972ab82e4f9dbf3b32454777ddc6b180"
-}

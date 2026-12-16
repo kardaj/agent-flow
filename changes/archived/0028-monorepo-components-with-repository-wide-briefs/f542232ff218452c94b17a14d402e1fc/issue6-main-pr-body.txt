@@ -1,9 +1,0 @@
-Track the internal harness-manifest dependency from harness-factory's `main` branch instead of pinning a commit. Refresh the lockfile to the current main commit and update the integration documentation to describe branch tracking.
-
-Follow-up to #6. The manifest's tool name, rule-set name, and declared variables remain unchanged. Issue #6 must stay open until the dotfiles render from this manifest.
-
-Validation:
-- `uv lock --upgrade-package harness-manifest` resolves main to `5788b5de237df0d6e0ec7774c19f63ef9a480f62`.
-- `agent-flow manifest` parses and validates with `harness_manifest.from_json` from that resolved main revision and matches `tool-manifest.toml`.
-- Ruff lint and formatting checks pass.
-- `uv run --active pytest tests -n 4`: 696 passed, 1 skipped.

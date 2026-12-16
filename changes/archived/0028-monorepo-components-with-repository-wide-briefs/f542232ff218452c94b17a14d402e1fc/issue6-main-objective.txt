@@ -1,5 +1,0 @@
-Follow-up to https://github.com/kardaj/agent-flow/issues/6.
-
-Internal dependencies under kardaj and kardaj-hq must track a branch, never a version, tag, or commit. Change harness-manifest in pyproject.toml to the Git subdirectory source using branch = "main", retaining the unconstrained harness-manifest requirement. Run uv lock --upgrade-package harness-manifest. Validate agent-flow manifest with harness-manifest on main and run the full test suite. Do not rename the tool or rule set, and do not change declared variables. Open a PR, comment on issue #6 with the PR link and validation result, and leave the issue open until the dotfiles render from this manifest.
-
-The original issue's tag/commit pin request is superseded by this follow-up and the Internal Dependencies section of the current AGENTS.md instructions. This is ad hoc work; no managed Change Brief or execution is active.

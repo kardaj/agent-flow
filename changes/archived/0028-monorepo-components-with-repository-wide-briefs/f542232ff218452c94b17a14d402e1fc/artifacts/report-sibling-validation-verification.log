@@ -1,6 +1,0 @@
-55 files already formatted
-All checks passed!
-agent_flow/alignment.py:106: error: Incompatible types in assignment (expression has type "str", variable has type "ReportValidation")  [assignment]
-agent_flow/alignment.py:108: error: Argument 1 to "checklist_area_prefix" has incompatible type "ReportValidation"; expected "str"  [arg-type]
-agent_flow/alignment.py:108: note: Left operand is of type "bool | Any"
-Found 2 errors in 1 file (checked 32 source files)
