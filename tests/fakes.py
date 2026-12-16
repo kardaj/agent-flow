@@ -258,11 +258,13 @@ class StructuredReviewProvider:
                 "lens=$(sed -n 's/^Lens: `\\([a-z]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=author; pwd > "$dir/cwd-author"; fi\n'
+                'if grep -q "^agent-flow rejected your documentation-review report" "$tmp"; then lens=doc-repair; fi\n'
                 'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
                 'events="$dir/events-$launch.jsonl"\n'
                 f'[ -f "$events" ] || events={shlex.quote(str(self.events))}\n'
                 'if [ -f "$dir/documentation.jsonl" ] && grep -q "^Perform an independent read-only documentation review" "$tmp"; then events="$dir/documentation.jsonl"; fi\n'
                 f"status_file={shlex.quote(str(self.exit_status))}\n"
+                'if [ "$events" = "$dir/documentation.jsonl" ] && [ "$lens" != doc-repair ]; then status_file="$dir/documentation-status"; fi\n'
                 'if [ -n "$lens" ]; then\n'
                 '  mv "$tmp" "$dir/prompt-$lens"\n'
                 '  cp "$dir/args.$$" "$dir/args-$lens"\n'
@@ -313,10 +315,18 @@ class StructuredReviewProvider:
             self.events.write_text(lines)
         self.exit_status.write_text(str(returncode))
 
-    def complete_documentation(self, inspection: str | None = "complete", readiness: str = "ready") -> None:
-        report = {"readiness": readiness, "report": f"Documentation inspection {inspection or 'incomplete'}"}
-        if inspection:
-            report["inspection"] = inspection
+    def complete_documentation(self, *, inspection: str = "complete", returncode: int = 0, **fields: Any) -> None:
+        report = {
+            "readiness": "ready",
+            "report": f"Documentation inspection {inspection}",
+            "inspection": inspection,
+            "findings": [],
+            **fields,
+        }
+        self.documentation_response(report, returncode=returncode)
+
+    def documentation_response(self, report: dict[str, Any], *, returncode: int = 0) -> None:
+        (self.directory / "documentation-status").write_text(str(returncode))
         events = self._events(report, "codex", "test-doc-session")
         (self.directory / "documentation.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
 

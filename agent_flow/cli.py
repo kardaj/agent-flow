@@ -1996,18 +1996,24 @@ def _pass_assessment(value: dict[str, Any]) -> dict[str, Any]:
 def _implementation_pass(
     job: AgentCliInvocation, adapter: StructuredReviewAdapter, attempt: str | None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    from agent_flow import completion_review
+    from agent_flow import completion_review, documentation
     from agent_flow.review_schema import TEXT, enum_schema, object_schema, validate_report_schema
 
     fields = {"readiness": enum_schema("ready", "needs work", "blocked"), "report": TEXT}
     if job.mode == "documentation-review":
-        fields["inspection"] = enum_schema("complete", "incomplete")
+        fields.update(documentation.IMPLEMENTATION_FIELDS)
     elif attempt:
         fields.update(completion_review.REVIEW_FIELDS)
     schema = object_schema(**fields)
 
     def validate(value: dict[str, Any]) -> dict[str, Any]:
+        if job.mode == "documentation-review" and isinstance(value, dict):
+            missing = [f"missing required field: {key}" for key in fields if key not in value]
+            if missing:
+                raise ReportViolations(job.mode, missing)
         validate_report_schema(value, schema, label=job.mode)
+        if job.mode == "documentation-review":
+            documentation.validate_implementation_assessment(value)
         return _pass_assessment(value)
 
     try:
@@ -2111,7 +2117,13 @@ def _combined_verdict(
     from agent_flow.storage import write_json
 
     for name, value in [("Implementation", primary), ("Documentation", assessment)]:
-        click.echo(f"## {name}\n{value['report']}\n{value['readiness']}")
+        click.echo(f"## {name}\n{value['report']}")
+        if name == "Documentation":
+            for finding in value["findings"]:
+                click.echo(
+                    f"\n- {finding['location']}: {finding['problem']}\n  Evidence: {finding['evidence']}\n  Correction: {finding['correction']}"
+                )
+        click.echo(value["readiness"])
     statuses = {primary["readiness"], assessment["readiness"]}
     status = "blocked" if "blocked" in statuses else "needs work" if "needs work" in statuses else "ready"
     reviewer = meta.get("session_id") or doc_meta.get("session_id")

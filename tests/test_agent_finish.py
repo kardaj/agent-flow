@@ -356,14 +356,74 @@ def test_identical_checks_require_separate_triage_for_each_repository_and_head(m
     assert len(keys) == 3
 
 
-def test_archive_retains_combined_evidence_after_late_failure_and_retry(managed):
-    w = managed
+def prepare_documentation_review(w):
     evidence(w)
     (w.source / "guide.md").write_text("# Changed guidance")
     w.checkouts[str(w.source)]["status"] = ["?? guide.md"]
     w.set_files("source.txt", "guide.md")
     w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
     w.provider.complete({"readiness": "ready", "report": "Reviewed", "workbook": "approved", "delivery": []})
+
+
+@pytest.mark.parametrize("managed", ["embedded", "stealth"], indirect=True)
+def test_combined_documentation_prompt_and_signoff(managed):
+    w = managed
+    prepare_documentation_review(w)
+    w.provider.complete_documentation()
+    result = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert result.stdout.strip().endswith("## Readiness\nready")
+    prompt = (w.provider.directory / "documentation-prompt").read_text()
+    for field in ("findings", "location", "problem", "evidence", "correction"):
+        assert f"`{field}`" in prompt
+    assert "For complete inspection return `ready` with an empty array" in prompt
+    state = Path(w.json("agent", "paths")["gates"]).parent
+    receipt = json.loads((state / "completion.json").read_text())
+    assert receipt["readiness"] == "ready"
+    assert receipt["documentation"]["session_id"] == "test-doc-session"
+    gate = ["--gate", "implementation-review", "--target", str(w.active)]
+    w.run("agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-review-session")
+    assert w.json("agent", "gate", "status", *gate)["state"] == "QUALITY_GATE_FRESH"
+
+
+@pytest.mark.parametrize("failure", ["invalid", "provider", "stale"])
+def test_documentation_repair_failure_preserves_pending_attempt(managed, failure):
+    w = managed
+    prepare_documentation_review(w)
+    w.provider.complete_documentation(readiness="needs work")
+    response = {"inspection": "complete", "readiness": "ready", "report": "Checked", "findings": []}
+    if failure == "invalid":
+        response["readiness"] = "needs work"
+    if failure == "stale":
+        w.provider.change_during_lens("doc-repair", w.source / "guide.md", "# Revised")
+    w.provider.complete_lens("doc-repair", response, returncode=7 if failure == "provider" else None)
+    result = w.run("agent", "review", "implementation", "--target", str(w.active), ok=False)
+    assert w.provider.lens_launches("doc-repair") == 1
+    if failure == "stale":
+        assert "Stale snapshot" in result.stderr
+    else:
+        assert "documentation-review failed, retry combined review" in result.stderr
+        assert "report repair failed" in result.stderr
+        if failure == "invalid":
+            assert "0 findings" in result.stderr
+    assert json.loads((w.active.parent / "completion.json").read_text())["readiness"] == "pending"
+    assert json.loads((w.active.parent / "documentation-pass.json").read_text()) == {"required": True}
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+def test_archive_retains_combined_evidence_after_late_failure_and_retry(managed):
+    w = managed
+    prepare_documentation_review(w)
     w.provider.complete_documentation()
     reviewed = w.run("agent", "review", "implementation", "--target", str(w.active))
     assert "## Documentation" in reviewed.stdout

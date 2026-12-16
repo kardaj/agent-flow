@@ -80,7 +80,13 @@ If the configured comparison base is unavailable locally, a clean working tree c
 
 Before a workspace diff exists, clarification and brief review use the objective to select member and component plans alongside shared guidance. If the objective identifies no member or component, reviewers receive candidates across the workspace.
 
-The independent documentation pass reports inspection completeness separately from readiness. An incomplete inspection blocks the combined verdict even if the reviewer reports readiness. Resolve the inspection gap and rerun implementation review.
+The independent documentation pass reports inspection completeness separately from readiness. An incomplete inspection produces a combined `blocked` verdict even if the reviewer reports readiness. Resolve the inspection gap and rerun implementation review.
+
+Valid combined assessments exit zero for `ready`, `needs work` and `blocked`. Automation must check the final `## Readiness` section. Only `ready` permits sign-off.
+
+For a complete inspection, the documentation pass reports `ready` with no findings or `needs work` with actionable findings. Under Documentation, each finding shows the location, problem, evidence and correction. Optional advice, unrelated issues and agreed later release checks stay in the narrative. An incomplete inspection still shows known findings.
+
+If the documentation report is malformed or its complete verdict disagrees with its findings, agent-flow requests one read-only correction using the original evidence. The implementation pass stays valid for the same snapshot. The command announces repair on stderr and appends the response to the requested transcript. Provider failures skip repair. If repair fails or the corrected report is invalid, the command exits nonzero and withholds sign-off. Retry the combined implementation review.
 
 Configured repository-wide guidance goes to the implementation reviewer even for unrelated changes. A component-only map supplies guidance for the selected components. To decide whether to launch the extra pass, agent-flow checks for changed documents, selected component guidance and module READMEs, explicit paths and links, and references to changed module names in the selected documents. Relevant reference failures or incomplete discovery also trigger inspection. A repository-wide label alone does not trigger a second reviewer.
 
