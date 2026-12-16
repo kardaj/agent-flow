@@ -4,6 +4,10 @@ Read the complete project testing guidance at the head revision:
 {% raw %}{{CANONICAL_DOCS}}{% endraw %}
 {% if config.test_review %}The scenario checklist is {% if config.test_review.checklist_section %}the section "{{ config.test_review.checklist_section }}" and its subsections in{% else %}the whole file{% endif %} `{{ config.test_review.checklist_path }}`. Apply each applicable checklist item to every new or edited test scenario.{% endif %}
 
+{% include "partials/testable-boundaries.md.j2" %}
+
+Check whether the change introduces a recurring live dependency for application behavior that a controlled test could cover. Identify the specific behavior left unprotected.
+
 Inventory every new or edited test scenario in the diff, including changed parameterized cases. For shared fixture or harness changes, inspect the scenarios whose behavior changes through that setup. Use the project's testing guidance throughout. In the review summary, identify the scope checked and disclose any scenarios or rules you could not verify.
 
 Trace each affected scenario from the event or public operation through the production handoff to the observable result. Inspect the actual fixture or simulation helper: distinguish preconditions it may reasonably supply from behavior the test claims to exercise. Compare the scenario with the nearest existing product path, harness, and regression tests in this repository.

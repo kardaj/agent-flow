@@ -68,11 +68,11 @@ class PracticeKind:
 TESTING = PracticeKind(
     name="testing",
     standards={
-        "python-lib": {"id": "python-lib-testing", "version": 2},
-        "python-backend": {"id": "python-backend-testing", "version": 1},
-        "swift-app": {"id": "swift-app-testing", "version": 1},
-        "web-app": {"id": "web-app-testing", "version": 2},
-        "typescript-backend": {"id": "typescript-backend-testing", "version": 2},
+        "python-lib": {"id": "python-lib-testing", "version": 3},
+        "python-backend": {"id": "python-backend-testing", "version": 2},
+        "swift-app": {"id": "swift-app-testing", "version": 2},
+        "web-app": {"id": "web-app-testing", "version": 3},
+        "typescript-backend": {"id": "typescript-backend-testing", "version": 3},
     },
     sizes={"python-lib": 11, "python-backend": 14, "swift-app": 16, "web-app": 16, "typescript-backend": 14},
     area_field="public_entry_points",
@@ -84,7 +84,7 @@ ARCHITECTURE = PracticeKind(
     standards={
         flavor: {
             "id": f"{flavor}-architecture",
-            "version": {"web-app": 3, "typescript-backend": 2}.get(flavor, 1),
+            "version": {"web-app": 4, "typescript-backend": 3}.get(flavor, 2),
         }
         for flavor in ("python-lib", "python-backend", "swift-app", "web-app", "typescript-backend")
     },

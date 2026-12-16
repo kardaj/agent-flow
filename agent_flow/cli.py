@@ -197,12 +197,18 @@ def workspace_commands() -> None:
     """Create, inspect and retire multi-repository workspaces."""
 
 
-@click.group("workspace")
+WORKSPACE_GUIDANCE = (
+    "Use the current checkout by default. If changes span multiple repositories, "
+    "propose a workspace to coordinate them. Create one only when the user explicitly requests or approves it."
+)
+
+
+@click.group("workspace", short_help="Use only on explicit request or approval.", epilog=WORKSPACE_GUIDANCE)
 def agent_workspace_commands() -> None:
-    """Create a workspace or add members."""
+    """Coordinate changes across repositories in separate clones."""
 
 
-@workspace_commands.command("create")
+@workspace_commands.command("create", epilog=WORKSPACE_GUIDANCE)
 @click.argument("workspace_id")
 @click.option("--repo", "changed", multiple=True)
 @click.option("--reference", "references", multiple=True)
@@ -210,7 +216,7 @@ def agent_workspace_commands() -> None:
 def workspace_create(
     workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...], branch: str | None
 ) -> None:
-    """Clone the selected repositories for a new workspace."""
+    """Clone the selected repositories and their submodules recursively for a new workspace."""
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
@@ -226,7 +232,7 @@ def workspace_create(
 @click.option("--repo", "changed", multiple=True)
 @click.option("--reference", "references", multiple=True)
 def workspace_add(workspace_id: str, changed: tuple[str, ...], references: tuple[str, ...]) -> None:
-    """Clone more members or promote a reference member."""
+    """Clone new members with submodules recursively or promote a reference member."""
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
@@ -781,10 +787,15 @@ agent.add_command(sync)
 agent.add_command(agent_workspace_commands)
 
 
-@agent.command("commit-and-publish")
+@agent.command("commit-and-publish", short_help="Commit, catch up, push and create or report a PR when eligible.")
 @click.option("--target", type=click.Path(path_type=Path), help="Managed brief or ad hoc review target.")
 def agent_commit_and_publish(target: Path | None) -> None:
-    """Commit pending work, catch up, and publish an eligible reviewed branch."""
+    """Commit pending work, catch up, publish and create or report a PR when eligible.
+
+    Only active implementations with fresh review can open a non-draft PR against catalog trunk.
+    Report the number and URL of a created or existing PR. If creation cannot be confirmed,
+    warn without undoing a successful push.
+    """
     _publication(target, publish=True, agent_operation=True)
 
 
