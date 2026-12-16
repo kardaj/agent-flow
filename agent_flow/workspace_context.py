@@ -178,11 +178,17 @@ def _scope_member_guidance(config: ProjectConfig) -> ProjectConfig:
 
     return replace(
         config,
+        documentation={p: rule for p, rule in config.documentation.items() if included(p, "documentation")},
         canonical_docs=documents(config.canonical_docs),
         test_review=checklist(config.test_review),
         components={
             name: replace(
                 component,
+                documentation={
+                    p: rule
+                    for p, rule in component.documentation.items()
+                    if included(p, f"components.{name}.documentation")
+                },
                 canonical_docs=documents(component.canonical_docs, f"components.{name}."),
                 test_review=checklist(component.test_review, f"components.{name}."),
             )

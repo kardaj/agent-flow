@@ -2,6 +2,8 @@
 
 A test reads as a short application scenario: a meaningful starting world, an action through the boundary that owns the behavior, and an observable outcome. Keep application decisions real and control the outside world at its side-effect boundaries.
 
+{% include "partials/testable-boundaries.md.j2" %}
+
 ## Test Scenario Quality Checklist
 
 1. **Tests are living documentation.** Name the user situation and observable outcome rather than an internal mechanism. XCTest methods use `test_<component>[_should_<behavior>][_when_<condition>]`; Swift Testing scenarios use descriptive names or display names with the same behavioral meaning. Follow the repository's framework conventions without requiring a framework migration.

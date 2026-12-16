@@ -1,5 +1,9 @@
 ## Hexagonal Core
 
+{% include "partials/testable-boundaries.md.j2" %}
+
+For item 9, check whether a port fake hides production adapter decisions. Where it does, look for a lower boundary that lets tests exercise those decisions.
+
 The core describes the product's concepts and workflows; adapters translate between the core and the outside world. Anything the application does not fully control is the outside world: storage, networks, platform services, processes, clocks, identifiers, configuration, files, and user-interface frameworks.
 
 Roles matter, not folders. A repository may name and arrange its layers differently, use a consistent alternative naming convention, or record a deliberate exception; judge the dependency direction and responsibilities, not the labels. Naming, file size, or layer labels alone never justify a refactoring finding, and no item requires a wholesale migration. When a rule can be checked mechanically, item 12 asks for the concrete check in the repository's existing tooling.

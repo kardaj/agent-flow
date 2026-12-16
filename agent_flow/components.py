@@ -11,8 +11,14 @@ from typing import Any
 from agent_flow.models import ProjectConfig, TestReviewSettings
 
 
-def canonical_groups(config: ProjectConfig) -> dict[str, tuple[str, ...]]:
+def canonical_groups(
+    config: ProjectConfig, *, selected: set[tuple[str, str]] | None = None
+) -> dict[str, tuple[str, ...]]:
     """Keep document IDs scoped, including when authors reuse local IDs."""
+
+    def scoped(scope: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+        return paths if selected is None else tuple(path for path in paths if (scope, path) in selected)
+
     if config.workspace:
         groups = {}
         for item in config.workspace.members:
@@ -30,14 +36,22 @@ def canonical_groups(config: ProjectConfig) -> dict[str, tuple[str, ...]]:
         )
         return groups
     if not config.components:
-        return config.canonical_docs
-    groups = {json.dumps(["repository", key]): paths for key, paths in config.canonical_docs.items()}
+        return {key: scoped("repository", paths) for key, paths in config.canonical_docs.items()}
+    groups = {
+        json.dumps(["repository", key]): scoped("repository", paths) for key, paths in config.canonical_docs.items()
+    }
     for identifier, component in config.components.items():
         groups.update(
-            {json.dumps(["component", identifier, key]): paths for key, paths in component.canonical_docs.items()}
+            {
+                json.dumps(["component", identifier, key]): scoped(f"component:{identifier}", paths)
+                for key, paths in component.canonical_docs.items()
+            }
         )
     groups.update(
-        {json.dumps(["checklist", scope]): (settings.checklist_path,) for scope, settings in checklists(config).items()}
+        {
+            json.dumps(["checklist", scope]): scoped(scope, (settings.checklist_path,))
+            for scope, settings in checklists(config).items()
+        }
     )
     return groups
 

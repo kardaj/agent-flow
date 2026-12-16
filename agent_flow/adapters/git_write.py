@@ -51,7 +51,9 @@ class GitWriter(Protocol):
 
 class SubprocessGitWriter:
     def clone(self, root: Path, url: str, trunk: str, destination: Path) -> None:
-        self._write(root, "clone", "--origin", "origin", "--branch", trunk, "--", url, str(destination))
+        self._write(
+            root, "clone", "--recurse-submodules", "--origin", "origin", "--branch", trunk, "--", url, str(destination)
+        )
 
     def create_branch(self, root: Path, branch: str, start: str) -> None:
         self._write(root, "switch", "--no-track", "-c", branch, start)

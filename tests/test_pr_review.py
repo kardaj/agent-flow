@@ -474,6 +474,63 @@ def test_snapshot_preserves_source_git_context(tmp_path, monkeypatch, case, isol
         assert head == base
 
 
+@pytest.mark.parametrize("change", ["loader.py", "pyproject.toml", "guide.md", "MANIFEST.in"])
+def test_documentation_diff_prompt_selects_examples_and_incoming_references(tmp_path, isolated_git_config, change):
+    from agent_flow.config import load_config
+    from agent_flow.pr_review import review_jobs
+
+    root = tmp_path / "source"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    git("init", "-q")
+    (root / "agent-flow.config").write_text(
+        '[documentation]\n"example.py"={role="usage-example"}\n"rollout.md"={role="plan"}\n'
+        '"policy.md"={role="standard",label="architecture"}\n"vendor.md"={exclude=true}\n'
+    )
+    (root / "rollout.md").write_text("# Loader compatibility")
+    (root / "policy.md").write_text("# Architecture")
+    (root / "vendor.md").write_text("# External")
+    (root / "example.py").write_text("from loader import load")
+    (root / "index.md").write_text("[guide](guide.md#old)")
+    (root / "guide.md").write_text("# Old")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test@example.org", "commit", "-qm", "test base")
+    base = git("rev-parse", "HEAD")
+    (root / change).write_text("# New")
+    git("add", ".")
+    git("-c", "user.name=test-user", "-c", "user.email=test@example.org", "commit", "-qm", "test head")
+    prompts = tmp_path / ".github/prompts"
+    prompts.mkdir(parents=True)
+    for _, filename, _ in PASSES.values():
+        (prompts / filename).write_text("Review the diff")
+    jobs = review_jobs(load_config(root), ["policy.md"], tmp_path, tmp_path, {"BASE_SHA": base}, "review")
+    inputs = jobs["codex-canonical-docs-review"]["CANONICAL_DOCS"].splitlines()
+    assert jobs["codex-architecture-review"]["CANONICAL_DOCS"] == "policy.md"
+    prompt = (prompts / "canonical-docs-review-prompt.md").read_text()
+    if change in {"pyproject.toml", "MANIFEST.in"}:
+        assert sorted(inputs) == ["policy.md", "rollout.md"]
+        assert "example.py" not in prompt
+    elif change == "loader.py":
+        assert sorted(inputs) == ["example.py", "policy.md", "rollout.md"]
+        assert '"role": "usage-example", "label": null' in prompt
+        assert '"role": "plan", "label": null' in prompt
+        assert "example.py" in prompt and "loader.py: repository guidance" in prompt
+    else:
+        assert "guide.md#old" in prompt and "missing heading" in prompt
+
+
+def register_testing_guide(repo: Path, *, mapped: bool) -> None:
+    with (repo / "agent-flow.config").open("a") as stream:
+        if mapped:
+            stream.write('[documentation]\n"guide.md"={role="standard", label="testing"}\n')
+        else:
+            stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
+    (repo / "guide.md").write_text("Feature testing rules")
+
+
 @pytest.mark.parametrize("selection", ["working", "workspace", "external", "registered"])
 def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated_git_config, monkeypatch):
     branch = selection != "working"
@@ -517,9 +574,7 @@ def test_local_diff_preview_uses_isolated_snapshot(tmp_path, selection, isolated
         catalog.parent.mkdir()
         catalog.write_text('schema_version = 1\n[repos."example/other"]\ntrunk = "main"\n')
         monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
-        with (repo / "agent-flow.config").open("a") as stream:
-            stream.write('[canonical_docs.testing]\npaths = ["guide.md"]\n')
-        (repo / "guide.md").write_text("Feature testing rules")
+        register_testing_guide(repo, mapped=selection == "workspace")
         if selection == "external":
             external = tmp_path / "external.config"
             (repo / "agent-flow.config").rename(external)
@@ -838,6 +893,8 @@ def test_finalized_findings_preserve_anchors_and_thread_decisions(tmp_path):
     [
         ("python-lib", False, False, "none"),
         ("python-backend", False, False, "canonical"),
+        ("python-lib", False, False, "mapped-architecture"),
+        ("python-lib", False, False, "mapped-behavior"),
         ("python-lib", True, False, "none"),
         ("python-backend", False, True, "both"),
         ("python-lib", False, True, "checklist"),
@@ -914,11 +971,29 @@ else:
 import os, sys
 from pathlib import Path
 assert not any("credential.helper" in arg for arg in sys.argv)
-if "remote" in sys.argv:
+if "remote" in sys.argv and "add" in sys.argv:
     assert sys.argv[-3:] == ["add", "origin", "git@github.com:test-org/test-project.git"]
+if "--show-toplevel" in sys.argv:
+    print(Path.cwd())
+if "--absolute-git-dir" in sys.argv:
+    print(Path.cwd()/".git")
+if "symbolic-ref" in sys.argv:
+    sys.exit(1)
+if "--verify" in sys.argv:
+    print("a"*40)
+if "diff" in sys.argv:
+    sys.stdout.write("loader.py\\0")
+if "ls-files" in sys.argv and "--cached" in sys.argv:
+    sys.stdout.write("".join(p.name+"\\0" for p in Path.cwd().iterdir() if p.is_file()))
 if "checkout" in sys.argv:
-    Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n[canonical_docs.library]\\npaths = ["README.md"]')
+    Path("agent-flow.config").write_text('[project]\\nflavor = "' + os.environ["FLAVOR"] + '"\\n')
     with Path("agent-flow.config").open("a") as out:
+        if os.environ["GUIDANCE"].startswith("mapped-"):
+            Path("README.md").write_text("# Library")
+            label = os.environ["GUIDANCE"].removeprefix("mapped-")
+            out.write('[documentation]\\n"README.md"={role="reference", label="' + label + '"}\\n"guide.md"={role="standard", label="testing"}')
+        else:
+            out.write('[canonical_docs.library]\\npaths = ["README.md"]')
         if os.environ["GUIDANCE"] in ("canonical", "both", "distinct"):
             out.write('\\n[canonical_docs.testing]\\npaths = ["guide.md", "tests.md"]')
         if os.environ["GUIDANCE"] == "distinct":
@@ -941,11 +1016,22 @@ if mode == "preview" and "TEST_LIVE_HEAD" in os.environ:
     os.execv(sys.executable, [sys.executable, "-I", *sys.argv[-2:]])
 if mode == "review":
     assert "CODEX_REVIEW_SIGNING_PRIVATE_KEY" not in os.environ
-    test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[os.environ["GUIDANCE"]]
+    guidance = os.environ["GUIDANCE"]
+    if guidance.startswith("mapped-"):
+        test_docs = "guide.md"
+        if key == "codex-canonical-docs-review":
+            prompt = Path(".github/prompts/canonical-docs-review-prompt.md").read_text()
+            label = {"mapped-architecture": "architecture", "mapped-behavior": "behavior"}[guidance]
+            assert '"role": "reference", "label": "' + label + '"' in prompt
+            assert "README.md" in prompt
+    else:
+        test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[guidance]
     docs = "README.md" + ("\\n" + test_docs if test_docs else "")
     assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":
         prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
+        assert "recurring live dependency" in prompt
+        assert "Keep checks of platform-owned outcomes separate" in prompt
         assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert "{{CANONICAL_DOCS}}" in prompt

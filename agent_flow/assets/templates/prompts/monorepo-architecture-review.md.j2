@@ -46,9 +46,9 @@ Assess existing mechanical boundary checks as evidence; a missing check, or one 
 
 Propose minimal repository-relative Markdown documentation changes in their proper shared or component scope, normally an `ARCHITECTURE.md`, reusing existing destinations and cross-links. Report documented paths that no longer exist, with the correct paths. Describe implemented structure accurately and proposed structure as proposals; include no speculative policy additions.
 
-Alignment review only reads documents registered under `canonical_docs`. Registered canonical documents per scope (`shared` is the repository-wide `canonical_docs`; each component uses its own):
+Alignment review uses labeled documentation as canonical guidance. Registered canonical documents per scope (`shared` is the repository-wide documentation map; each component uses its own):
 {{ registered | tojson }}
-When a scope's proposed architecture document is not registered for that scope, its documentation proposal also recommends registering it under that scope's `canonical_docs`. Do not recommend registering an already registered document. This review writes nothing.
+When a scope's proposed architecture document is not registered for that scope, its documentation proposal also recommends registering it with that scope's `architecture` label. Do not recommend registering an already registered document. This review writes nothing.
 
 ## Final response contract
 

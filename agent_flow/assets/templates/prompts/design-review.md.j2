@@ -47,6 +47,11 @@ Configured documents, which are authorities for project-specific rules such as t
 - none configured; apply only the design rubric
 {% endfor %}
 
+{% if mapped_docs %}
+Within this lens, use design guidance for design decisions and behavior references for supported states. These classifications do not extend the lens or its allowed evidence.
+{{ mapped_docs | tojson }}
+{% endif %}
+
 Read every configured document. A document you cannot read is `unreadable`.
 
 ## External references

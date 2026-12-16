@@ -14,15 +14,15 @@ Do not edit files, initialize agent-flow, change configuration, refactor code, i
 5. Identify conflicts between repository guidance and the bundled standard, such as a documented rule that allows what the standard rejects. Report the decision needed instead of silently overriding the repository's rules or treating its current code as the ideal. Distinguish confirmed gaps, guidance conflicts and optional suggestions. Safe read-only checks are allowed; do not run commands that write files, start services or access live dependencies. State what was and was not verified.
 6. Assess existing mechanical boundary checks as evidence. A missing check, or a check that exists but does not run in the normal verification path, is a gap. For each boundary rule that can be checked automatically and is not, propose the concrete check in the repository's existing tooling, such as an import contract, a banned-API lint rule, compiler-enforced module targets, an import-restriction rule or an existing architecture test file. Do not install or run it.
 7. Propose minimal repository-relative Markdown documentation changes, normally to `ARCHITECTURE.md`, reusing existing destinations and cross-links. Report documented paths that no longer exist, with the correct paths. Keep the generic standard separate from the repository's own layer map, decisions and exceptions. Distinguish implemented structure from proposed structure; do not describe planned refactoring as already done. Include no speculative policy additions.
-8. Alignment review only reads documents registered under `canonical_docs`.
+8. Alignment review uses labeled documentation as canonical guidance.
 {% if registered %}
    Registered canonical documents:
 {% for path in registered %}
    - `{{ path }}`
 {% endfor %}
-   When the architecture document you propose is not among them, its documentation proposal also recommends registering it under `canonical_docs`. Do not recommend registering a document that is already listed.
+   When the architecture document you propose is not among them, its documentation proposal also recommends registering it with the `architecture` label. Do not recommend registering a document that is already listed.
 {% else %}
-   No canonical documents are registered, so the architecture document's proposal also recommends registering it under `canonical_docs`.
+   No canonical documents are registered, so the architecture document's proposal also recommends registering it with the `architecture` label.
 {% endif %}
    This assessment never changes configuration.
 

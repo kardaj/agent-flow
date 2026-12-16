@@ -1,4 +1,4 @@
-"""Read-only GitHub access behind a small boundary, backed by the installed ``gh`` CLI."""
+"""GitHub access backed by the installed ``gh`` CLI."""
 
 from __future__ import annotations
 
@@ -131,6 +131,9 @@ class GitHubAdapter(Protocol):
     def pull_requests(self, repository: str, head_owner: str, branch: str) -> list[PullRequest]:
         """Return every pull request in `repository` whose head is `head_owner:branch`, in any state."""
 
+    def create_pull_request(self, repository: str, branch: str, base: str, title: str, body: str) -> PullRequest:
+        """Open a non-draft pull request within the published repository."""
+
     def check_snapshot(self, repository: str, commit: str) -> CheckSnapshot:
         """Return validated aggregate counts for an exact commit."""
 
@@ -145,7 +148,7 @@ GhRunner = Callable[[list[str], str | None], subprocess.CompletedProcess[str]]
 
 
 class GhGitHubAdapter:
-    """GitHub REST and GraphQL reads through `gh api`, which owns authentication."""
+    """GitHub REST and GraphQL through `gh api`, which owns authentication."""
 
     def __init__(self, runner: GhRunner | None = None) -> None:
         self._runner = runner or _run_gh
@@ -177,6 +180,14 @@ class GhGitHubAdapter:
         head = quote(f"{head_owner}:{branch}", safe="")
         endpoint = f"repos/{repository}/pulls?state=all&head={head}&per_page=100"
         return [_pull_request(raw, repository, endpoint) for raw in self._items(endpoint, ".[]")]
+
+    def create_pull_request(self, repository: str, branch: str, base: str, title: str, body: str) -> PullRequest:
+        endpoint = f"repos/{repository}/pulls"
+        args = ["--method", "POST"]
+        for key, value in (("head", branch), ("base", base), ("title", title), ("body", body)):
+            args.extend(["-f", f"{key}={value}"])
+        raw = self._json(self._api([*args, endpoint]), endpoint)
+        return _pull_request(raw, repository, endpoint)
 
     def check_snapshot(self, repository: str, commit: str) -> CheckSnapshot:
         owner, name = repository.split("/", 1)

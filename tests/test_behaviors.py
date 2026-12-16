@@ -41,11 +41,17 @@ FINDING = {
 
 
 @pytest.fixture
-def setup_review(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewProvider, Path]:
+def author_project(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewProvider]:
     world = WorkflowWorkspace(tmp_path)
     provider = StructuredReviewProvider(tmp_path / "behavior-provider")
     provider.complete(report())
     world.env["PATH"] = f"{provider.directory}{os.pathsep}{world.env['PATH']}"
+    return world, provider
+
+
+@pytest.fixture
+def setup_review(tmp_path: Path, author_project) -> tuple[WorkflowWorkspace, StructuredReviewProvider, Path]:
+    world, provider = author_project
     (world.source / TOPIC).parent.mkdir(parents=True)
     (world.source / INDEX).write_text("# Behavior reference\n")
     (world.source / TOPIC).write_bytes(b"# Workflow\r\nFrozen topic text.\r\n")
@@ -412,6 +418,104 @@ def test_initial_pass_completes_and_invalid_review_cannot_replace_it(setup_revie
     assert "configured reviewer exited" in failed.stderr
     assert not Path(provider.cwd.read_text().strip()).exists()
     assert world.json(*REVIEW, "--status") == initial
+
+
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_author_can_start_first_reference_without_registered_sources(author_project, mode: str) -> None:
+    world, provider = author_project
+    world.run("init", "--mode", mode, "--no-agent")
+    assert not (world.source / INDEX).exists()
+    assert not (world.source / TOPIC).parent.exists()
+    assert not any(row["label"] == "behavior" for row in world.json("agent", "docs", "map")["entries"])
+    provider.complete_lens("author", {"state": "blocked", "summary": "Stopped after capturing the author prompt."})
+    world.run("behaviors", ok=False)
+    for prompt in (
+        (provider.directory / "prompt-author").read_text(),
+        world.run("agent", "behaviors").stdout,
+        world.run("agent", "prompt", "behaviors").stdout,
+    ):
+        assert "proceed with first-time generation from the available evidence" in prompt
+        assert "\n[]\n" in prompt
+        assert "in place at `docs/behaviors.md`" in prompt
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("mode", ["embedded", "stealth"])
+def test_behavior_author_receives_scoped_authorities(setup_review, legacy: bool, mode: str) -> None:
+    world, provider, author = setup_review
+    world.run("init", "--mode", mode, "--no-agent")
+    for folder in ("orders", "invoices"):
+        (world.source / folder).mkdir()
+    config = Path(world.json("agent", "paths")["config"])
+    assert config.is_relative_to(world.source) is (mode == "embedded")
+    config.write_text("""
+[project]
+name="test-shop"
+flavor="python-backend"
+[documentation]
+"cancellation.md"={role="guide", label="behavior"}
+"tutorial.md"={role="guide"}
+[components.orders]
+path="orders"
+flavor="python-backend"
+[components.orders.documentation]
+"orders/api.md"={role="reference", label="behavior"}
+[components.invoices]
+path="invoices"
+flavor="python-backend"
+[components.invoices.documentation]
+"invoices/api.md"={role="reference", label="behavior"}
+""")
+    if legacy:
+        config.write_text("""
+[project]
+name="test-shop"
+flavor="python-backend"
+[canonical_docs.contract]
+paths=["cancellation.md"]
+[components.orders]
+path="orders"
+flavor="python-backend"
+[components.orders.canonical_docs.api]
+paths=["orders/api.md"]
+[components.invoices]
+path="invoices"
+flavor="python-backend"
+[components.invoices.canonical_docs.api]
+paths=["invoices/api.md"]
+""")
+    (world.source / "orders/api.md").touch()
+    if legacy:
+        (world.source / "invoices/api.md").touch()
+        (world.source / "cancellation.md").write_text("# Cancellation")
+    inventory = world.run("agent", "prompt", "behaviors").stdout
+    assert all(path in inventory for path in ["cancellation.md", "orders/api.md", "invoices/api.md"])
+    assert "tutorial.md" not in inventory
+    assert "stop before editing" in inventory and "request the missing evidence" in inventory
+    if legacy:
+        assert "canonical_docs.contract" in inventory and "canonical_docs.api" in inventory
+    else:
+        assert '"label": "behavior"' in inventory
+    request = "Explain orders cancellation"
+    prompts = [world.run("agent", "behaviors", request).stdout]
+    if not legacy:
+        provider.complete_lens("author", {"state": "blocked", "summary": "Missing cancellation.md"})
+        blocked = world.run("behaviors", request, ok=False)
+        assert "Missing cancellation.md" in blocked.stdout
+        assert provider.lens_launches("behavior") == 0
+        prompts.append((provider.directory / "prompt-author").read_text())
+        (world.source / "cancellation.md").write_text("# Cancellation")
+    provider.complete_lens("author", {"state": "submitted", "summary": "Verified orders"})
+    (provider.directory / ("author-1" if legacy else "author-2")).write_text(author.read_text())
+    world.run("behaviors", request if legacy else "--resume")
+    prompts.append((provider.directory / "prompt-author").read_text())
+    for prompt in prompts:
+        assert request in prompt
+        assert "cancellation.md" in prompt and "orders/api.md" in prompt
+        if legacy:
+            assert "canonical_docs.contract" in prompt and "canonical_docs.api" in prompt
+        assert "invoices/api.md" not in prompt and "tutorial.md" not in prompt
+        assert "stop before editing" in prompt and "request the missing evidence" in prompt
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

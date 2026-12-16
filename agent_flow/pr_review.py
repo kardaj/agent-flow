@@ -11,6 +11,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from time import monotonic
+from typing import Any
 from uuid import uuid4
 
 from agent_flow.adapters.kardaj_review import read_selected_findings
@@ -128,6 +129,19 @@ def bridge_command(action: Path, env: dict[str, str]) -> list[str]:
     ]
 
 
+def _selected_review_documents(config: ProjectConfig, entries: list[dict[str, Any]]) -> list[str]:
+    """Supply readable context to the documentation pass without changing canonical groups."""
+    documents = []
+    for entry in entries:
+        if entry["status"] != "mapped" and not (entry["status"] == "unmapped" and entry.get("jobs")):
+            continue
+        path = entry["path"]
+        source = validate_source_containment(config.paths.root, path, "documentation")
+        if source.is_file():
+            documents.append(path)
+    return list(dict.fromkeys(documents))
+
+
 def review_jobs(
     config: ProjectConfig, docs: list[str], action: Path, work: Path, runtime: dict[str, str], mode: str
 ) -> dict[str, dict[str, str]]:
@@ -153,7 +167,29 @@ def review_jobs(
             },
         )
         prompt = path.read_text()
-        if not docs:
+        if config.documentation and key != "codex-canonical-docs-review":
+            from agent_flow.documentation import authorities
+
+            inputs = [row for row in authorities(config) if row["path"] in documents]
+            context += "\n" + render_template("partials/authority.md.j2", {}) + "\n" + json.dumps(inputs)
+        if key == "codex-canonical-docs-review":
+            from agent_flow.documentation import affected
+
+            evidence = affected(config, runtime.get("BASE_SHA"))
+            if config.documentation:
+                documents = _selected_review_documents(config, evidence.get("entries", []))
+                context += (
+                    "\nThe supplied document list includes context. Use the map's roles and labels to distinguish "
+                    "standing rules from plans and examples. Check selected examples against the head revision.\n"
+                )
+            if evidence:
+                context += (
+                    "\n"
+                    + render_template("partials/documentation.md.j2", {})
+                    + "\nOnly report issues material to this diff.\n"
+                    + json.dumps(evidence)
+                )
+        if not documents:
             prompt = prompt.replace("{{CANONICAL_DOCS}}", "(No canonical documents configured.)")
         path.write_text(prompt + "\n" + context)
         jobs[key] = {

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,15 @@ def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess
     result = subprocess.run(["agent-flow", *args], cwd=root, capture_output=True, text=True)
     assert (result.returncode == 0) == ok, (result.args, result.stdout, result.stderr)
     return result
+
+
+def test_agent_workspace_help_explains_when_to_create_a_workspace(tmp_path: Path) -> None:
+    assert "explicit request or approval" in flow(tmp_path, "agent", "--help").stdout
+    for args in [("workspace",), ("workspace", "create")]:
+        help_text = " ".join(flow(tmp_path, "agent", *args, "--help").stdout.split())
+        assert "current checkout by default" in help_text
+        assert "multiple repositories" in help_text
+        assert "user explicitly requests or approves" in help_text
 
 
 @pytest.fixture
@@ -86,18 +96,7 @@ printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
     )
     codex.chmod(0o755)
     gh = bin_dir / "gh"
-    gh.write_text("""#!/bin/sh
-for endpoint do :; done
-case "$endpoint" in
-    *'/pulls?'*)
-        if [ -f "$TEST_OPERATOR_DIRECTORY/lookup-failure" ]; then exit 1; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/$GH_REPO.prs" ]; then cat "$TEST_OPERATOR_DIRECTORY/$GH_REPO.prs"; fi ;;
-    repos/*)
-        if [ -f "$TEST_OPERATOR_DIRECTORY/$GH_REPO.json" ]; then cat "$TEST_OPERATOR_DIRECTORY/$GH_REPO.json";
-        else echo '{"default_branch":"main"}'; fi ;;
-    *) exit 2 ;;
-esac
-""")
+    gh.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("publication_gh.py").read_text())
     gh.chmod(0o755)
     return catalog
 
@@ -473,6 +472,63 @@ def create_workspace(root: Path, name: str = "feature-work", *, agent: bool = Fa
         "example/infra",
     )
     return json.loads(result.stdout)
+
+
+def nested_dependency(parent: Path):
+    git(parent, "config", "--global", "protocol.file.allow", "always")
+    leaf = create_origin(parent, "leaf")
+    tools = create_origin(parent, "tools")
+    pinned = git(leaf, "rev-parse", "HEAD")
+    for member, dependency in (("tools", leaf), ("library", tools), ("infra", tools)):
+        seed = parent / f"seed-{member}"
+        git(seed, "submodule", "add", str(dependency), "dep")
+        git(seed, "commit", "-m", "Add dependency")
+        git(seed, "push")
+    seed = parent / "seed-leaf"
+    (seed / "tracked").write_text("newer")
+    git(seed, "commit", "-am", "Advance dependency")
+    git(seed, "push")
+    return pinned
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_create_and_add_pin_nested_submodules_for_both_roles(workspace_root, agent):
+    parent = workspace_root.parent
+    pinned = nested_dependency(parent)
+    create, add = (("agent",), ()) if agent else ((), ("agent",))
+    flow(parent, *create, "workspace", "create", "nested", "--repo", "example/library")
+    flow(parent, *add, "workspace", "add", "nested", "--reference", "example/infra")
+    root = workspace_root / "nested"
+    for member, branch in (("library", "feature/nested"), ("infra", "main")):
+        clone = root / member
+        assert git(clone, "branch", "--show-current") == branch
+        assert git(clone / "dep/dep", "rev-parse", "HEAD") == pinned
+        assert (clone / "dep/dep/tracked").read_text() == "initial\n"
+    edits = root / "infra/dep/dep/tracked"
+    edits.write_text("local edits")
+    flow(parent, "agent", "workspace", "add", "nested", "--repo", "example/infra")
+    assert edits.read_text() == "local edits"
+
+
+@pytest.mark.parametrize("action", ["create", "add"])
+def test_missing_nested_dependency_rolls_back_workspace_operation(workspace_root, action):
+    parent = workspace_root.parent
+    nested_dependency(parent)
+    (parent / "leaf.git").rename(parent / "unavailable.git")
+    record = parent / "personal-work/workspaces/nested/workspace.json"
+    root = workspace_root / "nested"
+    if action == "add":
+        flow(parent, "workspace", "create", "nested", "--repo", "example/api")
+        before = record.read_bytes()
+        (root / "api/tracked").write_text("preserved")
+    result = flow(parent, "agent", "workspace", action, "nested", "--repo", "example/library", ok=False)
+    assert "example/library" in result.stderr and "leaf.git" in result.stderr
+    if action == "add":
+        assert before == record.read_bytes()
+        assert (root / "api/tracked").read_text() == "preserved"
+        assert not (root / "library").exists()
+    else:
+        assert not record.exists() and not root.exists()
 
 
 def test_workspace_creation_records_roles_and_uses_each_remote_trunk(workspace_root: Path) -> None:
@@ -890,6 +946,174 @@ def implementation_gate(root: Path, target: Path) -> dict:
     )
 
 
+def test_documentation_missing_catalog_base_blocks_committed_change(
+    repo: Path, operator: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_catalog(operator, '[repos."example/library"]\ntrunk = "unavailable"\n')
+    configure_member_rollout(repo)
+    target = repo / "library-plan.md"
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Document the library rollout")
+    assert not git(repo, "status", "--porcelain")
+    provider = StructuredReviewProvider(operator.parent / "test-base-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    result = flow(repo, "agent", "review", "implementation", "--target", str(target))
+    assert "## Documentation" in result.stdout
+    assert "origin/unavailable" in result.stdout and result.stdout.strip().endswith("blocked")
+    assert "origin/unavailable" in (provider.directory / "documentation-prompt").read_text()
+    mark = flow(
+        repo,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    assert "combined verdict" in mark.stderr
+    assert implementation_gate(repo, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+@pytest.mark.parametrize("with_readme", [True, False])
+def test_unconfigured_member_code_change_reports_missing_guidance(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, with_readme: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    library = root / "library"
+    if with_readme:
+        (library / "README.md").write_text("# Library\nCall load()")
+        git(library, "add", "README.md")
+        git(library, "commit", "-m", "Document the loader")
+        git(library, "update-ref", "refs/remotes/origin/main", "HEAD")
+    target = draft_workspace_brief(root)
+    (library / "loader.py").write_text("def load(path): return path")
+    provider = StructuredReviewProvider(workspace_root.parent / "test-unconfigured-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert "## Documentation" in result.stdout
+    assert f"Documentation limitation for {library}: Member has no documentation configuration" in result.stdout
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    assert "Member has no documentation configuration" in prompt
+    assert "loader.py" in prompt and str(root / "infra") not in prompt
+    assert ("README.md" in prompt) == with_readme
+
+
+def test_documentation_unconfigured_member_requires_review(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    (root / "library" / "changed.md").write_text("# Local contract")
+    result = subprocess.run(
+        [
+            "agent-flow",
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            str(target),
+            "--review-agent-id",
+            "test-missing",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and "documentation" in result.stderr
+
+
+def configure_member_with_private_records(member: Path) -> None:
+    (member / "changes").mkdir()
+    for name in ("notes.md", "draft.md"):
+        (member / "changes" / name).write_text("# Private\n[Private workflow link](private-only.md)")
+    (member / "agent-flow.config").write_text("""
+[documentation]
+"changes/notes.md"={role="plan"}
+"guide.md"={role="guide"}
+[components.lib]
+path="."
+flavor="python-lib"
+[components.lib.documentation]
+"changes/draft.md"={role="standard", label="canonical"}
+""")
+    (member / "guide.md").write_text("# Guide")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_workspace_combined_review_excludes_member_records_and_detects_sibling_edits(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    configure_member_with_private_records(root / "library")
+    target = draft_workspace_brief(root)
+    (root / "library/loader.py").write_text("def load(): pass")
+    provider = StructuredReviewProvider(workspace_root.parent / "test-member-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    if stale:
+        provider.change_during_review(root / "infra/tracked", "changed")
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=not stale)
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    assert "guide.md" in prompt
+    assert "changes/notes.md" not in prompt and "changes/draft.md" not in prompt
+    assert "private-only.md" not in prompt
+    if stale:
+        assert "Stale snapshot" in result.stderr
+        flow(
+            root,
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            str(target),
+            "--review-agent-id",
+            "test-review-session",
+            ok=False,
+        )
+    else:
+        assert result.stdout.strip().endswith("ready")
+
+
+def configure_member_rollout(member: Path) -> None:
+    flow(member, "--mode", "embedded", "init", "--no-agent", "--flavor", "python-lib")
+    (member / f"{member.name}-plan.md").write_text("# Transition")
+    (member / f"{member.name}-guide.md").write_text("# Shared rules")
+    with (member / "agent-flow.config").open("a") as stream:
+        stream.write(
+            f'\n[documentation]\n"{member.name}-plan.md"={{role="plan"}}\n'
+            f'"{member.name}-guide.md"={{role="standard", label="architecture"}}\n'
+        )
+
+
+def test_workspace_selects_named_member_before_diff(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    for member in ("library", "infra"):
+        configure_member_rollout(root / member)
+    provider = StructuredReviewProvider(workspace_root.parent / "test-brief-provider")
+    provider.complete({"report": "Reviewed"})
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    objective = "Finish the library rollout"
+    target = root / "library" / "objective.md"
+    target.write_text(objective)
+    clarify = flow(root, "agent", "clarify", "--ad-hoc", objective)
+    flow(root, "agent", "review", "brief", "--target", str(target))
+    for prompt in [clarify.stdout, provider.prompt.read_text()]:
+        assert "library-plan.md" in prompt and "library-guide.md" in prompt
+        assert "infra-plan.md" not in prompt and "infra-guide.md" not in prompt
+        assert "objective names library" in prompt
+
+
 def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guidance(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     library, api, infra = (root / member for member in ("library", "api", "infra"))
@@ -1151,7 +1375,9 @@ def test_workspace_gate_excludes_member_workflow_files(workspace_root: Path) -> 
     assert implementation_gate(root, active)["reason"] == "workspace_changed"
 
 
-def test_member_workflow_file_cannot_be_a_workspace_target(workspace_root: Path) -> None:
+def test_member_workflow_file_cannot_be_a_workspace_target(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     records = root / "library" / "changes" / "current" / "CHANGE.md"
     records.parent.mkdir(parents=True)
@@ -1183,7 +1409,24 @@ def test_member_workflow_file_cannot_be_a_workspace_target(workspace_root: Path)
     assert "Member brief" not in implemented.stdout
     assert implementation_gate(root, root / "library" / "tracked")["reason"] == "no_record"
     # A member without an embedded configuration has no workflow records in its checkout.
-    mark_ready(root, "implementation-review", source)
+    provider = StructuredReviewProvider(workspace_root.parent / "test-documentation-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    review = flow(root, "agent", "review", "implementation", "--target", str(source))
+    assert "## Documentation" in review.stdout
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(source),
+        "--review-agent-id",
+        "test-review-session",
+    )
     assert implementation_gate(root, source)["state"] == "QUALITY_GATE_FRESH"
 
 
@@ -1550,6 +1793,46 @@ def test_push_failure_keeps_one_local_commit_and_attempts_other_members(workspac
     assert git(root / "library", "rev-parse", "HEAD") == surviving
     assert git(workspace_root.parent / "library.git", "rev-parse", "refs/heads/feature/feature-work") == surviving
     assert git(workspace_root.parent / "api.git", "rev-parse", "refs/heads/feature/feature-work") == api_head
+
+
+@pytest.mark.parametrize("kind", ["stash", "branch", "tag"])
+def test_nested_local_history_prevents_delete_and_gc(workspace_root, github, kind):
+    parent = workspace_root.parent
+    pinned = nested_dependency(parent)
+    root = Path(create_workspace(workspace_root)["path"])
+    [tip] = publish_workspace(root, "library").values()
+    github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
+    github.close_pull_request(11, merged=True)
+    preview = json.loads(flow(parent, "workspace", "gc", "--json").stdout)["workspaces"][0]
+    assert preview["verdict"] == "collectable"
+    leaf = root / "infra/dep/dep"
+    if kind == "stash":
+        (leaf / "tracked").write_text("local")
+        git(leaf, "stash", "push")
+        ref = "refs/stash"
+    else:
+        git(leaf, "commit", "--allow-empty", "-m", "unpublished")
+        git(leaf, kind, "saved")
+        ref = "saved"
+        git(leaf, "switch", "--detach", pinned)
+    saved = git(leaf, "rev-parse", ref)
+    assert not git(root / "infra", "status", "--short")
+    row = json.loads(flow(parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"][0]
+    assert row["verdict"] == "unsafe" and not row["deleted"]
+    report = flow(parent, "workspace", "delete", root.name, ok=False)
+    assert "dep/dep" in report.stderr and kind in report.stderr
+    assert git(leaf, "rev-parse", ref) == saved
+
+
+def test_delete_refuses_unverifiable_nested_checkout(workspace_root):
+    parent = workspace_root.parent
+    nested_dependency(parent)
+    flow(parent, "workspace", "create", "nested", "--repo", "example/library")
+    root = workspace_root / "nested"
+    git(root / "library/dep", "submodule", "deinit", "--", "dep")
+    result = flow(parent, "workspace", "delete", "nested", ok=False)
+    assert "dep/dep: cannot verify submodule checkout" in result.stderr
+    assert root.is_dir()
 
 
 def test_delete_finds_stash_and_commits_on_another_local_branch(workspace_root: Path) -> None:

@@ -493,7 +493,7 @@ def _checkpoint_author(
 
 def _submit_draft(
     paths: ProjectPaths,
-    author: AgentCliInvocation,
+    author_for: Callable[[str], AgentCliInvocation],
     adapter: StructuredReviewAdapter,
     prior: dict[str, Any],
     run: dict[str, Any],
@@ -502,6 +502,10 @@ def _submit_draft(
 ) -> dict[str, Any] | None:
     directory = checkpoint.parent
     if run["stage"] == "author":
+        objective = run["request"] or ""
+        author = author_for(objective)
+        if objective:
+            author = replace(author, prompt=author.prompt + "\nUser request: " + objective + "\n")
         _checkpoint_author(paths, author, adapter, prior, run, checkpoint, progress)
         outcome = run["authors"][-1]
         if outcome["state"] != "submitted":
@@ -576,7 +580,7 @@ def _run_readers(
 
 def run_behaviors(
     paths: ProjectPaths,
-    author: AgentCliInvocation,
+    author_for: Callable[[str], AgentCliInvocation],
     readers: dict[str, AgentCliInvocation],
     adapter: StructuredReviewAdapter,
     request: str | None,
@@ -600,8 +604,6 @@ def run_behaviors(
         else:
             run = {"stage": "author", "request": request, "authors": [], "reviews": []}
             write_json(checkpoint, run)
-        if run["request"]:
-            author = replace(author, prompt=author.prompt + "\nUser request: " + run["request"] + "\n")
         while True:
             prior = _previous_review(directory, run["reviews"][-1]) if run["reviews"] else {}
             stage = run["stage"]
@@ -611,7 +613,7 @@ def run_behaviors(
                     prior["state"] = "stale"
                 return {**run, "state": prior["state"], "record": prior}
             if stage in {"author", "validate"}:
-                stopped = _submit_draft(paths, author, adapter, prior, run, checkpoint, progress)
+                stopped = _submit_draft(paths, author_for, adapter, prior, run, checkpoint, progress)
                 if stopped:
                     return stopped
             else:

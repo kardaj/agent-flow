@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_flow.config import default_config, load_config
-from agent_flow.models import ProjectConfig
+from agent_flow.documentation import authorities
+from agent_flow.models import ComponentConfig, ProjectConfig
 from agent_flow.review_schema import (
     TEXT,
     TEXTS,
@@ -67,11 +68,11 @@ class PracticeKind:
 TESTING = PracticeKind(
     name="testing",
     standards={
-        "python-lib": {"id": "python-lib-testing", "version": 2},
-        "python-backend": {"id": "python-backend-testing", "version": 1},
-        "swift-app": {"id": "swift-app-testing", "version": 1},
-        "web-app": {"id": "web-app-testing", "version": 2},
-        "typescript-backend": {"id": "typescript-backend-testing", "version": 2},
+        "python-lib": {"id": "python-lib-testing", "version": 3},
+        "python-backend": {"id": "python-backend-testing", "version": 2},
+        "swift-app": {"id": "swift-app-testing", "version": 2},
+        "web-app": {"id": "web-app-testing", "version": 3},
+        "typescript-backend": {"id": "typescript-backend-testing", "version": 3},
     },
     sizes={"python-lib": 11, "python-backend": 14, "swift-app": 16, "web-app": 16, "typescript-backend": 14},
     area_field="public_entry_points",
@@ -83,7 +84,7 @@ ARCHITECTURE = PracticeKind(
     standards={
         flavor: {
             "id": f"{flavor}-architecture",
-            "version": {"web-app": 3, "typescript-backend": 2}.get(flavor, 1),
+            "version": {"web-app": 4, "typescript-backend": 3}.get(flavor, 2),
         }
         for flavor in ("python-lib", "python-backend", "swift-app", "web-app", "typescript-backend")
     },
@@ -239,8 +240,11 @@ def review_config(kind: PracticeKind, root: Path, flavor: str | None = None) -> 
     return replace(config, flavor=selected)
 
 
-def registered_documents(documents: Mapping[str, tuple[str, ...]]) -> list[str]:
-    return list(dict.fromkeys(path for paths in documents.values() for path in paths))
+def registered_documents(owner: ProjectConfig | ComponentConfig) -> list[str]:
+    """Keep map order independent of grouping, and legacy registration order intact."""
+    if owner.documentation:
+        return [path for path, entry in owner.documentation.items() if entry["label"]]
+    return list(dict.fromkeys(path for paths in owner.canonical_docs.values() for path in paths))
 
 
 def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
@@ -250,7 +254,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
         return render_prompt(kind, config)
     if config.flavor not in kind.flavors:
         raise ValueError(f"{kind.command} does not yet support flavor {config.flavor!r}")
-    registered = registered_documents(config.canonical_docs)
+    registered = registered_documents(config)
     checklist = [config.test_review.checklist_path] if kind.test_checklists and config.test_review else []
     guidance = list(dict.fromkeys([config.paths.display(config.paths.root / "AGENTS.md"), *registered, *checklist]))
     recommendations = recommendation_context(kind, config, [config.flavor])
@@ -263,6 +267,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             "item_count": kind.sizes[config.flavor],
             "guidance": guidance,
             "registered": registered,
+            "testing_sources": authorities(config) if kind.test_checklists else [],
             "checklist": render_template(f"standards/{kind.standards[config.flavor]['id']}.md.j2", recommendations),
             **recommendations,
         },

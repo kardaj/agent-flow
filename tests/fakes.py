@@ -249,8 +249,10 @@ class StructuredReviewProvider:
                 "lens=$(sed -n 's/^Lens: `\\([a-z]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=author; pwd > "$dir/cwd-author"; fi\n'
+                'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
                 'events="$dir/events-$launch.jsonl"\n'
                 f'[ -f "$events" ] || events={shlex.quote(str(self.events))}\n'
+                'if [ -f "$dir/documentation.jsonl" ] && grep -q "^Perform an independent read-only documentation review" "$tmp"; then events="$dir/documentation.jsonl"; fi\n'
                 f"status_file={shlex.quote(str(self.exit_status))}\n"
                 'if [ -n "$lens" ]; then\n'
                 '  mv "$tmp" "$dir/prompt-$lens"\n'
@@ -277,7 +279,13 @@ class StructuredReviewProvider:
                 "fi\n"
                 'if [ -f "$dir/change" ]; then cp "$dir/change" "$(cat "$dir/change-path")" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
+                "pass=implementation\n"
+                'if [ "$events" = "$dir/documentation.jsonl" ]; then pass=documentation; fi\n'
+                'if [ -p "$dir/hold-$pass" ]; then read -r outcome < "$dir/hold-$pass";\n'
+                '  if [ "$outcome" = timeout ]; then echo "provider timed out" >&2; exit 124; fi\n'
+                "fi\n"
                 'cat "$events"\n'
+                'if [ -p "$dir/replied" ]; then echo "$pass" > "$dir/replied"; fi\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
                 'exit "$(cat "$status_file")"\n'
             )
@@ -286,6 +294,7 @@ class StructuredReviewProvider:
     def complete(self, *reports: Any, provider: str = "codex", returncode: int = 0) -> None:
         """Serve `reports` to successive launches, repeating the last one."""
 
+        (self.directory / "documentation.jsonl").unlink(missing_ok=True)
         for stale in self.directory.glob("events-*.jsonl"):
             stale.unlink()
         for launch, report in enumerate(reports, start=1):
@@ -294,6 +303,13 @@ class StructuredReviewProvider:
             (self.directory / f"events-{launch}.jsonl").write_text(lines)
             self.events.write_text(lines)
         self.exit_status.write_text(str(returncode))
+
+    def complete_documentation(self, inspection: str | None = "complete", readiness: str = "ready") -> None:
+        report = {"readiness": readiness, "report": f"Documentation inspection {inspection or 'incomplete'}"}
+        if inspection:
+            report["inspection"] = inspection
+        events = self._events(report, "codex", "test-doc-session")
+        (self.directory / "documentation.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
 
     def complete_lens(self, lens: str, *reports: Any, provider: str = "codex", returncode: int | None = None) -> None:
         """Serve `reports` to the next launches of one design review lens, repeating the last one; a `returncode`
@@ -420,6 +436,9 @@ elif args[:2] == ["config", "--get"]:
     print(value)
 elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
     sys.stdout.write("".join(path + "\\0" for path in data.get("files", ["source.txt"])))
+elif args[:4] == ["diff","--name-only","--no-renames","-z"] or args == ["ls-files","--others","--exclude-standard","-z"]:
+    untracked = args[0] == "ls-files"
+    sys.stdout.write("".join(entry[3:] + "\\0" for entry in data.get("status",[]) if entry.startswith("?? ") == untracked))
 elif args == ["ls-files", "--stage", "-z"]:
     sys.stdout.write("".join("160000 " + commit + " 0\\t" + path + "\\0" for path, commit in data.get("gitlinks", {}).items()))
 else:

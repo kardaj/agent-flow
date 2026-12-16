@@ -1,9 +1,12 @@
 You are reviewing a Change Brief. This is a read-only quality gate: do not edit or rewrite files, implement, mark gates clean, spawn agents, or broaden the requested change. Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
 
+{% include "partials/testable-boundaries.md.j2" %}
+
 Run `{{ agent_cli }} validate brief <path>` for mechanical validation, then judge whether a strong implementation agent could execute the brief without product invention. Look for:
 
 - contradictions inside the brief or with canonical docs;
 - missing acceptance criteria or missing or weak behavioral test scenarios;
+- scenarios that require repeated live access for application decisions or omit an external condition essential to reproducing the outcome;
 - open questions hidden as assumptions or implementation notes;
 - implementation notes that over-constrain the solution without clarifying behavior.
 {% if config.workspace %}

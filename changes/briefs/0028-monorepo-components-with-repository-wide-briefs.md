@@ -56,7 +56,7 @@ Existing repositories without component declarations retain their current config
 
 A configuration author adds named package roots, flavors, and optional component-specific canonical docs or test-review guidance to the selected root `agent-flow.config`. Shared and package-specific documentation and checklist settings are optional and independent; no package configuration file is necessary. Omitting components preserves the existing single-project behavior. Package paths are source-checkout-relative in both embedded and stealth mode, including `.` for a root package; external configuration location does not change their meaning. Canonical-document and checklist references retain the existing source-checkout-relative convention. Invalid component declarations report the offending component and setting before launching an agent or changing workflow state. Component settings cannot replace repository storage, provider selection, or review policy. An absent enabled-surface list uses the ordered union of component flavor defaults; existing explicit selections remain user-owned and are not silently expanded or replaced.
 
-The public TOML contract extends the existing root configuration:
+The component contract below uses the original root and component `canonical_docs` syntax. Brief 0040 retains that syntax for legacy input. For new or migrated configurations, use the [documentation map](../../docs/documentation-map.md) and [component examples](../../docs/monorepos.md). Scope and explicit review jobs still apply.
 
 - `[components.<id>]` declares one named component. IDs are nonempty stable strings, unique within the table, and are reused in brief subsections and assessment results. An absent or empty `components` table retains single-project behavior; a nonempty table selects component-aware behavior, including when it contains only one component.
   - `path`: required string naming an existing source-checkout-relative directory; `.` is valid. Resolved paths must stay inside the checkout.
@@ -83,7 +83,7 @@ path = "cli"
 flavor = "python-cli"
 ```
 
-Optional CLI-specific authorities use `[components.cli.canonical_docs.architecture]` with `paths = ["cli/ARCHITECTURE.md"]` and `[components.cli.test_review]` with `checklist_path = "cli/TESTING.md"`. Those example references are added only when the corresponding documents exist.
+For new CLI-specific authorities, follow the [component map example](../../docs/monorepos.md#configuration). Register the architectural reference under `[components.cli.documentation]` with `"cli/ARCHITECTURE.md" = { role = "reference", label = "architecture" }`. Select the testing checklist under `[components.cli.test_review]` with `checklist_path = "cli/TESTING.md"`. Add each reference only when its document exists.
 
 ### public_api
 

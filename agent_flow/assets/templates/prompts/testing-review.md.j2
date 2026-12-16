@@ -1,5 +1,10 @@
 You are assessing this repository's testing practices, read-only, against the bundled {{ flavor }} standard {{ standard.id }} v{{ standard.version }} below. Repository: `{{ root }}`.
 
+{% if testing_sources %}
+Prioritize testing standards and relevant architectural boundaries within each applicable scope. Distinguish prescriptions from descriptions. Apply explicit checklists independently. Keep the assessment within the supplied sources and evidence rules.
+{{ testing_sources | tojson }}
+{% endif %}
+
 Do not edit files, initialize agent-flow, refactor tests, mark gates clean, or start further agents. Return an evidence-backed assessment and documentation proposal for a separate owner task.
 
 ## Review procedure

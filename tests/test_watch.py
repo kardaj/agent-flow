@@ -1395,6 +1395,15 @@ def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_p
     command = shlex.join([*args, "commit-and-publish"])
     assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
     assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]
+    assert "Only active implementations with fresh review can create PRs" in prompt[feedback:]
+    assert (
+        "If local checks failed or are stale, do not publish or retry PR creation until checks pass for the current work, even with a fresh review."
+        in prompt[feedback:]
+    )
+    assert "already-published head without a confirmed open PR" in prompt[feedback:]
+    assert "retry PR creation without another push" in prompt[feedback:]
+    assert "created or existing PR number and URL before watch" in prompt[feedback:]
+    assert "Surface any PR warning separately from push status" in prompt[feedback:]
     catch_up = shlex.join([*args, "catch-up"])
     assert f"Use `{catch_up}` for local reconciliation on a clean checkout" in prompt[feedback:]
     assert (
