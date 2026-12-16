@@ -2,10 +2,10 @@
 id: 0042-guard-agent-finish-and-recover-merged-briefs
 sequence: 42
 slug: guard-agent-finish-and-recover-merged-briefs
-status: todo
+status: done
 created_at: 2026-12-15T22:10:11+01:00
 started_at: 2026-12-15T22:24:52+01:00
-finished_at:
+finished_at: 2026-12-16T15:16:20+01:00
 branch: main
 project_flavor: python-lib
 contact_surfaces:
