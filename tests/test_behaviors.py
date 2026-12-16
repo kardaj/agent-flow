@@ -516,6 +516,10 @@ paths=["invoices/api.md"]
             assert "canonical_docs.contract" in prompt and "canonical_docs.api" in prompt
         assert "invoices/api.md" not in prompt and "tutorial.md" not in prompt
         assert "stop before editing" in prompt and "request the missing evidence" in prompt
+        assert "Migrate every in-scope service rule from registered guides" in prompt
+        assert "readers can predict service outcomes from the reference alone" in prompt
+        assert "one maintained home in this reference" in prompt
+        assert "or to the registered guide that still owns it" not in prompt
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
