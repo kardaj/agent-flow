@@ -117,9 +117,13 @@ def test_exact_scope_order_and_execution_ownership(world):
     w = world
     other = w.base / "other"
     w.add_checkout(other)
+    original = (w.source / "source.txt").read_bytes()
     patch(w, 'project.name="branch"', "branch")
     patch(w, 'project.name="checkout"', "checkout")
-    patch(w, 'project.name="local"')
+    local = patch(w, 'project.name="local"')
+    assert Path(local["target"]).is_relative_to(w.state)
+    assert list(w.source.iterdir()) == [w.source / "source.txt"]
+    assert (w.source / "source.txt").read_bytes() == original
     assert effective(w, other)["project"]["name"] == "branch"
     assert effective(w)["project"]["name"] == "local"
     w.switch_branch("feature")
