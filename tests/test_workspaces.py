@@ -1391,6 +1391,149 @@ def implementation_gate(root: Path, target: Path) -> dict:
     )
 
 
+@pytest.fixture
+def ready_workspace_provider(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
+    provider = StructuredReviewProvider(workspace_root.parent / "test-workspace-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"readiness": "ready", "report": "Source checked"})
+    provider.complete_documentation()
+    return provider
+
+
+def documentation_evidence(provider: StructuredReviewProvider) -> dict:
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    return json.loads(prompt.strip().splitlines()[-1])["map"]
+
+
+def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:
+    members = ("library", "api", "infra")
+    args = [arg for name in members for arg in ("--repo", f"example/{name}")]
+    root = Path(json.loads(flow(workspace_root.parent, "workspace", "create", "guides", *args).stdout)["path"])
+    for name in members:
+        member = root / name
+        if name == "api" and stealth_api:
+            config = register_member(root, name)
+        else:
+            flow(member, "--mode", "embedded", "init", "--no-agent", "--flavor", "python-lib")
+            config = member / "agent-flow.config"
+        with config.open("a") as stream:
+            stream.write('\n[documentation]\n"guide.md"={role="guide"}\n')
+        (member / "guide.md").write_text("# Contract\n")
+    return root
+
+
+@pytest.mark.parametrize("stealth_api", [False, True], ids=["embedded", "mixed"])
+def test_workspace_review_validates_each_guide_and_allows_signoff(
+    workspace_root, ready_workspace_provider, stealth_api
+):
+    root = workspace_with_guides(workspace_root, stealth_api=stealth_api)
+    target = draft_workspace_brief(root)
+    if stealth_api:
+        direct = flow(root / "api", "agent", "--mode", "stealth", "validate", "docs")
+        assert json.loads(direct.stdout)["ok"]
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert "documentation validation is repository-scoped" not in result.stdout
+    assert result.stdout.strip().endswith("ready")
+    evidence = documentation_evidence(ready_workspace_provider)
+    for name, trunk in (("library", "main"), ("api", "develop"), ("infra", "main")):
+        data = evidence[str(root / name)]
+        assert any(row["path"] == "guide.md" for row in data["entries"])
+        assert data["references"]["base"] == f"origin/{trunk}"
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+
+
+def test_workspace_root_cannot_validate_docs(workspace_root):
+    create_workspace(workspace_root)
+    result = flow(workspace_root.parent, "agent", "--workspace", "feature-work", "validate", "docs", ok=False)
+    assert "documentation validation is repository-scoped; select a member checkout" in result.stderr
+
+
+def test_mixed_review_blocks_on_missing_member_base(workspace_root, operator, ready_workspace_provider):
+    root = workspace_with_guides(workspace_root, stealth_api=True)
+    target = draft_workspace_brief(root)
+    write_catalog(
+        operator, '[repos."example/library"]\n[repos."example/api"]\ntrunk = "unavailable"\n[repos."example/infra"]\n'
+    )
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert str(root / "api") in result.stdout and "origin/unavailable" in result.stdout
+    assert result.stdout.strip().endswith("blocked")
+    mark = flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    assert "combined verdict" in mark.stderr
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_execution_guide_replaces_deleted_registration_only_for_its_owner(workspace_root, ready_workspace_provider):
+    root = Path(create_workspace(workspace_root)["path"])
+    config = register_member(root, "api")
+    with config.open("a") as stream:
+        stream.write('\n[documentation]\n"tracked"={role="guide"}\n')
+    configure_member_rollout(root / "library")
+    target = draft_workspace_brief(root)
+    add_member_contracts(target)
+    mark_ready(root, "brief-review", target)
+    flow(root, "agent", "implement", "0001")
+
+    # The shared map still names the old file on trunk.
+    (root / "api/tracked").rename(root / "api/replacement.md")
+    patch = workspace_root.parent / "replacement.toml"
+    patch.write_text('documentation."replacement.md"={role="guide",label="behavior"}')
+    args = (
+        "agent",
+        "configure",
+        "--scope",
+        "execution",
+        "--member",
+        "api",
+        "--patch",
+        str(patch),
+        "--remove",
+        "documentation.tracked",
+    )
+    token = json.loads(flow(root, *args).stdout)["approval"]
+    flow(root, *args, "--approve", token)
+
+    flow(root, "agent", "review", "implementation", "--target", str(target))
+    evidence = documentation_evidence(ready_workspace_provider)
+    api = evidence[str(root / "api")]
+    assert any(row["path"] == "replacement.md" and row["label"] == "behavior" for row in api["entries"])
+    assert api["references"]["findings"] == []
+    assert all(row["path"] != "replacement.md" for row in evidence[str(root / "library")]["entries"])
+
+    other = Path(create_workspace(workspace_root, "another")["path"])
+    other_target = draft_workspace_brief(other)
+    (other / "api/tracked").rename(other / "api/replacement.md")
+    flow(other, "agent", "review", "implementation", "--target", str(other_target))
+    control = documentation_evidence(ready_workspace_provider)[str(other / "api")]
+    assert any(
+        item["kind"] == "canonical" and item["target"] == "tracked" for item in control["references"]["findings"]
+    )
+    assert not any(row.get("label") == "behavior" for row in control["entries"])
+
+
 def test_documentation_missing_catalog_base_blocks_committed_change(
     repo: Path, operator: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
