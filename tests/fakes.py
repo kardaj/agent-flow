@@ -18,6 +18,27 @@ from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCli
 from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
 from agent_flow.design_review import VARIANTS_VARIABLE
 from agent_flow.gate_records import write_gate_record
+from agent_flow.trunk import CatalogGit
+
+
+class MovingTrunk(CatalogGit):
+    """Use disposable Git data until the clone or replacement becomes visible."""
+
+    def __init__(self, target, after_write, competing):
+        self.target = target
+        self.original = target.read_bytes()
+        self.after_write = after_write
+        self.competing = competing
+        self.observed = None
+
+    def revision(self, root, repo):
+        if self.observed is None and (root / ".git").exists():
+            current = self.target.read_bytes()
+            if not self.after_write or current != self.original:
+                self.observed = current
+                if self.competing:
+                    self.target.write_bytes(b'project.name="newer"\n')
+        return "advanced" if self.observed is not None else super().revision(root, repo)
 
 
 def complete_workbook_entry(book: Path, *sections: str) -> None:
@@ -1072,3 +1093,37 @@ class FakeClock:
 
     def elapsed_minutes(self) -> float:
         return (self.current - self.start).total_seconds() / 60
+
+
+class CatalogProvider:
+    """Record clone identity and model concurrent proposals and external changes."""
+
+    def __init__(self, configuration, parties=1):
+        import threading
+
+        self.configuration = configuration
+        self.lock = threading.Lock()
+        self.barrier = threading.Barrier(parties, timeout=10)
+        self.active = 0
+        self.peak = 0
+        self.calls = []
+        self.events = {}
+
+    def review(self, invocation, schema, **kwargs):
+        from agent_flow.adapters.structured_review import StructuredReviewResult
+
+        root = invocation.cwd
+        with self.lock:
+            self.calls.append(root)
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            first = len(self.calls) <= self.barrier.parties
+        try:
+            if first:
+                self.barrier.wait()
+            if event := self.events.get(root.name):
+                event()
+            return StructuredReviewResult(0, {"configuration": self.configuration, "decisions": []})
+        finally:
+            with self.lock:
+                self.active -= 1

@@ -148,20 +148,30 @@ def load_config(root: Path) -> ProjectConfig:
 
         return load_workspace_config(paths)
     config_path = paths.config
-    data = tomllib.loads(config_path.read_text()) if config_path.exists() else {}
-    config = config_from_data(paths.root, data)
+    if paths.layered:
+        from agent_flow.overlays import Layers
+
+        config = Layers(paths).load()
+    else:
+        data = tomllib.loads(config_path.read_text()) if config_path.exists() else {}
+        config = config_from_data(paths.root, data)
     if paths.mode == "embedded":
         paths = replace(paths, agents_md=config.paths.agents_md)
     else:
         if not config_path.is_file():
             raise FileNotFoundError(f"missing configuration: {config_path}")
-        config = replace(
-            config,
-            instructions=replace(config.instructions, update_agents_md=False),
-            integration=replace(config.integration, update_pyproject=False, manage_gitignore=False),
-            git=replace(config.git, create_branch_on_start=False),
-        )
+        if not paths.layered:
+            config = stealth_settings(config)
     return replace(config, paths=paths)
+
+
+def stealth_settings(config: ProjectConfig) -> ProjectConfig:
+    return replace(
+        config,
+        instructions=replace(config.instructions, update_agents_md=False),
+        integration=replace(config.integration, update_pyproject=False, manage_gitignore=False),
+        git=replace(config.git, create_branch_on_start=False),
+    )
 
 
 def default_config(root: Path, *, name: str | None = None, flavor: str = "python-lib") -> ProjectConfig:
@@ -624,6 +634,15 @@ def validate_config(
     except ConfigError as exc:
         return _single_error("config_invalid", str(exc), exc.key)
 
+    return validate_settings(intended, current_flavor, allow_initial_flavor_change, review_provider)
+
+
+def validate_settings(
+    intended: ProjectConfig,
+    current_flavor: str | None = None,
+    allow_initial_flavor_change: bool = False,
+    review_provider: str | None = None,
+) -> ValidationResult:
     errors: list[ValidationMessage] = []
     _validate_project(current_flavor, intended, allow_initial_flavor_change, errors)
     _validate_surfaces(intended, errors)
@@ -974,7 +993,9 @@ def _prune_empty_policy_tables(document: Any, path: tuple[str, ...]) -> None:
             del _toml_table_at(document, path[: depth - 1])[path[depth - 1]]
 
 
-def initial_config_text(project_name: str, flavor: str, *, update_agents_md: bool = True) -> str:
+def initial_config_text(
+    project_name: str, flavor: str, *, update_agents_md: bool = True, implicit_surfaces: bool = False
+) -> str:
     """Return the init config; the legacy update_agents_md argument is ignored."""
 
     surfaces = ", ".join(f'"{surface}"' for surface in default_surfaces_for_flavor(flavor))
@@ -983,10 +1004,9 @@ def initial_config_text(project_name: str, flavor: str, *, update_agents_md: boo
         f'name = "{project_name}"',
         f'flavor = "{flavor}"',
         "",
-        "[surfaces]",
-        f"enabled = [{surfaces}]",
-        "",
     ]
+    if not implicit_surfaces:
+        lines.extend(["[surfaces]", f"enabled = [{surfaces}]", ""])
     return "\n".join(lines)
 
 

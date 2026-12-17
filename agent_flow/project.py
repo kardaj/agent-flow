@@ -113,7 +113,7 @@ class Project:
         options = (
             StorageOptions(home=paths.work_home, workspace=paths.workspace_id)
             if paths.workspace_id
-            else StorageOptions(home=paths.work_home, config=paths.config, mode="stealth")
+            else StorageOptions(home=paths.work_home, config=None if paths.layered else paths.config, mode="stealth")
         )
         token = OPTIONS.set(options)
         try:

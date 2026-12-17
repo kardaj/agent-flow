@@ -106,24 +106,38 @@ class WorkspaceContext:
         }
 
 
-def load_workspace_config(paths: ProjectPaths) -> ProjectConfig:
+def load_workspace_config(paths: ProjectPaths, selected: str | None = None) -> ProjectConfig:
     assert paths.work_home is not None
     workspace = workspace_record(paths.workspace_id, paths.work_home)
     catalog = require_catalog()
-    members = tuple(_load_member(workspace, member, catalog, paths.work_home) for member in workspace.members)
+    members = tuple(
+        _load_member(workspace, member, catalog, paths)
+        for member in workspace.members
+        if selected is None or selected in (member.name, member.repository)
+    )
     surfaces = tuple(dict.fromkeys(surface for item in members if item.config for surface in item.config.surfaces))
     config = default_config(paths.root, name=workspace.id)
+    if selected and len(members) == 1 and (owner := members[0].config):
+        config = replace(
+            config,
+            flavor=owner.flavor,
+            configured_flavor=owner.configured_flavor,
+            configured_surfaces=owner.configured_surfaces,
+        )
+        surfaces = owner.surfaces
     return replace(
         config,
         paths=paths,
-        surfaces=surfaces or tuple(SURFACE_CATALOG),
+        surfaces=surfaces if selected else surfaces or tuple(SURFACE_CATALOG),
         integration=replace(config.integration, update_pyproject=False, manage_gitignore=False),
         instructions=replace(config.instructions, update_agents_md=False),
         workspace=WorkspaceContext(workspace, catalog, members),
     )
 
 
-def _load_member(workspace: Workspace, member: Member, catalog: Catalog, home: Path) -> MemberContext:
+def _load_member(workspace: Workspace, member: Member, catalog: Catalog, paths: ProjectPaths) -> MemberContext:
+    home = paths.work_home
+    assert home
     try:
         checkout = require_member_checkout(workspace, member)
         root = checkout.root
@@ -140,7 +154,12 @@ def _load_member(workspace: Workspace, member: Member, catalog: Catalog, home: P
             path = registered_config(match[0])
             outside_checkout(root, path)
             provenance = "stealth"
-        config = config_from_data(root, tomllib.loads(path.read_text(encoding="utf-8")))
+            from agent_flow.overlays import Layers, member_paths
+
+            selected = member_paths(paths, checkout, match)
+            config = replace(Layers(selected).load(), paths=selected)
+        else:
+            config = config_from_data(root, tomllib.loads(path.read_text(encoding="utf-8")))
         config = replace(config, paths=replace(config.paths, config=path))
         if provenance == "embedded":
             config = _scope_member_guidance(config)

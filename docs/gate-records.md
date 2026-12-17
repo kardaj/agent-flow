@@ -60,6 +60,14 @@ Historical gate files can themselves be fingerprinted by a later review. Migrati
 
 `Project.sync()` keeps returning the same `Project`, including after partial gate conversion. Partial migration emits `agent_flow.gate_records.GateMigrationWarning`; its `report.entries` provides each path, outcome and reason, and `report.totals` separates migrated, current, failed and discovery-failed counts. Capture this warning to inspect failures. No migration-specific exception or completion flag blocks further operations. Existing fatal sync exceptions retain their behavior.
 
+## Scoped reader compatibility
+
+Version 2 describes the record encoding. Mixed readers with and without scoped configuration support are incompatible for registered stealth projects.
+
+Registered stealth records, including workspace member records, use the same queued paths and version 2 encoding. They include `configuration_contexts` with the effective settings hash and local context per member. Scoped brief `target_hash` binds the brief digest to the ordered effective hashes so file-only readers reject it. A scoped reader requires a fresh review for earlier registered records without comparable evidence. Sync cannot supply that evidence. Embedded and explicit complete-file briefs retain file-only hashes.
+
+Registered stealth gates compare effective settings. A changed effective value reports `configuration_changed` for brief reviews and `workspace_changed` with an `@configuration` entry for implementation reviews. Moving the same values between layers or editing an unrelated checkout leaves the hash unchanged. Configuration previews estimate the effect on local records as stale, unaffected or unavailable. Records without comparable context and inaccessible checkouts have unavailable impact. The full gate check still verifies its target and any implementation evidence.
+
 ## Scanner acceptance
 
 Fixture provenance, immutable configuration identity and content hash, scanner version, and expected baseline are maintained in `tests/fixtures/gate-records/provenance.json`. Execution results and sanitized before/after reports belong in the change workbook and its evidence artifacts.

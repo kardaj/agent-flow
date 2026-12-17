@@ -27,6 +27,7 @@ class AgentCliInvocation:
     prompt_via_stdin: bool = False
     cwd: Path | None = None
     output_path: Path | None = None
+    timeout_seconds: float | None = None
 
     def command_line(self) -> list[str]:
         """Build the command line shared by real adapters and fakes."""

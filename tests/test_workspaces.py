@@ -11,9 +11,450 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FailingActivityFile, FakeClock, FakeGitHub, StructuredReviewProvider, complete_workbook_entry
+from fakes import (
+    FailingActivityFile,
+    FakeClock,
+    FakeGitHub,
+    MovingTrunk,
+    StructuredReviewProvider,
+    complete_workbook_entry,
+)
 
 from agent_flow.cli import CliAdapters, cli
+
+
+def register_member(root: Path, name: str) -> Path:
+    member = root / name
+    git(member, "remote", "set-url", "origin", f"https://github.com/example/{name}.git")
+    flow(member, "--mode", "stealth", "init", "--no-agent")
+    return Path(json.loads(flow(member, "agent", "--mode", "stealth", "paths").stdout)["config"])
+
+
+def test_reference_overlay_and_promotion_require_compatible_catalog_trunk(workspace_root: Path):
+    first = Path(create_workspace(workspace_root)["path"])
+    second = Path(create_workspace(workspace_root, "another")["path"])
+    base = register_member(first, "infra")
+    register_member(first, "api")
+    original = base.read_bytes()
+    guide = first / "infra" / "BEHAVIORS.md"
+    guide.write_text("branch policy")
+    patch = workspace_root.parent / "overlay.toml"
+    patch.write_text('project.name="keep-local"\ndocumentation."BEHAVIORS.md"={role="guide",label="behavior"}')
+    broader = workspace_root.parent / "checkout.toml"
+    broader.write_text('project.name="checkout"')
+    setup = ("configure", "--scope", "checkout", "--member", "infra", "--patch", str(broader))
+    layer = json.loads(flow(first, *setup).stdout)
+    flow(first, *setup, "--approve", layer["approval"])
+    saved = Path(layer["target"])
+    before = saved.read_bytes()
+    assert (
+        "--member" in flow(first, "configure", "--patch", str(patch), "--approve", layer["approval"], ok=False).stderr
+    )
+    assert base.read_bytes() == original and saved.read_bytes() == before
+    args = ("agent", "configure", "--member", "infra", "--patch", str(patch))
+    preview = json.loads(flow(first, *args).stdout)
+    flow(first, *args, "--approve", preview["approval"])
+    for mode in ("review-brief", "review"):
+        assert str(guide) in flow(first, "agent", "prompt", mode).stdout
+        assert "BEHAVIORS.md" not in flow(second, "agent", "prompt", mode).stdout
+    assert "BEHAVIORS.md" not in flow(first, "config", "show", "--effective", "--member", "api").stdout
+    promote = ("config", "promote", "--member", "infra", "--to", "project", "--only", "documentation.BEHAVIORS.md")
+    overlay = Path(preview["target"])
+    layers = [base, saved, overlay]
+    before_failure = [path.read_bytes() for path in layers]
+    error = flow(first, *promote, ok=False).stderr
+    assert all(
+        value in error
+        for value in (
+            "BEHAVIORS.md",
+            "example/infra",
+            "trunk main",
+            str(first / "infra"),
+            "branch main",
+            "local",
+            "project",
+            "Restore",
+        )
+    )
+    assert [path.read_bytes() for path in layers] == before_failure
+    seed = workspace_root.parent / "seed-infra"
+    (seed / guide.name).write_text("independent publication")
+    git(seed, "add", guide.name)
+    git(seed, "commit", "-m", "Publish guide")
+    git(seed, "push")
+    remote = workspace_root.parent / "infra.git"
+    unavailable = remote.with_suffix(".offline")
+    remote.rename(unavailable)
+    assert "Cannot resolve remote trunk" in flow(first, *promote, ok=False).stderr
+    assert [path.read_bytes() for path in layers] == before_failure
+    unavailable.rename(remote)
+    briefs = {}
+    for root in (first, second):
+        brief = draft_workspace_brief(root)
+        briefs[root] = brief
+        add_member_contracts(brief)
+        mark_ready(root, "brief-review", brief)
+    gate_dir = Path(json.loads(flow(first, "agent", "discover").stdout)["storage"]["local_state"]) / "brief-gates"
+    gate = gate_dir / (briefs[first].stem + ".json")
+    protected = [gate, base, saved, Path(preview["target"])]
+    snapshot = [f.read_bytes() for f in protected]
+    ambiguous = flow(first, "agent", "configure", "--patch", str(patch), "--approve", preview["approval"], ok=False)
+    assert "--member" in ambiguous.stderr
+    assert [f.read_bytes() for f in protected] == snapshot
+    assert "share first" in flow(first, *promote, "--retire", ok=False).stderr
+    proposal = json.loads(flow(first, *promote).stdout)
+    assert "Compatible" in proposal["suggestion"]
+    assert proposal["target"] == str(base) and proposal["scope"] == "local"
+    assert proposal["diff"] == [
+        {"key": ["documentation", "BEHAVIORS.md"], "value": {"role": "guide", "label": "behavior"}}
+    ]
+    assert proposal["retirable"] == ["documentation.BEHAVIORS.md"]
+    assert "other machines" in proposal["impact"]["other_machines"]
+    assert sorted(proposal["impact"]["gates"].values()) == ["stale", "unaffected"]
+    assert proposal["impact"]["workspaces"] == ["another", "feature-work"]
+    contexts = proposal["impact"]["contexts"]
+    assert len(contexts) == 2
+    for root, expected in [(first, "unaffected"), (second, "stale")]:
+        [row] = [item for item in contexts if item["workspace"] == root.name]
+        assert row["member"] == "example/infra"
+        assert row["root"] == str(root / "infra") and row["branch"] == "main"
+        assert row["checkout"] and row["execution"] == ""
+        assert row["status"] == proposal["impact"]["gates"][row["gate"]] == expected
+    assert [f.read_bytes() for f in protected] == snapshot
+    assert base.read_bytes() == original
+    flow(
+        second,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "brief-review",
+        "--target",
+        str(briefs[second]),
+        "--review-agent-id",
+        "test-new-reviewer",
+    )
+    assert "Refresh preview" in flow(first, *promote, "--approve", proposal["approval"], ok=False).stderr
+    assert [f.read_bytes() for f in protected] == snapshot
+    proposal = json.loads(flow(first, *promote).stdout)
+    with base.open("a") as stream:
+        stream.write("\n# concurrent edit\n")
+    competing = [f.read_bytes() for f in protected]
+    assert "Refresh preview" in flow(first, *promote, "--approve", proposal["approval"], ok=False).stderr
+    assert [f.read_bytes() for f in protected] == competing
+    approval = json.loads(flow(first, *promote).stdout)["approval"]
+    flow(first, *promote, "--approve", approval)
+    assert guide.name in base.read_text()
+    assert Path(preview["target"]).exists()
+    retirement = json.loads(flow(first, *promote, "--retire").stdout)
+    assert retirement["approval"] != approval
+    flow(first, *promote, "--retire", "--approve", retirement["approval"])
+    assert json.loads(Path(preview["target"]).read_text())["changes"] == [
+        {"key": ["project", "name"], "value": "keep-local"}
+    ]
+    assert "keep-local" not in base.read_text()
+    assert (
+        json.loads(
+            flow(first, "agent", "gate", "status", "--gate", "brief-review", "--target", str(briefs[first])).stdout
+        )["state"]
+        == "QUALITY_GATE_FRESH"
+    )
+    git(second / "infra", "pull", "--ff-only")
+    for root in (first, second):
+        assert str(root / "infra" / guide.name) in flow(root, "agent", "prompt", "review").stdout
+
+
+@pytest.mark.parametrize("changed", ["library", "infra"])
+def test_workspace_gate_aggregates_all_aliases_independent_of_order(workspace_root: Path, changed: str):
+    root = Path(create_workspace(workspace_root)["path"])
+    register_member(root, "infra")
+    flow(root / "infra", "--mode", "stealth", "remote-alias", "https://github.com/example/library.git")
+    brief = draft_workspace_brief(root)
+    add_member_contracts(brief)
+    mark_ready(root, "brief-review", brief)
+    proposal = workspace_root.parent / "proposal.toml"
+    proposal.write_text('project.name="replacement"')
+    args = ("configure", "--member", changed, "--patch", str(proposal))
+    preview = json.loads(flow(root, *args).stdout)
+    assert list(preview["impact"]["gates"].values()) == ["stale"]
+    sibling = root / ("infra" if changed == "library" else "library")
+    sibling.rename(workspace_root.parent / "unavailable")
+    assert list(json.loads(flow(root, *args).stdout)["impact"]["gates"].values()) == ["stale"]
+    proposal.write_text("")
+    assert list(json.loads(flow(root, *args).stdout)["impact"]["gates"].values()) == ["unavailable"]
+
+
+def test_alias_preserves_workspace_impact_and_ignores_unrelated_members(workspace_root: Path):
+    first = Path(create_workspace(workspace_root)["path"])
+    flow(
+        workspace_root.parent,
+        "workspace",
+        "create",
+        "unrelated",
+        "--repo",
+        "example/library",
+        "--reference",
+        "example/api",
+    )
+    register_member(first, "infra")
+    flow(first / "infra", "--mode", "stealth", "remote-alias", "git@github-alias:example/infra.git")
+    git(first / "infra", "remote", "set-url", "origin", "git@github-alias:example/infra.git")
+    brief = draft_workspace_brief(first)
+    add_member_contracts(brief)
+    mark_ready(first, "brief-review", brief)
+    file = workspace_root.parent / "proposal.toml"
+    file.write_text('project.name="replacement"')
+    result = json.loads(flow(first, "configure", "--member", "infra", "--patch", str(file)).stdout)
+    assert result["impact"]["workspaces"] == ["feature-work"]
+    assert list(result["impact"]["gates"].values()) == ["stale"]
+    flow(first, "configure", "--member", "infra", "--patch", str(file), "--approve", result["approval"])
+    assert json.loads(flow(first, "config", "promote", "--member", "infra", "--to", "project").stdout)["impact"][
+        "workspaces"
+    ] == ["feature-work"]
+
+
+def test_explicit_config_transfer_preserves_branch_edits_and_detects_conflicts(repo: Path, operator: Path):
+    write_catalog(operator)
+    git(repo, "remote", "set-url", "origin", "https://github.com/example/library.git")
+    home = operator.parent / "personal-work"
+    flow(repo, "init", "--mode", "embedded", "--no-agent")
+    embedded = repo / "agent-flow.config"
+    portable = Path(flow(repo, "config", "import").stdout.strip())
+    store = next((home / "projects").iterdir())
+    assert portable == home / "config/projects" / store.name / embedded.name
+    assert portable.read_bytes() == embedded.read_bytes()
+    original = embedded.read_bytes()
+    git(repo, "switch", "-c", "feature")
+    embedded.write_bytes(original + b"\n# feature edits\n")
+    assert Path(json.loads(flow(repo, "agent", "paths").stdout)["config"]) == embedded
+    assert portable.read_bytes() == original
+    portable.write_bytes(original + b"\r\n# portable edits\r\n")
+    for action in ("apply", "import"):
+        error = flow(repo, "config", action, ok=False).stderr
+        assert "# portable edits" in error and "# feature edits" in error
+    flow(repo, "config", "apply", "--force")
+    assert embedded.read_bytes() == portable.read_bytes() == original + b"\r\n# portable edits\r\n"
+    embedded.write_bytes(original)
+    flow(repo, "config", "import")
+    assert portable.read_bytes() == original
+    portable.write_bytes(original + b"# new\n")
+    flow(repo, "config", "apply")
+    assert embedded.read_bytes() == portable.read_bytes()
+
+
+def test_import_rejects_branch_only_guidance_even_when_synchronized(repo: Path, operator: Path):
+    write_catalog(operator)
+    git(repo, "remote", "set-url", "origin", "https://github.com/example/library.git")
+    flow(repo, "init", "--no-agent")
+    portable = Path(flow(repo, "config", "import").stdout.strip())
+    original = portable.read_bytes()
+    git(repo, "switch", "-c", "feature")
+    (repo / "BEHAVIORS.md").write_text("feature policy")
+    with (repo / "agent-flow.config").open("a") as stream:
+        stream.write('\n[documentation]\n"BEHAVIORS.md"={role="guide",label="behavior"}\n')
+    for flags in ((), ("--force",)):
+        error = flow(repo, "config", "import", *flags, ok=False).stderr
+        assert "BEHAVIORS.md" in error and "trunk main" in error
+        assert portable.read_bytes() == original
+
+
+def test_standalone_project_approval_requires_exact_catalog_identity(repo: Path, operator: Path):
+    write_catalog(operator, '[repos."example/library-v2"]\n')
+    base = register_member(repo.parent, "library")
+    before = base.read_bytes()
+    file = repo.parent / "project.toml"
+    file.write_text('project.name="shared"')
+    args = ("agent", "configure", "--scope", "project", "--patch", str(file))
+    assert "Expected one catalog trunk" in flow(repo, *args, ok=False).stderr
+    write_catalog(operator, '[repos."example/lib"]\n')
+    assert "Expected one catalog trunk" in flow(repo, *args, ok=False).stderr
+    assert base.read_bytes() == before
+    write_catalog(operator)
+    preview = json.loads(flow(repo, *args).stdout)
+    assert preview["repository"] == "example/library" and preview["trunk"] == "main"
+    assert base.read_bytes() == before
+    flow(repo, *args, "--approve", preview["approval"])
+    assert json.loads(flow(repo, "config", "show", "--effective").stdout)["settings"]["project"]["name"] == "shared"
+
+
+def test_workspace_member_selection_preserves_embedded_precedence(workspace_root: Path):
+    root = Path(create_workspace(workspace_root)["path"])
+    base = register_member(root, "infra")
+    before = base.read_bytes()
+    file = workspace_root.parent / "proposal.toml"
+    file.write_text('project.name="local"')
+    args = ("configure", "--member", "infra", "--patch", str(file))
+    preview = json.loads(flow(root, *args).stdout)
+    embedded = root / "infra" / "agent-flow.config"
+    embedded.write_text('project.name="embedded"')
+    assert "embedded" in flow(root, "config", "show", "--effective", "--member", "infra", ok=False).stderr
+    assert "embedded" in flow(root, *args, "--approve", preview["approval"], ok=False).stderr
+    assert base.read_bytes() == before and not Path(preview["target"]).exists()
+    assert embedded.read_text() == 'project.name="embedded"'
+    flow(root / "infra", "--mode", "stealth", "config", "show", "--effective")
+
+
+def test_workspace_member_precedence_and_execution_isolation(workspace_root: Path):
+    first = Path(create_workspace(workspace_root)["path"])
+    second = Path(create_workspace(workspace_root, "another")["path"])
+    register_member(first, "infra")
+    register_member(first, "api")
+
+    def name(root, member="infra"):
+        return json.loads(flow(root, "config", "show", "--effective", "--member", member).stdout)["settings"][
+            "project"
+        ]["name"]
+
+    def configure(scope):
+        file = workspace_root.parent / "proposal.toml"
+        file.write_text(f'project.name="{scope}"')
+        args = ("agent", "configure", "--scope", scope, "--member", "infra", "--patch", str(file))
+        token = json.loads(flow(first, *args).stdout)["approval"]
+        flow(first, *args, "--approve", token)
+        assert name(first) == scope
+
+    for scope in ("project", "branch", "checkout", "local"):
+        configure(scope)
+    assert name(second) == "branch"
+    brief = draft_workspace_brief(first)
+    add_member_contracts(brief)
+    mark_ready(first, "brief-review", brief)
+    flow(first, "agent", "implement", "0001")
+    configure("execution")
+    assert name(second) == "branch" and name(first, "api") == "api"
+    assert "execution" in flow(second, "config", "diff", "--scope", "execution", "--member", "infra", ok=False).stderr
+
+
+def test_mobile_reference_on_develop_needs_no_feature_files(workspace_root: Path):
+    first = Path(create_workspace(workspace_root)["path"])
+    second = Path(create_workspace(workspace_root, "another")["path"])
+    register_member(first, "infra")
+    clone = first / "infra"
+    git(clone, "switch", "-c", "testing")
+    git(second / "infra", "switch", "-c", "develop")
+    docs = ["BEHAVIORS.md", "docs/testing/unit.md", "docs/testing/ui.md", "docs/testing/api.md"]
+    (clone / "docs/testing").mkdir(parents=True)
+    for path in docs:
+        (clone / path).write_text("feature policy")
+    (clone / "AGENTS.md").write_text("# Testing\n")
+    file = workspace_root.parent / "mobile.toml"
+    file.write_text(
+        '[test_review]\nchecklist_path="AGENTS.md"\nchecklist_section="Testing"\n[documentation]\n'
+        + "".join(f'"{d}"={{role="guide",label="testing"}}\n' for d in docs)
+    )
+    args = ("configure", "--member", "infra", "--patch", str(file))
+    token = json.loads(flow(first, *args).stdout)["approval"]
+    flow(first, *args, "--approve", token)
+    for mode in ("review-brief", "review"):
+        feature = flow(first, "agent", "prompt", mode).stdout
+        develop = flow(second, "agent", "prompt", mode).stdout
+        reference = flow(second / "infra", "agent", "prompt", mode).stdout
+        selected = flow(second / "infra", "agent", "--workspace", "another", "prompt", mode).stdout
+        assert all(
+            path in feature and path not in develop and path not in reference and path not in selected for path in docs
+        )
+        assert "example/infra" in selected
+    (clone / docs[-1]).unlink()
+    assert docs[-1] in flow(first, "agent", "prompt", "review", ok=False).stderr
+    flow(second, "agent", "prompt", "review")
+
+
+@pytest.mark.parametrize(("after_write", "competing"), [(False, False), (True, False), (True, True)])
+def test_project_approval_rechecks_remote_during_publication(
+    workspace_root: Path, after_write: bool, competing: bool, monkeypatch: pytest.MonkeyPatch
+):
+    root = Path(create_workspace(workspace_root)["path"])
+    base = register_member(root, "infra")
+    original = base.read_bytes()
+    patch = workspace_root.parent / "rename.toml"
+    patch.write_text("workflow.sequence_digits=5")
+    local = ("configure", "--member", "infra", "--patch", str(patch))
+    preview = json.loads(flow(root, *local).stdout)
+    flow(root, *local, "--approve", preview["approval"])
+    overlay = Path(preview["target"])
+    brief = draft_workspace_brief(root)
+    add_member_contracts(brief)
+    mark_ready(root, "brief-review", brief)
+    state = Path(json.loads(flow(root, "agent", "discover").stdout)["storage"]["local_state"])
+    gate = state / "brief-gates" / (brief.stem + ".json")
+    saved = overlay.read_bytes(), gate.read_bytes()
+    patch.write_text('project.name="new-name"')
+    args = ("configure", "--member", "infra", "--scope", "project", "--patch", str(patch))
+    token = json.loads(flow(root, *args).stdout)["approval"]
+    moving = MovingTrunk(base, after_write, competing)
+    monkeypatch.chdir(root)
+    result = CliRunner().invoke(cli, [*args, "--approve", token], obj=CliAdapters(trunk_git=moving))
+    assert result.exit_code != 0
+    assert isinstance(result.exception, ValueError) and "trunk or snapshot changed" in str(result.exception)
+    assert moving.observed is not None and (b"new-name" in moving.observed) == after_write
+    assert (overlay.read_bytes(), gate.read_bytes()) == saved
+    assert base.read_bytes() == (b'project.name="newer"\n' if competing else original)
+
+
+def test_legacy_overlay_migration(workspace_root: Path):
+    seed = workspace_root.parent / "seed-infra"
+    (seed / "testing.md").write_text("# Testing\n")
+    git(seed, "add", "testing.md")
+    git(seed, "commit", "-m", "Add testing standard")
+    git(seed, "push")
+    root = Path(create_workspace(workspace_root)["path"])
+    other = Path(create_workspace(workspace_root, "another")["path"])
+    base = register_member(root, "infra")
+    jobs = 'test_review.checklist_path="testing.md"\ndesign_review.capture=["capture-ui"]\ndesign_review.taste.docs=["testing.md"]\n'
+    base.write_text(jobs + '[canonical_docs.testing]\npaths=["testing.md"]\n')
+    original = base.read_bytes()
+    (root / "infra/local.md").write_text("local guide")
+    patch = workspace_root.parent / "map.toml"
+    patch.write_text('documentation."local.md"={role="guide"}')
+    args = ("configure", "--member", "infra", "--patch", str(patch))
+    assert "migrate" in flow(root, *args, ok=False).stderr
+    assert base.read_bytes() == original
+    intended = workspace_root.parent / "base.toml"
+    intended.write_text(jobs + 'documentation."testing.md"={role="standard",label="testing"}')
+    for command in (("configure", "--member", "infra", "--scope", "project", "--intended", str(intended)), args):
+        token = json.loads(flow(root, *command).stdout)["approval"]
+        flow(root, *command, "--approve", token)
+    for checkout in (root, other):
+        settings = json.loads(flow(checkout, "config", "show", "--effective", "--member", "infra").stdout)["settings"]
+        assert ("local.md" in settings["documentation"]) == (checkout == root)
+        assert settings["documentation"]["testing.md"]["label"] == "testing"
+        assert settings["test_review"]["checklist_path"] == "testing.md"
+        assert settings["design_review"]["taste"]["docs"] == ["testing.md"]
+
+
+def test_workspace_configure_grants_selected_member(workspace_root: Path, monkeypatch: pytest.MonkeyPatch):
+    root = Path(create_workspace(workspace_root)["path"])
+    base = register_member(root, "infra")
+    base.write_text('project.flavor="python-lib"\nsurfaces.enabled=["public_api"]\n')
+    sibling = register_member(root, "api")
+    target = json.loads(flow(root, "config", "diff", "--scope", "local", "--member", "api").stdout)["target"]
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    Path(target).write_text("broken")
+    state = json.loads(flow(root / "infra", "agent", "--mode", "stealth", "discover").stdout)["storage"]["local_state"]
+    log = workspace_root.parent / "owner-args"
+    monkeypatch.setenv("TEST_OWNER_ARGS", str(log))
+    flow(root, "agent", "configure", "--member", "infra", "--provider", "codex")
+    args = log.read_text().splitlines()
+    grants = {args[i + 1] for i, arg in enumerate(args) if arg == "--add-dir"}
+    assert str(base.parent) in grants and state in grants
+    assert str(sibling.parent) not in grants
+    prompt = log.read_text()
+    assert "Flavor source: explicit" in prompt
+    assert "Surface source: explicit" in prompt
+    assert "python-lib" in prompt and "public_api" in prompt
+    assert "Suggested contact surfaces" not in prompt
+
+
+def test_workspace_configure_prompt_uses_preview(workspace_root: Path):
+    root = Path(create_workspace(workspace_root)["path"])
+    base = register_member(root, "infra")
+    help_data = json.loads(flow(root, "agent", "config", "help").stdout)
+    guidance = " ".join(help_data["safe_update_flow"])
+    assert "workspace.json" not in guidance
+    assert "--member example/infra" in guidance and str(base) in guidance and "--scope local" in guidance
+    prompt = flow(root, "agent", "prompt", "configure").stdout
+    assert "Validate, replace, and sync" not in prompt
+    assert "--approve TOKEN" in prompt
 
 
 def git(root: Path, *args: str) -> str:
@@ -56,6 +497,10 @@ def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_confi
     codex.write_text(
         """#!/bin/sh
 invocation="$*"
+if [ -n "$TEST_OWNER_ARGS" ]; then
+  printf '%s\\n' "$@" > "$TEST_OWNER_ARGS"
+  exit 0
+fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--output-last-message" ]; then
     response="$2"
@@ -1429,7 +1874,7 @@ def test_workspace_loop_validation_selection_and_gate_coverage(workspace_root: P
     assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"
     for path in (api / "tracked", infra / "tracked", library / "agent-flow.config", api_config):
         old = path.read_text()
-        path.write_text(old + "\n# edit\n")
+        path.write_text(old + ("\n[workflow]\nstart_launches_agent = false\n" if path == api_config else "\n# edit\n"))
         assert implementation_gate(root, active)["reason"] == "workspace_changed"
         path.write_text(old)
         assert implementation_gate(root, active)["state"] == "QUALITY_GATE_FRESH"

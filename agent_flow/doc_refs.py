@@ -261,6 +261,23 @@ def _checkout_files(
     return result
 
 
+def _read_checkout_file(path: Path, python_source: bool, effective: str | None) -> str | bytes:
+    if effective is not None:
+        return effective
+    return path.read_bytes() if python_source else path.read_text(encoding="utf-8")
+
+
+def _effective_text(paths: ProjectPaths) -> str | None:
+    effective = None
+    if paths.layered:
+        import tomlkit
+
+        from agent_flow.overlays import Layers, expand
+
+        effective = tomlkit.dumps(expand(Layers(paths).resolve()[0]))
+    return effective
+
+
 def validate_docs(
     paths: ProjectPaths, base: str | None = None, *, workflow_path: Callable[[str], bool] | None = None
 ) -> dict[str, Any]:
@@ -277,6 +294,7 @@ def validate_docs(
     current_files = _checkout_files(root, git, checkout, errors)
     config_name = str(paths.config.relative_to(root)) if paths.config.is_relative_to(root) else str(paths.config)
     external = paths.config if paths.external else None
+    effective = _effective_text(paths)
     if external and external.is_file():
         current_files.add(config_name)
         tree[config_name] = ""
@@ -286,14 +304,13 @@ def validate_docs(
 
     def read_old(name: str) -> str | bytes:
         if external and name == config_name:
-            return external.read_text(encoding="utf-8")
+            return effective if effective is not None else external.read_text(encoding="utf-8")
         if python_source(name):
             return git.blob_bytes(tree[name]) if tree[name] else b""
         return git.blob_text(tree[name]) if tree[name] else ""
 
     def read_current(name: str) -> str | bytes:
-        path = root / name
-        return path.read_bytes() if python_source(name) else path.read_text(encoding="utf-8")
+        return _read_checkout_file(root / name, python_source(name), effective if name == config_name else None)
 
     old = Snapshot(tree, read_old, config_name)
     new = Snapshot(current_files, read_current, config_name)

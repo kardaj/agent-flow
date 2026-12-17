@@ -35,7 +35,6 @@ from agent_flow.config import (
     load_config,
     retired_setting_warnings,
     sync_model_defaults,
-    validate_config,
     validate_test_review,
 )
 from agent_flow.defaults import ALIGNMENT_REVIEW, ALIGNMENT_REVIEW_ROLES, codex_task_selection
@@ -157,7 +156,9 @@ def _sync_project_config(root: Path, *, dry_run: bool = False, changes: list[str
     config_path = config.paths.config
     if not config_path.exists():
         raise FileNotFoundError(f"missing {CONFIG_FILE_NAME}: {config_path}; run `agent-flow init` first")
-    _raise_for_config_validation(validate_config(root, config_path, current_flavor=config.flavor))
+    from agent_flow.config import validate_settings
+
+    _raise_for_config_validation(validate_settings(config, config.flavor))
     if sync_model_defaults(config_path, dry_run=dry_run) and changes is not None:
         changes.append(f"Normalize configuration: {config_path}")
     return load_config(root)
@@ -306,6 +307,7 @@ def render_prompt(
     review_provider: str | None = None,
     ad_hoc: bool = False,
     objective: str = "",
+    configure_selection: tuple[str, str | None] | None = None,
     managed_author: bool = False,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
@@ -315,7 +317,7 @@ def render_prompt(
 
     if mode not in PROMPT_NAMES:
         raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
-    if config.workspace and mode in {"behaviors", "review-behaviors", "configure", "init-config"}:
+    if config.workspace and mode in {"behaviors", "review-behaviors", "init-config"}:
         raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
     if mode == "review-behaviors":
         from agent_flow.behaviors import reviewer_prompts
@@ -348,6 +350,10 @@ def render_prompt(
         return render_design_review_prompt(select_scope(config, None))
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
+    scope, member = configure_selection or ("local", None)
+    context.update(
+        configure_scope=scope, member_option=f" --member {member or 'OWNER/NAME'}" if config.workspace else ""
+    )
     if mode == "alignment-review":
         from agent_flow.alignment import workspace_alignment_limitations
 
@@ -698,6 +704,14 @@ def _validated_gate_status(
 ) -> dict[str, Any]:
     if record.get("readiness") != "ready":
         return _gate_result(gate_name, record, "not_ready")
+    from agent_flow.config_evidence import evidence, hashes
+
+    if (
+        gate_name == GateName.BRIEF_REVIEW.value
+        and "target_hash" in record
+        and hashes(record.get("configuration_contexts", [])) != hashes(evidence(config))
+    ):
+        return _gate_result(gate_name, record, "configuration_changed")
     if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
         if record.get("workspace_members_hash") != _workspace_members_hash(config):
             return _gate_result(gate_name, record, "workspace_changed")
@@ -732,6 +746,16 @@ def _implementation_record_status(
     return None
 
 
+def _brief_digest(config: ProjectConfig, target: Path) -> str:
+    from agent_flow.config_evidence import evidence, hashes
+    from agent_flow.overlays import fingerprint
+
+    digest = hash_file(target)
+    settings = hashes(evidence(config))
+    # File-only readers must reject reviews that depend on layered settings.
+    return fingerprint(["scoped-brief", digest, settings]) if settings else digest
+
+
 def _gate_target_status(
     config: ProjectConfig, gate_name: str, record: dict[str, Any], target: Path | None
 ) -> dict[str, Any]:
@@ -750,7 +774,7 @@ def _gate_target_status(
             except OSError as exc:
                 return _gate_result(gate_name, record, "workspace_unfingerprintable", detail=str(exc))
         else:
-            target_hash = hash_file(checked_target) if checked_target.is_file() else None
+            target_hash = _brief_digest(config, checked_target) if checked_target.is_file() else None
         if target_hash is None or record.get("target_hash") != target_hash:
             return _gate_result(gate_name, record, "target_changed")
     return _gate_result(gate_name, record, None)
@@ -789,6 +813,11 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
             (render_prompt(config, "implement") + render_prompt(config, "review")).encode()
         ).hexdigest()
     extra = (config.paths.config,) if config.paths.external else ()
+    if config.effective_data is not None:
+        from agent_flow.overlays import fingerprint
+
+        hashes["@configuration"] = fingerprint(config.effective_data)
+        extra = ()
     hashes.update(_checkout_hashes(root, extra))
     return _aggregate_hash(hashes), hashes
 
@@ -850,7 +879,13 @@ def _multi_repository_fingerprint(config: ProjectConfig) -> tuple[str, dict[str,
         hashes[f"{name}/@head"] = hashlib.sha256(f"{checkout.branch}\0{git.workspace_head()}".encode()).hexdigest()
         extra = tuple(Path(path) for path in item.instructions())
         if item.config:
-            hashes[f"{name}/@configuration"] = hash_file(item.config.paths.config)
+            from agent_flow.overlays import fingerprint
+
+            hashes[f"{name}/@configuration"] = (
+                fingerprint(item.config.effective_data)
+                if item.config.effective_data is not None
+                else hash_file(item.config.paths.config)
+            )
             extra += tuple(authority_paths(item.config))
         hashes.update(
             {
@@ -950,7 +985,7 @@ def mark_gate_clean(
         except OSError as exc:
             raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
     else:
-        target_hash = hash_file(target)
+        target_hash = _brief_digest(config, target)
     record: dict[str, Any] = {
         "gate": gate_name,
         "target": recorded_target,
@@ -961,6 +996,9 @@ def mark_gate_clean(
     }
     if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
         record["workspace_members_hash"] = _workspace_members_hash(config)
+    from agent_flow.config_evidence import context_record
+
+    record.update(context_record(config))
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         try:
             fingerprint, files = _workspace_fingerprint(config)
@@ -1227,7 +1265,13 @@ def add_dir_args(directories: Iterable[Path | None]) -> list[str]:
     return [arg for directory in directories for arg in ("--add-dir", str(directory))]
 
 
-def launch_plan(config: ProjectConfig, brief_path: Path | None = None, provider: str | None = None) -> dict[str, Any]:
+def launch_plan(
+    config: ProjectConfig,
+    brief_path: Path | None = None,
+    provider: str | None = None,
+    *,
+    member_dirs: tuple[Path, ...] = (),
+) -> dict[str, Any]:
     """Return the configured adapter invocation without running it."""
 
     name = resolve_provider(provider, os.environ, config)
@@ -1235,7 +1279,9 @@ def launch_plan(config: ProjectConfig, brief_path: Path | None = None, provider:
     if config.paths.external:
         extra_args.extend(
             add_dir_args(
-                dict.fromkeys((config.paths.project_store, config.paths.local_state, config.paths.config.parent))
+                dict.fromkeys(
+                    (config.paths.project_store, config.paths.local_state, config.paths.config.parent, *member_dirs)
+                )
             )
         )
     return {

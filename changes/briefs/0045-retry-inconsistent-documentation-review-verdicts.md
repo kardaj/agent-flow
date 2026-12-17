@@ -1,6 +1,6 @@
 ---
-id: 0043-retry-inconsistent-documentation-review-verdicts
-sequence: 43
+id: 0045-retry-inconsistent-documentation-review-verdicts
+sequence: 45
 slug: retry-inconsistent-documentation-review-verdicts
 status: todo
 created_at: 2026-12-16T17:50:13+01:00

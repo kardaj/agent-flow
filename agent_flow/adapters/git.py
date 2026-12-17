@@ -162,6 +162,15 @@ class SubprocessGitAdapter:
     def staged_diff(self, *options: str) -> str:
         return self._workspace_result(["diff", "--cached", "--no-ext-diff", "--no-textconv", *options]).stdout
 
+    def remote_revision(self, url: str, branch: str) -> str:
+        ref = f"refs/heads/{branch}"
+        result = self._run(["ls-remote", "--exit-code", "--heads", "--", url, ref])
+        fields = result.stdout.split()
+        if result.returncode or len(fields) != 2 or fields[1] != ref:
+            raise GitWorkspaceError(f"Cannot resolve remote trunk {branch}. Check catalog and Git access.")
+        _validate_object_id(fields[0], ref)
+        return fields[0]
+
     def remote_branch_exists(self, remote: str, branch: str) -> bool:
         """Check a remote without fetching or updating tracking refs."""
         result = self._run(["ls-remote", "--exit-code", "--heads", "--", remote, f"refs/heads/{branch}"])
