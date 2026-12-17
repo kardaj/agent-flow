@@ -71,6 +71,19 @@ def test_installed_wheel_serves_packaged_manifest_and_prompts(tmp_path: Path, in
     package = installed_wheel.parent / "lib"
     assert all(Path(path).is_relative_to(package) for path in located)
     assert not any(Path(path).is_relative_to(SOURCE) for path in located)
+    assets = (
+        "prompts/workspace-review.md.j2",
+        "partials/workspace-coverage.md.j2",
+        "partials/openapi-inspection.md.j2",
+    )
+    loaded = run(
+        "python",
+        "-c",
+        "import sys; from agent_flow.templates import template_environment; "
+        "env = template_environment(); print(*(env.get_template(name).name for name in sys.argv[1:]), sep='\\n')",
+        *assets,
+    )
+    assert loaded.splitlines() == list(assets)
 
     assert from_json(run("agent-flow", "manifest")) == load_manifest(SOURCE / "tool-manifest.toml")
     run("agent-flow", "init", "--no-agent")

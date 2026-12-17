@@ -238,27 +238,28 @@ def _remove_retired_skill(config: ProjectConfig, *, dry_run: bool, changes: list
 def _document_context(config: ProjectConfig, mode: str, context: dict[str, Any], objective: str) -> None:
     from agent_flow.documentation import authorities
 
-    if mode in {"alignment-review", "review-docs", "implement"} or (config.workspace and mode == "review"):
+    if config.workspace and mode == "review":
+        context["selected_members"] = {m.member.name for m in config.workspace.members if m.member.role == "changed"}
+        return
+    if mode in {"alignment-review", "review-docs", "implement"}:
         if config.workspace:
-            context["documentation_entries"] = json.dumps(
-                {
-                    m.member.name: [
-                        r
-                        for r in authorities(m.config, include_jobs=mode != "review-docs")
-                        if not m.owns_workflow_path(r["path"])
-                    ]
-                    for m in config.workspace.members
-                    if m.config
-                }
-            )
+            context["documentation_entries"] = {
+                m.member.name: [
+                    r
+                    for r in authorities(m.config, include_jobs=mode != "review-docs")
+                    if not m.owns_workflow_path(r["path"])
+                ]
+                for m in config.workspace.members
+                if m.config
+            }
         elif entries := authorities(config, include_jobs=mode != "review-docs"):
-            context["documentation_entries"] = json.dumps(entries)
+            context["documentation_entries"] = entries
         return
     if config.workspace and mode in {"review-brief", "clarify"} and objective:
         from agent_flow.documentation import workspace_objective_entries
 
         candidates = workspace_objective_entries(config, objective)
-        context["documentation_entries"] = json.dumps(candidates)
+        context["documentation_entries"] = candidates
         context["selected_members"] = set(candidates)
         return
     if (
@@ -274,16 +275,41 @@ def _document_context(config: ProjectConfig, mode: str, context: dict[str, Any],
 
         data = affected(config) if mode == "review" else {}
         entries = data.get("entries", []) if data else objective_entries(config, objective)
-        context["documentation_entries"] = json.dumps(entries)
+        context["documentation_entries"] = entries
         if data or objective:
             selected = {(entry["scope"], entry["path"]) for entry in entries if "scope" in entry}
             groups = canonical_groups(config, selected=selected)
             context["canonical_docs"] = {key: {"paths": list(paths)} for key, paths in groups.items() if paths}
 
 
-def _check_documentation_pass(config: ProjectConfig, fingerprint: str, target_hash: str, review_agent_id: str) -> None:
+_RESET_PENDING = "workspace review receipt reset pending"
+
+
+def restart_workspace_review(config: ProjectConfig) -> None:
+    """Block both the gate and reuse of its receipt before the fallible reset."""
+    from agent_flow.storage import write_json
+
+    gate = GateName.IMPLEMENTATION_REVIEW.value
+    invalidate_gate(config, gate, _RESET_PENDING)
+    receipt = config.paths.gate_dir.parent / "documentation-pass.json"
+    check_write_paths(config.paths, receipt)
+    write_json(receipt, {"required": True})
+    invalidate_gate(config, gate, "workspace review restarted")
+
+
+def _check_documentation_pass(
+    config: ProjectConfig, fingerprint: str, target_hash: str, review_agent_id: str, target: Path
+) -> None:
+    if config.workspace:
+        gate = _gate_record_path(config, GateName.IMPLEMENTATION_REVIEW.value)
+        if gate.exists() and parse_gate_record(gate.read_bytes()).get("reason") == _RESET_PENDING:
+            raise ValueError("Workspace review receipt reset failed. Retry workspace review.")
     receipt = config.paths.gate_dir.parent / "documentation-pass.json"
     evidence = json.loads(receipt.read_text()) if receipt.exists() else {}
+    if config.workspace and (not evidence.get("coordinated") or evidence.get("path") != str(target.resolve())):
+        raise ValueError(
+            "Missing or stale coordinated implementation and documentation review. Retry workspace review."
+        )
     if not evidence.get("required"):
         from agent_flow.documentation import review_context
 
@@ -359,7 +385,11 @@ def render_prompt(
     if "documentation_entries" in context:
         if mode != "review-docs":
             prompt += "\n" + render_template("partials/authority.md.j2", {})
-        prompt += "\n" + context["documentation_entries"]
+        from agent_flow.documentation import inspection_guidance
+
+        rows = context["documentation_entries"]
+        prompt += inspection_guidance([r for group in rows.values() for r in group] if isinstance(rows, dict) else rows)
+        prompt += "\n" + json.dumps(rows)
     return prompt + _prompt_scope(config, mode, context)
 
 
@@ -954,7 +984,7 @@ def mark_gate_clean(
             active_brief_hash = _active_brief_hash(config)
         except (GitWorkspaceError, OSError) as exc:
             raise RuntimeError(f"workspace_unfingerprintable: {exc}") from exc
-        _check_documentation_pass(config, fingerprint, target_hash, review_agent_id)
+        _check_documentation_pass(config, fingerprint, target_hash, review_agent_id, target)
         record["workspace_fingerprint"] = fingerprint
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
@@ -1243,7 +1273,11 @@ def gate_review_plan(
         known_gates = ", ".join(item.value for item in GateName)
         raise ValueError(f"unknown quality gate {gate_name!r}; expected one of: {known_gates}") from exc
     plan = _review_plan(
-        config, "review-brief" if gate is GateName.BRIEF_REVIEW else "review", agent, objective=objective
+        config,
+        "review-brief" if gate is GateName.BRIEF_REVIEW else "review",
+        agent,
+        objective=objective,
+        render=not (config.workspace and gate is GateName.IMPLEMENTATION_REVIEW),
     )
     return {**plan, "gate": gate.value}
 
@@ -1302,10 +1336,29 @@ def _review_plan(
     if (
         prompt_mode
         in {"alignment-review", "testing-review", "architecture-review", "design-review", "documentation-review"}
-        and provider == "claude"
-    ):
+        or (config.workspace and prompt_mode == "review")
+    ) and provider == "claude":
         reject_review_arguments(extra_args, provider, {"--json-schema"})
-    if resolve_executable(command, config.paths.root) is None:
+    # Coordinated assignments resolve the command in the structured adapter
+    # so a missing executable is reported inside the scoped transcript.
+    coordinated = config.workspace and prompt_mode in {"review", "documentation-review"}
+    if coordinated and provider == "claude":
+        reject_review_arguments(
+            extra_args,
+            provider,
+            {
+                "--continue",
+                "-c",
+                "--resume",
+                "-r",
+                "--from-pr",
+                "--fork-session",
+                "--session-id",
+                "--teleport",
+                "--cloud",
+            },
+        )
+    if not coordinated and resolve_executable(command, config.paths.root) is None:
         raise RuntimeError(f"configured {provider} command not found: {command}")
 
     return {

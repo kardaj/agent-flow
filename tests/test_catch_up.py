@@ -9,10 +9,16 @@ import pytest
 from fakes import StructuredReviewProvider
 from test_workspaces import (
     create_workspace,
+    fail_api_assignment,
     flow,
     git,
+    implementation_gate,
+    inspection,
     local_transport,
+    mark_ready,
+    public_api_workspace_brief,
     remote_branches,
+    workspace_provider,
     write_catalog,
 )
 from test_workspaces import operator as operator_fixture
@@ -255,8 +261,7 @@ def test_uncertain_create_warns_if_recovered_pr_head_advanced(feature, monkeypat
 @pytest.fixture
 def publication_reviewer(workspace_root):
     provider = StructuredReviewProvider(workspace_root.parent / "test-publication-review")
-    provider.complete({"readiness": "ready", "report": "Source checked"})
-    provider.complete_documentation()
+    workspace_provider(provider, "documentation:api")
     return provider
 
 
@@ -280,6 +285,7 @@ def test_pr_denial_preserves_workspace_pushes_and_allows_retry(workspace_root, m
     enable_transport(world, ("library", "api"), monkeypatch)
     for member in ("library", "api"):
         commit_file(root / member, "tracked", "new work")
+    publication_reviewer.complete_documentation(evidence=inspection("documentation:library", "documentation:api"))
     contract = review_implementation(root, provider=publication_reviewer)
     with monkeypatch.context() as denied:
         denied.setenv("TEST_DENY_PR", "example/library")
@@ -863,18 +869,7 @@ def test_failed_later_lookup_reports_retained_workspace_review_hold(workspace_ro
     current.mkdir(parents=True, exist_ok=True)
     contract = current / "objective.md"
     contract.write_text("Review the integrated workspace.")
-    flow(
-        root,
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "implementation-review",
-        "--target",
-        str(contract),
-        "--review-agent-id",
-        "test-reviewer",
-    )
+    mark_ready(root, "implementation-review", contract)
     result = flow(root, "agent", "commit-and-publish", "--target", str(contract), ok=False)
     assert "catch-up failed" in result.stderr
     merged = git(root / "library", "rev-parse", "HEAD")
@@ -903,3 +898,84 @@ def test_clean_workspace_member_holds_all_pushes(workspace_root, monkeypatch, co
     assert git(root / "api", "rev-parse", "HEAD^2") == base
     assert set(remote_branches(workspace_root.parent / "library.git").values()) == {before}
     assert git(root / "infra", "branch", "--show-current") == "main"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "needs work",
+        "receipt reset",
+        "rejected output",
+        "launch",
+        "exit",
+        "interrupted",
+        "timeout",
+        "blocked",
+        "incomplete",
+        "malformed",
+        "missing-id",
+    ],
+)
+def test_failed_workspace_rerun_blocks_finish_and_publication(
+    failure: str, workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    enable_transport(workspace_root.parent, ("library", "api"), monkeypatch)
+    brief = public_api_workspace_brief(root)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    target = Path(json.loads(flow(root, "agent", "current").stdout)["brief_path"])
+    git(root / "api", "commit", "--allow-empty", "-m", "Pending change")
+    mark_ready(root, "implementation-review", target)
+    provider = StructuredReviewProvider(workspace_root.parent / "failed-review")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+    if failure == "rejected output":
+        source = root / "api" / "tracked"
+        original = source.read_bytes()
+        result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(source), ok=False)
+        assert "outside the source checkout" in result.stderr
+        assert source.read_bytes() == original and not provider.calls.exists()
+    elif failure == "receipt reset":
+        receipt = Path(json.loads(flow(root, "agent", "paths").stdout)["gates"]).parent / "documentation-pass.json"
+        previous = receipt.read_bytes()
+        receipt.unlink()
+        receipt.mkdir()
+        result = flow(root, "agent", "review", "implementation", ok=False)
+        assert "documentation-pass.json" in result.stderr
+        assert not provider.calls.exists()
+        receipt.rmdir()
+        receipt.write_bytes(previous)
+    else:
+        fail_api_assignment(provider, failure)
+        completed = failure in {"needs work", "blocked", "incomplete"}
+        with monkeypatch.context() as environment:
+            if failure == "launch":
+                (provider.directory / "codex").unlink()
+                environment.setenv(
+                    "PATH",
+                    str(provider.directory) + ":/usr/bin:/bin:" + str(Path(shutil.which("agent-flow") or "").parent),
+                )
+            result = flow(root, "agent", "review", "implementation", ok=completed)
+        if completed:
+            assert result.stdout.strip().endswith("needs work" if failure == "needs work" else "blocked")
+        else:
+            assert "member api failed" in result.stderr
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    assert "fresh implementation review" in flow(root, "finish", ok=False).stderr
+    failed = flow(root, "agent", "commit-and-publish", ok=False)
+    assert "review required" in failed.stderr + failed.stdout

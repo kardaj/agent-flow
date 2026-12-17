@@ -12,6 +12,10 @@ Trace affected scenarios through production decisions and check the execution ev
 
 ## Canonical alignment
 
+{% if config.workspace %}
+This is an unassigned preview. The listed paths are candidates only. The review command computes actual coverage from the target and final checkout before launching assignments.
+Agent-flow assigns each changed member to a separate reviewer, with a conditional documentation assessment and a final coordinator. Check assigned standards in full, applicable contract sections and their dependencies, including changed passages and affected guidance. Consult supporting context as needed. Expand uncertain scope or report incomplete inspection. The coordinator verifies references, shared requirements, evidence and integration. Keep unrelated legacy issues advisory.
+{% else %}
 Configured canonical documents:
 
 {% for group_id, group in canonical_docs.items() %}
@@ -22,6 +26,7 @@ Configured canonical documents:
 {% endfor %}
 
 - Before returning `ready`, read every listed document that exists; disclose any unavailable path in `Scope Notes` and do not claim it was reviewed.
+{% endif %}
 - Compare the applicable rules with both the final workspace change and the active brief or objective. Return `needs work` for a material mismatch or an unresolved conflict between the brief or objective and a canonical rule; do not silently choose one contract over the other.
 - Cite the document and rule or section, the mismatch, and the implementation location for each finding, plus the conflicting brief or objective requirement for a contract conflict.
 

@@ -197,6 +197,44 @@ def _scope_member_guidance(config: ProjectConfig) -> ProjectConfig:
     )
 
 
+def implementation_review_config(config: ProjectConfig, override: str | None) -> ProjectConfig:
+    """Resolve one review policy without changing owner or reference settings."""
+    from agent_flow.config import _validate_review
+    from agent_flow.models import ValidationMessage
+
+    assert config.workspace
+    configured = {
+        member.member.name: member.config
+        for member in config.workspace.members
+        if member.member.role == "changed" and member.config is not None
+    }
+    if not configured:
+        return config
+    selected = next(iter(configured.values()))
+    provider = override or selected.review.provider
+    names = ", ".join(configured)
+    if not override and any(item.review.provider != provider for item in configured.values()):
+        raise ValueError(f"Conflicting workspace review providers for {names}. Select one with --agent.")
+    if provider not in {"claude", "codex"}:
+        raise ValueError(f"unknown review agent: {provider!r}")
+    for name, item in configured.items():
+        adapter = getattr(item.adapters, provider)
+        expected = getattr(selected.adapters, provider)
+        if (adapter.command, adapter.args, getattr(item.review, provider)) != (
+            expected.command,
+            expected.args,
+            getattr(selected.review, provider),
+        ):
+            raise ValueError(
+                f"Conflicting workspace review settings for {provider} in {names}. Align command, arguments, model and effort."
+            )
+        errors: list[ValidationMessage] = []
+        _validate_review(item, provider, errors)
+        if errors:
+            raise ValueError(f"{name}: {errors[0].message}")
+    return replace(config, review=selected.review, adapters=selected.adapters)
+
+
 def validate_member_authorities(context: WorkspaceContext, *, alignment: bool = False) -> None:
     """Require configured member authorities; alignment instead inventories a missing root document."""
     for member in context.members:

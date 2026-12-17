@@ -4,9 +4,9 @@ sequence: 43
 slug: scope-and-coordinate-workspace-implementation-reviews
 status: todo
 created_at: 2026-12-16T09:05:57+01:00
-started_at:
+started_at: 2026-12-16T09:53:47+01:00
 finished_at:
-branch:
+branch: review-scalability
 project_flavor: python-lib
 contact_surfaces:
   - public_api
@@ -57,6 +57,10 @@ If a workspace implementation rerun fails, is interrupted or returns anything ot
 
 Authors can add `format = "openapi"` alongside a required role and optional label in root or component documentation rules, including globs. Preserve it in resolved documentation map entries and selected evidence. It grants no authority and changes no selection by itself. Omission preserves existing configuration. Reject other values, invalid types, format on exclusions and conflicting overlapping formats under existing validation rules. Exact mappings replace globs. No content or filename inference and no mandatory migration.
 
+Configured changed members must agree on the review provider unless `--agent` selects one for the entire invocation. The override changes only the provider. Its command, arguments, model and reasoning effort must agree across configured changed members. Reject conflicts before launching any reviewer. Reference members do not select the provider. Use workspace defaults when no changed member is configured. Preserve the dedicated Codex documentation policy.
+
+Each assignment, including the coordinator, has a one-hour deadline from process launch. Operators may override it with `AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS`, a positive whole number of seconds within the platform timeout limit. Reject invalid values before provider launch with a diagnostic naming the setting. Stop and reap timed-out providers, report the affected scope and withhold approval.
+
 ### packaging
 
 Users installing agent-flow through the existing distribution receive the scoped reviewer and coordinator prompts with the package. No separate installation is required to run an unmarked project. If a required prompt is missing, review fails with a diagnostic identifying the missing asset and no approval.
@@ -86,10 +90,12 @@ Workspace reviews currently supply all configured authorities to one implementat
 2. Model distinct caller and viewed IDs, local ownership versus authentication ID, an unmodified sibling consumer and two future UI assumptions. Require focused reference evidence and applicable sibling tests. A consumer incompatibility caught only by the coordinator prevents readiness despite locally ready results. An unrelated endpoint or historical plan cannot create a mandatory full read.
 3. Exercise marked and unmarked specs, selected and excluded components, shared security changes, transitive and recursive references and a missing tool. Check bounded instructions only for selected marked documents, fallback evidence and blocking incomplete coverage. Verify root and component map output, exact overrides, invalid formats, exclusions, conflicting globs and legacy configurations.
 4. Exercise a workspace without a documentation trigger, one with an unconfigured member, an explicit target overriding unrelated current work, untracked source, changed guidance and missing base. Check assignments and limitations, including no duplicate documentation pass. Include a changed member with a clean checkout and no diff against its base. Assert it still receives a local reviewer.
-5. Supply duplicate findings, a material pre-existing conflict, an unrelated advisory and a ready coordinator despite a local blocker. Verify consolidation, blocker precedence and refusal to mark clean. Repeat with incomplete inspection, missing or malformed responses, timeout and missing identity. Verify actionable diagnostics and protected logs. After a ready review, repeat on the same snapshot with a provider launch failure and separately a nonzero exit. Neither failure may issue a new ready receipt or allow the previous receipt to authorize a new mark-clean.
+5. Supply duplicate findings, a material pre-existing conflict, an unrelated advisory and a ready coordinator despite a local blocker. Verify consolidation, blocker precedence and refusal to mark clean. Repeat with incomplete inspection, missing or malformed responses, timeout and missing identity. Verify actionable diagnostics and protected logs. After a ready review, repeat on the same snapshot with a provider launch failure and separately a nonzero exit. Verify neither failure launches another provider. Neither failure may issue a new ready receipt or allow the previous receipt to authorize a new mark-clean.
 6. Mutate a reference or target during review and after approval before recording. Verify stale rejection with and without a documentation pass. Preserve existing embedded workflow exclusions, stealth isolation, single-repository review flow and exhaustive alignment coverage.
 
 7. Start each case with a recorded fresh workspace implementation gate. Rerun on the same target and snapshot with a launch failure, nonzero exit, interruption, timeout, blocked inspection or `needs work`. Verify non-fresh status, rejection of the old approval, and refusal to finish or publish through the agent. Verify recovery only after a new ready review and successful mark-clean. Exercise both presence and absence of the documentation pass.
+
+8. Verify provider selection across assignments, including a provider override, conflicting providers and mismatched settings. Confirm reference settings cannot override changed-member policy. Exercise an invalid deadline and a stalled provider with a short deadline. Check that invalid configuration prevents launch and that a timeout leaves no running reviewer or usable approval.
 
 ## Non-Goals
 
@@ -100,6 +106,8 @@ Cross-round reuse, incremental invalidation, automatic retries, splitting large 
 None.
 
 ## Accepted Assumptions / Risks
+
+The provider-free scenarios verify assignment scope, prompt content, orchestration and gate enforcement. They do not establish equivalent live model quality. Evaluate the configured model on a representative workload before making that claim.
 
 Two concurrent assignments bound provider load but can increase elapsed time. Each run starts fresh. Existing maps benefit from scoping immediately and require explicit opt-in for specialized inspection.
 
@@ -113,7 +121,7 @@ Keep scheduling, snapshot checks and verdict enforcement in agent-flow. Use the 
 - Applicable OpenAPI contracts can be verified precisely with the approved fallback. Existing unmarked projects gain no tooling dependency.
 - One invocation and one existing gate lifecycle cover every required assessment. Incomplete, conflicting, failed or stale evidence cannot be converted into a clean gate.
 - The documented test scenarios pass through the repository's verification workflow without live providers or access to the motivating workspace.
-+- `docs/contact-surfaces.md` describes the shipped workspace review flow, including consolidated readiness and provider failures.
+- `docs/contact-surfaces.md` describes the shipped workspace review flow, including consolidated readiness and provider failures.
 
 ## Review Checklist
 

@@ -1,6 +1,6 @@
 # Gate record compatibility and migration
 
-Gate schema version 2 requires agent-flow **0.2.0 or later**. The compatible Git revision will be assigned when this change is committed/released; the implementation currently exists as uncommitted source, so there is no compatible commit identifier to install yet. For revision-based installs, use the eventual commit/release containing this reader, not an earlier 0.1.0 revision. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Older binaries are not assumed to understand version 2. Upgraded readers continue accepting legacy records without requiring migration first.
+Gate schema version 2 requires agent-flow **0.2.0 or later**. For revision-based installs, choose a revision containing the version 2 reader introduced in `ecf5ae8`. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Older binaries are not assumed to understand version 2. Upgraded readers continue accepting legacy records without requiring migration first.
 
 ## Representation
 

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -925,6 +928,13 @@ def draft_workspace_brief(root: Path) -> Path:
     return brief
 
 
+def public_api_workspace_brief(root: Path) -> Path:
+    brief = draft_workspace_brief(root)
+    frontmatter, body = brief.read_text().split("contact_surfaces:", 1)
+    brief.write_text(frontmatter + "contact_surfaces:\n  - public_api\n---\n" + body.split("\n---\n", 1)[1])
+    return brief
+
+
 def add_member_contracts(brief: Path, order: str = "1. library: release first\n2. api: then deploy") -> None:
     brief.write_text(
         brief.read_text().replace(
@@ -934,10 +944,75 @@ def add_member_contracts(brief: Path, order: str = "1. library: release first\n2
     )
 
 
+def spec_evidence(finding: str, *pointers: str) -> dict:
+    return {"pointers": list(pointers), "finding": finding, "not_applicable_reason": ""}
+
+
+def inspection(*obligations: str, specs: tuple[str, ...] = ()) -> dict:
+    return {
+        "coverage": [
+            {
+                "obligation": key,
+                "status": "verified",
+                "citations": [{"path": "library/tracked", "line": 1}],
+                "evidence": f"{key} checked against tracked and target",
+            }
+            for key in (*obligations, *specs)
+        ],
+        "openapi": [
+            {
+                "obligation": key,
+                "method": "fallback",
+                "operations": spec_evidence(
+                    "GET /filters and GET /favorites, query domain", "#/paths/~1filters/get", "#/paths/~1favorites/get"
+                ),
+                "security": spec_evidence("Inherited bearer token via session on both operations", "#/security"),
+                "components": spec_evidence("Filter.visibility, response 200", "#/components/schemas/Filter"),
+                "limitations": "",
+                "references": spec_evidence(
+                    "#/components/schemas/Filter -> FilterVisibility.parent -> Filter (cycle)",
+                    "#/components/schemas/FilterVisibility/properties/parent",
+                ),
+                "unresolved_required_references": [],
+                "fallback_reason": "CLI unavailable, traced local schema references manually",
+            }
+            for key in specs
+        ],
+    }
+
+
+WORKSPACE_READY = {
+    "inspection": "complete",
+    "readiness": "ready",
+    "report": "Source checked",
+    **inspection("implementation", "tests", "contracts"),
+}
+COORDINATED = dict(
+    WORKSPACE_READY, **inspection("integration", "acceptance", "workbook and artifacts", "reference:infra")
+)
+
+
+def workspace_provider(
+    provider: StructuredReviewProvider, *docs: str, report: str = "Source checked", readiness: str = "ready"
+) -> None:
+    provider.complete(dict(COORDINATED, report=report, readiness=readiness))
+    for member in ("library", "api"):
+        provider.complete_lens(f"member-{member}", dict(WORKSPACE_READY, report=report, readiness=readiness))
+    provider.complete_documentation(evidence=inspection(*docs))
+
+
 def mark_ready(root: Path, gate: str, target: Path) -> None:
-    flow(
-        root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", "test-review"
-    )
+    reviewer = "test-review"
+    if gate == "implementation-review":
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as environment:
+            provider = StructuredReviewProvider(Path(directory) / "provider")
+            environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+            workspace_provider(provider)
+            flow(root, "agent", "review", "implementation", "--target", str(target))
+            reviewer = "test-review-session"
+    flow(root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer)
 
 
 def implementation_gate(root: Path, target: Path) -> dict:
@@ -995,9 +1070,9 @@ def test_unconfigured_member_code_change_reports_missing_guidance(
     (library / "loader.py").write_text("def load(path): return path")
     provider = StructuredReviewProvider(workspace_root.parent / "test-unconfigured-provider")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    provider.complete({"readiness": "ready", "report": "Source checked"})
-    provider.complete_documentation()
+    workspace_provider(provider, "documentation:library", *(["library/README.md (repository)"] if with_readme else []))
     result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert "loader.py" in (provider.directory / "prompt-member-library").read_text()
     assert "## Documentation" in result.stdout
     assert f"Documentation limitation for {library}: Member has no documentation configuration" in result.stdout
     prompt = (provider.directory / "documentation-prompt").read_text()
@@ -1057,8 +1132,11 @@ def test_workspace_combined_review_excludes_member_records_and_detects_sibling_e
     (root / "library/loader.py").write_text("def load(): pass")
     provider = StructuredReviewProvider(workspace_root.parent / "test-member-provider")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    provider.complete({"readiness": "ready", "report": "Source checked"})
-    provider.complete_documentation()
+    workspace_provider(provider, "documentation:library", "library/guide.md (repository)")
+    provider.complete_lens(
+        "member-library",
+        dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", "library/guide.md (repository)")),
+    )
     if stale:
         provider.change_during_review(root / "infra/tracked", "changed")
     result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=not stale)
@@ -1199,6 +1277,7 @@ def test_single_repository_prompts_explain_workspace_selection(repo: Path, mode:
 
     for prompt in ("clarify", "implement"):
         output = flow(repo, "agent", "prompt", prompt).stdout
+        assert "Use the coordinator ID" not in output
         assert "State the workspace ID, changed members and reference members." in output
         assert "Ask first when you inferred members." in output
         assert "agent-flow agent workspace create <id>" in output
@@ -1411,8 +1490,7 @@ def test_member_workflow_file_cannot_be_a_workspace_target(
     # A member without an embedded configuration has no workflow records in its checkout.
     provider = StructuredReviewProvider(workspace_root.parent / "test-documentation-provider")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    provider.complete({"readiness": "ready", "report": "Source checked"})
-    provider.complete_documentation()
+    workspace_provider(provider, "documentation:infra", "infra/changes/release-notes.md (repository)")
     review = flow(root, "agent", "review", "implementation", "--target", str(source))
     assert "## Documentation" in review.stdout
     flow(
@@ -1970,3 +2048,1456 @@ def test_add_refuses_existing_remote_branch_before_promoting_reference(workspace
     assert record.read_bytes() == before and not (root / "api").exists()
     assert git(library, "branch", "--show-current") == "main"
     assert (library / "tracked").read_text() == "reference edit"
+
+
+def filter_contract(*, bearer: bool = True, missing_owner: bool = False) -> str:
+    scheme = "bearer" if bearer else "basic"
+    operations = {}
+    for path in ("/filters", "/favorites"):
+        operations[path] = {
+            "get": {
+                "parameters": [{"in": "query", "name": "domain", "schema": {"type": "string"}}],
+                "responses": {
+                    "200": {
+                        "description": "Private filter",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Filter"}}},
+                    }
+                },
+            }
+        }
+    properties = {"visibility": {"$ref": "#/components/schemas/FilterVisibility"}}
+    if missing_owner:
+        properties["owner"] = {"$ref": "#/components/schemas/User"}
+    return json.dumps(
+        {
+            "openapi": "3.1.0",
+            "info": {"title": "Private filters", "version": "1"},
+            "security": [{"session": []}],
+            "paths": operations,
+            "components": {
+                "securitySchemes": {"session": {"type": "http", "scheme": scheme}},
+                "schemas": {
+                    "Filter": {"type": "object", "properties": properties},
+                    "FilterVisibility": {
+                        "type": "object",
+                        "properties": {"parent": {"$ref": "#/components/schemas/Filter"}},
+                    },
+                },
+            },
+        }
+    )
+
+
+def tracked_contracts(member: Path) -> None:
+    git(member, "add", ".")
+    git(member, "commit", "-m", "Existing consumer contracts")
+    git(member, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+@pytest.mark.parametrize(
+    "member,path", [("library", "AGENTS.md"), ("library", "src/AGENTS.md"), ("infra", "AGENTS.md")]
+)
+def test_workspace_requires_member_instruction_evidence(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, member: str, path: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    directory = root / member
+    if path.startswith("src/"):
+        (directory / "src").mkdir()
+        (directory / "agent-flow.config").write_text('[components.lib]\npath="src"\nflavor="python-lib"\n')
+        (directory / "src" / "contract.py").write_text("VERSION = 1\n")
+    (directory / path).write_text("Verify compatibility with the sibling contract.\n")
+    tracked_contracts(directory)
+    if path.startswith("src/"):
+        (directory / "src" / "contract.py").write_text("VERSION = 2\n")
+    provider = StructuredReviewProvider(workspace_root.parent / "instruction-coverage")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    review = ("agent", "review", "implementation", "--target", str(target))
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+    )
+    key = f"instruction:{member}/{path}"
+    result = flow(root, *review)
+    assert result.stdout.strip().endswith("blocked") and f"Missing evidence for {key}" in result.stdout
+    flow(root, *mark, "test-review-session", ok=False)
+    lens, base = ("coordinator", COORDINATED) if member == "infra" else (f"member-{member}", WORKSPACE_READY)
+    row = {
+        "obligation": key,
+        "status": "verified",
+        "citations": [{"path": f"{member}/{path}", "line": 1}],
+        "evidence": f"{path} sibling compatibility checked against API",
+    }
+    provider.complete_lens(lens, dict(base, coverage=[*base["coverage"], row]))
+    approved = flow(root, *review).stdout
+    assert approved.strip().endswith("ready")
+    reviewer = approved.split("Review agent ID: ")[-1].splitlines()[0]
+    flow(root, *mark, reviewer)
+
+
+@pytest.mark.parametrize(
+    "citations",
+    [
+        [],
+        [{"path": "checked", "line": 1}],
+        [{"path": "library/tracked", "line": 0}],
+        [{"path": "library/tracked", "line": 1}, {"path": " ", "line": 2}],
+    ],
+)
+def test_verified_coverage_requires_citations(citations: list[dict]) -> None:
+    from agent_flow.workspace_coverage import Requirements
+
+    required = Requirements(["contracts"])
+    report = inspection("contracts")
+    assert not required.gaps(report)
+    report["coverage"][0]["citations"] = citations
+    assert required.gaps(report)
+
+
+def test_workspace_placeholder_coverage_cannot_authorize_signoff(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "placeholder-coverage")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    report = dict(COORDINATED, **inspection("integration", "acceptance", "workbook and artifacts", "reference:infra"))
+    report["coverage"][-1]["evidence"] = "checked"
+    provider.complete_lens("coordinator", report)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert result.stdout.strip().endswith("blocked")
+    assert "Invalid or incomplete evidence for reference:infra" in result.stdout
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-coordinator-session-1",
+        ok=False,
+    )
+
+
+def identity_workspace(workspace_root: Path) -> tuple[Path, Path]:
+    root = Path(create_workspace(workspace_root)["path"])
+    for name, assumption in (
+        ("web", "Show the viewed profile in the future header."),
+        ("mobile", "Keep the caller session on future exit."),
+    ):
+        create_origin(workspace_root.parent, name, "main")
+        with (workspace_root.parent / "repos.toml").open("a") as stream:
+            stream.write(f'\n[repos."example/{name}"]\n')
+        flow(root, "agent", "workspace", "add", root.name, "--reference", f"example/{name}")
+        ui = root / name
+        (ui / "agent-flow.config").write_text('[documentation]\n"future.md"={role="reference",label="behavior"}')
+        (ui / "future.md").write_text(assumption)
+        tracked_contracts(ui)
+    target = draft_workspace_brief(root)
+    target.write_text(
+        target.read_text()
+        + "\nCheck infra current_user_id for private filters with caller 11 and viewed 22. Verify web/future.md and mobile/future.md assumptions."
+    )
+    infra = root / "infra"
+    (infra / "filters.py").write_text(
+        "from library import current_user_id\n\ndef owner(session):\n    return {11: 101, 22: 202}[current_user_id(session)]\n"
+    )
+    (infra / "test_filters.py").write_text(
+        "from filters import owner\n\ndef test_viewed_owner():\n    assert owner({'caller': 11, 'viewed': 22}) == 202\n"
+    )
+    (infra / "history.md").write_text("Retired daily metrics plan")
+    library = root / "library"
+    for member in (library, infra):
+        (member / "contract.yaml").write_text(filter_contract(bearer=member == infra))
+        (member / "agent-flow.config").write_text(
+            '[documentation]\n"contract.yaml"={role="reference",label="behavior",format="openapi"}'
+        )
+        tracked_contracts(member)
+    (library / "contract.yaml").write_text(filter_contract())
+    (library / "library.py").write_text("def current_user_id(session):\n    return session['caller']\n")
+    (root / "api" / "session.py").write_text("def identity():\n    return {'caller': 11, 'viewed': 22}\n")
+    return root, target
+
+
+def check_sibling_ownership(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-B", "-c", "from test_filters import test_viewed_owner; test_viewed_owner()"],
+        cwd=root / "infra",
+        env={**os.environ, "PYTHONPATH": str(root / "library")},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_scoped_workspace_assignments(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, target = identity_workspace(workspace_root)
+    incompatible = check_sibling_ownership(root)
+    assert incompatible.returncode and "AssertionError" in incompatible.stderr
+    monkeypatch.setenv("AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW", "test-review-model:high")
+    provider = StructuredReviewProvider(workspace_root.parent / "scoped")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    library_spec = "library/contract.yaml (repository)"
+    reference_spec = "infra/contract.yaml (repository)"
+    provider.complete_documentation(
+        evidence=inspection("documentation:library", "documentation:api", specs=(library_spec,))
+    )
+    provider.complete_lens(
+        "member-library",
+        dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", specs=(library_spec,))),
+    )
+    coordinated = dict(
+        COORDINATED,
+        **inspection(
+            "integration",
+            "acceptance",
+            "workbook and artifacts",
+            "reference:infra",
+            "reference:web",
+            "reference:mobile",
+            "web/future.md (repository)",
+            "mobile/future.md (repository)",
+            specs=(reference_spec,),
+        ),
+    )
+    for row in coordinated["coverage"]:
+        if row["obligation"].startswith("web/"):
+            row["evidence"] = "web/future.md requires viewed profile 22 in the header"
+        elif row["obligation"].startswith("mobile/"):
+            row["evidence"] = "mobile/future.md retains caller 11 on exit"
+        elif row["obligation"] == "reference:infra":
+            row["evidence"] = "infra/filters.py maps viewed auth ID 22 to local owner 202 per infra/test_filters.py"
+    provider.complete_lens(
+        "member-api",
+        dict(
+            WORKSPACE_READY,
+            report="API checked session.py caller 11, viewed 22. Check sibling infra/filters.py and infra/test_filters.py.",
+        ),
+    )
+    provider.complete_lens(
+        "coordinator",
+        dict(
+            coordinated,
+            readiness="needs work",
+            report="infra uses caller ID 11 for private filters, mapping to 101 instead of 202 in infra/test_filters.py",
+        ),
+    )
+    provider.await_lenses("member-library", "member-api")
+    log = workspace_root.parent / "review.log"
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(log))
+    assert result.stdout.strip().endswith("needs work")
+    assert result.stdout.count("Review agent ID:") == 1
+    assert "infra uses caller ID" in result.stdout
+    assert len(provider.calls.read_text().splitlines()) == 4
+    assert provider.peak_concurrency() == 2
+    assert not git(root / "infra", "status", "--porcelain")
+    local = (provider.directory / "prompt-member-library").read_text()
+    assert "contract.yaml" in local and "inherited security" in local and "tracking cycles" in local
+    assert "transitive references" in local and "consumers of shared changes" in local
+    assert "openapi-tools-cli" in local and "--no-resolve-refs" in local
+    assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
+    assert "read every listed document" not in local
+    coord = (provider.directory / "prompt-coordinator").read_text()
+    assert "API checked" in coord and "Source checked" in coord
+    for fact in (
+        "infra/filters.py",
+        "infra/test_filters.py",
+        "caller 11",
+        "viewed 22",
+        "web/future.md",
+        "mobile/future.md",
+    ):
+        assert fact in coord
+    assessments = json.loads(coord.split("Independent assessments: ", 1)[1].splitlines()[0])
+    for assignment in ("member library", "Documentation"):
+        (spec,) = assessments[assignment]["openapi"]
+        assert spec["obligation"] == library_spec
+        assert "GET /favorites" in spec["operations"]["finding"] and "GET /filters" in spec["operations"]["finding"]
+        assert "Inherited bearer token" in spec["security"]["finding"]
+        assert "Filter.visibility" in spec["components"]["finding"]
+        assert (
+            spec["references"]["finding"] == "#/components/schemas/Filter -> FilterVisibility.parent -> Filter (cycle)"
+        )
+        assert spec["method"] == "fallback" and "CLI unavailable" in spec["fallback_reason"]
+    assert "history.md" not in coord
+    assert (
+        "local owner 202" in log.read_text()
+        and "caller 11 on exit" in log.read_text()
+        and "viewed profile 22" in log.read_text()
+    )
+    assert "test-review-model" in (provider.directory / "args-member-api").read_text()
+    assert "test-review-model" in (provider.directory / "args-coordinator").read_text()
+    assert "gpt-6-luna" in (provider.directory / "documentation-args").read_text()
+    for name in ("infra", "web", "mobile"):
+        assert f"### {name} (reference)" in coord
+    for name in ("member library", "member api", "Coordinator", "Documentation"):
+        assert f"## {name}" in log.read_text()
+    (root / "library" / "library.py").write_text("def current_user_id(session):\n    return session['viewed']\n")
+    check_sibling_ownership(root).check_returncode()
+    provider.complete_lens("coordinator", coordinated)
+    ready = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert ready.stdout.strip().endswith("ready")
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+    )
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(root, *mark, "test-review-session", ok=False)
+    flow(root, *mark, "test-coordinator-session-2")
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+
+
+def fail_api_assignment(provider: StructuredReviewProvider, failure: str) -> None:
+    assessment = dict(WORKSPACE_READY, report="API evidence")
+    if failure == "malformed":
+        assessment.pop("inspection")
+    elif failure == "incomplete":
+        assessment["inspection"] = "incomplete"
+    elif failure in ("needs work", "blocked"):
+        assessment["readiness"] = failure
+    provider.complete_lens(
+        "member-api", assessment, returncode={"exit": 1, "timeout": 124, "interrupted": 130}.get(failure)
+    )
+    if failure == "missing-id":
+        for events in provider.directory.glob("events-member-api-*.jsonl"):
+            events.write_text(
+                "".join(line for line in events.read_text().splitlines(True) if "thread.started" not in line)
+            )
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["blocked", "needs work", "malformed", "incomplete", "exit", "timeout", "launch", "interrupted", "missing-id"],
+)
+def test_workspace_failed_rerun_invalidates_approval(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    if failure in ("blocked", "exit", "incomplete"):
+        (root / "api" / "new.md").write_text("# Changed")
+    provider = StructuredReviewProvider(workspace_root.parent / "rerun")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider, "documentation:api", "api/new.md (repository)")
+    review = ("agent", "review", "implementation", "--target", str(target))
+    if failure == "exit":
+        previous = target.read_bytes()
+        protected = flow(root, *review, "-o", str(target), ok=False)
+        assert "protected review input" in protected.stderr and target.read_bytes() == previous
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    flow(root, *review)
+    flow(root, *mark)
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+    if (root / "api" / "new.md").exists():
+        assert "new.md" in (provider.directory / "prompt-member-api").read_text()
+    receipt = Path(json.loads(flow(root, "agent", "paths").stdout)["gates"]).parent / "documentation-pass.json"
+    assert json.loads(receipt.read_text())["coordinated"]
+    fail_api_assignment(provider, failure)
+    with monkeypatch.context() as env:
+        if failure == "launch":
+            (provider.directory / "codex").unlink()
+            env.setenv(
+                "PATH", str(provider.directory) + ":/usr/bin:/bin:" + str(Path(shutil.which("agent-flow") or "").parent)
+            )
+        log = workspace_root.parent / "rerun.log"
+        result = flow(root, *review, "-o", str(log), ok=failure in ("needs work", "blocked", "incomplete"))
+    assert json.loads(receipt.read_text()) == {"required": True}
+    assert set((provider.directory / "providers").read_text().splitlines()) == {"codex"}
+    if failure == "launch":
+        transcript = log.read_text()
+        assert "member api" in transcript and "member library" in transcript and "Coordinator" in transcript
+        assert "command not found" in transcript and "documents" in transcript
+    elif result.returncode:
+        assert "member api" in result.stderr and "## member library" in log.read_text()
+        assert "Source checked" in log.read_text()
+    if not result.returncode:
+        assert result.stdout.strip().endswith("blocked" if failure == "incomplete" else failure)
+        assert "API evidence" in result.stdout
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(root, *mark, ok=False)
+    if failure == "needs work":
+        provider.complete_lens("member-api", WORKSPACE_READY)
+        flow(root, *review)
+        flow(root, *mark)
+        assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+
+
+def test_workspace_transcript_open_failure_prevents_launch(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "open-error")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(provider.directory), ok=False)
+    assert not provider.calls.exists()
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+@pytest.mark.parametrize("exit_status", [0, 7])
+def test_workspace_partial_transcript_drains_members(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, exit_status: int
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "write-error")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    provider.await_lenses("member-library", "member-api")
+    (provider.directory / "exit-status-member-api").write_text(str(exit_status))
+    log = workspace_root.parent / "partial.log"
+
+    class PartialLog(io.BytesIO):
+        def write(self, data):
+            if b"thread.started" in data:
+                super().write(data[: data.index(b"thread.started") + 14])
+                raise OSError("test disk full")
+            return super().write(data)
+
+        def close(self):
+            log.write_bytes(self.getvalue())
+            super().close()
+
+    monkeypatch.chdir(root)
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "review", "implementation", "--target", str(target), "-o", str(log)],
+        obj=CliAdapters(workspace_log_opener=lambda path: PartialLog()),
+    )
+    assert result.exit_code == 1
+    assert ("status 7" if exit_status else "test disk full") in result.stderr
+    assert "## member" in log.read_text() and log.read_text().endswith("thread.started")
+    for lens in ("member-api", "member-library"):
+        assert (provider.directory / f"finished-{lens}").exists()
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+def test_workspace_coordinator_target_drift(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "drift")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    provider.change_during_lens("coordinator", target, "Replaced objective")
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=False)
+    assert "Stale snapshot" in result.stderr
+    assert not (provider.directory / "documentation-prompt").exists()
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_unchanged_reference_contract_and_legacy_standard_have_assigned_coverage(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    target.write_text("Check the infra API contract for caller identity against the library.")
+    infra = root / "infra"
+    library = root / "library"
+    (infra / "identity.yaml").write_text("openapi: 3.1.0\npaths: {}")
+    (infra / "telemetry.yaml").write_text("openapi: 3.1.0\npaths: {/metrics: {}}")
+    (infra / "agent-flow.config").write_text(
+        '[documentation]\n"*.yaml"={role="reference",label="behavior",format="openapi"}'
+    )
+    (library / "rules.md").write_text("# General rules")
+    (library / "agent-flow.config").write_text('[canonical_docs.canonical]\npaths=["rules.md"]')
+    for member in (library, infra):
+        git(member, "add", ".")
+        git(member, "commit", "-m", "Existing guidance")
+        git(member, "update-ref", "refs/remotes/origin/main", "HEAD")
+        assert not git(member, "status", "--porcelain")
+    provider = StructuredReviewProvider(workspace_root.parent / "unchanged")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    provider.complete_lens(
+        "member-library",
+        dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", "library/rules.md (repository)")),
+    )
+    provider.complete_lens("coordinator", dict(COORDINATED, report="Missing identity response schema"))
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert result.stdout.strip().endswith("blocked")
+    assert not (provider.directory / "documentation-prompt").exists()
+    assert (provider.directory / "prompt-member-api").exists()
+    coordinator = (provider.directory / "prompt-coordinator").read_text()
+    local = (provider.directory / "prompt-member-library").read_text()
+    assert "rules.md" in local and '"coverage": "full"' in local
+    assert "identity.yaml" in coordinator and "openapi-tools-cli" in coordinator
+    assert "Missing OpenAPI inspection" in result.stdout
+    assert "Missing evidence for infra/identity.yaml" in result.stdout
+    assert "telemetry.yaml" not in coordinator and "telemetry.yaml" not in result.stdout
+
+    assert "openapi-tools-cli" not in local
+
+
+def test_workspace_preview_distinguishes_candidates_from_assignments(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    preview = flow(root, "agent", "prompt", "review").stdout
+    assert "unassigned preview" in preview
+    assert "read every listed document" not in preview
+
+
+def test_explicit_target_and_consolidated_conflict_override_active_work(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    brief = public_api_workspace_brief(root)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    active = Path(json.loads(flow(root, "agent", "current").stdout)["brief_path"])
+    target = active.with_name("objective.md")
+    target.write_text("Check compatibility for a separate ad hoc request.")
+    provider = StructuredReviewProvider(workspace_root.parent / "conflict")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    conflict = "Existing contract blocks private filter isolation"
+    workspace_provider(provider, report=conflict, readiness="needs work")
+    provider.complete_lens(
+        "coordinator",
+        dict(COORDINATED, report=conflict + "\nAdvisory: unrelated historical plan", readiness="needs work"),
+    )
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    for role in ("member-api", "member-library", "coordinator"):
+        prompt = (provider.directory / f"prompt-{role}").read_text()
+        assert str(target) in prompt and str(active) not in prompt
+    coordinator = (provider.directory / "prompt-coordinator").read_text()
+    assert "Deduplicate" in coordinator and "advisory" in coordinator
+    assert coordinator.count(conflict) == 2
+    assert result.stdout.count(conflict) == 1 and "Advisory" in result.stdout
+    assert result.stdout.strip().endswith("needs work")
+
+
+@pytest.mark.parametrize("drift", ["reference", "target", "configuration"])
+def test_workspace_ready_receipt_rejects_later_drift(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, drift: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    config = root / "library" / "agent-flow.config"
+    config.write_text("")
+    provider = StructuredReviewProvider(workspace_root.parent / "after-ready")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    if drift == "configuration":
+        (root / "api" / "new.md").write_text("# Changed")
+    workspace_provider(provider, "documentation:api", "api/new.md (repository)")
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert (provider.directory / "documentation-prompt").exists() == (drift == "configuration")
+    assert result.stdout.strip().endswith("ready")
+    changed = {"reference": root / "infra" / "tracked", "target": target, "configuration": config}[drift]
+    changed.write_text(changed.read_text() + "\n# Changed after approval")
+    failed = flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    assert "stale combined verdict" in failed.stderr
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_inferred_workspace_review_requires_a_recordable_target_for_signoff(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    provider = StructuredReviewProvider(workspace_root.parent / "inferred")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    result = flow(root, "agent", "review", "implementation")
+    assert "Infer the objective" in (provider.directory / "prompt-coordinator").read_text()
+    assert result.stdout.strip().endswith("blocked") and "--target" in result.stdout
+    target = draft_workspace_brief(root)
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+def test_review_reloads_member_scope_after_lock(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_flow.storage import local_lock
+
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    member = root / "library"
+    (member / "spec.yaml").write_text("openapi: 3.1.0")
+    config = member / "agent-flow.config"
+    config.write_text('[documentation]\n"spec.yaml"={role="reference"}')
+    provider = StructuredReviewProvider(workspace_root.parent / "reloaded")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    monkeypatch.chdir(root)
+    workspace_provider(provider)
+
+    def change_before_lock(path):
+        config.write_text('[documentation]\n"spec.yaml"={role="reference",format="openapi"}')
+        return local_lock(path)
+
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "review", "implementation", "--target", str(target)],
+        obj=CliAdapters(acquire_lock=change_before_lock),
+    )
+    assert result.exit_code == 0, result.output
+    assert "openapi-tools-cli" in (provider.directory / "prompt-member-library").read_text()
+
+
+def test_workspace_refuses_complete_without_coverage(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "empty-coverage")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"inspection": "complete", "readiness": "ready", "report": "Source checked"})
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=False)
+    assert "member library" in result.stderr and "missing" in result.stderr
+
+
+def test_unlabeled_standard_read_in_full_without_granting_authority(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    (root / "api" / "rules.md").write_text("Standards")
+    (root / "api" / "agent-flow.config").write_text('[documentation]\n"rules.md"={role="standard"}')
+    provider = StructuredReviewProvider(workspace_root.parent / "standard")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    flow(root, "agent", "review", "implementation", "--target", str(target))
+    local = (provider.directory / "prompt-member-api").read_text()
+    assert '"coverage": "full"' in local and '"label": null' in local
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [
+        "absent reference",
+        "placeholders",
+        "duplicate",
+        "security",
+        "components",
+        "operations",
+        "references",
+        "reference-gap",
+        "limitations",
+        "fallback",
+        "unresolved",
+    ],
+)
+def test_claimed_complete_inspection_requires_specific_evidence(gap: str) -> None:
+    from agent_flow.workspace_coverage import Requirements
+
+    spec = "infra/identity.yaml (repository)"
+    required = Requirements(["reference:infra", spec], [spec])
+    evidence = inspection("reference:infra", specs=(spec,))
+    assert not required.gaps(evidence)
+    if gap == "absent reference":
+        evidence["coverage"].pop(0)
+    elif gap == "placeholders":
+        for field in ("operations", "security", "components", "references"):
+            evidence["openapi"][0][field] = "checked"
+    elif gap == "duplicate":
+        evidence["coverage"].append(evidence["coverage"][0])
+    elif gap == "reference-gap":
+        evidence["openapi"][0]["unresolved_required_references"] = ["#/components/schemas/User"]
+    elif gap == "limitations":
+        evidence["openapi"][0]["limitations"] = "Cannot inspect inherited security"
+    elif gap == "unresolved":
+        evidence["coverage"][1]["status"] = "gap"
+    elif gap == "fallback":
+        evidence["openapi"][0]["fallback_reason"] = " "
+    else:
+        evidence["openapi"][0][gap]["finding"] = " "
+    assert required.gaps(evidence)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"finding": "checked"},
+        {"pointers": []},
+        {"pointers": ["checked"]},
+        {"not_applicable_reason": "No security defined"},
+    ],
+)
+def test_spec_category_requires_specific_evidence(invalid: dict) -> None:
+    from agent_flow.workspace_coverage import Requirements
+
+    spec = "api/spec.yaml (repository)"
+    required = Requirements([spec], [spec])
+    evidence = inspection(specs=(spec,))
+    evidence["openapi"][0]["security"].update(invalid)
+    assert required.gaps(evidence)
+
+
+def test_non_applicable_spec_category_requires_an_explanation() -> None:
+    from agent_flow.workspace_coverage import Requirements
+
+    spec = "api/spec.yaml (repository)"
+    required = Requirements([spec], [spec])
+    evidence = inspection(specs=(spec,))
+    security = evidence["openapi"][0]["security"]
+    security.update(
+        finding="", pointers=["#/paths/~1filters/get"], not_applicable_reason="Operation declares no authentication"
+    )
+    assert not required.gaps(evidence)
+    security["not_applicable_reason"] = "checked"
+    assert required.gaps(evidence)
+
+
+@pytest.mark.parametrize("placeholder", [False, True])
+def test_incomplete_openapi_evidence_vetoes_an_otherwise_complete_review(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, placeholder: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    (root / "api" / "spec.yaml").write_text(filter_contract(missing_owner=not placeholder))
+    (root / "api" / "agent-flow.config").write_text(
+        '[documentation]\n"spec.yaml"={role="reference",label="behavior",format="openapi"}'
+    )
+    provider = StructuredReviewProvider(workspace_root.parent / "unresolved")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    specs = ("api/spec.yaml (repository)",)
+    provider.complete_documentation(evidence=inspection("documentation:api", specs=specs))
+    local = dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", specs=specs))
+    if placeholder:
+        for field in ("operations", "security", "components", "references"):
+            local["openapi"][0][field] = "checked"
+    else:
+        local["openapi"][0].update(
+            method="cli",
+            fallback_reason="",
+            unresolved_required_references=["#/components/schemas/User"],
+            limitations="Unresolved required $ref #/components/schemas/User",
+        )
+    provider.complete_lens("member-api", local)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=not placeholder)
+    if placeholder:
+        assert "member api" in result.stderr and "openapi" in result.stderr
+    else:
+        assert result.stdout.strip().endswith("blocked") and "OpenAPI inspection" in result.stdout
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+def test_repository_behavior_label_alone_does_not_assign_unrelated_features(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    target.write_text("Check identity behavior in api, including identity.md")
+    api = root / "api"
+    (api / "agent-flow.config").write_text('[documentation]\n"*.md"={role="reference",label="behavior"}')
+    (api / "identity.md").write_text("Identity uses the authenticated subject.")
+    (api / "telemetry.md").write_text("Metrics export schedule.")
+    git(api, "add", ".")
+    git(api, "commit", "-m", "Existing references")
+    git(api, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    (api / "identity.py").write_text("def identity(): return 42")
+    provider = StructuredReviewProvider(workspace_root.parent / "relevance")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider, "documentation:api", "api/identity.md (repository)")
+    provider.complete_lens(
+        "member-api",
+        dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", "api/identity.md (repository)")),
+    )
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    for role in ("prompt-member-api", "documentation-prompt"):
+        prompt = (provider.directory / role).read_text()
+        assert "identity.md" in prompt and "telemetry.md" not in prompt
+    assert result.stdout.strip().endswith("ready")
+
+
+@pytest.mark.parametrize("dependency", ["objective", "consumer"])
+def test_reference_impact_needs_contract_evidence_or_a_reason_it_does_not_apply(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, dependency: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    target.write_text("Verify infra relies on current_user_id() for filter ownership.")
+    infra = root / "infra"
+    (infra / "agent-flow.config").write_text('[canonical_docs.contracts]\npaths=["identity.md","telemetry.md"]')
+    (infra / "identity.md").write_text("Private filter ownership uses current_user_id()")
+    (infra / "telemetry.md").write_text("Daily metric aggregation")
+    if dependency == "consumer":
+        target.write_text("Check sibling compatibility after library changes.")
+        (infra / "filters.py").write_text("from library import current_user_id\nowner = current_user_id()\n")
+    git(infra, "add", ".")
+    git(infra, "commit", "-m", "Existing consumer contracts")
+    git(infra, "update-ref", "refs/remotes/origin/main", "HEAD")
+    provider = StructuredReviewProvider(workspace_root.parent / "reference")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    review = ("agent", "review", "implementation", "--target", str(target))
+    result = flow(root, *review)
+    prompt = (provider.directory / "prompt-coordinator").read_text()
+    assert "identity.md" in prompt and "telemetry.md" in prompt
+    assert "Missing evidence for infra/telemetry.md" in result.stdout
+    assert "Missing evidence for infra/identity.md" in result.stdout and result.stdout.strip().endswith("blocked")
+    evidence = inspection(
+        "integration",
+        "acceptance",
+        "workbook and artifacts",
+        "reference:infra",
+        "infra/telemetry.md (repository)",
+        "infra/identity.md (repository)",
+    )
+    evidence["coverage"][-2]["evidence"] = "infra/telemetry.md only covers aggregation, independent of owner selection."
+    evidence["coverage"][-1]["evidence"] = "infra/identity.md confirms current_user_id() is the filter owner."
+    provider.complete_lens("coordinator", dict(COORDINATED, **evidence))
+    assert flow(root, *review).stdout.strip().endswith("ready")
+
+
+def test_workspace_missing_base_blocks_even_complete_documentation(
+    workspace_root: Path, operator: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    library = root / "library"
+    (library / "guide.md").write_text("New behavior")
+    git(library, "add", "guide.md")
+    git(library, "commit", "-m", "Document behavior")
+    write_catalog(
+        operator,
+        '[repos."example/library"]\ntrunk="unavailable"\n[repos."example/api"]\ntrunk="develop"\n[repos."example/infra"]\n',
+    )
+    provider = StructuredReviewProvider(workspace_root.parent / "missing-base")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider, "documentation:library", "library/guide.md (repository)")
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert "origin/unavailable" in (provider.directory / "documentation-prompt").read_text()
+    assert "origin/unavailable" in result.stdout and result.stdout.strip().endswith("blocked")
+    assert "Missing evidence" not in result.stdout
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_workspace_requires_standing_canonical_guide(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    library = root / "library"
+    (library / "agent-flow.config").write_text('[documentation]\n"procedures.md"={role="guide",label="canonical"}')
+    (library / "procedures.md").write_text("Preserve compatibility throughout.")
+    tracked_contracts(library)
+    (library / "auth.py").write_text("active = True")
+    provider = StructuredReviewProvider(workspace_root.parent / "canonical")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    local = (provider.directory / "prompt-member-library").read_text()
+    assert "procedures.md" in local and '"coverage": "full"' in local
+    assert "Missing evidence for library/procedures.md" in result.stdout and result.stdout.strip().endswith("blocked")
+
+
+def test_required_context_spec_gets_inspection_instructions(
+    workspace_root: Path, operator: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_catalog(
+        operator, '[repos."example/library"]\n[repos."example/api"]\ntrunk="develop"\n[repos."example/infra"]\n'
+    )
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    target.write_text("Check sibling compatibility.")
+    infra = root / "infra"
+    (infra / "agent-flow.config").write_text('[documentation]\n"policy.yaml"={role="standard",format="openapi"}')
+    (infra / "policy.yaml").write_text(filter_contract())
+    tracked_contracts(infra)
+    provider = StructuredReviewProvider(workspace_root.parent / "context-spec")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target))
+    prompt = (provider.directory / "prompt-coordinator").read_text()
+    assert "Missing OpenAPI inspection for infra/policy.yaml" in result.stdout
+    assert '"coverage": "context"' in prompt and "openapi-tools-cli" in prompt
+    assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
+
+
+def test_missing_workspace_prompt_revokes_existing_approval(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "missing-prompt")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    log = workspace_root.parent / "rerun-prompt.log"
+    review = ("agent", "review", "implementation", "--target", str(target), "-o", str(log))
+    flow(root, *review)
+    assert "test-review-session" in log.read_text()
+    launches = provider.calls.read_text()
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    flow(root, *mark)
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+    package = workspace_root.parent / "incomplete" / "agent_flow"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "agent_flow",
+        package,
+        ignore=shutil.ignore_patterns("__pycache__", "workspace-review.md.j2"),
+    )
+    monkeypatch.setenv("PYTHONPATH", str(package.parent))
+    result = flow(root, *review, ok=False)
+    assert "workspace-review.md.j2" in result.stderr
+    transcript = log.read_text()
+    assert "test-review-session" not in transcript
+    assert "workspace-review.md.j2" in transcript and "member library" in transcript
+    assert provider.calls.read_text() == launches
+    assert "Review agent ID:" not in result.stdout
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(root, *mark, ok=False)
+
+
+def test_coordinator_can_expand_to_registered_contracts_with_complete_evidence(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    target.write_text("Check sibling compatibility.")
+    library = root / "library"
+    (library / "agent-flow.config").write_text(
+        '[documentation]\n"routes.yaml"={role="reference",format="openapi"}\n"data.md"={role="reference"}'
+    )
+    (library / "routes.yaml").write_text(filter_contract())
+    (library / "data.md").write_text("Visibility is inherited from the parent.")
+    tracked_contracts(library)
+    provider = StructuredReviewProvider(workspace_root.parent / "expansion")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    spec = "library/routes.yaml (repository)"
+    evidence = inspection(
+        "integration",
+        "acceptance",
+        "workbook and artifacts",
+        "reference:infra",
+        "library/data.md (repository)",
+        specs=(spec,),
+    )
+    provider.complete_lens("coordinator", dict(COORDINATED, coverage=evidence["coverage"], openapi=[]))
+    review = ("agent", "review", "implementation", "--target", str(target))
+    result = flow(root, *review)
+    assert (
+        result.stdout.strip().endswith("blocked")
+        and "Missing OpenAPI inspection for library/routes.yaml" in result.stdout
+    )
+    assert "routes.yaml" not in (provider.directory / "prompt-member-library").read_text()
+    coordinator = (provider.directory / "prompt-coordinator").read_text()
+    assert "openapi-tools-cli" in coordinator and "--no-resolve-refs" in coordinator
+    assert "runtime rules permit" in coordinator and "fallback_reason" in coordinator
+    assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
+    provider.complete_lens("coordinator", dict(COORDINATED, **evidence))
+    assert flow(root, *review).stdout.strip().endswith("ready")
+
+
+def test_expanded_evidence_cannot_replace_assignments_or_bypass_inspection() -> None:
+    from agent_flow.workspace_coverage import Requirements
+
+    required = Requirements(["integration"])
+    required.allow_expansions(
+        "infra",
+        [
+            {"status": "mapped", "path": "routes.yaml", "scope": "component:api", "format": "openapi"},
+            {"status": "excluded", "path": "retired.md"},
+        ],
+    )
+    key = "infra/routes.yaml (component:api)"
+    assert not required.gaps(inspection("integration", specs=(key,)))
+    assert required.gaps(inspection(specs=(key,)))
+    incomplete = inspection("integration", specs=(key,))
+    incomplete["openapi"][0]["unresolved_required_references"] = ["#/components/schemas/User"]
+    assert required.gaps(incomplete)
+    for invalid in (
+        "infra/retired.md (repository)",
+        "infra/routes.yaml (repository)",
+        "other/routes.yaml (component:api)",
+    ):
+        assert required.gaps(inspection("integration", invalid))
+
+
+@pytest.mark.parametrize("destination", ["direct", "root-alias", "component-alias", "legacy-alias"])
+def test_workspace_log_rejects_member_guidance_before_launch(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, destination: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    directory = root / "infra"
+    if destination == "component-alias":
+        directory = root / "library" / "src"
+        directory.mkdir()
+        (directory.parent / "agent-flow.config").write_text('[components.lib]\npath="src"\nflavor="python-lib"\n')
+    instructions = directory / "AGENTS.md"
+    if destination == "legacy-alias":
+        instructions = directory / "procedures.md"
+        (directory / "agent-flow.config").write_text('[canonical_docs.policy]\npaths=["procedures.md"]\n')
+    original = b"Check the sibling contract before approval.\n"
+    instructions.write_bytes(original)
+    tracked_contracts(root / "library" if destination == "component-alias" else root / "infra")
+    output = instructions
+    if destination != "direct":
+        output = workspace_root.parent / "alias.log"
+        output.hardlink_to(instructions)
+    provider = StructuredReviewProvider(workspace_root.parent / "instruction-protection")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(output), ok=False)
+    assert instructions.read_bytes() == original
+    assert ("outside the source checkout" if destination == "direct" else "protected review input") in result.stderr
+    assert not provider.calls.exists()
+
+
+def test_stealth_workspace_review_keeps_logs_and_receipts_outside_checkouts(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    api = root / "api"
+    git(api, "remote", "set-url", "origin", "https://github.com/example/api.git")
+    flow(api, "--mode", "stealth", "init", "--no-agent", "--flavor", "web-app")
+    config = Path(json.loads(flow(api, "agent", "--mode", "stealth", "paths").stdout)["config"])
+    target = draft_workspace_brief(root)
+    work = workspace_root.parent / "personal-work"
+    assert config.is_relative_to(work) and target.is_relative_to(work)
+    paths = json.loads(flow(root, "agent", "paths").stdout)
+    receipt = Path(paths["gates"]).parent / "documentation-pass.json"
+    assert receipt.is_relative_to(Path(os.environ["AGENT_FLOW_STATE_HOME"]))
+    provider = StructuredReviewProvider(workspace_root.parent / "stealth-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    review = ("agent", "review", "implementation", "--target", str(target), "-o")
+    mark = (
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    ready = work / "ready.log"
+    assert flow(root, *review, str(ready)).stdout.strip().endswith("ready")
+    assert str(config) in (provider.directory / "prompt-member-api").read_text()
+    assert "## Coordinator" in ready.read_text()
+    assert json.loads(receipt.read_text())["coordinated"]
+    flow(root, *mark)
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+    fail_api_assignment(provider, "exit")
+    failed = work / "failed.log"
+    flow(root, *review, str(failed), ok=False)
+    assert "member api failed" in failed.read_text()
+    assert json.loads(receipt.read_text()) == {"required": True}
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(root, *mark, ok=False)
+    for name in ("library", "api", "infra"):
+        assert not git(root / name, "status", "--porcelain", "--ignored")
+
+
+def configure_workspace_reviewer(
+    member: Path, provider: str, model: str = "test-claude", extra: str = "--test-extra"
+) -> None:
+    (member / "agent-flow.config").write_text(f"""
+[review]
+provider="{provider}"
+[review.claude]
+model="{model}"
+effort="high"
+[adapters.claude]
+command="test-claude-cli"
+args=[{json.dumps(extra)}]
+""")
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_workspace_selected_provider_reaches_all_assignments(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, override: bool
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    configure_workspace_reviewer(root / "library", "claude")
+    configure_workspace_reviewer(root / "api", "codex" if override else "claude")
+    configure_workspace_reviewer(root / "infra", "codex", "test-ignored")
+    (root / "api" / "new.md").write_text("New behavior")
+    provider = StructuredReviewProvider(workspace_root.parent / "selection")
+    (provider.directory / "claude").rename(provider.directory / "test-claude-cli")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete(COORDINATED, provider="claude")
+    for lens in ("member-library", "member-api"):
+        provider.complete_lens(lens, WORKSPACE_READY, provider="claude")
+    provider.complete_documentation(
+        provider="claude", evidence=inspection("documentation:api", "api/new.md (repository)")
+    )
+    review = ("agent", "review", "implementation", "--target", str(target))
+    result = flow(root, *review, *(("--agent", "claude") if override else ()))
+    assert result.stdout.strip().endswith("ready")
+    for name in ("args-member-library", "args-member-api", "args-coordinator", "documentation-args"):
+        args = (provider.directory / name).read_text().splitlines()
+        assert args[args.index("--model") + 1] == "test-claude"
+        assert args[args.index("--effort") + 1] == "high"
+        assert "--test-extra" in args
+    owner = flow(root, "agent", "prompt", "implement").stdout
+    assert "Use the coordinator ID" in owner and "each changed member" in owner
+    assert "overrides it for the entire run" in owner
+    assert "Codex member reviewers and the coordinator use the implementation model and reasoning effort" in owner
+    assert "Codex documentation reviewer uses the dedicated Luna model and reasoning effort" in owner
+    assert "Claude uses its configured review model and effort for all assignments" in owner
+
+
+@pytest.mark.parametrize("provider,model", [("codex", "test-claude"), ("claude", "test-other")])
+def test_workspace_conflicting_review_settings_prevent_launch(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, provider: str, model: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    configure_workspace_reviewer(root / "library", "claude")
+    configure_workspace_reviewer(root / "api", provider, model)
+    fake = StructuredReviewProvider(workspace_root.parent / "conflict")
+    monkeypatch.setenv("PATH", str(fake.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(fake)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=False)
+    assert "Conflicting workspace review" in result.stderr and "library" in result.stderr and "api" in result.stderr
+    assert not fake.calls.exists()
+
+
+def member_with_scoped_checklists(member: Path) -> None:
+    (member / "src").mkdir()
+    (member / "rules.md").write_text("# Test rules\n## General\nCheck boundaries.\n## Library\nCheck ownership.\n")
+    (member / "agent-flow.config").write_text("""
+[test_review]
+checklist_path="rules.md"
+checklist_section="General"
+[components.lib]
+path="src"
+flavor="python-lib"
+[components.lib.test_review]
+checklist_path="rules.md"
+checklist_section="Library"
+""")
+    tracked_contracts(member)
+    (member / "src/test_owner.py").write_text(
+        "from owner import owner\n\ndef test_owner():\n    assert owner(22) == 202\n"
+    )
+    (member / "src/owner.py").write_text("def owner(viewed):\n    return {22: 202}[viewed]\n")
+
+
+def test_workspace_requires_each_checklist_application_even_when_paths_match(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    member_with_scoped_checklists(root / "library")
+    provider = StructuredReviewProvider(workspace_root.parent / "checklists")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    pages = ("library/rules.md (repository)", "library/rules.md (component:lib)")
+    workspace_provider(provider, "documentation:library", *pages)
+    review = ("agent", "review", "implementation", "--target", str(target))
+    generic = flow(root, *review)
+    assert generic.stdout.strip().endswith("blocked")
+    assert all(f"Missing evidence for {page}" in generic.stdout for page in pages)
+    obligations = ("implementation", "tests", "contracts", *pages)
+    provider.complete_lens("member-library", dict(WORKSPACE_READY, **inspection(*obligations)))
+    read_only = flow(root, *review)
+    assert read_only.stdout.strip().endswith("blocked")
+    checklist = (
+        "checklist:library/rules.md (repository) #General",
+        "checklist:library/rules.md (component:lib) #Library",
+    )
+    assert all(f"Missing evidence for {key}" in read_only.stdout for key in checklist)
+    prompt = (provider.directory / "prompt-member-library").read_text()
+    assert all(key in prompt for key in checklist)
+    assert "checklist:library" not in (provider.directory / "prompt-member-api").read_text()
+    evidence = inspection(*obligations, *checklist)
+    evidence["coverage"][-2]["evidence"] = "src/test_owner.py exercises the real ownership boundary."
+    evidence["coverage"][-1]["evidence"] = "test_owner verifies viewed ID 22 resolves to owner 202."
+    provider.complete_lens("member-library", dict(WORKSPACE_READY, **evidence))
+    assert flow(root, *review).stdout.strip().endswith("ready")
+
+
+def test_workspace_reports_all_concurrent_failures_without_signoff(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "concurrent-failures")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    provider.await_lenses("member-library", "member-api")
+    provider.complete_lens("member-library", WORKSPACE_READY, returncode=7)
+    provider.complete_lens("member-api", WORKSPACE_READY, returncode=9)
+    log = workspace_root.parent / "failures.log"
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(log), ok=False)
+    assert provider.peak_concurrency() == 2
+    assert provider.lens_launches("coordinator") == 0
+    receipt = Path(json.loads(flow(root, "agent", "paths").stdout)["gates"]).parent / "documentation-pass.json"
+    assert json.loads(receipt.read_text()) == {"required": True}
+    for scope, code in (("library", 7), ("api", 9)):
+        message = f"member {scope} failed: configured reviewer exited with status {code}"
+        assert message in log.read_text() and message in result.stderr
+
+
+def test_workspace_timeout_reaps_stalled_provider_and_revokes_approval(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    mark_ready(root, "implementation-review", target)
+    provider = StructuredReviewProvider(workspace_root.parent / "stalled")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    (provider.directory / "stall-member-api").touch()
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS", "2")
+    log = workspace_root.parent / "stall.log"
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(log), ok=False)
+    assert "member api failed: provider timed out" in result.stderr
+    assert "member api failed: provider timed out" in log.read_text()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((provider.directory / "pid-member-api").read_text()), 0)
+    assert provider.lens_launches("coordinator") == 0
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_interrupt_cancels_running_and_queued_workspace_reviews(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    (root / "api" / "new.md").write_text("# Changed")
+    initial = StructuredReviewProvider(workspace_root.parent / "initial-ready")
+    workspace_provider(initial, "documentation:api", "api/new.md (repository)")
+    with monkeypatch.context() as env:
+        env.setenv("PATH", str(initial.directory) + os.pathsep + os.environ["PATH"])
+        flow(root, "agent", "review", "implementation", "--target", str(target))
+        flow(
+            root,
+            "agent",
+            "gate",
+            "mark-clean",
+            "--gate",
+            "implementation-review",
+            "--target",
+            str(target),
+            "--review-agent-id",
+            "test-review-session",
+        )
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
+    provider = StructuredReviewProvider(workspace_root.parent / "interrupt")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    pipes = [provider.directory / f"pause-member-{name}" for name in ("library", "api")]
+    for pipe in pipes:
+        os.mkfifo(pipe)
+    log = workspace_root.parent / "interrupt.log"
+    with (
+        pipes[0].open("r+b", buffering=0) as first,
+        pipes[1].open("r+b", buffering=0) as second,
+        subprocess.Popen(
+            ["agent-flow", "agent", "review", "implementation", "--target", str(target), "-o", str(log)],
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process,
+    ):
+        children = []
+        for pipe in (first, second):
+            assert select.select([pipe], [], [], 20)[0]
+            children.append(int(pipe.readline()))
+        process.send_signal(signal.SIGINT)
+        stdout, _ = process.communicate(timeout=4)
+        assert process.returncode and "Review agent ID:" not in stdout
+    for pid in children:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    assert provider.lens_launches("coordinator") == 0
+    assert not (provider.directory / "documentation-prompt").exists()
+    assert "interrupted" in log.read_text()
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--continue",
+        "-c",
+        "--resume=test-session",
+        "-rtest-session",
+        "--from-pr",
+        "--fork-session",
+        "--session-id",
+        "--teleport",
+    ],
+)
+def test_workspace_refuses_claude_session_reuse_before_launch(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    configure_workspace_reviewer(root / "library", "claude", extra=option)
+    provider = StructuredReviewProvider(workspace_root.parent / "continuation")
+    (provider.directory / "claude").rename(provider.directory / "test-claude-cli")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=False)
+    assert not provider.calls.exists()
+    assert "conflicts with the review invocation" in result.stderr
+
+
+def workspace_review_inputs(root: Path) -> dict[str, Path]:
+    brief = public_api_workspace_brief(root)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    paths = json.loads(flow(root, "agent", "paths").stdout)
+    current = Path(paths["current"])
+    artifact = current / "proof.txt"
+    artifact.write_text("Test evidence")
+    flow(root, "agent", "artifacts", "add", str(artifact), "--kind", "text", "--name", "proof")
+    state = Path(os.environ["AGENT_FLOW_STATE_HOME"])
+    return {
+        "record": Path(paths["config"]),
+        "clones": next(state.rglob("clones.json")),
+        "binding": next(state.rglob("binding.json")),
+        "execution": current / "execution.json",
+        "workbook": current / "WORKBOOK.md",
+        "registry": Path(paths["artifacts_registry"]),
+        "artifact": artifact,
+    }
+
+
+@pytest.mark.parametrize(
+    "destination", ["record", "clones", "binding", "execution", "workbook", "registry", "artifact"]
+)
+def test_workspace_log_preserves_external_review_inputs(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, destination: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    source = workspace_review_inputs(root)[destination]
+    previous = source.read_bytes()
+    alias = workspace_root.parent / "alias.log"
+    alias.hardlink_to(source)
+    provider = StructuredReviewProvider(workspace_root.parent / "protection")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    for output in (alias, source):
+        result = flow(root, "agent", "review", "implementation", "-o", str(output), ok=False)
+        assert "protected review input" in result.stderr
+        assert source.read_bytes() == previous and not provider.calls.exists()
+
+
+@pytest.mark.parametrize("member,name", [("library", "owner.py"), ("infra", "test_owner.py")])
+def test_review_output_preserves_source_and_test_aliases(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, member: str, name: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    source = root / member / name
+    original = b"def owner():\n    return 42\n"
+    source.write_bytes(original)
+    if member == "infra":
+        tracked_contracts(root / member)
+    alias = workspace_root.parent / "review.log"
+    alias.hardlink_to(source)
+    provider = StructuredReviewProvider(workspace_root.parent / "protected-code")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    for output in (source, alias):
+        result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(output), ok=False)
+        assert source.read_bytes() == original and not provider.calls.exists()
+        assert "outside the source checkout" in result.stderr or "hard-linked" in result.stderr
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "bad", "9999999999999999999999999"])
+def test_invalid_workspace_deadline_prevents_provider_launch(
+    workspace_root: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "invalid-deadline")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    workspace_provider(provider)
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS", value)
+    result = flow(root, "agent", "review", "implementation", "--target", str(target), ok=False)
+    assert "AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS" in result.stderr
+    assert not provider.calls.exists()
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"

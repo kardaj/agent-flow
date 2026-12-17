@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Protocol
@@ -119,6 +122,47 @@ def structured_output_args(adapter: str, schema: dict[str, Any], directory: Path
     return ["--json-schema", json.dumps(schema)]
 
 
+@contextmanager
+def _deadline(process: subprocess.Popen[bytes], invocation: AgentCliInvocation) -> Iterator[None]:
+    """Keep the deadline active while the caller drains pipes and reaps the child."""
+    seconds = invocation.timeout_seconds
+    if seconds is None:
+        yield
+        return
+    expired = threading.Event()
+
+    def stop() -> None:
+        try:
+            # Descendants can hold the output pipes open after the provider exits.
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except ProcessLookupError:
+            pass
+
+    def expire() -> None:
+        expired.set()
+        stop()
+
+    timer = threading.Timer(seconds, expire)
+    timer.start()
+    try:
+        if invocation.cancellation:
+            with invocation.cancellation.track(stop):
+                yield
+        else:
+            yield
+    except KeyboardInterrupt:
+        stop()
+        raise
+    finally:
+        timer.cancel()
+        timer.join()
+    if expired.is_set():
+        raise TimeoutError(f"provider timed out after {seconds} seconds")
+
+
 class SubprocessStructuredReviewAdapter:
     """Drain both streams without exposing exploration output by default."""
 
@@ -141,7 +185,7 @@ class SubprocessStructuredReviewAdapter:
             args = [*invocation.args, *structured_output_args(invocation.adapter, schema, Path(directory))]
             invocation = replace(invocation, args=args)
             log = self._log_opener(invocation.output_path, append) if invocation.output_path is not None else None
-            sink = _Transcript(log, verbose, prefix)
+            sink = _Transcript(log, verbose, prefix, invocation.on_output)
             try:
                 return self._run(invocation, sink, environment)
             finally:
@@ -150,14 +194,18 @@ class SubprocessStructuredReviewAdapter:
     def _run(self, invocation: AgentCliInvocation, sink: _Transcript, env: dict[str, str]) -> StructuredReviewResult:
         events = ReviewEvents(invocation.adapter)
         try:
-            with subprocess.Popen(
-                invocation.command_line(),
-                cwd=invocation.cwd,
-                env=env,
-                stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            ) as process:
+            with (
+                subprocess.Popen(
+                    invocation.command_line(),
+                    cwd=invocation.cwd,
+                    env=env,
+                    stdin=subprocess.PIPE if invocation.prompt_via_stdin else None,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=invocation.timeout_seconds is not None and os.name == "posix",
+                ) as process,
+                _deadline(process, invocation),
+            ):
                 assert process.stdout is not None and process.stderr is not None
 
                 def drain_stderr() -> None:
@@ -192,7 +240,14 @@ class _Transcript:
     """The complete transcript goes to the log unchanged; verbose output goes to stderr, line by line with a prefix
     when one is given."""
 
-    def __init__(self, log: BinaryIO | None, verbose: bool, prefix: str | None = None) -> None:
+    def __init__(
+        self,
+        log: BinaryIO | None,
+        verbose: bool,
+        prefix: str | None = None,
+        on_output: Callable[[bytes], None] | None = None,
+    ) -> None:
+        self.on_output = on_output
         self.log = log
         self.verbose = verbose
         self.prefix = prefix.encode() if prefix else b""
@@ -212,6 +267,8 @@ class _Transcript:
 
     def write(self, chunk: bytes, stream: str = "stdout") -> None:
         with self.lock:
+            if self.on_output:
+                self.on_output(chunk)
             if self.verbose:
                 self._echo(chunk, stream)
             if self.log is not None and self.error is None:
