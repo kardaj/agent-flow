@@ -2,10 +2,10 @@
 id: 0044-recursive-workspace-clones-agent-catch-up-and-publish-prs
 sequence: 44
 slug: recursive-workspace-clones-agent-catch-up-and-publish-prs
-status: todo
+status: done
 created_at: 2026-12-15T16:17:45+01:00
 started_at: 2026-12-15T16:35:53+01:00
-finished_at:
+finished_at: 2026-12-16T06:45:17+01:00
 branch: small-tweaks
 project_flavor: python-lib
 contact_surfaces:

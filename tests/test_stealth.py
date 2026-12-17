@@ -94,6 +94,8 @@ def test_discovery_and_registration_leave_no_source_trace(workspace):
     prompt = w.run("agent", "prompt", "implement").stdout
     assert ".agent-flow/cli.sh" not in prompt
     assert "Stealth storage contract" in prompt
+    review = w.run("agent", "prompt", "review").stdout
+    assert "Stealth storage contract" in review and "openapi-tools-cli" not in review
     assert str(w.home) in prompt
     assert w.json("agent", "discover")["configured"] is True
 

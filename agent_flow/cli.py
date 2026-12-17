@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import threading
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import click
 
@@ -25,6 +26,7 @@ from agent_flow.adapters.agent_cli import (
     AgentCliCommandNotFoundError,
     AgentCliInvocation,
     SubprocessAgentCliAdapter,
+    _open_review_log,
     resolve_executable,
 )
 from agent_flow.adapters.capture import CaptureAdapter, CaptureCommandNotFoundError, SubprocessCaptureAdapter
@@ -2060,7 +2062,7 @@ def _run_alignment(
             plan["prompt"] = render_template(
                 "prompts/documentation-review.md.j2",
                 {"standalone": True, "evidence": json.dumps({"entries": rows, "references": refs})},
-            )
+            ) + docs.inspection_guidance(rows)
         else:
             plan = alignment_review_plan(config, review_agent)
         output_path = _review_output_path(output, protected, config=config)
@@ -2110,6 +2112,54 @@ def _run_alignment(
         raise click.exceptions.Exit(exit_code) from exc
 
 
+def _workspace_log_header(
+    write: Callable[[str, bytes], None], members: list[dict[str, Any]], assignments: list[str]
+) -> None:
+    for member in members:
+        write("Scope", f"{member['name']} {json.dumps(member['coverage'])}\n".encode())
+    for name in assignments:
+        write(name, b"Assigned\n")
+
+
+@contextmanager
+def _workspace_transcript(
+    output: Path | None, members: list[dict[str, Any]], assignments: list[str]
+) -> Iterator[Callable[[str, bytes], None]]:
+    if output is None:
+        yield lambda name, chunk: None
+        return
+    stream = _adapters().workspace_log_opener(output)
+    lock = threading.Lock()
+    error: OSError | None = None
+    previous = ""
+
+    def write(name: str, chunk: bytes) -> None:
+        nonlocal error, previous
+        with lock:
+            if error is not None:
+                return
+            try:
+                if previous != name:
+                    chunk = f"\n## {name}\n".encode() + chunk
+                    previous = name
+                if stream.write(chunk) != len(chunk):
+                    raise OSError("incomplete review transcript write")
+                stream.flush()
+            except OSError as exc:
+                error = exc
+
+    try:
+        _workspace_log_header(write, members, assignments)
+        yield write
+    finally:
+        try:
+            stream.close()
+        except OSError as exc:
+            error = error or exc
+    if error is not None:
+        raise OSError(f"review output log failed: {error}") from error
+
+
 def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, resolved_target: Path | None) -> bool:
     from agent_flow import completion_review
     from agent_flow.documentation import review_context
@@ -2118,13 +2168,35 @@ def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, res
     if resolved_target is None and (config.paths.current / "CHANGE.md").is_file():
         resolved_target = config.paths.current / "CHANGE.md"
     managed = resolved_target == config.paths.current / "CHANGE.md"
+    receipt = config.paths.gate_dir.parent / "documentation-pass.json"
+    if config.workspace:
+        from agent_flow import workspace_review
+
+        before = workspace_review.snapshot(config, resolved_target)
+        members, evidence = workspace_review.plan(config, resolved_target)
+        if invocation.output_path:
+            protected = [Path(root) / row["path"] for root, data in evidence.items() for row in data["entries"]]
+            _review_output_path(invocation.output_path, protected, config=config)
+        click.echo(
+            workspace_review.run(
+                config,
+                invocation,
+                resolved_target,
+                receipt,
+                before,
+                members,
+                evidence,
+                _adapters().structured_review,
+                _workspace_transcript,
+                attempt=completion_review.begin(config) if managed and config.paths.execution_id else None,
+            )
+        )
+        return True
     attempt = completion_review.begin(config) if managed else None
     evidence = review_context(config)
     if evidence and invocation.output_path:
-        contexts = evidence if config.workspace else {str(config.paths.root): evidence}
-        protected = [Path(root) / row["path"] for root, data in contexts.items() for row in data["entries"]]
+        protected = [config.paths.root / row["path"] for row in evidence["entries"]]
         _review_output_path(invocation.output_path, protected, config=config)
-    receipt = config.paths.gate_dir.parent / "documentation-pass.json"
     if evidence or receipt.exists():
         check_write_paths(config.paths, receipt)
         write_json(receipt, {"required": bool(evidence)})
@@ -2186,6 +2258,7 @@ def _combined_review(
     from tempfile import TemporaryDirectory
 
     from agent_flow import completion_review
+    from agent_flow.documentation import inspection_guidance
     from agent_flow.pr_review import review_temp_root
     from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
 
@@ -2222,7 +2295,8 @@ def _combined_review(
                     "standalone": False,
                     "evidence": json.dumps({"target": str(target) if target else None, "map": evidence}),
                 },
-            ),
+            )
+            + inspection_guidance(evidence["entries"]),
         )
         with ThreadPoolExecutor(max_workers=2) as pool:
             second = pool.submit(run_pass, docs)
@@ -2296,8 +2370,32 @@ def _combined_verdict(
     click.echo(f"Review agent ID: {reviewer}\n## Readiness\n{status}")
 
 
+def _prepare_gate_review(
+    config: ProjectConfig, gate_name: str, resolved_target: Path | None, output: Path | None
+) -> Path | None:
+    if config.workspace and resolved_target is not None:
+        config.workspace.require_workspace_target(resolved_target)
+    if config.workspace and gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+        from agent_flow.workflow import restart_workspace_review
+
+        restart_workspace_review(config)
+    return _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
+
+
 def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
+    from agent_flow.storage import workflow_lock
+
     config = _existing_valid_config(review_agent=review_agent)
+    coordinated = config.workspace and gate_name == GateName.IMPLEMENTATION_REVIEW.value
+    with workflow_lock(config, "review", _adapters().acquire_lock) if coordinated else nullcontext():
+        if coordinated:
+            config = _existing_valid_config(review_agent=review_agent)
+        _launch_gate_review(config, gate_name, target, review_agent, output)
+
+
+def _launch_gate_review(
+    config: ProjectConfig, gate_name: str, target: Path | None, review_agent: str | None, output: Path | None
+) -> None:
     if gate_name == GateName.BRIEF_REVIEW.value and target is None:
         raise click.UsageError("--target is required for brief-review")
     try:
@@ -2306,8 +2404,11 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
             target,
             extra_roots=[config.paths.briefs, config.paths.current] if config.paths.external else [],
         )
-        if config.workspace and resolved_target is not None:
-            config.workspace.require_workspace_target(resolved_target)
+        output_path = _prepare_gate_review(config, gate_name, resolved_target, output)
+        if config.workspace and gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+            from agent_flow.workspace_context import implementation_review_config
+
+            config = implementation_review_config(config, review_agent)
         plan = gate_review_plan(
             config,
             gate_name,
@@ -2317,7 +2418,6 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
             else "",
         )
         prompt = str(plan["prompt"])
-        output_path = _review_output_path(output, _review_inputs(config, gate_name, resolved_target), config=config)
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
     context = [
@@ -2359,6 +2459,31 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
         raise click.ClickException(f"review output log failed: {result.log_error}")
 
 
+def _workspace_review_inputs(config: ProjectConfig) -> list[Path]:
+    assert config.workspace
+    paths = config.paths
+    protected = [
+        config.workspace.record.binding,
+        config.workspace.catalog.path,
+        paths.current / "execution.json",
+        paths.current / "WORKBOOK.md",
+        paths.artifacts_registry,
+        paths.gate_dir / "brief-review.json",
+        paths.gate_dir / "implementation-review.json",
+    ]
+    if paths.binding is not None:
+        protected.append(paths.binding)
+    for member in config.workspace.members:
+        protected.extend(Path(path) for path in member.instructions())
+        if member.config:
+            protected.append(member.config.paths.config)
+            protected.extend(authority_paths(member.config))
+            protected.extend(member.root / path for path in member.config.documentation)
+            for component in member.config.components.values():
+                protected.extend(member.root / path for path in component.documentation)
+    return protected
+
+
 def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None) -> list[Path]:
     protected = [target] if target is not None else []
     protected.append(config.paths.gate_dir.parent / "completion.json")
@@ -2375,7 +2500,7 @@ def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None)
         protected.append(config.paths.config)
         protected.extend(authority_paths(config))
     if config.workspace:
-        protected.extend(item.config.paths.config for item in config.workspace.members if item.config is not None)
+        protected.extend(_workspace_review_inputs(config))
     return protected
 
 
@@ -2398,11 +2523,15 @@ def _review_output_path(
     resolved = output.resolve()
     if config is not None and config.paths.external and resolved.is_relative_to(config.paths.root):
         raise click.UsageError("stealth review logs must be outside the source checkout")
+    if config is not None and config.workspace:
+        protected = [*protected, *(Path(entry["path"]) for entry in artifacts_list(config))]
     for input_path in protected:
         if resolved == input_path.resolve() or (
             resolved.exists() and input_path.exists() and resolved.samefile(input_path)
         ):
             raise click.UsageError(f"--output would overwrite protected review input: {input_path}")
+    if config is not None and config.workspace and resolved.is_file() and resolved.stat().st_nlink > 1:
+        raise click.UsageError("workspace review transcript must not overwrite a hard-linked file")
     return resolved
 
 
@@ -2414,7 +2543,12 @@ def _review_output_path(
 def agent_gate_mark_clean(gate_name: str, target: Path, review_agent_id: str, readiness: str) -> None:
     """Record a clean review gate."""
 
-    _json({"record": str(mark_gate_clean(_config(), gate_name, target, review_agent_id, readiness))})
+    from agent_flow.storage import workflow_lock
+
+    config = _config()
+    coordinated = config.workspace and gate_name == GateName.IMPLEMENTATION_REVIEW.value
+    with workflow_lock(config, "review", _adapters().acquire_lock) if coordinated else nullcontext():
+        _json({"record": str(mark_gate_clean(config, gate_name, target, review_agent_id, readiness))})
 
 
 @agent_gate.command("invalidate")
@@ -2690,6 +2824,7 @@ class CliAdapters:
     github: GitHubAdapter = field(default_factory=GhGitHubAdapter)
     clock: Clock = field(default_factory=SystemClock)
     codex_wake: CodexWake = field(default_factory=SubprocessCodexWake)
+    workspace_log_opener: Callable[[Path], BinaryIO] = field(default=_open_review_log)
     activity_opener: ActivityOpener = field(default=open_activity)
     acquire_lock: LockOpener = field(default=local_lock)
     trunk_git: TrunkGit = field(default_factory=CatalogGit)

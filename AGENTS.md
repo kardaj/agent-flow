@@ -5,7 +5,8 @@
 
 ## Local Verification
 
-- After every change, run the same steps as `.github/workflows/ci.yml`, in this order, and stop on the first failure:
+- For changes limited to Change Briefs under `changes/briefs/`, skip the local CI sequence. Follow the clarification workflow for brief validation, independent review and gate recording.
+- After every other change, run the same steps as `.github/workflows/ci.yml`, in this order, and stop on the first failure:
 
   ```sh
   uv sync --python 3.12

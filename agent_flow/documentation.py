@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -66,12 +66,13 @@ def validate_rule(root: Path, pattern: str, rule: Row, key: str) -> None:
     if rule.get("exclude") is not True or len(rule) != 1:
         label = rule.get("label")
         if (
-            rule.keys() - {"role", "label"}
+            rule.keys() - {"role", "label", "format"}
+            or ("format" in rule and rule["format"] != "openapi")
             or not isinstance(rule.get("role"), str)
             or rule["role"] not in ROLES
             or ("label" in rule and (not isinstance(label, str) or label not in LABELS))
         ):
-            raise ConfigError(key, f"Invalid {key} role, label or exclusion for {pattern}")
+            raise ConfigError(key, f"Invalid {key} role, label, format or exclusion for {pattern}")
 
 
 def review_jobs(owner: ProjectConfig | ComponentConfig) -> dict[str, list[str]]:
@@ -128,13 +129,17 @@ def _resolve_matches(matches: dict[str, list[str]], rules: Row, key: str, partia
     for path, patterns in sorted(matches.items()):
         winner = path if path in patterns else patterns[0]
         rule = rules[winner]
-        if path not in patterns and len({(rules[p].get("role"), rules[p].get("label")) for p in patterns}) > 1:
+        if (
+            path not in patterns
+            and len({(rules[p].get("role"), rules[p].get("label"), rules[p].get("format")) for p in patterns}) > 1
+        ):
             if partial:
                 result[path] = {**unmapped(), "status": "uninspected"}
                 continue
             raise ConfigError(key, f"Conflicting {key} mappings for {path}: {patterns}")
         result[path] = {
             "role": rule.get("role"),
+            **({"format": rule["format"]} if "format" in rule else {}),
             "label": rule.get("label"),
             "status": "excluded" if rule.get("exclude") else "mapped",
             "rules": [winner, *[p for p in patterns if p != winner]],
@@ -395,6 +400,7 @@ def affected(
     base: str | None = None,
     *,
     unconfigured_member: bool = False,
+    retain_changes: bool = False,
     workflow_path: Callable[[str], bool] | None = None,
 ) -> Row:
     rows = inventory(config)
@@ -437,7 +443,8 @@ def affected(
         f for f in refs["findings"] if f["introduced"] or f["source"] in changes or f["target"].split("#")[0] in changes
     ]
     if (
-        not candidates
+        not retain_changes
+        and not candidates
         and not limitations
         and not refs.get("limitations")
         and not any(f["blocking"] for f in refs["findings"])
@@ -485,6 +492,19 @@ def _implementation_evidence(config: ProjectConfig, data: Row) -> Row:
     if any(_document_impact(config.paths.root, entry, changes, modules) for entry in data["entries"]):
         return data
     return {}
+
+
+def inspection_guidance(rows: Iterable[Row]) -> str:
+    from agent_flow.templates import render_template
+
+    if any(
+        row.get("format") == "openapi"
+        and row.get("coverage") != "excluded"
+        and (row.get("coverage") != "context" or row.get("disposition_required"))
+        for row in rows
+    ):
+        return "\n" + render_template("partials/openapi-inspection.md.j2", {}) + "\n"
+    return ""
 
 
 def review_context(config: ProjectConfig) -> Row:
