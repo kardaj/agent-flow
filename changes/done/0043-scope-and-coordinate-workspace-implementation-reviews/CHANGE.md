@@ -2,10 +2,10 @@
 id: 0043-scope-and-coordinate-workspace-implementation-reviews
 sequence: 43
 slug: scope-and-coordinate-workspace-implementation-reviews
-status: todo
+status: done
 created_at: 2026-12-16T09:05:57+01:00
 started_at: 2026-12-16T09:53:47+01:00
-finished_at:
+finished_at: 2026-12-17T13:27:38+01:00
 branch: review-scalability
 project_flavor: python-lib
 contact_surfaces:
