@@ -4,9 +4,9 @@ sequence: 46
 slug: fix-stealth-member-validation-in-workspace-reviews
 status: todo
 created_at: 2026-12-17T11:38:36+01:00
-started_at:
+started_at: 2026-12-17T11:47:05+01:00
 finished_at:
-branch:
+branch: workspace-stealth-bugfix
 project_flavor: python-lib
 contact_surfaces:
   - public_api
