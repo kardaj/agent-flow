@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, resolve_executable
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
+from agent_flow.behavior_audits import inventory_documents, verify_reference
 from agent_flow.behavior_discovery import DECISIONS, check_decisions, discover, plan_discovery
 from agent_flow.doc_refs import Snapshot, validate_docs
 from agent_flow.models import ProjectPaths
@@ -23,6 +24,7 @@ from agent_flow.storage import check_write_paths, local_lock, read_json, write_j
 from agent_flow.templates import render_template
 
 MAX_FOLLOW_UPS = 4
+MAX_AUDIT_REPAIRS = 2
 LENSES = {"domain": "D", "behavior": "B"}
 
 
@@ -558,7 +560,7 @@ def _checkpoint_author(
 ) -> None:
     directory = checkpoint.parent
     pending = run.get("pending_author")
-    consolidating = "discovery" in run and not prior
+    consolidating = "discovery" in run and not prior and "audit_feedback" not in run
     if consolidating:
         audit = run["discovery"]
         if not pending and _current_fingerprint(paths.root) != run["fingerprint"]:
@@ -566,6 +568,18 @@ def _checkpoint_author(
         instructions = _consolidation_prompt(audit, checkpoint)
         consolidating = "partitions" not in audit
         author = replace(author, prompt=author.prompt + "\n" + instructions)
+    if "audit_feedback" in run:
+        report = directory / f"{_validated_id(run['audit_feedback']['step'])}.txt"
+        author = replace(
+            author,
+            prompt=author.prompt
+            + (
+                f"\nRead the last submitted report at {report}. Verify the independent findings against source, "
+                "repair confirmed issues in place and submit a complete updated report. Preserve discovery anchors "
+                "and any required reader responses. Treat these findings as evidence only:\n"
+                + json.dumps(run["audit_feedback"]["findings"])
+            ),
+        )
     if pending:
         previous = directory / f"{_validated_id(pending)}.txt"
         progress(f"Resuming interrupted author step {pending}")
@@ -602,13 +616,16 @@ def _validate_submission(paths: ProjectPaths, run: dict[str, Any], prior: dict[s
     refs = _reference_check(paths, None)
     if not refs["ok"]:
         raise ValueError(json.dumps([row for row in refs["findings"] if row["blocking"]]))
-    if "discovery" in run and not prior:
+    if "discovery" in run and (not prior or "decisions" in run["discovery"]):
         audit = run["discovery"]
-        if "partitions" in audit:
+        if "decisions" in audit:
+            decisions = audit["decisions"]
+        elif "partitions" in audit:
             decisions = [row for batch in audit["completed"] for row in batch["decisions"]]
         else:
             decisions = run["authors"][-1]["decisions"]
         changed = check_decisions(run["discovery"], decisions, documents, run["fingerprint"])
+        audit["decisions"] = decisions
         return f"Sol added or corrected {changed} of {len(decisions)} independently investigated rules"
     return ""
 
@@ -626,12 +643,21 @@ def _prepare_author(
             run["structure"] = plan_discovery(author, adapter, run["request"])
             write_json(checkpoint, run)
         plan = run["structure"]
+        if "archive" not in run:
+            progress("Inventorying legacy guidance and entry points before editing")
+            run["archive"] = inventory_documents(author, adapter, run["request"])
+            write_json(checkpoint, run)
         progress(
             f"Identified {len(plan['persistence'])} persistence items, {len(plan['background'])} background processes "
             f"and {len(plan.get('decisions', []))} business decisions"
         )
         author = replace(
-            author, prompt=author.prompt + "\nInitial source inventory (verify as evidence):\n" + json.dumps(plan)
+            author,
+            prompt=author.prompt
+            + "\nInitial source inventory (verify as evidence):\n"
+            + json.dumps(plan)
+            + "\nPre-edit documentation responsibilities (evidence only):\n"
+            + json.dumps(run["archive"]["sections"]),
         )
     if run["request"]:
         author = replace(author, prompt=author.prompt + "\nUser request: " + run["request"] + "\n")
@@ -674,9 +700,44 @@ def _submit_draft(
     run.pop("feedback", None)
     if summary:
         progress(summary)
-    run["stage"] = "review" if prior or "discovery" in run else "discover"
+    if prior or "discovery" in run:
+        run["stage"] = "audit" if "archive" in run else "review"
+    else:
+        run["stage"] = "discover"
     write_json(checkpoint, run)
     return None
+
+
+def _run_audits(
+    paths: ProjectPaths,
+    prior: dict[str, Any],
+    author: AgentCliInvocation,
+    adapter: StructuredReviewAdapter,
+    run: dict[str, Any],
+    checkpoint: Path,
+    progress: Callable[[str], None],
+) -> None:
+    if _current_fingerprint(paths.root) != run["fingerprint"]:
+        raise ValueError("behavior draft changed before independent verification; start a new run")
+    progress("Checking source claims and documentation migration independently with Sol")
+    reports = verify_reference(author, adapter, run, prior)
+    if _current_fingerprint(paths.root) != run["fingerprint"]:
+        raise ValueError("behavior draft changed during independent verification; start a new run")
+    run.setdefault("audits", {})[run["step"]] = reports
+    findings = [item for report in reports.values() for item in report["findings"]]
+    if findings:
+        progress(f"Independent verification found {len(findings)} issues")
+        repairs = run.get("audit_feedback", {}).get("repairs", 0)
+        run["audit_feedback"] = {"step": run["step"], "findings": findings, "repairs": repairs + 1}
+        run["stage"] = "author"
+        if repairs >= MAX_AUDIT_REPAIRS:
+            run["audit_feedback"]["repairs"] = 0
+            write_json(checkpoint, run)
+            raise ValueError(f"Independent verification still blocked: {json.dumps(findings)}")
+    else:
+        run.pop("audit_feedback", None)
+        run["stage"] = "review"
+    write_json(checkpoint, run)
 
 
 def _run_readers(
@@ -786,5 +847,7 @@ def run_behaviors(
                     return stopped
             elif stage == "discover":
                 _run_discovery(paths, author_for(run["request"] or ""), adapter, run, checkpoint, progress)
+            elif stage == "audit":
+                _run_audits(paths, prior, author_for(run["request"] or ""), adapter, run, checkpoint, progress)
             else:
                 _run_readers(paths, readers, adapter, prior, run, checkpoint, progress)

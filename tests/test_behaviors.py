@@ -13,6 +13,15 @@ from fakes import StructuredReviewProvider, WorkflowWorkspace
 REVIEW = ("agent", "review", "behaviors")
 INDEX = "docs/behaviors.md"
 TOPIC = "docs/behaviors/workflow.md"
+ARCHIVE = {"search": "Checked guides and contributor instructions", "sections": []}
+FACTS = {"checks": "Replayed the worker restart against jobs.py", "findings": []}
+MIGRATION = {"checks": "Checked navigation and retained instructions", "sections": [], "findings": []}
+ISSUE = {
+    "passage": "Workflow, retries",
+    "counterexample": "A restart loses an uncommitted checkpoint",
+    "evidence": "jobs.py:restart",
+    "correction": "Explain commit timing",
+}
 PLAN = {
     "assignments": ["Job lifecycle"],
     "scope_evidence": "Checked jobs.py and dispatch.py",
@@ -110,6 +119,12 @@ def author_project(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewP
     provider = StructuredReviewProvider(tmp_path / "behavior-provider")
     provider.complete(report())
     provider.complete_lens("scope", PLAN)
+    provider.complete_lens("archive", ARCHIVE)
+    provider.complete_lens("migration", MIGRATION)
+    provider.complete_lens("recheckmigration", FACTS)
+    for domain in ("first", "second", "third"):
+        provider.complete_lens("facts" + domain, FACTS)
+        provider.complete_lens("recheckfacts" + domain, FACTS)
     world.env["PATH"] = f"{provider.directory}{os.pathsep}{world.env['PATH']}"
     return world, provider
 
@@ -825,6 +840,69 @@ def test_large_consolidation_resumes_by_domain_then_reconciles(setup_review, mod
     final = (provider.directory / "prompt-reconcile").read_text()
     assert "Job handoff" in final and "jobs.py:claim" not in final
     assert world.json(*REVIEW, "--status")["state"] == "ready"
+
+
+def test_independent_checks_repair_before_readers(setup_review) -> None:
+    world, provider, author = setup_review
+    legacy = {"source": "guide.md#jobs", "responsibility": "Restart entry point"}
+    provider.complete_lens("archive", dict(ARCHIVE, sections=[legacy]))
+    submitted = {"state": "submitted", "summary": "Verified"}
+    provider.complete_lens("author", submitted)
+    for n in (1, 2):
+        (provider.directory / f"author-{n}").write_text(author.read_text())
+    provider.complete_lens("factsfirst", dict(FACTS, findings=[ISSUE]))
+    resolved = {"id": "factsfirst-1-1", "status": "resolved", "evidence": "Workflow now explains commit timing"}
+    provider.complete_lens("recheckfactsfirst", dict(FACTS, rechecks=[]), dict(FACTS, rechecks=[resolved]))
+    section = {"id": "L1", "status": "redirected", "evidence": "guide.md links to Workflow"}
+    provider.complete_lens("migration", dict(MIGRATION, sections=[section]))
+    provider.await_lenses("factsfirst", "migration")
+    result = world.run("behaviors", ok=False)
+    assert "must recheck each open finding" in result.stderr
+    assert provider.lens_launches("behavior") == 0
+    world.run("behaviors", "--resume")
+    assert "Independent verification found 1" in result.stdout
+    assert provider.lens_launches("archive") == provider.lens_launches("consolidation") == 1
+    assert provider.lens_launches("migration") == provider.lens_launches("factsfirst") == 1
+    assert provider.lens_launches("recheckfactsfirst") == 2
+    assert "factsfirst-1-1" in (provider.directory / "prompt-recheckfactsfirst").read_text()
+    assert provider.lens_launches("behavior") == 1
+    assert ISSUE["counterexample"] in (provider.directory / "prompt-author").read_text()
+    assert legacy["source"] in (provider.directory / "prompt-migration").read_text()
+    assert "read-only" in (provider.directory / "args-factsfirst").read_text()
+    assert "jobs.py:restart" in (provider.directory / "prompt-factsfirst").read_text()
+    assert ISSUE["counterexample"] not in (provider.directory / "prompt-domain").read_text()
+
+
+def test_missing_migration_account_blocks_and_resumes_without_redrafting(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("archive", dict(ARCHIVE, sections=[{"source": "old.md", "responsibility": "Jobs"}]))
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    assert "every legacy section" in world.run("behaviors", ok=False).stderr
+    assert provider.lens_launches("domain") == 0
+    section = {"id": "L1", "status": "unresolved", "evidence": "Job behavior missing"}
+    provider.complete_lens("migration", dict(MIGRATION, sections=[section]))
+    assert "Unresolved legacy" in world.run("behaviors", "--resume", ok=False).stderr
+    provider.complete_lens(
+        "migration", dict(MIGRATION, sections=[dict(section, status="retained", evidence="Procedure")])
+    )
+    world.run("behaviors", "--resume")
+    assert provider.lens_launches("author") == provider.lens_launches("archive") == 1
+
+
+def test_repeated_audit_findings_stop_before_luna(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("migration", dict(MIGRATION, findings=[ISSUE]))
+    provider.complete_lens(
+        "recheckmigration",
+        dict(FACTS, rechecks=[{"id": "migration-1-1", "status": "open", "evidence": "Still missing"}]),
+    )
+    provider.complete_lens("author", {"state": "submitted", "summary": "Submitted"})
+    for n in (1, 2, 3):
+        (provider.directory / f"author-{n}").write_text(author.read_text())
+    assert "still blocked" in world.run("behaviors", ok=False).stderr
+    assert provider.lens_launches("author") == 3
+    assert provider.lens_launches("domain") == 0
 
 
 def test_resume_retries_failed_review_without_rerunning_author(setup_review) -> None:

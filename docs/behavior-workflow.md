@@ -6,12 +6,19 @@
 
 ```mermaid
 flowchart TD
-    Plan[Sol maps the scope] --> Draft[Sol drafts and migrates]
+    Plan[Sol maps the scope] --> Archive[Sol inventories existing guidance]
+    Archive --> Draft[Sol drafts and migrates]
     Draft --> Validate[CLI validates the submission]
     Validate --> Investigate[Read-only Sol investigators derive cases from source]
     Investigate --> Reconcile[Sol compares cases with the draft and revises]
     Reconcile --> Check[CLI checks coverage, destinations and references]
-    Check --> Freeze[Freeze the draft]
+    Check --> Facts[Independent Sol fact-checkers]
+    Check --> Migration[Independent Sol migration auditor]
+    Facts --> Audit{Both checks clear?}
+    Migration --> Audit
+    Audit -->|Findings| Fix
+    Audit -->|Pass| Freeze[Freeze the draft]
+    Audit -->|Repair limit| Stop
     Freeze --> Domain[Luna checks domain comprehension]
     Freeze --> Behavior[Luna checks behavioral reasoning]
     Domain --> Decision{Combined review}
@@ -35,28 +42,35 @@ These are responsibilities. One Sol session can fill several roles, and several 
 | Domain investigator · Sol | What do the concepts mean and how do they interact? | A scenario, a variation and evidence from code or tests. |
 | Lifecycle investigator · Sol | Who writes this state, when does it change and who reads it? | Persistence and background scenarios tracing producers and consumers across time. |
 | Decision investigator · Sol | Which input changes the outcome? | Contrasting cases with input origins, timing and precedence. |
-| Archivist · author today | What knowledge must survive? | Original passages, applicable authorities and a migration account. |
+| Archivist · Sol | What knowledge must survive? | Original passages, applicable authorities and a migration account. |
 | Author · Sol | Where should a reader find the rule and its consequences? | The edited reference, retained guidance, scenario decisions and private source report. |
-| Fact-checker · Sol audit | Can a valid case contradict the draft? | The author requests independent audits and reports the results. The CLI checks report structure. |
-| Migration auditor · author today | Did a rule disappear or retain a competing home? | Comparison of removed and retained guidance with the final reference. |
+| Fact-checker · Sol audit | Can a valid case contradict the draft? | Fresh investigators probe each domain and report counterexamples to the coordinator. |
+| Migration auditor · Sol | Did a rule disappear or retain a competing home? | Comparison of removed and retained guidance with the final reference. |
 | Domain reader · Luna | Can a newcomer explain and classify the concepts? | Domain findings against the frozen pages. |
 | Behavior reader · Luna | Can a reader predict outcomes, exceptions and failures? | Behavioral findings against the same pages. |
 | Coordinator · CLI | Which work remains and which draft passed? | Checkpoints, validation results, review records and a draft fingerprint. |
 
 **What ready means.** Both reader perspectives passed and the reference checks cleared for the reviewed draft. Luna sees the published text. A plausible but false claim can pass both readers. The CLI can check that each inventoried decision has cases and a destination, but it cannot establish that the inventory is exhaustive or that each prediction matches the implementation.
 
-## Proposed improvements
+## Independent verification
 
-These changes are design targets. The current CLI does not require independent sign-off on source accuracy or migration completeness.
+For a new automated run, the coordinator captures the archivist's section inventory in private workflow storage before drafting. After consolidation and each author revision, up to three read-only Sol sessions run concurrently. One checks migration and one per domain checks facts. Fact-checkers receive source leads from independent discovery and instructions to derive predictions before opening the draft. The migration auditor must account for each archived ID exactly once with evidence. The checks cover the following risks.
 
-| Gap | Proposed handoff | How to test it |
+| Gap | Current handoff | How to test it |
 |---|---|---|
 | A confident explanation can be wrong | Give fresh fact-checkers source entry points first. Have them derive predictions before seeing the draft, then return counterexamples with evidence and the affected passage. | Distinguish an attribute that supports filtering from one visible by default. Change a linked snapshot after creation and check which value readers see. |
 | A migration can lose knowledge or leave competing rules | Have an independent archivist inventory legacy sections before editing. A separate auditor checks migrated, retained, redirected, obsolete and unresolved sections, including untouched files. | Preserve a procedure and a bookmarked entry point while moving the rule to one maintained section. Detect a duplicate in an untouched guide. |
 | A valid link can promise the wrong destination | Ask the migration auditor to follow links from reader and contributor entry points and check what the destination actually provides. | Flag a link labeled “API specification” that opens a general index. |
-| A later change can invalidate a previously accurate rule | Record the verified source revision and dependencies. Trace changes through consumers and recheck affected claims. Fall back to broader discovery when coverage is uncertain. | Relax a load restriction and check creation, later edits, history and downstream pickup limits independently. |
 
-In the proposed loop, the author alone edits. The fact-checker and migration auditor independently recheck affected findings before the CLI freezes the draft for Luna. A reader finding that changes a factual claim returns through the same checks. Keep Luna's two reading tasks narrow.
+The coordinator records the independent reports in `run.json`. Findings return to the author for up to two automatic repairs before the workflow stops with the open findings. Resume to continue from those findings. Incomplete audit responses stop before reader review. Resuming that stage repeats the audit round. A standalone `agent review behaviors` checks the readers only and does not launch these automated audits.
+
+After a repair, each auditor replays its own pending counterexamples. Each ID needs one evidence-backed outcome, either resolved, refuted or still open. Open findings keep their IDs. All auditors check for regressions caused by the repairs, including cross-domain effects. After a Luna revision the reader findings guide the same regression checks. A follow-up can add an issue only when it demonstrates a regression caused by the repair. Start a new run for another broad investigation.
+
+## Proposed improvements
+
+Record the verified source revision and dependencies. Trace changes through consumers and recheck affected claims. Fall back to broader discovery when coverage is uncertain. Test by relaxing a load restriction and independently checking creation, later edits, history and downstream pickup limits.
+
+An incremental run should reuse verified results only where inputs and dependencies are unchanged.
 
 ## Maintaining this workflow
 

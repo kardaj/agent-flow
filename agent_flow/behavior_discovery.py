@@ -66,7 +66,7 @@ DECISION_BATCH_SIZE = 16
 CONSOLIDATION_LIMIT = 64
 
 
-def _read_only(
+def investigate_read_only(
     author: AgentCliInvocation,
     adapter: StructuredReviewAdapter,
     request: str | None,
@@ -74,6 +74,8 @@ def _read_only(
     assignment: Any,
     schema: dict[str, Any],
     domains: dict[str, str] | None = None,
+    *,
+    template: str = "discover-behaviors",
 ) -> dict[str, Any]:
     if domains:
         schema = deepcopy(schema)
@@ -81,14 +83,14 @@ def _read_only(
         item["properties"]["domain"] = enum_schema(*domains)
         item["required"].append("domain")
     prompt = render_template(
-        "prompts/discover-behaviors.md.j2",
+        f"prompts/{template}.md.j2",
         {"lens": lens, "assignment": assignment, "request": request, "limit": len(WORKERS), "domains": domains},
     )
     invocation = replace(
         author,
         args=codex_review_args([], BEHAVIORS_AUTHOR.model, BEHAVIORS_AUTHOR.effort),
         prompt=prompt,
-        mode="discover-behaviors",
+        mode=template,
     )
     result = adapter.review(invocation, schema)
     if result.returncode or result.error or result.log_error:
@@ -98,7 +100,7 @@ def _read_only(
 
 
 def plan_discovery(author: AgentCliInvocation, adapter: StructuredReviewAdapter, request: str | None) -> dict[str, Any]:
-    plan = _read_only(author, adapter, request, "scope", None, PLAN)
+    plan = investigate_read_only(author, adapter, request, "scope", None, PLAN)
     groups = [s.strip() for s in plan["assignments"]]
     if not 1 <= len(groups) <= len(WORKERS) or not all(groups) or len(set(groups)) != len(groups):
         raise ValueError("Expected distinct nonempty discovery assignments within the worker limit")
@@ -189,11 +191,11 @@ def discover(
 
     def investigate(lens: str, assignment: Any) -> dict[str, Any]:
         if lens.startswith("decisions"):
-            report = _read_only(author, adapter, run["request"], lens, assignment, BOUNDARIES, domains)
+            report = investigate_read_only(author, adapter, run["request"], lens, assignment, BOUNDARIES, domains)
             _check_boundaries(assignment, report["rules"])
             return report
         schema = STRUCTURAL if lens in SPECIALISTS else SCENARIOS
-        report = _read_only(
+        report = investigate_read_only(
             author, adapter, run["request"], lens, assignment, schema, domains if lens in SPECIALISTS else None
         )
         _check_rules(lens, assignment, report["rules"])
