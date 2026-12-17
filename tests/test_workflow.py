@@ -786,6 +786,24 @@ def installed_prompts(tmp_path: Path, storage: str, flavor: str, *modes: str) ->
 
 
 @pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_configure_prompt_explains_catalog_home_selection(tmp_path: Path, storage: str) -> None:
+    _, (prompt,) = installed_prompts(tmp_path, storage, "python-lib", "configure")
+    assert (
+        "Use --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts."
+        in prompt
+    )
+    for command in ("config audit --all", "configure --all --dry-run"):
+        assert f"`agent-flow agent --home . {command}`" in prompt
+        assert f"agent-flow agent {command} --home" not in prompt
+    assert "agent-flow --home . agent" not in prompt
+    assert "For bulk configuration, previews and retries, select `--provider codex|claude`" in prompt
+    assert "Audit is model-free and takes no provider option" in prompt
+    assert "Never expand a single-project request into a catalog operation" in prompt
+    assert "without preview on explicit authorization to publish shared settings" in prompt
+    assert "agent-flow home init" not in prompt
+
+
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
 def test_integration_guidance_follows_the_brief_without_a_project_checklist(tmp_path: Path, storage: str) -> None:
     _, prompts = installed_prompts(tmp_path, storage, "python-lib", "clarify", "review-brief", "implement", "review")
     for prompt in prompts:

@@ -9,7 +9,7 @@ from test_workspaces import create_origin, git, write_catalog
 from test_workspaces import operator as operator_fixture
 
 from agent_flow.cli import CliAdapters, cli
-from agent_flow.storage import digest, work_home
+from agent_flow.storage import digest, state_home, work_home
 from agent_flow.trunk import CatalogGit
 
 operator = operator_fixture
@@ -41,6 +41,7 @@ d="$TEST_OPERATOR_DIRECTORY"
 name=$(basename "$PWD")
 echo "$PWD" >> "$d/launches"
 cat > "$d/prompt-$name"
+if [ -f dep/dep/tracked ]; then git -C dep/dep rev-parse HEAD > "$d/nested-head"; fi
 if [ -f "$d/check-mobile" ] && [ "$name" = api ]; then
     git symbolic-ref --short HEAD > "$d/mobile-branch"
     git rev-parse HEAD > "$d/mobile-revision"
@@ -112,6 +113,20 @@ def test_failed_clone_after_resolution_skips_agent_and_continues(catalog, monkey
     assert success["status"] == "applied", success
     assert [Path(path).name for path in (catalog / "launches").read_text().splitlines()] == ["library"]
     assert not config(API).exists() and config(LIB).is_file()
+
+
+def test_catalog_clone_uses_pinned_nested_submodules_and_isolates_failure(catalog):
+    from test_workspaces import nested_dependency
+
+    create_origin(catalog, "infra")
+    pinned = nested_dependency(catalog)
+    invoke(catalog, "configure", "--all", "--repo", LIB)
+    assert (catalog / "nested-head").read_text().strip() == pinned
+    (catalog / "leaf.git").rename(catalog / "unavailable")
+    rows = invoke(catalog, *APPLY, "--repo", LIB, ok=False)["results"]
+    assert rows[0]["status"] == "applied"
+    assert rows[1]["status"] == "failed" and rows[1]["errors"][0]["phase"] == "clone"
+    assert [Path(path).name for path in (catalog / "launches").read_text().splitlines()] == ["library", "api"]
 
 
 def test_preview_apply_audit_retry(catalog):
@@ -294,8 +309,33 @@ def test_audit_mobile_and_partial_coverage(catalog):
         assert expected in str(errors)
     (catalog / "api.git").rename(catalog / "unavailable")
     row = invoke(catalog, *AUDIT, ok=False)["results"][0]
-    assert row["coverage"] == [] and row["revision"] is None and row["errors"][0]["phase"] == "resolve"
+    assert row["coverage"] == [] and row["errors"][0]["phase"] == "resolve"
+    assert row["registered"] is row["embedded"] is row["impact"] is None
+    assert row["revision"] is None and row["diff"] is None and row["backup"] is None
     assert not (catalog / "launches").exists()
+
+
+def controlled_run(adapters, *, ok=False, args=APPLY):
+    result = CliRunner().invoke(cli, list(args), obj=adapters)
+    assert result.exit_code == (0 if ok else 1), result.exception
+    report = json.loads(result.stdout)
+    assert report["ok"] is ok
+    return report
+
+
+def test_latest_retry_survives_clock_rollback(catalog, monkeypatch):
+    from fakes import CatalogProvider, FakeClock
+
+    monkeypatch.chdir(catalog)
+    provider = CatalogProvider(BASIC)
+    first = CliAdapters(clock=FakeClock(), trunk_git=FailedClone(), structured_review=provider)
+    second = CliAdapters(clock=FakeClock("2025-12-31T23:59:00+00:00"), structured_review=provider)
+    assert controlled_run(first)["results"][0]["errors"][0]["phase"] == "clone"
+    assert not config(API).exists() and not provider.calls
+    success = controlled_run(second, ok=True)
+    assert config(API).exists() and len(provider.calls) == 1
+    retry = invoke(catalog, *APPLY, "--retry-failed")
+    assert retry["retry_of"] == success["run_id"] and retry["results"] == []
 
 
 def test_retry_matching_order_and_unreadable_latest(catalog):
@@ -349,11 +389,10 @@ def test_six_isolated_agents(catalog, workers, bound, monkeypatch):
     assert base.read_text() == BASIC
 
 
-def test_timed_out_and_stale_siblings(catalog):
+def test_timed_out_and_stale_siblings(catalog, monkeypatch):
     from fakes import CatalogProvider
 
-    from agent_flow.catalog_config import run
-    from agent_flow.catalog_runs import Selection
+    monkeypatch.chdir(catalog)
 
     base = registered(API)
     adapter = CatalogProvider(BASIC + "workflow.sequence_digits=6\n")
@@ -363,8 +402,11 @@ def test_timed_out_and_stale_siblings(catalog):
 
     adapter.events = {"api": lambda: base.write_text('project.name="newer"'), "tool": timeout}
 
-    def batch(retry=None):
-        return run("configure", Selection((), ()), CatalogGit(), adapter, lambda message: None, retry=retry)
+    def batch(retry=None, ok=False):
+        args = ("agent", "configure", "--all")
+        if retry is not None:
+            args += ("--retry-failed",)
+        return controlled_run(CliAdapters(structured_review=adapter), args=args, ok=ok)
 
     first = batch()
     assert first["totals"]["failed"] == 2 and first["totals"]["applied"] == 1
@@ -377,7 +419,7 @@ def test_timed_out_and_stale_siblings(catalog):
     assert second["totals"]["selected"] == 2 and second["totals"]["failed"] == 1
     assert "trunk or snapshot changed" in str(second["results"])
     adapter.events = {}
-    third = batch("")
+    third = batch("", ok=True)
     assert (
         third["ok"]
         and third["totals"]["selected"] == 1
@@ -408,11 +450,10 @@ def test_uninspected_retains_confirmed_rows(catalog):
     ]
 
 
-def test_interrupted_publication_retry(catalog):
+def test_interrupted_publication_retry(catalog, monkeypatch):
     from fakes import CatalogProvider
 
-    from agent_flow.catalog_config import run
-    from agent_flow.catalog_runs import Selection
+    monkeypatch.chdir(catalog)
 
     class Interrupted(CatalogGit):
         def revision(self, root, repo):
@@ -420,7 +461,7 @@ def test_interrupted_publication_retry(catalog):
                 raise KeyboardInterrupt
             return super().revision(root, repo)
 
-    report = run("configure", Selection((), (API,)), Interrupted(), CatalogProvider(BASIC), lambda message: None)
+    report = controlled_run(CliAdapters(trunk_git=Interrupted(), structured_review=CatalogProvider(BASIC)))
     assert not report["ok"] and not config(API).exists()
     assert not list(work_home().rglob("project.json"))
     retry = invoke(catalog, *APPLY, "--retry-failed")
@@ -428,13 +469,13 @@ def test_interrupted_publication_retry(catalog):
 
 
 def test_bulk_uses_develop_and_leaves_dirty_feature_untouched(catalog, monkeypatch):
-    from test_workspaces import create_workspace, flow
+    from test_workspaces import add_member_contracts, create_workspace, draft_workspace_brief, flow, mark_ready
 
     clones = catalog / "clones"
     monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(clones))
     create_origin(catalog, "infra")
     (catalog / "repos.toml").write_text(
-        'schema_version=1\n[orgs.example]\ntrunk="master"\n[repos."example/api"]\ntrunk="develop"\n[repos."example/library"]\ntrunk="main"\n[repos."example/infra"]\ntrunk="main"\n'
+        'schema_version=1\n[orgs.example]\ntrunk="master"\n[repos."example/api"]\ntrunk="develop"\ndepends_on=["example/library"]\ndeploys=["example/infra"]\n[repos."example/library"]\ntrunk="main"\n[repos."example/infra"]\ntrunk="main"\n'
     )
     commit_inputs(catalog, "api", {"AGENTS.md": "# Development\n"})
     root = Path(create_workspace(clones)["path"])
@@ -449,9 +490,16 @@ def test_bulk_uses_develop_and_leaves_dirty_feature_untouched(catalog, monkeypat
     assert not (catalog / "launches").exists()
     # Simulate the operator correcting incompatible explicit requirements before generation.
     shared.write_text(BASIC)
+    brief = draft_workspace_brief(root)
+    add_member_contracts(brief)
+    mark_ready(root, "brief-review", brief)
+    state = Path(json.loads(flow(root, "agent", "discover").stdout)["storage"]["local_state"])
+    gate = state / "brief-gates" / (brief.stem + ".json")
+    saved_gate = gate.read_bytes()
     response(catalog, "api", BASIC + GUIDE)
     (catalog / "check-mobile").touch()
-    row = invoke(feature, *APPLY)["results"][0]
+    applied = invoke(feature, *APPLY)
+    [row] = applied["results"]
     [provider_root] = (catalog / "launches").read_text().splitlines()
     assert not Path(provider_root).is_relative_to(clones) and not Path(provider_root).exists()
     assert (catalog / "mobile-branch").read_text().strip() == "develop"
@@ -463,21 +511,42 @@ def test_bulk_uses_develop_and_leaves_dirty_feature_untouched(catalog, monkeypat
     )
     assert row["trunk"] == "develop" and row["status"] == "applied"
     assert row["impact"]["workspaces"] == [root.name]
+    assert str(gate) in row["impact"]["gates"] and gate.read_bytes() == saved_gate
+    assert row["registered"] is True and row["embedded"] is False
+    context = next(item for item in row["impact"]["contexts"] if item["gate"] == str(gate))
+    record = next(work_home().rglob(applied["run_id"] + ".json"))
+    original = record.read_bytes()
+    calls = (catalog / "launches").read_bytes()
+    saved = config(API).read_bytes()
+    del context["branch"]
+    record.write_text(json.dumps(applied))
+    assert invoke(feature, *APPLY, "--retry-failed", ok=False)["run_id"] is None
+    context["branch"] = 42
+    record.write_text(json.dumps(applied))
+    assert invoke(feature, *APPLY, "--retry-failed", ok=False)["run_id"] is None
+    assert (catalog / "launches").read_bytes() == calls and config(API).read_bytes() == saved
+    record.write_bytes(original)
+    assert invoke(feature, *APPLY, "--retry-failed")["retry_of"] == applied["run_id"]
+    assert all(isinstance(row["impact"][key], str) for key in ("input_hash", "other_machines"))
     assert "BEHAVIORS.md" not in config(API).read_text()
     assert "BEHAVIORS.md" not in flow(root, "agent", "prompt", "review").stdout
     assert git(feature, "status", "--porcelain") == before and (feature / "tracked").read_text() == "dirty"
     assert not (feature / "agent-flow.config").exists()
 
 
-def test_preserve_workflow_and_registration_on_competing_change(catalog):
+def test_preserve_workflow_and_registration_on_competing_change(catalog, monkeypatch):
     from fakes import CatalogProvider
 
-    from agent_flow.catalog_config import run
-    from agent_flow.catalog_runs import Selection
+    monkeypatch.chdir(catalog)
 
     base = registered(API)
     project = work_home() / "projects" / base.parent.name
     record = project / "project.json"
+    state = state_home() / digest(str(work_home())) / project.name
+    gate = state / "executions/test/gates/implementation-review.json"
+    gate.parent.mkdir(parents=True)
+    saved = b'{"review_agent_id": "test-review"}\n'
+    gate.write_bytes(saved)
     files = [
         project / "briefs/test.md",
         base.parent / "overlays/branch/test.json",
@@ -488,11 +557,52 @@ def test_preserve_workflow_and_registration_on_competing_change(catalog):
         path.write_text("test-sentinel")
     adapter = CatalogProvider(BASIC + "workflow.sequence_digits=6\n")
     adapter.events["api"] = lambda: record.write_text(record.read_text() + "\n")
-    failed = run("configure", Selection((), (API,)), CatalogGit(), adapter, lambda message: None)
+    failed = controlled_run(CliAdapters(structured_review=adapter))
     assert not failed["ok"] and base.read_text() == BASIC
+    assert gate.read_bytes() == saved
     response(catalog, "api", BASIC + "workflow.sequence_digits=6\n")
     assert invoke(catalog, *APPLY, "--retry-failed")["totals"]["applied"] == 1
     assert all(f.read_text() == "test-sentinel" for f in files)
+    assert gate.read_bytes() == saved
+
+
+def test_catalog_provider_selection_for_preview_apply_and_retry(catalog, monkeypatch):
+    from test_workspaces import flow
+
+    claude = catalog / "bin/claude"
+    claude.write_text("""#!/bin/sh
+echo "$PWD" >> "$TEST_OPERATOR_DIRECTORY/claude-launches"
+printf '%s\\n' "$@" > "$TEST_OPERATOR_DIRECTORY/claude-args"
+cat "$TEST_OPERATOR_DIRECTORY/claude-response"
+""")
+    claude.chmod(0o755)
+    event = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "structured_output": {"configuration": BASIC, "decisions": []},
+    }
+    (catalog / "claude-response").write_text(json.dumps(event) + "\n")
+    assert "--provider" not in flow(catalog, "agent", "config", "audit", "--help").stdout
+    assert invoke(catalog, *APPLY, "--provider", "claude", "--dry-run")["totals"]["validated"] == 1
+    assert not config(API).exists()
+    monkeypatch.setenv("CLAUDECODE", "test-host")
+    (catalog / "api").write_text("bad")
+    failed = invoke(catalog, *APPLY, "--provider", "codex", ok=False)
+    assert failed["totals"]["failed"] == 1
+    monkeypatch.delenv("CLAUDECODE")
+    retry = invoke(catalog, *APPLY, "--provider", "claude", "--retry-failed")
+    assert retry["retry_of"] == failed["run_id"] and retry["totals"]["applied"] == 1
+    assert invoke(catalog, *AUDIT)["totals"]["audited"] == 1
+    args = (catalog / "claude-args").read_text().splitlines()
+    assert "--model" not in args and "--effort" not in args and args[args.index("--permission-mode") + 1] == "plan"
+    assert len((catalog / "claude-launches").read_text().splitlines()) == 2
+    config(API).write_text(BASIC + 'review.claude.model="test-model"\nreview.claude.effort="medium"\n')
+    monkeypatch.setenv("CLAUDECODE", "test-host")
+    assert invoke(catalog, *APPLY, "--dry-run")["totals"]["validated"] == 1
+    args = (catalog / "claude-args").read_text().splitlines()
+    assert args[args.index("--model") + 1] == "test-model" and args[args.index("--effort") + 1] == "medium"
+    assert len((catalog / "launches").read_text().splitlines()) == 1
 
 
 def test_provider_output_redaction_and_help(catalog):
@@ -501,6 +611,10 @@ def test_provider_output_redaction_and_help(catalog):
     for args in (("agent", "--help"), ("agent", "configure", "--help"), ("agent", "config", "audit", "--help")):
         page = " ".join(flow(catalog, *args).stdout.split())
         assert "--all" in page and "--repo" in page and "--org" in page
+        assert (
+            "Use --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts."
+            in page
+        )
         assert "schema_version" in page and "retry_of" in page and "filters" in page
     response(catalog, "api", BASIC + 'visual_moments.instruction="test-private-note"\n')
     result = invoke(catalog, *APPLY)
@@ -511,7 +625,80 @@ def test_provider_output_redaction_and_help(catalog):
     assert "Inspect only this isolated checkout" in (catalog / "prompt-api").read_text()
 
 
+@pytest.mark.parametrize("kind", ["directory", "git", "unlisted", "subdirectory"])
+def test_explicit_dot_home_is_temporary_and_omission_uses_configured_home(catalog, kind):
+    home = catalog / "temporary"
+    home.mkdir()
+    if kind != "directory":
+        git(home, "init")
+    if kind == "unlisted":
+        git(home, "remote", "add", "origin", "https://github.com/other/unlisted.git")
+    if kind == "subdirectory":
+        home = home / "nested"
+        home.mkdir()
+    assert invoke(home, *APPLY)["totals"]["applied"] == 1
+    assert config(API).is_file()
+    assert not (home / "configure-runs").exists() and not (home / "config").exists()
+    assert invoke(home, "--home", ".", *APPLY[1:])["totals"]["applied"] == 1
+    assert (home / config(API).relative_to(work_home())).is_file()
+    assert not (home / "agent-flow.toml").exists()
+    assert invoke(home, "agent", "--home", ".", *AUDIT[1:])["totals"]["audited"] == 1
+    assert invoke(home, *APPLY)["totals"]["unchanged"] == 1
+
+
+@pytest.mark.parametrize("url", ["ssh://git@GitHub.com/example/api.git", "HTTPS://GITHUB.COM:443/Example/API.git"])
+def test_case_variant_catalog_remote_protects_source(catalog, url):
+    source = catalog / "source"
+    git(catalog, "init", str(source))
+    git(source, "remote", "add", "origin", url)
+    before = set(source.iterdir())
+    report = invoke(source, "--home", ".", *APPLY[1:], ok=False)
+    assert report["run_id"] is None and "checkout" in str(report["errors"])
+    assert set(source.iterdir()) == before and not (catalog / "launches").exists()
+
+
+def test_catalog_home_rejects_catalog_remote_even_with_marker(catalog):
+    source = catalog / "catalog-source"
+    git(catalog, "init", str(source))
+    (source / "agent-flow.toml").write_text("schema_version = 1\n")
+    git(source, "remote", "add", "origin", "ssh://git@github.com/example/api.git")
+    assert invoke(source, "agent", "--home", ".", *APPLY[1:], ok=False)["run_id"] is None
+    git(source, "remote", "set-url", "origin", "test-alias:api")
+    git(source, "config", "url.https://github.com/Example/.insteadOf", "test-alias:")
+    assert invoke(source, "agent", "--home", ".", *APPLY[1:], ok=False)["run_id"] is None
+    assert not (source / "configure-runs").exists() and not (catalog / "launches").exists()
+
+
+def test_initialized_git_home_nested_inside_catalog_source_is_rejected(catalog):
+    from test_workspaces import flow
+
+    source = catalog / "seed-api"
+    git(source, "remote", "set-url", "origin", "ssh://git@github.com/example/api.git")
+    home = source / "nested" / "work"
+    git(source, "init", str(home))
+    flow(catalog, "home", "init", str(home))
+    before = {path.name for path in home.iterdir()}
+    assert before == {".git", "agent-flow.toml"}
+    result = invoke(catalog, "agent", "--home", str(home), *APPLY[1:], ok=False)
+    assert result["run_id"] is None and "checkout" in str(result["errors"])
+    assert {path.name for path in home.iterdir()} == before
+    assert not (catalog / "launches").exists()
+
+
+@pytest.mark.parametrize("source_home", [True, False])
+def test_state_home_in_catalog_checkout_rejected_before_locks(catalog, monkeypatch, source_home):
+    source = catalog / "seed-api"
+    git(source, "remote", "set-url", "origin", "ssh://git@github.com/example/api.git")
+    monkeypatch.setenv("AGENT_FLOW_STATE_HOME", str(source / "local-state"))
+    home = source if source_home else work_home()
+    report = invoke(catalog, "agent", "--home", str(home), *APPLY[1:], ok=False)
+    assert report["run_id"] is None and "checkout" in str(report["errors"])
+    assert not (source / "local-state").exists() and not git(source, "status", "--porcelain")
+    assert not (catalog / "launches").exists() and not work_home().exists()
+
+
 def test_home_inside_source_rejected_before_history(catalog):
+    git(catalog / "seed-api", "remote", "set-url", "origin", "ssh://git@github.com/example/api.git")
     home = catalog / "seed-api" / "nested" / "work"
     report = invoke(catalog, "agent", "--home", str(home), *APPLY[1:], ok=False)
     assert report["run_id"] is None and "checkout" in str(report["errors"])
@@ -528,6 +715,13 @@ def test_home_inside_source_rejected_before_history(catalog):
 )
 def test_bad_proposal_does_not_block_sibling(catalog, candidate, decisions):
     response(catalog, "api", candidate, decisions)
+    if decisions:
+        preview = invoke(catalog, *APPLY, "--repo", LIB, "--dry-run", ok=False)
+        blocked, validated = preview["results"]
+        assert preview["dry_run"] and blocked["status"] == "failed" and validated["status"] == "validated"
+        assert [error["code"] for error in blocked["errors"]] == ["unresolved_decision"] * len(decisions)
+        assert "test-private-note" not in str(preview) and "source snippet" not in str(preview)
+        assert not work_home().exists()
     report = invoke(catalog, *APPLY, "--repo", LIB, ok=False)
     bad, good = report["results"]
     assert bad["status"] == "failed" and bad["backup"] is None and bad["errors"]
@@ -561,11 +755,25 @@ def test_parseable_incomplete_history_is_rejected(catalog):
     (catalog / "api").write_text("bad")
     original = invoke(catalog, *APPLY, ok=False)
     record = next(work_home().rglob(original["run_id"] + ".json"))
-    original["results"][0].pop("revision")
-    record.write_text(json.dumps(original))
+    row = original["results"][0]
     calls = (catalog / "launches").read_bytes()
-    result = invoke(catalog, *APPLY, "--retry-failed", ok=False)
-    assert result["run_id"] is None and (catalog / "launches").read_bytes() == calls
+    for field in ("registered", "embedded", "impact", "revision"):
+        broken = row.copy()
+        del broken[field]
+        record.write_text(json.dumps({**original, "results": [broken]}))
+        result = invoke(catalog, *APPLY, "--retry-failed", ok=False)
+        assert result["run_id"] is None and (catalog / "launches").read_bytes() == calls, field
+    incomplete = {
+        "workspaces": [],
+        "gates": {"test-gate": "unavailable"},
+        "contexts": [{"gate": "test-gate", "status": "unavailable"}],
+        "input_hash": "test-hash",
+        "other_machines": "test-note",
+    }
+    for invalid in ({"registered": 1}, {"embedded": "false"}, {"impact": {}}, {"impact": []}, {"impact": incomplete}):
+        record.write_text(json.dumps({**original, "results": [{**row, **invalid}]}))
+        result = invoke(catalog, *APPLY, "--retry-failed", ok=False)
+        assert result["run_id"] is None and (catalog / "launches").read_bytes() == calls, invalid
 
 
 def test_audit_invalid_rules_preserve_exact_glob_and_scope(catalog):

@@ -280,7 +280,7 @@ def coordinate(
         futures = {}
         for i, repo in enumerate(repos):
             stack = cleanup.enter_context(ExitStack())
-            row = dict(report["results"][i], findings=[], coverage=[])
+            row: dict = dict(report["results"][i], findings=[], coverage=[])
             future = pool.submit(copy_context().run, worker.prepare, repo, row, stack)
             futures[future] = (i, row, stack)
         for future in as_completed(futures):

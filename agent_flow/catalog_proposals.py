@@ -7,7 +7,7 @@ import os
 import tomllib
 from pathlib import Path
 
-from agent_flow.adapters import PROVIDERS, resolve_provider
+from agent_flow.adapters import PROVIDERS, claude_review_args, reject_review_arguments, resolve_provider
 from agent_flow.adapters.agent_cli import AgentCliInvocation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.catalog_runs import diagnostic
@@ -17,7 +17,7 @@ from agent_flow.overlays import expand, flatten
 from agent_flow.review_schema import TEXT, TEXTS, object_schema, validate_report_schema
 from agent_flow.templates import render_template
 from agent_flow.trunk import Snapshot
-from agent_flow.workflow import documentation_plan
+from agent_flow.workflow import adapter_settings, documentation_plan
 
 SCHEMA = object_schema(configuration=TEXT, decisions=TEXTS)
 
@@ -46,7 +46,15 @@ def propose(
 ) -> dict | None:
     config = config_from_data(snapshot.root, {k: saved[k] for k in ("adapters", "review") if k in saved})
     name = resolve_provider(provider, os.environ, config)
-    plan = documentation_plan(config, name)
+    if name == "claude":
+        # A proposal can bootstrap a project before it has any reviewer settings.
+        command, extra, _ = adapter_settings(config, name)
+        reject_review_arguments(extra, name, {"--json-schema"})
+        settings = config.review.claude
+        args = claude_review_args(extra, settings.model, settings.effort)
+    else:
+        plan = documentation_plan(config, name)
+        command, args = plan["command"], plan["args"]
     prompt = render_template(
         "prompts/configure-proposal.md.j2",
         {
@@ -60,8 +68,8 @@ def propose(
     )
     invocation = AgentCliInvocation(
         name,
-        plan["command"],
-        plan["args"],
+        command,
+        args,
         prompt,
         "configure",
         prompt_via_stdin=PROVIDERS[name].prompt_via_stdin,

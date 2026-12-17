@@ -341,6 +341,8 @@ def describe(group: click.Group, configure: click.Command, audit: click.Command)
         (configure, "configure --patch candidate.toml", f"{update} (project scope also {shared})"),
     ):
         command.epilog = f"Example: agent-flow agent {example}\n\nJSON for this invocation: {keys}"
+        if command in (configure, audit):
+            command.epilog += "\n\nUse --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts."
         if command is configure:
             command.epilog += (
                 f"\n\nExample: agent-flow agent configure --all --repo example/api --dry-run\n\nJSON for --all: {bulk}"

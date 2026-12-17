@@ -75,13 +75,15 @@ def _context_impact(item: dict, paths: ProjectPaths, replacements: dict[Path, Va
         return "unavailable"
 
 
+CONTEXT_FIELDS = ("project", "workspace", "member", "checkout", "root", "branch", "execution")
+
+
 def _gate_contexts(file: Path, paths: ProjectPaths, replacements: dict[Path, Values], inputs: dict) -> list[dict]:
-    fields = ("project", "workspace", "member", "checkout", "root", "branch", "execution")
     try:
         contexts = read_json(file).get("configuration_contexts", [])
         return [
             {
-                **{key: item.get(key) for key in fields},
+                **{key: item.get(key) if isinstance(item.get(key), str) else None for key in CONTEXT_FIELDS},
                 "gate": str(file),
                 "status": _context_impact(item, paths, replacements, inputs),
             }
