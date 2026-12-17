@@ -2,10 +2,10 @@
 id: 0042-scoped-stealth-configuration-overlays
 sequence: 42
 slug: scoped-stealth-configuration-overlays
-status: todo
+status: done
 created_at: 2026-12-15T18:46:23+01:00
 started_at: 2026-12-15T21:55:57+01:00
-finished_at:
+finished_at: 2026-12-17T11:46:43+01:00
 branch: config-and-stealth
 project_flavor: python-lib
 contact_surfaces:
