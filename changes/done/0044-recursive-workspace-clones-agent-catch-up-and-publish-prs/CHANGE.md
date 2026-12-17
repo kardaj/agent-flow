@@ -1,6 +1,6 @@
 ---
-id: 0042-recursive-workspace-clones-agent-catch-up-and-publish-prs
-sequence: 42
+id: 0044-recursive-workspace-clones-agent-catch-up-and-publish-prs
+sequence: 44
 slug: recursive-workspace-clones-agent-catch-up-and-publish-prs
 status: done
 created_at: 2026-12-15T16:17:45+01:00

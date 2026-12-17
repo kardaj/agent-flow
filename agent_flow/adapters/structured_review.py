@@ -228,6 +228,7 @@ class SubprocessStructuredReviewAdapter:
                     feeder.join()
                 stderr_thread.join()
                 returncode = process.wait()
+
         except FileNotFoundError as exc:
             error = AgentCliCommandNotFoundError(invocation.command)
             sink.write(f"{error}: {exc}\n".encode(), stream="stderr")

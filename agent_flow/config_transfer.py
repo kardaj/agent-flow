@@ -11,14 +11,37 @@ from agent_flow.storage import (
     OPTIONS,
     digest,
     migrate_registered_config,
+    normalize_remote,
     outside_checkout,
     project_registration,
     read_json,
+    registered_config,
     state_home,
     work_home,
     write_bytes_atomic,
     write_json,
 )
+
+
+def _verify_import(directory: Path, remotes: dict[str, str], data: dict) -> None:
+    from agent_flow.overlays import checked
+    from agent_flow.trunk import isolated, project_repository
+
+    registration = directory / "project.json"
+    identities = (
+        set(read_json(registration)["remotes"])
+        if registration.exists()
+        else {normalize_remote(remotes.get("origin") or next(iter(remotes.values())))}
+    )
+    repo = project_repository(identities)
+    with isolated(repo, {}) as trunk:
+        try:
+            checked(trunk.root, data)
+        except ValueError as exc:
+            raise ValueError(
+                f"Cannot import project configuration for {repo.key} on trunk {repo.trunk}: {exc}. Restore trunk inputs or use a scoped overlay."
+            ) from exc
+        trunk.verify()
 
 
 def transfer_config(action: str, *, force: bool) -> Path:
@@ -34,10 +57,16 @@ def transfer_config(action: str, *, force: bool) -> Path:
     if embedded.is_symlink():
         raise ValueError(f"config transfer requires a regular checkout file: {embedded}")
     with project_registration(checkout) as directory:
-        portable = migrate_registered_config(directory)
+        portable = registered_config(directory)
         source, target = (embedded, portable) if action == "import" else (portable, embedded)
         content = source.read_bytes()
-        config_from_data(checkout.root, tomllib.loads(content.decode()))
+        data = tomllib.loads(content.decode())
+        config_from_data(checkout.root, data)
+        if action == "import":
+            _verify_import(directory, checkout.remotes, data)
+        portable = migrate_registered_config(directory)
+        if action == "import":
+            target = portable
         existing = target.read_bytes() if target.exists() else None
         checkout_id = digest(str(checkout.root) + "\0" + str(checkout.git_dir))
         baseline = state_home() / digest(str(work_home())) / directory.name / "config-sync" / f"{checkout_id}.json"

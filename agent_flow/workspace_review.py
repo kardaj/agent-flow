@@ -16,11 +16,12 @@ from typing import Any
 
 from jinja2 import TemplateError
 
+from agent_flow import completion_review
 from agent_flow import documentation as docs
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, ReviewCancellation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.models import ProjectConfig, ProjectPaths
-from agent_flow.review_schema import validate_report_schema
+from agent_flow.review_schema import object_schema, validate_report_schema
 from agent_flow.storage import agent_command, write_json
 from agent_flow.templates import render_template
 from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
@@ -203,7 +204,13 @@ def plan(config: ProjectConfig, target: Path | None) -> tuple[list[Row], Row]:
 
 
 def _prompt(
-    config: ProjectConfig, target: Path | None, members: list[Row], assignment: str, assessments: Row | None = None
+    config: ProjectConfig,
+    target: Path | None,
+    members: list[Row],
+    assignment: str,
+    assessments: Row | None = None,
+    *,
+    managed: bool = False,
 ) -> str:
     assert config.workspace
     selected = []
@@ -228,6 +235,7 @@ def _prompt(
             "members": selected,
             "coordinator": assessments is not None,
             "assessments": assessments,
+            "managed": managed,
         },
     )
 
@@ -271,8 +279,20 @@ def _requirements(name: str, members: list[Row], evidence: Row) -> Requirements:
 
 
 def assess(
-    adapter: StructuredReviewAdapter, write: WriteTranscript, name: str, job: AgentCliInvocation, required: Requirements
+    adapter: StructuredReviewAdapter,
+    write: WriteTranscript,
+    name: str,
+    job: AgentCliInvocation,
+    required: Requirements,
+    *,
+    managed: bool = False,
 ) -> Row:
+    fields = dict(SCHEMA["properties"])
+    if name == "Documentation":
+        fields.update(docs.IMPLEMENTATION_FIELDS)
+    if managed:
+        fields.update(completion_review.REVIEW_FIELDS)
+    schema = object_schema(**fields)
     try:
         result = adapter.review(
             replace(
@@ -281,13 +301,15 @@ def assess(
                 on_output=lambda chunk: write(name, chunk),
                 prompt=job.prompt + required.instructions(),
             ),
-            SCHEMA,
+            schema,
             verbose=False,
             prefix=f"[{name}] ",
         )
         if result.error or result.log_error or result.returncode:
             raise ValueError(result.error or result.log_error or f"provider exited {result.returncode}")
-        validate_report_schema(result.report, SCHEMA, label=name)
+        validate_report_schema(result.report, schema, label=name)
+        if name == "Documentation":
+            docs.validate_implementation_assessment(result.report)
         if (
             not isinstance(result.session_id, str)
             or not result.session_id.strip()
@@ -332,7 +354,14 @@ def _check_docs(config: ProjectConfig, evidence: Row, reports: Row, diagnostics:
 
 
 def _verdict(
-    reports: Row, diagnostics: list[str], receipt: Path, target: Path | None, before: tuple[str, str | None]
+    config: ProjectConfig,
+    reports: Row,
+    diagnostics: list[str],
+    receipt: Path,
+    target: Path | None,
+    before: tuple[str, str | None],
+    attempt: str | None,
+    inputs: Row,
 ) -> str:
     coordinator = reports["Coordinator"]
     states = {r["readiness"] for r in reports.values()}
@@ -345,6 +374,9 @@ def _verdict(
             "Inferred review only. Save the objective as Markdown and rerun with --target <path> for signoff."
         )
     elif status == "ready":
+        documentation = {"session_id": reports["Documentation"]["reviewer"]} if "Documentation" in reports else None
+        if attempt:
+            completion_review.complete(config, attempt, inputs, coordinator, reviewer, documentation)
         write_json(
             receipt,
             {
@@ -354,10 +386,19 @@ def _verdict(
                 "fingerprint": before[0],
                 "target": before[1],
                 "reviewer": reviewer,
+                "documentation_required": documentation is not None,
+                "documentation": documentation,
             },
         )
     if "Documentation" in reports:
-        output.extend(["## Documentation", reports["Documentation"]["readiness"], *diagnostics])
+        documentation_report = reports["Documentation"]
+        output.extend(["## Documentation", documentation_report["readiness"], *diagnostics])
+        for finding in documentation_report["findings"]:
+            if not all(detail in coordinator["report"] for detail in finding.values()):
+                output.append(
+                    f"- {finding['location']}: {finding['problem']}\n"
+                    f"  Evidence: {finding['evidence']}\n  Correction: {finding['correction']}"
+                )
     for name, r in reports.items():
         if name != "Coordinator" and r["readiness"] != "ready" and r["report"] not in coordinator["report"]:
             output.append(f"{name}: {r['report']}")
@@ -422,12 +463,15 @@ def run(
     evidence: Row,
     adapter: StructuredReviewAdapter,
     present_log: Callable[[Path | None, list[Row], list[str]], AbstractContextManager[WriteTranscript]],
+    *,
+    attempt: str | None = None,
 ) -> str:
     changed = {f"member {m['name']}": m for m in members if m["role"] == "changed"}
     assignments = [*changed, *(["Documentation"] if evidence else []), "Coordinator"]
     diagnostics: list[str] = []
     with present_log(invocation.output_path, members, assignments) as write:
         try:
+            inputs = completion_review.snapshot(config, before[0]) if attempt else {}
             cancellation = ReviewCancellation()
             invocation = replace(invocation, timeout_seconds=_assignment_timeout(), cancellation=cancellation)
             jobs = _prepare_jobs(config, invocation, target, changed, evidence)
@@ -445,8 +489,12 @@ def run(
                 adapter,
                 write,
                 "Coordinator",
-                replace(invocation, prompt=_prompt(config, target, refs, "coordinator", reports)),
+                replace(
+                    invocation,
+                    prompt=_prompt(config, target, refs, "coordinator", reports, managed=attempt is not None),
+                ),
                 _requirements("Coordinator", members, evidence),
+                managed=attempt is not None,
             )
             reports["Coordinator"] = coordinator
             if before != snapshot(config, target):
@@ -464,4 +512,4 @@ def run(
         finally:
             for message in diagnostics:
                 write("Diagnostics", (message + "\n").encode())
-    return _verdict(reports, diagnostics, receipt, target, before)
+    return _verdict(config, reports, diagnostics, receipt, target, before, attempt, inputs)

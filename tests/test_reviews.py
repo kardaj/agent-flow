@@ -941,7 +941,7 @@ def test_documentation_checks_incoming_links_and_groups_unmapped_files(review_pr
 
 
 @pytest.mark.parametrize(
-    "failure", ["none", "provider", "stale", "blocked", "needs work", "incomplete", "unspecified", "scan"]
+    "failure", ["none", "provider", "doc-provider", "stale", "blocked", "needs work", "incomplete", "scan"]
 )
 def test_implementation_requires_both_passes_on_same_checkout(
     tmp_path: Path, isolated_git_config, failure: str
@@ -954,7 +954,13 @@ def test_implementation_requires_both_passes_on_same_checkout(
     provider = StructuredReviewProvider(tmp_path / "tools")
     verdict = failure if failure in ("blocked", "needs work") else "ready"
     provider.complete({"readiness": verdict, "report": "Test assessment"}, returncode=7 if failure == "provider" else 0)
-    provider.complete_documentation({"incomplete": "incomplete", "unspecified": None}.get(failure, "complete"), verdict)
+    if failure == "none":
+        provider.complete_documentation(report="Optional advice only. Consider a shorter title.")
+    else:
+        provider.complete_documentation(
+            inspection="incomplete" if failure == "incomplete" else "complete",
+            returncode=7 if failure == "doc-provider" else 0,
+        )
     configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",label="architecture"}')
     (root / ".gitignore").write_text("changes/current/")
     (root / "README.md").write_text("# Contract")
@@ -964,8 +970,10 @@ def test_implementation_requires_both_passes_on_same_checkout(
     if failure == "scan":
         (root / "broken.py").write_bytes(b"# coding: test-unknown\n# docs/setup.md\n")
     result = invoke(root, "agent", "review", "implementation", "--target", str(target))
-    expected = 3 if failure == "unspecified" else 2
-    assert provider.calls.read_text().splitlines() == ["launch"] * expected, result.stderr
+    assert provider.calls.read_text().splitlines() == ["launch"] * 2, result.stderr
+    if failure == "doc-provider":
+        assert "documentation-review failed" in result.stderr
+        assert provider.lens_launches("doc-repair") == 0
     if failure == "none":
         assert result.returncode == 0, result.stderr
         assert "## Documentation" in result.stdout
@@ -998,6 +1006,128 @@ def test_implementation_requires_both_passes_on_same_checkout(
         "test-review-session",
     )
     assert (mark.returncode == 0) == (failure == "none"), mark.stderr
+
+
+@pytest.mark.parametrize(
+    "initial",
+    [
+        "valid",
+        "ready",
+        "blocked",
+        "blank detail",
+        "blank prose",
+        "missing inspection",
+        "missing evidence",
+        "incomplete",
+    ],
+)
+def test_documentation_corrections(tmp_path: Path, isolated_git_config, initial: str) -> None:
+    from fakes import StructuredReviewProvider
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    provider = StructuredReviewProvider(tmp_path / "tools")
+    provider.complete({"readiness": "ready", "report": "Checked"})
+    configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",label="behavior"}')
+    (root / ".gitignore").write_text("changes/current/")
+    (root / "README.md").write_text("Run old-command")
+    target = make_target(root)
+    finding = {
+        "location": "README.md:1",
+        "problem": "Stale example",
+        "evidence": "old-command was removed",
+        "correction": "Use new-command",
+    }
+    corrected = {
+        "inspection": "complete",
+        "readiness": "needs work",
+        "report": "Reviewed guidance",
+        "findings": [finding],
+    }
+    report = corrected.copy()
+    if initial in ("ready", "blocked"):
+        report["readiness"] = initial
+    elif initial == "incomplete":
+        report.update(inspection="incomplete", readiness="ready", report="Missing guide")
+    elif initial == "blank detail":
+        report["findings"] = [{**finding, "correction": "  "}]
+    elif initial == "blank prose":
+        report["report"] = " "
+    elif initial == "missing inspection":
+        del report["inspection"]
+    elif initial == "missing evidence":
+        report["findings"] = [{key: value for key, value in finding.items() if key != "evidence"}]
+    provider.documentation_response(report)
+    provider.complete_lens("doc-repair", corrected)
+    result = invoke(root, "agent", "review", "implementation", "--target", str(target))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("blocked" if initial == "incomplete" else "needs work")
+    assert all(detail in result.stdout for detail in finding.values())
+    assert provider.lens_launches("doc-repair") == (0 if initial in ("valid", "incomplete") else 1)
+    mark = invoke(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    assert mark.returncode != 0
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_documentation_verdict_repair(tmp_path: Path, isolated_git_config, legacy: bool) -> None:
+    from fakes import StructuredReviewProvider
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    provider = StructuredReviewProvider(tmp_path / "tools")
+    provider.complete({"readiness": "ready", "report": "Checked"})
+    narrative = "Expected generated output. Walkthrough deferred to release."
+    if legacy:
+        provider.documentation_response({"inspection": "complete", "readiness": "needs work", "report": narrative})
+    else:
+        provider.complete_documentation(readiness="needs work", report=narrative)
+    provider.complete_lens(
+        "doc-repair", {"inspection": "complete", "readiness": "ready", "report": "No corrections.", "findings": []}
+    )
+    configure_documentation_provider(root, provider.directory, '"README.md"={role="reference",label="behavior"}')
+    (root / ".gitignore").write_text("changes/current/")
+    (root / "README.md").write_text("# Contract")
+    target = make_target(root)
+    log = tmp_path / "review.log"
+    result = invoke(root, "agent", "review", "implementation", "--target", str(target), "-o", str(log))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("ready"), result.stdout
+    assert provider.lens_launches("doc-repair") == 1
+    assert len(provider.calls.read_text().splitlines()) == 3
+    assert "requesting one repair" in result.stderr
+    prompt = (provider.directory / "prompt-doc-repair").read_text()
+    assert narrative in prompt
+    assert "findings" in prompt.split("## Rejected report")[0]
+    metadata = json.loads((root / "changes/current/documentation-pass.json").read_text())["documentation"]
+    assert metadata["session_id"] == "test-doc-session"
+    assert metadata["repair"]["session_id"] == "test-doc-repair-session-1"
+    assert narrative in log.read_text() and "No corrections." in log.read_text()
+    mark = invoke(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    assert mark.returncode == 0, mark.stderr
 
 
 @pytest.mark.parametrize("delayed,other", [("implementation", "documentation"), ("documentation", "implementation")])
@@ -1051,6 +1181,7 @@ def test_combined_review_waits_for_required_pass(
                 release.write(f"{outcome}\n".encode())
             _, stderr = process.communicate(timeout=15)
     if outcome == "timeout":
+        assert len(provider.calls.read_text().splitlines()) == 2
         assert process.returncode != 0 and delayed in stderr and "retry" in stderr
         assert "## Readiness" not in output.read_text()
         assert json.loads(receipt.read_text()) == {"required": True}

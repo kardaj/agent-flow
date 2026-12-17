@@ -75,6 +75,7 @@ def test_installed_wheel_serves_packaged_manifest_and_prompts(tmp_path: Path, in
         "prompts/workspace-review.md.j2",
         "partials/workspace-coverage.md.j2",
         "partials/openapi-inspection.md.j2",
+        "partials/completion-review.md.j2",
     )
     loaded = run(
         "python",

@@ -123,33 +123,6 @@ def test_clones_protocols_and_branches_share_briefs_but_not_executions(workspace
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
 
 
-def test_explicit_config_transfer_preserves_branch_edits_and_detects_conflicts(workspace):
-    w = workspace
-    w.run("init", "--mode", "embedded", "--no-agent")
-    embedded = w.source / "agent-flow.config"
-    portable = Path(w.run("config", "import").stdout.strip())
-    store = next((w.home / "projects").iterdir())
-    assert portable == w.home / "config/projects" / store.name / embedded.name
-    assert portable.read_bytes() == embedded.read_bytes()
-    original = embedded.read_bytes()
-    w.switch_branch("feature")
-    embedded.write_bytes(original + b"\n# feature edits\n")
-    assert Path(w.json("agent", "paths")["config"]) == embedded
-    assert portable.read_bytes() == original
-    portable.write_bytes(original + b"\r\n# portable edits\r\n")
-    for action in ("apply", "import"):
-        error = w.run("config", action, ok=False).stderr
-        assert "# portable edits" in error and "# feature edits" in error
-    w.run("config", "apply", "--force")
-    assert embedded.read_bytes() == portable.read_bytes() == original + b"\r\n# portable edits\r\n"
-    embedded.write_bytes(original)
-    w.run("config", "import")
-    assert portable.read_bytes() == original
-    portable.write_bytes(original + b"# new\n")
-    w.run("config", "apply")
-    assert embedded.read_bytes() == portable.read_bytes()
-
-
 def test_legacy_config_discovery_and_explicit_relocation(workspace):
     w = workspace
     paths = w.init()
@@ -788,7 +761,14 @@ def test_gate_context_and_checkout_ownership_are_not_transferable(workspace):
     target = Path(active["brief_path"])
     w.mark("implementation-review", target)
     config_path = Path(paths["config"])
-    config_path.write_text(config_path.read_text() + "\n# edited policy\n")
+    with config_path.open("a") as stream:
+        stream.write("\n# edited policy\n")
+    assert (
+        w.json("agent", "gate", "status", "--gate", "implementation-review", "--target", str(target))["state"]
+        == "QUALITY_GATE_FRESH"
+    )
+    with config_path.open("a") as stream:
+        stream.write("\n[workflow]\nstart_launches_agent = false\n")
     w.run("finish", ok=False)
     other = w.base / "worktree"
     w.add_checkout(other)

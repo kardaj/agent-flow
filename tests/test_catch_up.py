@@ -926,10 +926,10 @@ def test_failed_workspace_rerun_blocks_finish_and_publication(
     flow(root, "agent", "implement", "0001")
     target = Path(json.loads(flow(root, "agent", "current").stdout)["brief_path"])
     git(root / "api", "commit", "--allow-empty", "-m", "Pending change")
-    mark_ready(root, "implementation-review", target)
+    mark_ready(root, "implementation-review", target, managed=True)
     provider = StructuredReviewProvider(workspace_root.parent / "failed-review")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    workspace_provider(provider)
+    workspace_provider(provider, completion={"workbook": "incomplete", "delivery": []})
     assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
     if failure == "rejected output":
         source = root / "api" / "tracked"

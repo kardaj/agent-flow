@@ -43,5 +43,9 @@ Assigned evidence: {{ member.coverage | tojson }}
 {% endfor %}
 {% if coordinator %}
 Independent assessments: {{ assessments | tojson }}
+{% if managed %}
+The completion receipt stays pending during review. Assess the current evidence before sign-off. The owner records the clean gate after a ready verdict.
+{% include "partials/completion-review.md.j2" %}
+{% endif %}
 {% endif %}
 Return structured readiness, inspection (complete or incomplete) and a nonempty report. Missing required verification blocks readiness.

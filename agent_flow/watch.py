@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agent_flow.adapters.clock import Clock
-from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter, github_repository
+from agent_flow.adapters.git import GitWorkspaceError, SubprocessGitAdapter, TargetGit, github_repository
 from agent_flow.adapters.github import (
     Check,
     CheckSnapshot,
@@ -21,7 +21,7 @@ from agent_flow.adapters.github import (
     PullRequest,
     TransientGitHubError,
 )
-from agent_flow.models import ProjectPaths
+from agent_flow.models import ProjectConfig, ProjectPaths
 from agent_flow.storage import digest, local_lock, normalize_remote, read_json, write_json
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ class _Retry:
         self.progress(f"{self.label}: transient GitHub failure ({self.failures}/5): {exc}")
 
 
-def read_target(git: SubprocessGitAdapter) -> Target:
+def read_target(git: TargetGit) -> Target:
     """Read the current branch and its GitHub remote from local Git."""
     try:
         checkout = git.checkout_info()
@@ -144,6 +144,29 @@ def state_file(paths: ProjectPaths, branch: str) -> Path:
         assert paths.local_state is not None
         return paths.local_state / "watch" / paths.checkout_id / f"{digest(branch)}.json"
     return paths.current / "watch" / f"{digest(branch)}.json"
+
+
+def saved_terminal_result(config: ProjectConfig, repository: str, branch: str, head: str, number: int) -> bool:
+    """Corroborate the activity journal with the watch cursor for this checkout or member."""
+    try:
+        if config.workspace:
+            path = config.workspace.record.state / "watch" / "workspace.json"
+            member = next(item.member for item in config.workspace.members if item.member.repository == repository)
+            report = read_json(path).get(member.name)
+        else:
+            report = read_json(state_file(config.paths, branch))
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return (
+        isinstance(report, dict)
+        and report.get("schema_version") == 1
+        and report.get("repository") == repository
+        and report.get("branch") == branch
+        and report.get("head") == head
+        and report.get("status") == ("merged" if number else "checks_finished")
+        and type(report.get("pr")) is int
+        and report["pr"] == number
+    )
 
 
 def _load_previous(path: Path, branch: str) -> dict[str, Any]:
@@ -481,6 +504,8 @@ class Watch:
             summary,
             {
                 "schema_version": 1,
+                "repository": tracking.target.repository,
+                "pr": request.number if request else 0,
                 "branch": tracking.target.branch,
                 "head": head,
                 "cursor": _iso(cursor),

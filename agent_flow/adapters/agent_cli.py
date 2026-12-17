@@ -57,7 +57,7 @@ class AgentCliInvocation:
     cwd: Path | None = None
     output_path: Path | None = None
     on_output: Callable[[bytes], None] | None = None
-    timeout_seconds: int | None = None
+    timeout_seconds: float | None = None
     cancellation: ReviewCancellation | None = None
 
     def command_line(self) -> list[str]:
