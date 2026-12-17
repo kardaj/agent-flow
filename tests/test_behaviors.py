@@ -18,6 +18,29 @@ PLAN = {
     "scope_evidence": "Checked jobs.py and dispatch.py",
     "persistence": [],
     "background": [],
+    "decisions": [],
+}
+LIMIT = {"name": "Attempt limit", "evidence": "jobs.py:may_retry", "kind": "threshold"}
+BOUNDARY = {
+    "item": "D1",
+    "scenario": "Retry a failed job",
+    "condition": "attempts < 3",
+    "evidence": "jobs.py:may_retry",
+    "cases": [
+        {"position": "below", "value": "2", "outcome": "retry"},
+        {"position": "at", "value": "3", "outcome": "stop"},
+        {"position": "above", "value": "4", "outcome": "stop"},
+    ],
+}
+CHOICE = {
+    "item": "D2",
+    "scenario": "Missing policy",
+    "condition": "inherit only if missing",
+    "evidence": "jobs.py:policy",
+    "cases": [
+        {"position": "alternative", "value": "absent", "outcome": "inherit"},
+        {"position": "alternative", "value": "zero", "outcome": "disable"},
+    ],
 }
 STORE = {"name": "job.owner -> users", "evidence": "models.py:Job"}
 JOB = {"name": "notify_owner", "evidence": "worker.py:notify"}
@@ -691,6 +714,60 @@ def test_invalid_structure_stops_before_author(setup_review, plan) -> None:
     provider.complete_lens("scope", plan)
     world.run("behaviors", ok=False)
     assert provider.lens_launches("scope") == 1 and provider.lens_launches("author") == 0
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        dict(BOUNDARY, cases=BOUNDARY["cases"][::2]),
+        dict(BOUNDARY, cases=[dict(case, value="3") for case in BOUNDARY["cases"]]),
+        dict(BOUNDARY, cases=[dict(case, outcome="stop") for case in BOUNDARY["cases"]]),
+        dict(BOUNDARY, item="D2"),
+        dict(BOUNDARY, condition=" "),
+        dict(BOUNDARY, evidence=""),
+        dict(CHOICE, item="D1"),
+    ],
+)
+def test_boundary_checks_block_incomplete_comparisons(setup_review, invalid) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("scope", dict(PLAN, decisions=[LIMIT]))
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.complete_lens("decisions1", {"rules": [invalid]})
+    result = world.run("behaviors", ok=False)
+    assert "D1" in result.stderr
+    assert provider.lens_launches("decisions1") == 1
+    assert provider.lens_launches("consolidation") == provider.lens_launches("behavior") == 0
+
+
+def test_decision_batches_resume_with_stable_ids_and_private_evidence(setup_review) -> None:
+    world, provider, author = setup_review
+    world.run("init", "--mode", "stealth", "--no-agent")
+    thresholds = [dict(LIMIT, name=f"Job {i} limit") for i in range(16)]
+    provider.complete_lens(
+        "scope", dict(PLAN, decisions=[*thresholds, dict(LIMIT, name="Default policy", kind="alternatives")])
+    )
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.await_lenses("decisions1", "decisions2")
+    provider.complete_lens("decisions1", {"rules": [dict(BOUNDARY, item=f"D{i}") for i in range(1, 17)]})
+    provider.complete_lens("decisions2", {"rules": [dict(CHOICE, item="D17", cases=CHOICE["cases"][:1])]})
+    assert "D17" in world.run("behaviors", "Job retries", ok=False).stderr
+    provider.complete_lens("decisions2", {"rules": [dict(CHOICE, item="D17")]})
+    decisions = [DECISION, *[dict(DECISION, id=f"S2.{i}") for i in range(1, 17)], dict(DECISION, id="S3.1")]
+    provider.complete_lens("consolidation", dict(CONSOLIDATED, decisions=decisions))
+    world.run("behaviors", "--resume")
+    for lens in ("author", "scope", "decisions1", "consolidation"):
+        assert provider.lens_launches(lens) == 1
+    assert provider.lens_launches("decisions2") == 2
+    prompt = (provider.directory / "prompt-decisions2").read_text()
+    assert "Job retries" in prompt and "Default policy" in prompt and "Job 0 limit" not in prompt
+    assert "Frozen topic text" not in prompt
+    assert "read-only" in (provider.directory / "args-decisions2").read_text()
+    consolidated = (provider.directory / "prompt-consolidation").read_text()
+    assert "Default policy" in consolidated and "jobs.py:policy" in consolidated and "Job 0 limit" in consolidated
+    assert "jobs.py:policy" not in (provider.directory / "prompt-domain").read_text()
+    assert not (world.source / "changes").exists()
 
 
 def test_resume_retries_failed_review_without_rerunning_author(setup_review) -> None:

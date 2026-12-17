@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +18,29 @@ from agent_flow.storage import write_json
 from agent_flow.templates import render_template
 
 INVENTORY = array_schema(object_schema(name=TEXT, evidence=TEXT))
-PLAN = object_schema(assignments=TEXTS, persistence=INVENTORY, background=INVENTORY, scope_evidence=TEXT)
+PLAN = object_schema(
+    assignments=TEXTS,
+    persistence=INVENTORY,
+    background=INVENTORY,
+    scope_evidence=TEXT,
+    decisions=array_schema(object_schema(name=TEXT, evidence=TEXT, kind=enum_schema("threshold", "alternatives"))),
+)
 PREDICTION = {"scenario": TEXT, "outcome": TEXT, "variation": TEXT, "evidence": TEXT}
 SCENARIOS = object_schema(rules=array_schema(object_schema(**PREDICTION)))
 STRUCTURAL = object_schema(rules=array_schema(object_schema(**PREDICTION, items=TEXTS, producer=TEXT, consumer=TEXT)))
+BOUNDARIES = object_schema(
+    rules=array_schema(
+        object_schema(
+            item=TEXT,
+            scenario=TEXT,
+            condition=TEXT,
+            evidence=TEXT,
+            cases=array_schema(
+                object_schema(position=enum_schema("below", "at", "above", "alternative"), value=TEXT, outcome=TEXT)
+            ),
+        )
+    )
+)
 DECISIONS = array_schema(
     object_schema(
         id=TEXT,
@@ -32,6 +52,7 @@ DECISIONS = array_schema(
 )
 WORKERS = ("first", "second", "third")
 SPECIALISTS = ("persistence", "background")
+DECISION_BATCH_SIZE = 16
 
 
 def _read_only(
@@ -66,7 +87,7 @@ def plan_discovery(author: AgentCliInvocation, adapter: StructuredReviewAdapter,
         raise ValueError("Expected distinct nonempty discovery assignments within the worker limit")
     if not plan["scope_evidence"].strip():
         raise ValueError("Explain how the structural inventory was determined")
-    for lens in SPECIALISTS:
+    for lens in (*SPECIALISTS, "decisions"):
         names = set()
         for item in plan[lens]:
             name = item["name"].strip()
@@ -81,7 +102,29 @@ def _assignments(plan: dict[str, Any]) -> dict[str, Any]:
     for lens in SPECIALISTS:
         if items := plan.get(lens):
             assignments[lens] = {f"{lens[0].upper()}{i}": item for i, item in enumerate(items, 1)}
+    for index, batch in enumerate(batched(enumerate(plan.get("decisions", []), 1), DECISION_BATCH_SIZE), 1):
+        assignments[f"decisions{index}"] = {f"D{i}": item for i, item in batch}
     return assignments
+
+
+def _check_boundaries(assignment: dict[str, Any], rules: list[dict[str, Any]]) -> None:
+    if sorted(row["item"] for row in rules) != sorted(assignment):
+        raise ValueError(f"Cover each decision exactly once: {', '.join(assignment)}")
+    for rule in rules:
+        item = rule["item"]
+        if not all(rule[key].strip() for key in ("scenario", "condition", "evidence")):
+            raise ValueError(f"Missing decision condition, context or evidence for {item}")
+        cases = rule["cases"]
+        values = {case["value"].strip() for case in cases}
+        outcomes = {case["outcome"].strip() for case in cases}
+        if "" in values or "" in outcomes or len(values) != len(cases) or len(outcomes) < 2:
+            raise ValueError(f"Supply distinct inputs and contrasting outcomes for {item}")
+        positions = [case["position"] for case in cases]
+        if assignment[item]["kind"] == "threshold":
+            if sorted(positions) != ["above", "at", "below"]:
+                raise ValueError(f"Check below, at and above the threshold for {item}")
+        elif set(positions) != {"alternative"}:
+            raise ValueError(f"Expected alternatives for {item}")
 
 
 def _check_rules(lens: str, assignment: Any, rules: list[dict[str, Any]]) -> None:
@@ -95,6 +138,14 @@ def _check_rules(lens: str, assignment: Any, rules: list[dict[str, Any]]) -> Non
             )
 
 
+def _named_rule(rule: dict[str, Any], assignment: Any) -> dict[str, Any]:
+    if "item" in rule:
+        return {**rule, "decision": assignment[rule["item"]]["name"]}
+    if "items" in rule:
+        return {**rule, "items": [assignment[item]["name"] for item in rule["items"]]}
+    return rule
+
+
 def discover(
     author: AgentCliInvocation, adapter: StructuredReviewAdapter, run: dict[str, Any], checkpoint: Path
 ) -> None:
@@ -102,6 +153,10 @@ def discover(
     audit = run.setdefault("discovery", {"batches": {}, "draft": run["step"], "fingerprint": run["fingerprint"]})
 
     def investigate(lens: str, assignment: Any) -> dict[str, Any]:
+        if lens.startswith("decisions"):
+            report = _read_only(author, adapter, run["request"], lens, assignment, BOUNDARIES)
+            _check_boundaries(assignment, report["rules"])
+            return report
         schema = STRUCTURAL if lens in SPECIALISTS else SCENARIOS
         report = _read_only(author, adapter, run["request"], lens, assignment, schema)
         _check_rules(lens, assignment, report["rules"])
@@ -123,9 +178,7 @@ def discover(
         for future in futures:
             future.result()
     audit["rules"] = {
-        f"S{i}.{j}": {**rule, "items": [assignments[name][item]["name"] for item in rule["items"]]}
-        if "items" in rule
-        else rule
+        f"S{i}.{j}": _named_rule(rule, assignments[name])
         for i, name in enumerate(assignments, 1)
         for j, rule in enumerate(batches[name]["rules"], 1)
     }

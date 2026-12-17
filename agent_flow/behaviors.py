@@ -534,12 +534,13 @@ def _prepare_author(
 ) -> AgentCliInvocation:
     if "discovery" not in run and not run["reviews"]:
         if "structure" not in run:
-            progress("Mapping storage, background work and domain entry points with Sol")
+            progress("Mapping storage, background work, business decisions and domain entry points with Sol")
             run["structure"] = plan_discovery(author, adapter, run["request"])
             write_json(checkpoint, run)
         plan = run["structure"]
         progress(
-            f"Identified {len(plan['persistence'])} persistence items and {len(plan['background'])} background processes"
+            f"Identified {len(plan['persistence'])} persistence items, {len(plan['background'])} background processes "
+            f"and {len(plan.get('decisions', []))} business decisions"
         )
         author = replace(
             author, prompt=author.prompt + "\nInitial source inventory (verify as evidence):\n" + json.dumps(plan)

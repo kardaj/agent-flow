@@ -246,7 +246,7 @@ class StructuredReviewProvider:
                 f"tmp={shlex.quote(str(directory))}/prompt.$$\n"
                 'if [ "$1" = "-" ]; then cat > "$tmp"; else printf "%s" "$1" > "$tmp"; fi\n'
                 f'cp "$tmp" {shlex.quote(str(self.prompt))}\n'
-                "lens=$(sed -n 's/^Lens: `\\([a-z]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
+                "lens=$(sed -n 's/^Lens: `\\([a-z0-9]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=${lens:-author}; pwd > "$dir/cwd-$lens"; fi\n'
                 'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
