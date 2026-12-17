@@ -24,6 +24,8 @@ Use a reader scenario to choose the depth of each rule. Identify the action or o
 
 ## Divide the investigation by domain
 
+Trace consequential decision inputs from each caller to the original writer, external boundary or verified invariant. Search alternate entry points and omitted arguments, including defaults and explicit zero or empty values. Identify where each input is captured, transformed, persisted or cached, when it refreshes and which value wins. Vary only the upstream trigger or timing and follow the result to its consumers. Explain meaningful differences at the owning rule, using a short example, table or data-flow diagram when helpful. Keep the exhaustive traces and caller search evidence private.
+
 Inventory business decisions alongside resources and processes. Trace each workflow through validation, eligibility, ordering, execution and downstream effects. Check negative test assertions and silent exclusions as well as successes. Identify the deciding input, its source, when it is read and which rule wins. In private working notes vary one input at a time. For an ordered cutoff predict outcomes immediately below, at and above it. For other decisions contrast alternatives such as missing and explicit values, overlapping rules, ties or different triggers. Verify which effects are skipped, deferred, retained or committed. Explain the smallest rule or worked example that lets a reader predict all those outcomes. Recheck the same cases after revisions.
 
 When two sources cover the same operation, preserve the union of their consequential conditions. Distinguish similar triggers and exact eligibility boundaries from internal tuning details. Trace which clock, saved or live value, and inclusive or exclusive comparison controls each cutoff. Check the outcomes immediately on either side. Keep these distinctions through consolidation and later revisions.
@@ -144,6 +146,8 @@ Have auditors compare their independent scenarios with the working models and th
 
 {% if managed_author %}
 ## Author handoff
+
+Resolve reader questions against the implementation and tests, including any initial or blind reader request for a decision. A gap in the draft alone does not establish a product choice. If the evidence leaves an actual policy choice, stop and return needs_decision with the question.
 
 After the initial verified draft, agent-flow assigns fresh read-only Sol investigators to derive scenarios from code and tests independently of the reference. A separate consolidation turn checks each prediction before the Luna reviews. Do not run that phase yourself.
 

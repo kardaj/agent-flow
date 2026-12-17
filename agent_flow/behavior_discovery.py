@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from dataclasses import replace
 from itertools import batched
 from pathlib import Path
@@ -28,6 +29,14 @@ PLAN = object_schema(
 PREDICTION = {"scenario": TEXT, "outcome": TEXT, "variation": TEXT, "evidence": TEXT}
 SCENARIOS = object_schema(rules=array_schema(object_schema(**PREDICTION)))
 STRUCTURAL = object_schema(rules=array_schema(object_schema(**PREDICTION, items=TEXTS, producer=TEXT, consumer=TEXT)))
+INPUT_TRACE = object_schema(
+    name=TEXT,
+    coverage=enum_schema("single", "shared", "distinct"),
+    callers_checked=TEXT,
+    paths=array_schema(object_schema(trigger=TEXT, origin=TEXT, capture=TEXT, transformation=TEXT, evidence=TEXT)),
+    precedence=TEXT,
+    contrast=TEXT,
+)
 BOUNDARIES = object_schema(
     rules=array_schema(
         object_schema(
@@ -35,6 +44,7 @@ BOUNDARIES = object_schema(
             scenario=TEXT,
             condition=TEXT,
             evidence=TEXT,
+            inputs=array_schema(INPUT_TRACE),
             cases=array_schema(
                 object_schema(position=enum_schema("below", "at", "above", "alternative"), value=TEXT, outcome=TEXT)
             ),
@@ -53,6 +63,7 @@ DECISIONS = array_schema(
 WORKERS = ("first", "second", "third")
 SPECIALISTS = ("persistence", "background")
 DECISION_BATCH_SIZE = 16
+CONSOLIDATION_LIMIT = 64
 
 
 def _read_only(
@@ -62,10 +73,16 @@ def _read_only(
     lens: str,
     assignment: Any,
     schema: dict[str, Any],
+    domains: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    if domains:
+        schema = deepcopy(schema)
+        item = schema["properties"]["rules"]["items"]
+        item["properties"]["domain"] = enum_schema(*domains)
+        item["required"].append("domain")
     prompt = render_template(
         "prompts/discover-behaviors.md.j2",
-        {"lens": lens, "assignment": assignment, "request": request, "limit": len(WORKERS)},
+        {"lens": lens, "assignment": assignment, "request": request, "limit": len(WORKERS), "domains": domains},
     )
     invocation = replace(
         author,
@@ -107,11 +124,29 @@ def _assignments(plan: dict[str, Any]) -> dict[str, Any]:
     return assignments
 
 
+def _check_inputs(item: str, inputs: list[dict[str, Any]]) -> None:
+    names = {trace["name"].strip().casefold() for trace in inputs}
+    if not inputs or len(names) != len(inputs):
+        raise ValueError(f"{item} needs distinct decision inputs")
+    for trace in inputs:
+        if not all(trace[key].strip() for key in ("name", "callers_checked", "precedence", "contrast")):
+            raise ValueError(f"Missing input provenance for {item}")
+        paths = trace["paths"]
+        if any(not value.strip() for path in paths for value in path.values()):
+            raise ValueError(f"Incomplete source path for {item}")
+        triggers = {path["trigger"].strip().casefold() for path in paths}
+        if len(triggers) != len(paths) or not paths or (len(paths) == 1) != (trace["coverage"] == "single"):
+            raise ValueError(
+                f"{item} must identify exactly one trigger for single coverage and distinct triggers otherwise"
+            )
+
+
 def _check_boundaries(assignment: dict[str, Any], rules: list[dict[str, Any]]) -> None:
     if sorted(row["item"] for row in rules) != sorted(assignment):
         raise ValueError(f"Cover each decision exactly once: {', '.join(assignment)}")
     for rule in rules:
         item = rule["item"]
+        _check_inputs(item, rule["inputs"])
         if not all(rule[key].strip() for key in ("scenario", "condition", "evidence")):
             raise ValueError(f"Missing decision condition, context or evidence for {item}")
         cases = rule["cases"]
@@ -154,11 +189,13 @@ def discover(
 
     def investigate(lens: str, assignment: Any) -> dict[str, Any]:
         if lens.startswith("decisions"):
-            report = _read_only(author, adapter, run["request"], lens, assignment, BOUNDARIES)
+            report = _read_only(author, adapter, run["request"], lens, assignment, BOUNDARIES, domains)
             _check_boundaries(assignment, report["rules"])
             return report
         schema = STRUCTURAL if lens in SPECIALISTS else SCENARIOS
-        report = _read_only(author, adapter, run["request"], lens, assignment, schema)
+        report = _read_only(
+            author, adapter, run["request"], lens, assignment, schema, domains if lens in SPECIALISTS else None
+        )
         _check_rules(lens, assignment, report["rules"])
         return report
 
@@ -167,6 +204,7 @@ def discover(
         write_json(checkpoint, run)
     batches = audit["batches"]
     assignments = _assignments(audit["plan"])
+    domains = {name: assignments[name] for name in WORKERS if name in assignments}
     with ThreadPoolExecutor(max_workers=len(WORKERS)) as pool:
         futures = {
             pool.submit(investigate, name, group): name for name, group in assignments.items() if name not in batches
@@ -178,10 +216,19 @@ def discover(
         for future in futures:
             future.result()
     audit["rules"] = {
-        f"S{i}.{j}": _named_rule(rule, assignments[name])
+        f"S{i}.{j}": {"domain": name, **_named_rule(rule, assignments[name])}
         for i, name in enumerate(assignments, 1)
         for j, rule in enumerate(batches[name]["rules"], 1)
     }
+    if len(audit["rules"]) > CONSOLIDATION_LIMIT:
+        audit["partitions"] = [
+            {"domain": domain, "ids": list(ids)}
+            for domain in dict.fromkeys(rule["domain"] for rule in audit["rules"].values())
+            for ids in batched(
+                (key for key, rule in audit["rules"].items() if rule["domain"] == domain), CONSOLIDATION_LIMIT
+            )
+        ]
+        audit["completed"] = []
 
 
 def _check_destination(

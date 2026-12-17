@@ -21,7 +21,24 @@ PLAN = {
     "decisions": [],
 }
 LIMIT = {"name": "Attempt limit", "evidence": "jobs.py:may_retry", "kind": "threshold"}
+PATH = {
+    "trigger": "worker",
+    "origin": "job counter",
+    "capture": "on claim",
+    "transformation": "increment",
+    "evidence": "jobs.py:claim",
+}
+TRACE = {
+    "name": "attempts",
+    "coverage": "single",
+    "callers_checked": "searched may_retry callers",
+    "paths": [PATH],
+    "precedence": "saved count",
+    "contrast": "retry observes the increment",
+}
 BOUNDARY = {
+    "domain": "first",
+    "inputs": [TRACE],
     "item": "D1",
     "scenario": "Retry a failed job",
     "condition": "attempts < 3",
@@ -33,6 +50,8 @@ BOUNDARY = {
     ],
 }
 CHOICE = {
+    "domain": "first",
+    "inputs": [dict(TRACE, coverage="distinct", paths=[PATH, dict(PATH, trigger="manual", origin="explicit request")])],
     "item": "D2",
     "scenario": "Missing policy",
     "condition": "inherit only if missing",
@@ -666,7 +685,7 @@ def test_structure_drives_author_and_independent_workers(setup_review, mode) -> 
     provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
     (provider.directory / "author-1").write_text(author.read_text())
     provider.await_lenses("first", "persistence", "background")
-    rule = dict(SCENARIO, producer="job completion", consumer="notification recipient")
+    rule = dict(SCENARIO, domain="first", producer="job completion", consumer="notification recipient")
     provider.complete_lens("persistence", {"rules": [dict(rule, items=["P1"])]})
     provider.complete_lens("background", {"rules": [dict(rule, items=["B2"])]})
     failure = world.run("behaviors", "Job scope", ok=False)
@@ -725,6 +744,11 @@ def test_invalid_structure_stops_before_author(setup_review, plan) -> None:
         dict(BOUNDARY, item="D2"),
         dict(BOUNDARY, condition=" "),
         dict(BOUNDARY, evidence=""),
+        dict(BOUNDARY, inputs=[]),
+        dict(BOUNDARY, inputs=[dict(TRACE, callers_checked=" ")]),
+        dict(BOUNDARY, inputs=[dict(TRACE, coverage="distinct")]),
+        dict(BOUNDARY, inputs=[dict(TRACE, coverage="shared", paths=[PATH, PATH])]),
+        dict(BOUNDARY, inputs=[dict(TRACE, paths=[dict(PATH, capture="")])]),
         dict(CHOICE, item="D1"),
     ],
 )
@@ -766,8 +790,41 @@ def test_decision_batches_resume_with_stable_ids_and_private_evidence(setup_revi
     assert "read-only" in (provider.directory / "args-decisions2").read_text()
     consolidated = (provider.directory / "prompt-consolidation").read_text()
     assert "Default policy" in consolidated and "jobs.py:policy" in consolidated and "Job 0 limit" in consolidated
+    assert "explicit request" in consolidated and "jobs.py:claim" in consolidated
+    assert "jobs.py:claim" not in (provider.directory / "prompt-domain").read_text()
     assert "jobs.py:policy" not in (provider.directory / "prompt-domain").read_text()
     assert not (world.source / "changes").exists()
+
+
+@pytest.mark.parametrize("mode", ["stealth", "embedded"])
+def test_large_consolidation_resumes_by_domain_then_reconciles(setup_review, mode) -> None:
+    world, provider, author = setup_review
+    world.run("init", "--mode", mode, "--no-agent")
+    provider.complete_lens("scope", dict(PLAN, assignments=["Jobs", "Notifications"], decisions=[LIMIT]))
+    submitted = {"state": "submitted", "summary": "Job handoff"}
+    provider.complete_lens("author", submitted)
+    (provider.directory / "author-1").write_text(author.read_text())
+    provider.complete_lens("first", {"rules": [dict(SCENARIO, scenario=f"Retry {i}") for i in range(64)]})
+    provider.complete_lens("second", {"rules": [dict(SCENARIO, scenario="Notify owner")]})
+    provider.complete_lens("decisions1", {"rules": [BOUNDARY]})
+    provider.complete_lens("batch1", dict(submitted, decisions=[dict(DECISION, id=f"S1.{i}") for i in range(1, 65)]))
+    provider.complete_lens("batch2", dict(submitted, decisions=[]))
+    assert "every discovery ID" in world.run("behaviors", "Job scope", ok=False).stderr
+    assert provider.lens_launches("batch3") == provider.lens_launches("domain") == 0
+    provider.complete_lens("batch2", dict(submitted, decisions=[dict(DECISION, id="S3.1")]))
+    provider.complete_lens("batch3", dict(submitted, decisions=[dict(DECISION, id="S2.1")]))
+    provider.complete_lens("reconcile", submitted)
+    (provider.directory / "reconcile-1").write_text(author.read_text())
+    result = world.run("behaviors", "--resume")
+    assert "0 of 66" in result.stdout
+    assert provider.lens_launches("batch1") == provider.lens_launches("reconcile") == 1
+    assert provider.lens_launches("batch2") == 3
+    batch = (provider.directory / "prompt-batch2").read_text()
+    assert "Job scope" in batch and "jobs.py:claim" in batch and "Notify owner" not in batch
+    assert "Notify owner" in (provider.directory / "prompt-batch3").read_text()
+    final = (provider.directory / "prompt-reconcile").read_text()
+    assert "Job handoff" in final and "jobs.py:claim" not in final
+    assert world.json(*REVIEW, "--status")["state"] == "ready"
 
 
 def test_resume_retries_failed_review_without_rerunning_author(setup_review) -> None:
@@ -804,6 +861,41 @@ def test_interrupted_revision_rechecks_partial_report_on_original_chain(setup_re
     final = world.json(*REVIEW, "--status")
     assert final["state"] == "ready" and final["blind_done"]
     assert json.loads((directory / f"{final['previous']}.json").read_text())["previous"] == initial["id"]
+
+
+def test_reader_question_needs_author_evidence_before_escalation(setup_review) -> None:
+    world, provider, author = setup_review
+    question = dict(report(revise=True), verdict="NEEDS DECISION")
+    confirmed = dict(question, recheck=[{"id": "B01", "status": "open", "reason": "Author confirms a product choice"}])
+    provider.complete_lens("behavior", question, confirmed)
+    initial = world.json(*REVIEW, "--author-report", str(author))
+    assert initial["state"] == "revise"
+    assert initial["reviews"]["behavior"]["report"]["verdict"] == "NEEDS DECISION"
+    author.write_text(FOLLOW_UP.replace("Commit clarified.", "Product owner must choose."))
+    follow = world.json(*REVIEW, "--author-report", str(author), "--follow-up", initial["id"])
+    assert follow["state"] == "needs_decision"
+
+
+def test_resume_old_reader_question_keeps_review_chain(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("author", {"state": "submitted", "summary": "Draft"})
+    (provider.directory / "author-1").write_text(author.read_text())
+    world.run("behaviors")
+    initial = world.json(*REVIEW, "--status")
+    record = Path(initial["record_path"])
+    initial["state"] = "needs_decision"
+    initial["report"] = {"verdict": "NEEDS DECISION", "findings": [FINDING]}
+    initial["reviews"]["behavior"]["report"] = dict(report(revise=True), verdict="NEEDS DECISION")
+    initial["reviews"]["behavior"]["needs_confirmation"] = True
+    record.write_text(json.dumps(initial))
+    record.with_name("latest.json").write_text(json.dumps(initial))
+    (provider.directory / "author-2").write_text(FOLLOW_UP)
+    provider.complete_lens("behavior", report(follow_up=True), report())
+    world.run("behaviors", "--resume")
+    final = world.json(*REVIEW, "--status")
+    assert final["state"] == "ready" and final["blind_done"]
+    assert json.loads(record.with_name(final["previous"] + ".json").read_text())["previous"] == initial["id"]
+    assert provider.lens_launches("scope") == 1
 
 
 def test_author_decision_stops_before_readers(setup_review) -> None:
