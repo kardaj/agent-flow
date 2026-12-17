@@ -104,4 +104,7 @@ def watch_result(report: dict[str, Any]) -> str:
         ) + (" (watch timed out)" if report["timed_out"] else "")
     request = report.get("pull_request")
     pr = f" PR #{request['number']}" if request else ""
-    return f"{report['repository']} {report['branch']}: {report['status']}, head {report['head'] or 'unknown'}{pr}."
+    feedback = (
+        " | feedback received " + " ".join(row["url"] for row in report["comments"]) if report.get("comments") else ""
+    )
+    return f"{report['repository']} {report['branch']}: {report['status']}, head {report['head'] or 'unknown'}{pr}.{feedback}"

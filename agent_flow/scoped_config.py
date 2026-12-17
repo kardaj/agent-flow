@@ -331,7 +331,8 @@ def describe(group: click.Group, configure: click.Command, audit: click.Command)
     update = "context scope target diff impact approval applied"
     shared = "phase repository revision trunk suggestion"
     bulk = "schema_version operation dry_run ok run_id retry_of filters (after selection) results totals errors. Per repository: repository trunk revision status diff backup coverage findings errors registered embedded impact. Diagnostics: code phase message. Coverage: path scope status."
-    sections = ["Registered stealth configuration"]
+    sections = [group.epilog] if group.epilog else []
+    sections.append("Registered stealth configuration")
     for command, example, keys in (
         (audit, "config audit --all --org example", bulk),
         (show, "config show --effective", "context settings sources"),

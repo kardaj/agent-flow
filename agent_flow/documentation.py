@@ -13,11 +13,43 @@ from urllib.parse import unquote
 from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.doc_refs import DOC_TYPES, _checkout_files, validate_docs
 from agent_flow.models import ComponentConfig, ProjectConfig, ProjectPaths
-from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
+from agent_flow.review_schema import (
+    TEXT,
+    TEXTS,
+    ReportViolations,
+    array_schema,
+    enum_schema,
+    object_schema,
+    validate_report_schema,
+)
 
 LABELS = {"canonical", "architecture", "testing", "design", "behavior"}
 ROLES = {"reference", "guide", "plan", "standard", "usage-example", "index", "record"}
 Row = dict[str, Any]
+
+IMPLEMENTATION_FIELDS = {
+    "inspection": enum_schema("complete", "incomplete"),
+    "findings": array_schema(object_schema(location=TEXT, problem=TEXT, evidence=TEXT, correction=TEXT)),
+}
+
+
+def validate_implementation_assessment(value: Row) -> None:
+    """Check a schema-valid documentation pass before combining the independent verdicts."""
+    violations = []
+    if not value["report"].strip():
+        violations.append("report must contain a narrative")
+    for index, finding in enumerate(value["findings"]):
+        for field, detail in finding.items():
+            if not detail.strip():
+                violations.append(f"findings[{index}].{field} must not be blank")
+    if value["inspection"] == "complete":
+        expected = "needs work" if value["findings"] else "ready"
+        if value["readiness"] != expected:
+            violations.append(
+                f"complete inspection with {len(value['findings'])} findings requires {expected}, got {value['readiness']}"
+            )
+    if violations:
+        raise ReportViolations("documentation-review", violations)
 
 
 def files(root: Path, errors: list[OSError] | None = None) -> set[str]:

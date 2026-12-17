@@ -716,6 +716,13 @@ def test_review_prompt_does_not_require_git_mutation_for_untracked_files(tmp_pat
     assert "An untracked, unstaged, or uncommitted file is not by itself a finding or blocker" in review_prompt
 
 
+@pytest.mark.parametrize("storage", ["embedded", "stealth"])
+def test_review_prompt_distinguishes_pending_receipt_from_finish_requirements(tmp_path: Path, storage: str) -> None:
+    _, (review_prompt,) = installed_prompts(tmp_path, storage, "python-lib", "review")
+    assert "The receipt stays pending during this review" in review_prompt
+    assert "The owner records the clean implementation gate only after a ready verdict" in review_prompt
+
+
 def test_review_prompt_renders_effective_canonical_inventory_and_alignment_contract(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     rules = docs / "rules"
@@ -846,7 +853,8 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
         in implement_prompt
     )
     assert "Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy" in implement_prompt
-    assert "append a summarized `review` workbook entry" in implement_prompt
+    assert f'{agent_cli} workbook append --kind review --title "Ready sign-off"' in implement_prompt
+    assert "Otherwise summarize the iteration, review-agent id, readiness" in implement_prompt
     assert "append a `review-resolution` workbook entry" in implement_prompt
     assert "Review again only when files changed, until the reviewer reports `ready`" in implement_prompt
 
@@ -1039,8 +1047,8 @@ def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) ->
     commands = {tuple(match.split()) for match in re.findall(r"`agent-flow((?: [a-z][a-z-]*)+)", text)}
 
     assert ("agent", "gate", "mark-clean") in commands
-    handed_to_user = {("finish",), ("close",), ("config", "import"), ("config", "apply")}
-    assert ("finish",) in commands
+    handed_to_user = {("config", "import"), ("config", "apply")}
+    assert ("agent", "finish") in commands
     for command in sorted(commands):
         assert command[0] == "agent" or command in handed_to_user, f"operator command in prompt: {' '.join(command)}"
         result = CliRunner().invoke(cli, [*command, "--help"])

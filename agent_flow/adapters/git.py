@@ -59,6 +59,17 @@ class CheckoutInfo:
     remotes: dict[str, str]
 
 
+class TargetGit(Protocol):
+    def checkout_info(self) -> CheckoutInfo | None: ...
+    def upstream(self, branch: str) -> tuple[str, str] | None: ...
+
+
+class DeliveryGit(TargetGit, Protocol):
+    def head(self) -> str: ...
+    def has_changes(self, *, exclude: Path | None = None) -> bool: ...
+    def contains_commit(self, tip: str, commit: str) -> bool: ...
+
+
 class SubprocessGitAdapter:
     """Git adapter backed by the local ``git`` executable."""
 
@@ -136,6 +147,17 @@ class SubprocessGitAdapter:
         commit = result.stdout.removesuffix("\n")
         _validate_object_id(commit, name)
         return commit
+
+    def contains_commit(self, tip: str, commit: str) -> bool:
+        """Check exact provider object IDs, without fetching or relying on tracking refs."""
+        _validate_object_id(tip, "remote tip")
+        _validate_object_id(commit, "delivery")
+        if tip == commit:
+            return True
+        result = self._run(["--no-replace-objects", "merge-base", "--is-ancestor", commit, tip])
+        if result.returncode not in {0, 1}:
+            raise GitWorkspaceError(f"Cannot establish delivery ancestry at {tip} from available history")
+        return result.returncode == 0
 
     def staged_diff(self, *options: str) -> str:
         return self._workspace_result(["diff", "--cached", "--no-ext-diff", "--no-textconv", *options]).stdout

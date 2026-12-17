@@ -51,6 +51,7 @@ from agent_flow.flavors import RETIRED_SURFACE_IDS, surface_rows
 from agent_flow.gate_records import (
     LocalGateFiles,
     MigrationReport,
+    gate_record_lock,
     migrate_gate_records,
     normalized_files,
     parse_gate_record,
@@ -500,6 +501,13 @@ class ActiveChangeExistsError(RuntimeError):
 def activate_change(config: ProjectConfig, brief_or_id: str, *, archive_current: bool = False) -> dict[str, Any]:
     """Activate a reviewed brief, or reuse the selected change without resetting it."""
 
+    if config.paths.external:
+        return _activate_change(config, brief_or_id, archive_current)
+    with gate_record_lock(config.paths.current):
+        return _activate_change(config, brief_or_id, archive_current)
+
+
+def _activate_change(config: ProjectConfig, brief_or_id: str, archive_current: bool) -> dict[str, Any]:
     source = resolve_brief_path(config, brief_or_id)
     active = current(config)
     if active:
@@ -599,6 +607,11 @@ def finish_change(config: ProjectConfig) -> dict[str, Any]:
 
     if config.paths.external:
         return update_execution(config, "finish")
+    with gate_record_lock(config.paths.current):
+        return _finish_embedded(config)
+
+
+def _finish_embedded(config: ProjectConfig) -> dict[str, Any]:
     current_brief_path = config.paths.current / "CHANGE.md"
     if not current_brief_path.exists():
         raise RuntimeError("no current change exists")
@@ -1025,7 +1038,11 @@ def workbook_append(config: ProjectConfig, kind: str, title: str, body: str = ""
     workbook = _ensure_workbook(config)
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
     sections = WORKBOOK_SECTIONS.get(kind, ())
-    section_text = "".join(f"#### {heading}\n\n" for heading in sections)
+    section_text = (
+        ""
+        if kind == "review" and title == "Ready sign-off" and body
+        else "".join(f"#### {heading}\n\n" for heading in sections)
+    )
     marker = f"{STRUCTURED_WORKBOOK_MARKER}\n\n" if sections else ""
     entry = f"\n### {timestamp} - {kind}: {title}\n\n{marker}{body.rstrip()}\n\n{section_text}"
     with workbook.open("a") as file:

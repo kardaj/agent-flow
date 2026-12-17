@@ -1,6 +1,14 @@
 # Gate record compatibility and migration
 
-Gate schema version 2 requires agent-flow **0.2.0 or later**. For revision-based installs, select a revision containing the version 2 reader. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Older binaries are not assumed to understand version 2. Upgraded readers continue accepting legacy records without requiring migration first.
+Gate schema version 2 requires agent-flow **0.2.0 or later**. Commit `ecf5ae8baa829294707dd5a4de8e292611e9ed2e` introduced the compatible reader. For revision-based installs, verify that the selected revision includes this reader. Version 0.1.0 lacks schema 2 support. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Upgraded readers continue accepting legacy records without requiring migration first.
+
+## Evidence for guarded completion
+
+Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.
+
+Managed implementation review starts a new attempt in `completion.json` beside the active gates directory. Embedded mode keeps it in `changes/current/` and guarded finish copies it to `changes/done/<brief-id>/`. In stealth and workspace modes the receipt stays in machine-local execution state. A failed, interrupted or superseded attempt cannot supply sign-off. The command records a ready independent verdict after checking the final inputs and any [required documentation pass](documentation-map.md#reviews) on the same snapshot. The owner still marks the implementation gate clean with that reviewer ID. Legacy gates remain readable and require a new independent review before guarded completion.
+
+The receipt binds the target, active revision, execution, workspace, artifacts and substantive workbook evidence. Embedded activation can supply the start time and branch after the queued review. Even an optional workbook needs an implementation entry and independent approval for agent finish. The exact “Ready sign-off” acknowledgement is excluded only as the last substantive entry. See the [external review workflow](external-review.md#workflow) for feedback and triage.
 
 ## Representation
 
@@ -42,14 +50,6 @@ Invalidated records can remain as small as `{"schema_version": 2, "gate": "imple
 3. Run the same command without `--dry-run`. Sync performs its normal maintenance and automatically migrates supported gate records on a best-effort basis. It prints each record outcome and totals. Partial conversion produces warnings, not a migration-induced nonzero exit status or a workflow prerequisite. Other fatal sync errors still fail normally.
 4. Inspect warnings and retry sync when convenient. Each record replacement is atomic, retains permissions and checks that evidence has not changed during conversion. Upgraded gate writers and migration coordinate with a native lock on the stable parent directory, held across the comparison and replacement; migration skips a busy directory with a warning. These locks create no workflow artifacts and dry-run does not acquire them. Direct file edits and older binaries do not participate in that protocol, which is another reason to upgrade all writers first. An interrupted run leaves each record original or fully converted; repeated sync leaves current record bytes untouched. No review evidence is recalculated to make a failed or stale review pass.
 
-## Scoped reader compatibility
-
-Version 2 describes the record encoding. Mixed readers with and without scoped configuration support are incompatible for registered stealth projects.
-
-Registered stealth records, including workspace member records, use the same queued paths and version 2 encoding. They include `configuration_contexts` with the effective settings hash and local context per member. Scoped brief `target_hash` binds the brief digest to the ordered effective hashes so file-only readers reject it. A scoped reader requires a fresh review for earlier registered records without comparable evidence. Sync cannot supply that evidence. Embedded and explicit complete-file briefs retain file-only hashes.
-
-Registered stealth gates compare effective settings. A changed effective value reports `configuration_changed` for brief reviews and `workspace_changed` with an `@configuration` entry for implementation reviews. Moving the same values between layers or editing an unrelated checkout leaves the hash unchanged. Configuration previews estimate the effect on local records as stale, unaffected or unavailable. Records without comparable context and inaccessible checkouts have unavailable impact. The full gate check still verifies its target and any implementation evidence.
-
 Dry-run performs no writes, creates no directories and does not alter configuration, ignore entries, retired installation files or queued-gate locations. It previews that existing maintenance as well as gate conversion. Discovery and read/write failures are reported explicitly; an inaccessible subtree has unknown coverage rather than an invented record count. No-record projects need no special repair. A partial migration leaves usable legacy reviews available, and unrelated work can continue. A malformed record still cannot satisfy its affected gate; that is the ordinary evidence rule, not a global migration blocker.
 
 Embedded discovery is bounded to `changes/current/gates/*.json`, `changes/briefs/.gates/*.json`, `changes/done/*/gates/*.json` and `changes/archived/*/*/gates/*.json`. It does not search saved JSON/log artifacts. Stealth discovery stays in the selected project's machine-local state: `brief-gates/*.json`, `executions/*/gates/*.json` and `checkouts/*/*/gates/*.json`, including records for completed or abandoned attempts. It neither selects those executions nor imports their verification. Stealth has no supported gate archive in the external work repository; portable artifacts, other projects and verification available only on other machines remain untouched. Symlinks escaping these storage boundaries are rejected and reported.
@@ -59,6 +59,14 @@ Conversion preserves all original review evidence, including reviewer identity, 
 Historical gate files can themselves be fingerprinted by a later review. Migrating those files legitimately changes the later review's workspace and can make it stale. Sync preserves that later review's original evidence and lets normal freshness diagnostics report the change. Do not silently refresh it to avoid the stale result.
 
 `Project.sync()` keeps returning the same `Project`, including after partial gate conversion. Partial migration emits `agent_flow.gate_records.GateMigrationWarning`; its `report.entries` provides each path, outcome and reason, and `report.totals` separates migrated, current, failed and discovery-failed counts. Capture this warning to inspect failures. No migration-specific exception or completion flag blocks further operations. Existing fatal sync exceptions retain their behavior.
+
+## Scoped reader compatibility
+
+Version 2 describes the record encoding. Mixed readers with and without scoped configuration support are incompatible for registered stealth projects.
+
+Registered stealth records, including workspace member records, use the same queued paths and version 2 encoding. They include `configuration_contexts` with the effective settings hash and local context per member. Scoped brief `target_hash` binds the brief digest to the ordered effective hashes so file-only readers reject it. A scoped reader requires a fresh review for earlier registered records without comparable evidence. Sync cannot supply that evidence. Embedded and explicit complete-file briefs retain file-only hashes.
+
+Registered stealth gates compare effective settings. A changed effective value reports `configuration_changed` for brief reviews and `workspace_changed` with an `@configuration` entry for implementation reviews. Moving the same values between layers or editing an unrelated checkout leaves the hash unchanged. Configuration previews estimate the effect on local records as stale, unaffected or unavailable. Records without comparable context and inaccessible checkouts have unavailable impact. The full gate check still verifies its target and any implementation evidence.
 
 ## Scanner acceptance
 
