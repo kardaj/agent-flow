@@ -64,6 +64,7 @@ class ProjectPaths:
     local_state: Path | None = None
     binding: Path | None = None
     workspace_id: str = ""
+    layered: bool = False
 
     @property
     def external(self) -> bool:
@@ -252,6 +253,7 @@ class ProjectConfig:
     documentation: dict[str, dict[str, Any]] = field(default_factory=dict)
     architecture_design_review: bool = True
     workspace: WorkspaceContext | None = None
+    effective_data: dict[str, Any] | None = None
 
 
 @dataclass

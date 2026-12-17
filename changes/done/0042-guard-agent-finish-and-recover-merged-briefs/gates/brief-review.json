@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-15T22:23:12+01:00",
+  "review_agent_id": "01a27b93-197e-7d60-ac7d-984ff60c768a",
+  "schema_version": 2,
+  "target": "changes/briefs/0042-guard-agent-finish-and-recover-merged-briefs.md",
+  "target_hash": "f39303ef7136f69aca3b081e0b1f545e81ed3a758979c4689d74fc0b6d8eb0fa"
+}

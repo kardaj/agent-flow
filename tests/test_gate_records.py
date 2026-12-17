@@ -723,7 +723,7 @@ def test_stealth_metadata_changes_stale_legacy_and_new_evidence_equally(tmp_path
     if metadata == "workflow":
         config = Path(p.paths["config"])
         document = tomlkit.parse(config.read_text())
-        document["surfaces"]["enabled"] = ["public_api"]
+        document["surfaces"] = {"enabled": ["public_api"]}
         config.write_text(tomlkit.dumps(document))
     else:
         p.switch_branch("test-other-branch")
@@ -739,7 +739,7 @@ def test_stealth_metadata_changes_stale_legacy_and_new_evidence_equally(tmp_path
     assert f"@{metadata}" in outcomes[0][1]["changed"]
 
 
-def test_external_config_bytes_independently_stale_both_record_formats(tmp_path: Path) -> None:
+def test_external_config_comments_leave_both_record_formats_fresh(tmp_path: Path) -> None:
     p = GateProject(tmp_path, "stealth")
     current = p.mark_gate()
     old = legacy(current)
@@ -749,8 +749,8 @@ def test_external_config_bytes_independently_stale_both_record_formats(tmp_path:
     for record in (old, current):
         p.record.write_bytes(json_bytes(record))
         result = p.gate()
-        assert result["reason"] == "workspace_changed"
-        assert result["workspace_changes"] == {"added": [], "changed": [str(config)], "removed": []}
+        assert result["state"] == "QUALITY_GATE_FRESH"
+        assert result["workspace_changes"] is None
 
 
 @pytest.mark.parametrize("readiness", ["invalidated", "needs clarification"])

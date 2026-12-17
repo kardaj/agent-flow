@@ -97,7 +97,7 @@ def codex_review_args(
     ]
 
 
-def claude_review_args(args: list[str], model: str, effort: str | None) -> list[str]:
+def claude_review_args(args: list[str], model: str | None, effort: str | None) -> list[str]:
     """Build a non-interactive Claude reviewer with native plan permissions."""
 
     reject_review_arguments(args, "claude", CLAUDE_REVIEW_OWNED_FLAGS)
@@ -109,8 +109,7 @@ def claude_review_args(args: list[str], model: str, effort: str | None) -> list[
         "--output-format",
         "stream-json",
         "--verbose",
-        "--model",
-        model,
+        *(["--model", model] if model else []),
         *(["--effort", effort] if effort is not None else []),
     ]
 

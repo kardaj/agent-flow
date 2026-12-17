@@ -16,6 +16,48 @@ Developers reinstall manually with uv tool install --force --reinstall . after c
 
 Sync also converts supported gate records to the explicit version 2 format on a best-effort basis. Upgrade shared-storage readers/writers to agent-flow 0.2.0 first. `agent-flow agent sync --dry-run` previews all maintenance without writes; ordinary sync reports partial migration warnings without blocking continued work. Legacy records remain readable without immediate migration. See [gate record compatibility and migration](gate-records.md) for formats, storage boundaries, recovery and historical-artifact staleness.
 
+## Scoped stealth configuration
+
+Keep using `canonical_docs` while the inherited configuration uses legacy groups. Before adding a path-keyed overlay, migrate the shared base separately with a complete `--scope project --intended FILE` preview and approval against catalog trunk. Follow the [documentation map migration rules](documentation-map.md#configuration). Preserve each path’s authority, including unlabeled obligations, the `testing` label that activates test-design review, and all checklist and design jobs. Then preview and approve the narrower change.
+
+Upgrade every reader and writer to a [scoped-capable build](gate-records.md#scoped-reader-compatibility) before using overlays. On each participating machine and in each automation environment, check that `agent-flow agent config show --help` offers `--effective`. The 0.2.0 version string alone cannot confirm support.
+
+Registered stealth resolves settings offline in increasing priority.
+
+| Scope | Applies to | Storage |
+|---|---|---|
+| project | Registered remote in this work home | Shared config |
+| branch | Exact named branch across checkouts | Portable overlays under `config/projects/<id>/` |
+| checkout | One checkout across branches | Local project state |
+| local | One checkout on one named branch | Local project state |
+| execution | Selected attempt and member in its checkout | Local project state |
+
+Embedded selection and explicit `--config` read complete files without overlays. Switching branches changes the matching layers immediately. Detached HEAD cannot select branch or local scope. Explicitly selecting an owned execution still applies its execution overlay on detached HEAD. An invalid overlay blocks only matching contexts. Missing exact paths inherited from the project documentation map remain visible for move or replacement review, even with unrelated overrides. Reference validation still reports them. Overlay-owned paths, checklist and design inputs remain required. Shared writes validate the entire map against trunk. Use the reported scope and path to repair it or preview `config clear --scope SCOPE` to restore inherited settings. In a workspace, use `--member OWNER/NAME` to disambiguate the target.
+
+`configure` starts the assistant with a local target by default. To preview changes directly, save a sparse TOML patch outside the checkout and run `agent-flow configure --patch FILE`. For example, a feature guide might need just this entry.
+
+```toml
+[documentation]
+"BEHAVIORS.md" = { role = "guide", label = "behavior" }
+```
+
+Tables inherit by key. Empty tables in sparse patches leave inherited entries intact. Lists, scalars and individual documentation rules replace their inherited value in full. Omit a label to drop it from a replacement rule. Repeat `--remove documentation.BEHAVIORS.md` with different dotted keys to suppress inherited entries. Alternatively, `--intended FILE` supplies the complete result through the chosen layer. Only differences are saved.
+
+- Inspect `config show --effective` for settings and sources. A `default` source indicates a runtime fallback. The `stealth` source identifies disabled checkout integrations and branch creation regardless of saved preferences. Removing an inherited setting can expose a default, in which case the report includes both the removal and the fallback. Use `config diff` for saved input without defaults. Use `config diff --scope branch` for the layer and its inherited settings before narrower overrides.
+- Preview `config clear --scope local` to reveal inheritance. Clearing can recover a damaged overlay.
+- Preview `config promote --to project` to check the local changes against a fresh isolated catalog trunk. Use `--scope` for a different source, repeat `--only KEY` to select differences, and review which overrides would become redundant. After sharing, run the same preview with `--retire` and approve its separate token to remove just those overrides. A direct `configure --scope project --patch FILE` also verifies trunk. The check depends on files present on trunk, regardless of branch ancestry.
+- Review the target, changes, known workspaces and local evidence. The preview links each recorded context to its gate, workspace member, checkout, branch and execution. If any matching context becomes stale, the gate is stale. Otherwise an unavailable context makes the impact unavailable. Repeat the same command with `--approve TOKEN` from the preview to write. A changed input requires another preview. For scoped project writes the registry lock serializes local writers. Agent-flow checks the remote trunk immediately before and after file replacement. If the second check fails, it restores the prior bytes only if the replacement still matches. Git remains independent and can advance after publication. Cancellation, failed effective or trunk validation, an inaccessible trunk and stale approval all leave saved layers and review evidence unchanged. Other machines recheck their gates when used.
+
+Agents use the same commands after `agent-flow agent`, with storage selectors before the subcommand. Keep feature-only requirements scoped until the catalog trunk check succeeds.
+
+## Catalog run storage
+
+[Catalog operations](workspaces.md#catalog-configuration) use only the shared project layer from the selected work home. The coordinator resolves and pins each catalog trunk, creates a temporary clone with the [required recursive submodule access](workspaces.md#catalog-configuration) and removes only that managed scratch space. An agent proposes a complete TOML configuration using repository evidence. The coordinator preserves explicit saved choices, including active checklist and design jobs. Omitted settings can be tailored from evidence. New stealth registrations leave flavor-derived surfaces implicit until a list is saved. The effective view shows those defaults. Existing files lack bootstrap provenance, so a saved list remains explicit even when it matches the default order. Legacy document groups must migrate without losing authority. An embedded disagreement produces a warning even when the retained setting fails trunk validation. Fix a conflicting requirement on trunk or correct the saved choice separately. Embedded installation files, narrower overlays, briefs, executions and local gates are left alone.
+
+For a real configure run the coordinator checks the catalog, registration, prior bytes and pinned revision before publishing. Identical settings require no rewrite. Before replacement it saves the previous bytes under `<work-home>/configure-backups/<run-id>/<project-id>/agent-flow.config`. Treat backups as private configuration. To recover, compare the backup with the latest settings and preview the intended restoration using the [scoped project procedure](#scoped-stealth-configuration). Never restore over an intervening edit.
+
+Actual runs checkpoint results under `<work-home>/configure-runs/<filter-hash>/<run-id>.json`. Automatic retry follows the most recently started matching run, even after a clock rollback. Each pending target starts with status `failed` and an `incomplete` diagnostic in the `prepare` phase so interruption leaves retryable evidence. Successful applications stay in place when a sibling fails. Inspect the reported error phase before repeating a run. Audits and previews never enter retry history. Their IDs identify reports only. An empty actual retry records its own report for the next retry without launching workers or writing project state.
+
 ## Personal setup
 
 ```sh
@@ -25,7 +67,7 @@ agent-flow init --mode stealth --no-agent
 agent-flow status --explain
 ```
 
-The work directory can be a Git repository managed by the user. Agent-flow creates neither commits nor Git synchronization operations there. `home init` creates a versioned `agent-flow.toml` marker and records the absolute work directory in `~/.config/agent-flow/settings.toml`, preserving other settings and comments. `AGENT_FLOW_USER_CONFIG` can relocate that settings file. `--home PATH` takes precedence over `AGENT_FLOW_HOME`, then the user setting; the fallback is `~/.local/share/agent-flow/work`. Machine-local state defaults to `~/.local/state/agent-flow`, overridden by `AGENT_FLOW_STATE_HOME`. Stealth rejects storage inside the source checkout, including paths resolving there through symlinks.
+A work home can be an ordinary directory or a personal Git repository. Catalog operations accept `--home .` from the desired directory without initialization or a marker. Keep the work home outside catalog source checkouts. The check uses stored and effective Git remotes, so choose a separate location for sources without a recognizable catalog remote. Agent-flow creates neither commits nor Git synchronization operations there. `home init` creates `agent-flow.toml` only when absent. It leaves an existing marker untouched, even if malformed. The command records the absolute work directory in `~/.config/agent-flow/settings.toml`, preserving other settings and comments. `AGENT_FLOW_USER_CONFIG` can relocate that settings file. `--home PATH` takes precedence over `AGENT_FLOW_HOME`, then the user setting; the fallback is `~/.local/share/agent-flow/work`. Keep machine-local state outside catalog source checkouts as well. Machine-local state defaults to `~/.local/state/agent-flow`, overridden by `AGENT_FLOW_STATE_HOME`. Stealth rejects storage inside the source checkout, including paths resolving there through symlinks.
 
 ### Provider homes
 
@@ -57,11 +99,11 @@ work/
       artifacts/                  # when used
 ```
 
-Stealth reads the portable project config directly. Existing registrations with a config beside `project.json` remain readable. To move that file to the portable location, run `agent-flow init --mode stealth --no-agent` in the checkout. The registration, aliases, briefs and executions keep their existing paths.
+Registered stealth starts with the portable project config. Existing registrations with a config beside `project.json` remain readable. To move that file to the portable location, run `agent-flow init --mode stealth --no-agent` in the checkout. The registration, aliases, briefs and executions keep their existing paths.
 
 ### Synchronizing an embedded config
 
-Run `agent-flow config import` inside the repository to copy its checked-out `agent-flow.config` into the work home. The first import registers the repository by its Git remote. Run `agent-flow config apply` to copy the portable file back into the checkout. Review and commit that change through your usual workflow. Both commands accept the global `--home PATH` before `config`.
+Run `agent-flow config import` inside the repository to copy its checked-out `agent-flow.config` into the work home. Import verifies the complete configuration against an isolated copy of the exact catalog trunk before registration or replacement. The first import registers the repository by its Git remote. Missing or ambiguous catalog entries block import. Even `--force` requires compatible trunk inputs. Run `agent-flow config apply` to copy the portable file back into the checkout. Review and commit that change through your usual workflow. Both commands accept the global `--home PATH` before `config`.
 
 The embedded workflow always reads the checked-out config. Switching branches, opening a workspace and running ordinary workflow maintenance leave its portable copy alone. Each machine records the last synchronized content hash per checkout. A transfer that would overwrite independently edited content shows a diff, including on a first transfer between differing copies. Reconcile the files and retry, or use `--force` on the chosen direction to replace the destination deliberately.
 
@@ -101,7 +143,7 @@ agent-flow close 0001-fix-login
 
 `implement <brief>` activates a valid todo brief with a fresh ready brief review before launching the provider. A missing or stale review reports a concrete `agent-flow clarify <brief>` command to run first, then retry implementation. The suggested command preserves the selected storage options; agent entry points suggest `agent-flow agent clarify` to continue in the same conversation. Stealth creates a new execution with a snapshot of the reviewed brief, leaving the canonical brief unchanged. Repeating `implement` for that active brief reuses its execution and workbook.
 
-Choosing another reviewed brief offers a confirmation to archive the current work unfinished; `--archive-current` explicitly accepts that choice. Stealth abandons and unbinds the previous execution, preserving its directory. Embedded moves the entire current directory, including its workbook, artifacts, logs, and gates, to `changes/archived/<brief-id>/<attempt-id>/`. The original canonical brief remains todo and can be retried; archival does not claim completion. The replacement must be a valid todo brief with a fresh ready review, and all prerequisites and confirmations are checked before archival. Declining preserves the current work. The flag also works with `agent implement`, which reports required choices without interactive prompts; agents must have user authorization before using it. An explicit stealth `--execution` selection must be abandoned separately before selecting a replacement.
+The operator command offers to archive conflicting work unfinished when choosing another reviewed brief. `--archive-current` explicitly accepts that choice. Stealth abandons and unbinds the previous execution, preserving its directory. Embedded moves the entire current directory, including its workbook, artifacts, logs, and gates, to `changes/archived/<brief-id>/<attempt-id>/`. The original canonical brief remains todo and can be retried; archival does not claim completion. The replacement must be a valid todo brief with a fresh ready review, and all prerequisites and confirmations are checked before archival. Declining preserves the current work. On conflict, `agent implement` first directs the agent to [guarded recovery](#guarded-agent-completion). Explicit user authorization is required to use the archive flag. An explicit stealth `--execution` selection must be abandoned separately before selecting a replacement.
 
 If automatic launching is disabled, declining the one-time launch confirmation does not activate a new brief. There is no separate `start` command. Activating a brief leaves Git unchanged. Workspace creation and member addition create and check out branches only in the workspace clones. Legacy `[git]` settings remain accepted for compatibility and do not enable branch mutations. Embedded activation records the current branch when a Git checkout is available rather than proposing a new one.
 
@@ -109,9 +151,19 @@ An unresolved numbered brief reference, including a relative or absolute numbere
 
 For an ad hoc request, `agent-flow implement ./PLAN.md` accepts an existing ordinary Markdown file outside the managed brief/current/archive stores. Agent-flow passes its UTF-8 contents and absolute path to the provider without activating or modifying a managed brief, and no brief-review gate is needed. This also works with an external absolute file path and when a managed brief is already active. Explicit ad hoc invocation context determines the implementation target. Managed brief paths keep their review and validation requirements.
 
+### Guarded agent completion
+
+Run `agent-flow agent finish --check` for a read-only JSON assessment. Inspect `brief`, `eligible`, `reasons`, `next_actions`, `basis` and `delivery`. A blocked assessment succeeds, including when nothing is active. Invalid invocations and failed commands exit nonzero. Supply the active ID or unique padded sequence to `agent-flow agent finish <brief>` to recheck and close. A mismatch or failed requirement preserves focus. Use `--local-only` on both forms only at the user's explicit request to finish locally. This waives delivery alone.
+
+An eligible embedded finish reports the archive and queued source removal for later publication. External agent completion closes the exact canonical revision and completes its bound attempt in one operation. It retains execution history and clears the binding. Neither form changes Git. Operator commands retain their existing separate semantics.
+
+If finish reports that closure or archival rolled back, correct the reported cause, run `agent-flow agent finish --check` again and retry the same brief only if eligible. For partial closure, inspect the named canonical brief, execution and checkout binding together before proceeding. If archive recovery is uncertain, compare the queued source, current work, archive and any remaining `.finishing-*` backup. Preserve all copies until you can establish which attempt closed. A “Closed at” message with a leftover backup means closure succeeded. Inspect the reported archive and backup before cleanup and do not repeat closure or activate the next brief while recovery is unresolved.
+
+On an activation conflict, check the old identity before switching. Reconstruct only substantiated evidence. Run required verification before fresh independent review, even with an empty diff. Record the results, refresh missing or stale reviews and reassess before finishing. The assessment reads evidence and does not run project verification. Clarify a stale brief and follow the adoption rules below. Never overwrite divergent scope. Finish eligible work and retry the original request with its storage selector. If work remains, report the findings and ask whether to resume or preserve it unfinished. Do not edit the previous implementation unless the user chooses to resume it. Use `--archive-current` only with explicit user authorization. An ad hoc request cannot complete managed work.
+
 Each checkout and branch has at most one selected stealth execution. Different clones and linked worktrees share project configuration and canonical briefs, but have independent selections and gates. Switching to an unbound branch selects no execution; switching back restores that branch's selection. Checkout identity is local and derived from its canonical root and Git directory; moving a checkout requires a new attempt, while the previous portable records remain available.
 
-`finish` requires a fresh implementation gate and completes the execution while clearing its local binding. It preserves the execution directory and leaves the brief todo. `close BRIEF` marks the canonical brief done only after a completed attempt of its current revision exists. Abandoning an attempt also preserves its records and leaves the brief unchanged. Embedded `finish` retains its existing archive-and-close behavior for compatibility.
+For operators in external storage, `agent-flow finish` requires a fresh implementation gate and completes the execution while clearing its local binding. It preserves the execution directory and leaves the brief todo. The operator runs `agent-flow close BRIEF` to mark the canonical brief done only after a completed attempt of its current revision exists. Abandoning an attempt also preserves its records and leaves the brief unchanged. Embedded operator `finish` retains its existing archive-and-close behavior for compatibility.
 
 ```sh
 agent-flow agent execution list
@@ -123,7 +175,7 @@ agent-flow agent --execution EXECUTION_ID execution update rebind
 
 Paused attempts remain selected but cannot launch implementation until resumed. An explicit execution selection must belong to the current checkout; it cannot import another checkout's verification. This selection also permits inspecting an owned execution in detached HEAD. Starting a new execution or rebinding requires a named branch. Branch rename recovery uses explicit selection followed by `rebind`; it refuses to replace another execution already bound to the destination branch. Detached or changed branch contexts do not automatically inherit a prior gate.
 
-Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Gates fingerprint checkout contents, HEAD, selected execution context, external configuration, and the active brief. They cannot transfer between attempts or checkouts. A rebase, configuration change or relevant file change invalidates affected evidence.
+Edit the canonical brief, not its adopted execution snapshot. When either the canonical brief or snapshot differs from the adopted hash, implementation and finishing are blocked. Review the current canonical brief and use `agent-flow agent execution update adopt` to update the snapshot. Implementation gates then require a fresh review. Implementation gates fingerprint checkout contents, HEAD, selected execution context, configuration and the active brief. Registered stealth compares [effective settings](gate-records.md#scoped-reader-compatibility) for both review gates. Comments, shadowed values and provenance-only changes leave those settings unchanged. Explicit complete files retain byte-based implementation evidence. They cannot transfer between attempts or checkouts. A rebase, configuration change or relevant file change invalidates affected evidence.
 
 ## Checking documentation references in a repository
 
