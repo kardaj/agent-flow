@@ -4,9 +4,9 @@ sequence: 48
 slug: independent-judgement-for-in-scope-implementation-questions
 status: todo
 created_at: 2026-12-17T22:13:47+01:00
-started_at:
+started_at: 2026-12-17T23:06:57+01:00
 finished_at:
-branch:
+branch: more-tweaks
 project_flavor: python-lib
 contact_surfaces:
   - public_api
