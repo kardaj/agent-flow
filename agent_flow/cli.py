@@ -18,7 +18,7 @@ from typing import Any, BinaryIO
 import click
 
 from agent_flow import design_review as design
-from agent_flow import scoped_config
+from agent_flow import plans, scoped_config
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
@@ -720,7 +720,12 @@ def new_command(slug: str) -> None:
     click.echo(str(path))
 
 
-@cli.command()
+@cli.group()
+def document() -> None:
+    """Generate and maintain repository documentation."""
+
+
+@document.command()
 @click.argument("request", required=False)
 @click.option("--resume", is_flag=True, help="Continue the last interrupted behavior run with its original request.")
 def behaviors(request: str | None, resume: bool) -> None:
@@ -746,7 +751,9 @@ def behaviors(request: str | None, resume: bool) -> None:
             progress=click.echo,
         )
     except (OSError, ValueError, RuntimeError) as exc:
-        raise click.ClickException(f"{exc}. Use agent-flow behaviors --resume to continue an interrupted run.") from exc
+        raise click.ClickException(
+            f"{exc}. Use agent-flow document behaviors --resume to continue an interrupted run."
+        ) from exc
     record = run["record"]
     if record:
         click.echo(f"Review record: {record['record_path']}")
@@ -758,6 +765,33 @@ def behaviors(request: str | None, resume: bool) -> None:
             click.echo(f"{issue['id']}: {issue['fix']}")
         raise click.ClickException(f"Behavior run incomplete: {run['state']}")
     click.echo("Behavior reference ready: docs/behaviors.md")
+
+
+cli.add_command(behaviors)
+
+
+@document.command("plans")
+@click.argument("request", required=False)
+def document_plans(request: str | None) -> None:
+    """Consolidate multi-deployment plans and retire verified transitions."""
+    config = _config()
+    if config.workspace:
+        raise click.ClickException("plans is repository-scoped. Enter a member checkout.")
+    _prepare_launch_workspace(config, "plans")
+    plan = launch_plan(config, provider="codex")
+    if not _confirm_agent_launch(plan, "plans", config.paths.root):
+        return
+    try:
+        plans.run_plans(
+            config.paths,
+            _document_author(config, plan, "plans", ""),
+            _adapters().structured_review,
+            request,
+            click.echo,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo("Plan index ready: docs/plans.md")
 
 
 @cli.command()
@@ -1477,6 +1511,12 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
 
 
 def _behavior_author(config: ProjectConfig, plan: dict[str, Any], objective: str) -> AgentCliInvocation:
+    return _document_author(
+        config, plan, "behaviors", render_prompt(config, "behaviors", objective=objective, managed_author=True)
+    )
+
+
+def _document_author(config: ProjectConfig, plan: dict[str, Any], mode: str, prompt: str) -> AgentCliInvocation:
     args = list(plan["args"])
     if plan["mode"] != "exec":
         args.insert(0, "exec")
@@ -1490,8 +1530,8 @@ def _behavior_author(config: ProjectConfig, plan: dict[str, Any], objective: str
         command=plan["command"],
         args=args,
         cwd=config.paths.root,
-        prompt=render_prompt(config, "behaviors", objective=objective, managed_author=True),
-        mode="behaviors",
+        prompt=prompt,
+        mode=mode,
         prompt_via_stdin=True,
     )
 
