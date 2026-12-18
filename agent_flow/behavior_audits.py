@@ -6,19 +6,23 @@ from typing import Any
 from agent_flow.adapters.agent_cli import AgentCliInvocation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.behavior_discovery import WORKERS, investigate_read_only
-from agent_flow.review_schema import TEXT, array_schema, enum_schema, object_schema
+from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema
 
 ARCHIVE = object_schema(search=TEXT, sections=array_schema(object_schema(source=TEXT, responsibility=TEXT)))
 FINDINGS = array_schema(object_schema(passage=TEXT, counterexample=TEXT, evidence=TEXT, correction=TEXT))
-FACTS = object_schema(checks=TEXT, findings=FINDINGS)
+FACTS = object_schema(checks=TEXT, findings=FINDINGS, advisories=TEXTS)
 RECHECK = object_schema(
     checks=TEXT,
     findings=FINDINGS,
-    rechecks=array_schema(object_schema(id=TEXT, status=enum_schema("resolved", "refuted", "open"), evidence=TEXT)),
+    advisories=TEXTS,
+    rechecks=array_schema(
+        object_schema(id=TEXT, status=enum_schema("resolved", "refuted", "advisory", "open"), evidence=TEXT)
+    ),
 )
 MIGRATION = object_schema(
     checks=TEXT,
     findings=FINDINGS,
+    advisories=TEXTS,
     sections=array_schema(
         object_schema(
             id=TEXT,
@@ -80,6 +84,8 @@ def _recheck(
     for row in rows:
         if row["status"] == "open":
             report["findings"].append({**pending[row["id"]], "id": row["id"], "recheck": row["evidence"]})
+        elif row["status"] == "advisory":
+            report["advisories"].append(f"{row['id']}: {row['evidence']}")
     return report
 
 
@@ -114,8 +120,10 @@ def verify_reference(
                 MIGRATION if migration else FACTS,
                 template="audit-behaviors",
             )
-        if not result["checks"].strip() or any(
-            not value.strip() for finding in result["findings"] for value in finding.values()
+        if (
+            not result["checks"].strip()
+            or any(not item.strip() for item in result["advisories"])
+            or any(not value.strip() for finding in result["findings"] for value in finding.values())
         ):
             raise ValueError(f"{lens} requires concrete checks and complete findings")
         if migration and not follow_up:

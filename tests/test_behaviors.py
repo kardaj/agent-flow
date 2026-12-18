@@ -14,8 +14,8 @@ REVIEW = ("agent", "review", "behaviors")
 INDEX = "docs/behaviors.md"
 TOPIC = "docs/behaviors/workflow.md"
 ARCHIVE = {"search": "Checked guides and contributor instructions", "sections": []}
-FACTS = {"checks": "Replayed the worker restart against jobs.py", "findings": []}
-MIGRATION = {"checks": "Checked navigation and retained instructions", "sections": [], "findings": []}
+FACTS = {"checks": "Replayed the worker restart against jobs.py", "findings": [], "advisories": []}
+MIGRATION = {"checks": "Checked navigation and retained instructions", "sections": [], "findings": [], "advisories": []}
 ISSUE = {
     "passage": "Workflow, retries",
     "counterexample": "A restart loses an uncommitted checkpoint",
@@ -890,6 +890,62 @@ def test_missing_migration_account_blocks_and_resumes_without_redrafting(setup_r
     assert provider.lens_launches("author") == provider.lens_launches("archive") == 1
 
 
+@pytest.mark.parametrize("count", [3, 5, 6])
+def test_improving_audits_continue_up_to_five_repairs(setup_review, count) -> None:
+    world, provider, author = setup_review
+    issues = [dict(ISSUE, passage=f"Rule {i}") for i in range(count)]
+    provider.complete_lens("migration", dict(MIGRATION, findings=issues))
+    rounds = []
+    for remaining in range(count, 0, -1):
+        rows = [
+            {
+                "id": f"migration-1-{i}",
+                "status": "resolved" if i == remaining else "open",
+                "evidence": f"Checked rule {i} against jobs.py",
+            }
+            for i in range(1, remaining + 1)
+        ]
+        rounds.append(dict(FACTS, rechecks=rows))
+    provider.complete_lens("recheckmigration", *rounds)
+    provider.complete_lens("recheckfactsfirst", *([FACTS] * count))
+    provider.complete_lens("author", *([{"state": "submitted", "summary": "Updated rules"}] * (count + 1)))
+    for n in range(1, count + 2):
+        (provider.directory / f"author-{n}").write_text(author.read_text())
+    result = world.run("behaviors", ok=count <= 5)
+    if count > 5:
+        assert "5 repairs" in result.stderr
+        assert provider.lens_launches("domain") == 0
+        assert provider.lens_launches("author") == 6
+        world.run("behaviors", "--resume")
+    assert provider.lens_launches("recheckmigration") == count
+    assert provider.lens_launches("domain") == 1
+
+
+def test_optional_evidence_does_not_block_repaired_rule(setup_review) -> None:
+    world, provider, author = setup_review
+    provider.complete_lens("migration", dict(MIGRATION, findings=[ISSUE], advisories=["Optional example"]))
+    provider.complete_lens(
+        "recheckmigration",
+        dict(
+            FACTS,
+            rechecks=[
+                {
+                    "id": "migration-1-1",
+                    "status": "advisory",
+                    "evidence": "Workflow explains retries. Test link optional.",
+                }
+            ],
+        ),
+    )
+    provider.complete_lens("author", {"state": "submitted", "summary": "Updated rules"})
+    for n in (1, 2):
+        (provider.directory / f"author-{n}").write_text(author.read_text())
+    output = world.run("behaviors").stdout
+    assert "Optional example" in output and "Test link optional" in output
+    assert provider.lens_launches("author") == 2
+    assert provider.lens_launches("domain") == 1
+
+
 def test_repeated_audit_findings_stop_before_luna(setup_review) -> None:
     world, provider, author = setup_review
     provider.complete_lens("migration", dict(MIGRATION, findings=[ISSUE]))
@@ -900,7 +956,7 @@ def test_repeated_audit_findings_stop_before_luna(setup_review) -> None:
     provider.complete_lens("author", {"state": "submitted", "summary": "Submitted"})
     for n in (1, 2, 3):
         (provider.directory / f"author-{n}").write_text(author.read_text())
-    assert "still blocked" in world.run("behaviors", ok=False).stderr
+    assert "still blocked after 2 repairs without a new low" in world.run("behaviors", ok=False).stderr
     assert provider.lens_launches("author") == 3
     assert provider.lens_launches("domain") == 0
 

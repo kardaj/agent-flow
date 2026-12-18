@@ -24,7 +24,8 @@ from agent_flow.storage import check_write_paths, local_lock, read_json, write_j
 from agent_flow.templates import render_template
 
 MAX_FOLLOW_UPS = 4
-MAX_AUDIT_REPAIRS = 2
+MAX_AUDIT_REPAIRS = 5
+MAX_STALLED_REPAIRS = 2
 LENSES = {"domain": "D", "behavior": "B"}
 
 
@@ -724,16 +725,27 @@ def _run_audits(
     if _current_fingerprint(paths.root) != run["fingerprint"]:
         raise ValueError("behavior draft changed during independent verification; start a new run")
     run.setdefault("audits", {})[run["step"]] = reports
+    for lens, report in reports.items():
+        for advisory in report["advisories"]:
+            progress(f"Audit advisory ({lens}): {advisory}")
     findings = [item for report in reports.values() for item in report["findings"]]
     if findings:
-        progress(f"Independent verification found {len(findings)} issues")
-        repairs = run.get("audit_feedback", {}).get("repairs", 0)
-        run["audit_feedback"] = {"step": run["step"], "findings": findings, "repairs": repairs + 1}
+        count = len(findings)
+        progress(f"Independent verification found {count} {'issue' if count == 1 else 'issues'}")
+        previous = run.get("audit_feedback", {})
+        repairs = previous.get("repairs", 0)
+        best = previous.get("best", len(previous.get("findings", [])))
+        stalled = previous.get("stalled", 0) + 1 if previous and count >= best else 0
+        feedback = {"step": run["step"], "findings": findings}
+        run["audit_feedback"] = feedback
         run["stage"] = "author"
-        if repairs >= MAX_AUDIT_REPAIRS:
-            run["audit_feedback"]["repairs"] = 0
+        if repairs >= MAX_AUDIT_REPAIRS or stalled >= MAX_STALLED_REPAIRS:
+            reason = f"{repairs} repairs" if repairs >= MAX_AUDIT_REPAIRS else f"{stalled} repairs without a new low"
+            feedback["stop_reason"] = reason
             write_json(checkpoint, run)
-            raise ValueError(f"Independent verification still blocked: {json.dumps(findings)}")
+            raise ValueError(f"Independent verification still blocked after {reason}: {json.dumps(findings)}")
+        feedback.update(repairs=repairs + 1, best=best if stalled else count, stalled=stalled)
+        progress(f"Starting audit repair {repairs + 1}/{MAX_AUDIT_REPAIRS} ({stalled} stalled)")
     else:
         run.pop("audit_feedback", None)
         run["stage"] = "review"
