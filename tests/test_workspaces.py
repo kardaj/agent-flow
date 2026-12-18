@@ -1442,7 +1442,7 @@ def workspace_provider(
     provider.complete_documentation(evidence=inspection(*docs))
 
 
-def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) -> None:
+def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) -> Path:
     from fakes import review_brief
 
     reviewer = review_brief(root, target) if gate == "brief-review" else "test-review"
@@ -1455,7 +1455,45 @@ def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) ->
             workspace_provider(provider, completion={"workbook": "incomplete", "delivery": []} if managed else None)
             flow(root, "agent", "review", "implementation", "--target", str(target))
             reviewer = "test-review-session"
-    flow(root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer)
+    result = flow(
+        root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer
+    )
+    return Path(json.loads(result.stdout)["record"])
+
+
+def test_workspace_recovers_single_approval_before_activation_and_resume(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    queued = public_api_workspace_brief(root)
+    add_member_contracts(queued)
+    original = queued.read_bytes()
+
+    def recover(target: Path) -> None:
+        gate = mark_ready(root, "brief-review", target)
+        record = json.loads(gate.read_text())
+        del record["assessments"]
+        gate.write_text(json.dumps(record))
+        status = ("agent", "gate", "status", "--gate", "brief-review", "--target", str(target))
+        assert json.loads(flow(root, *status).stdout)["reason"] == "combined_review_required"
+        flow(root, "agent", "implement", "0001", ok=False)
+        mark_ready(root, "brief-review", target)
+        assert json.loads(flow(root, *status).stdout)["state"] == "QUALITY_GATE_FRESH"
+        flow(root, "agent", "implement", "0001")
+
+    recover(queued)
+    current = json.loads(flow(root, "agent", "current").stdout)
+    active = Path(current["brief_path"])
+    book = Path(current["workbook_path"])
+    flow(
+        root, "agent", "workbook", "append", "--kind", "progress", "--title", "Checkpoint", "--body", "Keep this work."
+    )
+    before = book.read_bytes()
+    member = root / "library" / "in-progress.txt"
+    member.write_text("pending work")
+    recover(active)
+    assert json.loads(flow(root, "agent", "current").stdout)["brief_path"] == str(active)
+    assert active.read_bytes() == queued.read_bytes() == original
+    assert book.read_bytes() == before
+    assert member.read_text() == "pending work"
 
 
 def implementation_gate(root: Path, target: Path) -> dict:

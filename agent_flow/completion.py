@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -82,14 +81,7 @@ def _brief_ready(config: ProjectConfig, source: Path) -> bool:
     record = status["record"] or {}
     if not record.get("review_agent_id") or record.get("gate") != "brief-review":
         return False
-    if status["state"] == "QUALITY_GATE_FRESH":
-        return True
-    if config.paths.external or status["reason"] != "target_changed":
-        return False
-    # Embedded activation moves the byte-exact queued gate, then supplies lifecycle metadata.
-    brief.frontmatter.update(started_at="", branch="")
-    original = format_brief(brief.frontmatter, brief.body).encode()
-    return hashlib.sha256(original).hexdigest() == record.get("target_hash")
+    return status["state"] == "QUALITY_GATE_FRESH"
 
 
 def _signoff(config: ProjectConfig) -> dict[str, Any]:

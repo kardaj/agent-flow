@@ -42,7 +42,7 @@ Recording a queued brief review does not invalidate a clean implementation revie
 - `agent gate status --gate brief-review [--target <brief>]` and `agent validate brief-review <brief>`
   - purpose: anyone checking a brief learns whether its own review is fresh.
   - inputs: unchanged.
-  - outputs: with a queued-brief target, the state comes from that brief's record only. With the current change's brief as target, or with no target, it comes from `<project-root>/changes/current/gates/brief-review.json`, as today. The moved record remains unchanged: an explicit current-brief target compares the new current file with the queued brief's recorded hash and reports `target_changed` until the current brief is reviewed again; no-target status reports that the moved ready record is fresh, as today. Output keys are unchanged.
+  - outputs: a queued target uses only that brief's record. An explicit current target and an omitted target both use `<project-root>/changes/current/gates/brief-review.json` and check the active file. Brief 0050 supersedes the earlier distinction between those checks. Output keys are unchanged.
   - errors: unchanged; a queued brief without a record reports `QUALITY_GATE_REQUIRED`.
   - side effects: none.
 - `agent status`
@@ -100,7 +100,7 @@ If `start` fails after its checks, the record stays in `changes/briefs/.gates/`.
 
 - Given two queued briefs A and B, when the owner marks A clean and then B clean, then `gate status --target` reports `QUALITY_GATE_FRESH` for both and `start A` succeeds.
 - Given A has a fresh record, when the owner runs `start A`, then `<project-root>/changes/briefs/.gates/A.json` no longer exists, `<project-root>/changes/current/gates/brief-review.json` holds the same content, and `agent status` reports `checks.brief_review_gate` as fresh; B's record is untouched.
-- Given A has started with its unchanged moved record, when the owner runs `gate status --gate brief-review --target changes/current/CHANGE.md`, then it reports `QUALITY_GATE_REQUIRED` with `target_changed` until that current file is reviewed again, while no-target status remains fresh.
+- Given A has started with its unchanged moved record, when the owner checks brief gate status with or without `--target changes/current/CHANGE.md`, both report `QUALITY_GATE_FRESH` after activation alone. After an edit to A's active body, both report `QUALITY_GATE_REQUIRED` with `target_changed`.
 - Given A has started with its moved review record, when the owner runs `finish`, then the archived change includes the same record under its `changes/done/<change-id>/gates/brief-review.json`.
 - Given a started change, when the owner runs `mark-clean --gate brief-review --target changes/current/CHANGE.md`, then it writes `<project-root>/changes/current/gates/brief-review.json` as today.
 - Given a queued brief without a record, when the owner runs `start`, then it fails as today and no file moves.
@@ -138,7 +138,7 @@ None.
 - This brief lands after `0021-user-centered-contact-surfaces` and `0022-pennybird-migration-readiness`, so change folders are fixed under `changes/` and the implementation-gate fingerprint exists.
 - Brief-review records are local evidence, like `changes/current/`, so they are not committed; a fresh clone must review a brief again before starting it.
 - `brief_gates_not_gitignored` intentionally checks the literal `changes/briefs/.gates/` entry in the root `.gitignore`, matching `current_not_gitignored`. The broader effective-ignore allowance in archived change 0019 concerns local-install files; this new diagnostic follows the explicit brief-review-record contract even when another Git exclude rule happens to cover the directory.
-- A moved queued review record retains its original hash and target. An explicit current-brief status check therefore requires a new review; no-target status and `agent status` continue to report the moved ready record without rehashing a target, matching the prior gate behavior.
+- A moved queued review record retains its original hash and target. Under brief 0050, explicit current status, default status and `agent status` all account for activation metadata (`started_at` and `branch`) when checking that record. This supersedes the assumption that only explicit checks rehash the active file.
 - A pre-existing current brief-review record is preserved even when no current brief exists; `start` stops before branch or workflow-file changes rather than replacing that evidence.
 
 ## High-Level Implementation Notes

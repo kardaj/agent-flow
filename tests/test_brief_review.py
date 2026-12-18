@@ -72,6 +72,9 @@ def test_feasibility_report_explains_which_action_waits(pair):
     output = w.run(*w.review).stdout
     assert finding in output and output.endswith("## Readiness\nneeds clarification\n")
     prompt = (w.provider.directory / "prompt-feasibility").read_text()
+    assert "optional `## Rollout` section after Desired Behavior" in prompt
+    assert "add ## Rollout after Desired Behavior" in w.target.read_text()
+    assert "\n## Rollout\n" not in w.target.read_text()
     assert "PR results to authorize publication" in prompt
     assert "wait only on that decision" in prompt
     assert "never invent approvals" in prompt.lower()
@@ -81,12 +84,15 @@ def test_brief_review_checks_plan_without_requiring_implementation_workbook(pair
     pair.run(*pair.gate, approval(pair))
     for role in ("general", "feasibility"):
         prompt = (pair.provider.directory / f"prompt-{role}").read_text()
+        assert "Read the entire target Change Brief" in prompt
         assert "Do not inspect or require an implementation workbook" in prompt
         assert "In the workbook identify" not in prompt
     pair.run("agent", "implement", "0001")
     for mode in ("implement", "review"):
         prompt = pair.run("agent", "prompt", mode).stdout
         assert "In the workbook identify" in prompt
+        if mode == "review":
+            assert "Do not wait for the documentation verdict or its receipt" in prompt
 
 
 @pytest.mark.parametrize(
@@ -123,6 +129,20 @@ def test_invalid_report_preserves_other_findings_and_requires_fresh_pair(pair, r
     w.run(*w.gate, "test-general-session-2", ok=False)
     w.run(*w.gate, token)
     assert w.json("agent", "validate", "brief-review", "0001")["state"] == "QUALITY_GATE_FRESH"
+
+
+def test_default_checks_and_resume_reject_changed_active_brief(pair):
+    w = pair
+    w.run(*w.gate, approval(w))
+    w.run("agent", "implement", "0001")
+    gate = ("agent", "gate", "status", "--gate", "brief-review")
+    assert w.json(*gate)["state"] == "QUALITY_GATE_FRESH"
+    w.run("agent", "implement", "0001")
+    active = w.source / "changes/current/CHANGE.md"
+    active.write_text(active.read_text() + "\nChanged scope\n")
+    assert w.json(*gate)["reason"] == "target_changed"
+    assert w.json("agent", "status")["checks"]["brief_review_gate"]["reason"] == "target_changed"
+    assert "target_changed" in w.run("agent", "implement", "0001", ok=False).stderr
 
 
 def test_changed_inputs_block_approval_and_recording(pair):

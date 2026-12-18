@@ -787,7 +787,29 @@ def _brief_record_status(
         return _gate_result(gate_name, record, "configuration_changed")
     if config.workspace and record.get("workspace_members_hash") != _workspace_members_hash(config):
         return _gate_result(gate_name, record, "workspace_changed")
-    return _gate_target_status(config, gate_name, record, target)
+    active = config.paths.current / "CHANGE.md"
+    selected = config.paths.root / target if target else active
+    result = _gate_target_status(config, gate_name, record, selected)
+    if result["reason"] != "target_changed" or config.paths.external or selected != active:
+        return result
+    if _matches_queued_review(config, active, record):
+        return _gate_result(gate_name, record, None)
+    return result
+
+
+def _matches_queued_review(config: ProjectConfig, active: Path, record: dict[str, Any]) -> bool:
+    # Embedded activation moves the queued gate unchanged and supplies lifecycle metadata.
+    if (config.paths.root / record.get("target", "")).parent != config.paths.briefs:
+        return False
+    try:
+        brief = read_brief(active)
+        if active.read_bytes() != format_brief(brief.frontmatter, brief.body).encode():
+            return False
+    except (OSError, ValueError):
+        return False
+    brief.frontmatter.update(started_at="", branch="")
+    original = format_brief(brief.frontmatter, brief.body).encode()
+    return hashlib.sha256(original).hexdigest() == record["target_hash"]
 
 
 def _implementation_record_status(

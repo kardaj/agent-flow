@@ -1,5 +1,7 @@
 Keep one feature brief across repositories and PRs. Plan the fewest safe deployments. An ordinary single-deployment brief needs no rollout section or justification.
 
+When sequencing matters, use the optional `## Rollout` section after Desired Behavior.{% if config.workspace %} Keep workspace member order in Landing Order.{% endif %}
+
 {% if review_voice %}
 For multiple deployments or an operator handoff, try combining adjacent releases, then try removing each wait. Flag a split that serves no dependency, an unsafe intermediate release, or independent work the plan unnecessarily delays. Ask for the missing production fact if it determines whether a boundary is necessary.
 {% else %}

@@ -10,6 +10,10 @@ A new review supersedes the previous attempt for that brief. While the reviews r
 
 Earlier single approvals remain readable. A ready record without both assessments reports `combined_review_required`. Run `agent-flow agent review brief --target <brief>` again and record the new ID. Use the queued file before activation or the current Change Brief for an active change. Preserve the active workbook and source changes. For a changed external canonical brief follow the existing adoption procedure first. Archived evidence needs no rewrite.
 
+With no target, brief gate status checks the active Change Brief. Embedded activation preserves the queued review record and sets `started_at` and `branch`. Status, resumption and guarded completion account for those two fields when checking a moved queued approval. Editing the brief body invalidates that approval. A review recorded directly against the active file checks its exact contents.
+
+With or without an explicit current target, both checks report `QUALITY_GATE_FRESH` after activation alone and `target_changed` after a body edit.
+
 ## Evidence for guarded completion
 
 Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.

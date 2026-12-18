@@ -897,6 +897,7 @@ def test_brief_prompts_distinguish_release_order_from_blocked_work(tmp_path: Pat
     _, (author, reviewer) = installed_prompts(tmp_path, storage, "python-backend", "clarify", "review-brief")
     for prompt in (author, reviewer):
         assert "single-deployment brief needs no rollout section or justification" in prompt
+        assert "optional `## Rollout` section after Desired Behavior" in prompt
         assert "implementation and PR validation free to proceed together" in prompt
         assert "after the deployment that produces it and continue independent work" in prompt
         assert "independent implementation signoff and PR validation" in prompt

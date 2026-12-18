@@ -80,8 +80,7 @@ def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path
     assert _status(tmp_path, b.path)["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "status")["checks"]["brief_review_gate"]["state"] == "QUALITY_GATE_FRESH"
     targeted_current = _status(tmp_path, tmp_path / "changes/current/CHANGE.md")
-    assert targeted_current["state"] == "QUALITY_GATE_REQUIRED"
-    assert targeted_current["reason"] == "target_changed"
+    assert targeted_current["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "gate", "status", "--gate", "brief-review")["state"] == "QUALITY_GATE_FRESH"
     assert _mark(tmp_path, tmp_path / "changes/current/CHANGE.md", "active") == current_record
     assert json.loads(current_record.read_text())["review_agent_id"] != json.loads(before)["review_agent_id"]
