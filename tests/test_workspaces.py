@@ -1477,14 +1477,28 @@ def implementation_gate(root: Path, target: Path) -> dict:
 def ready_workspace_provider(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
     provider = StructuredReviewProvider(workspace_root.parent / "test-workspace-provider")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    provider.complete({"readiness": "ready", "report": "Source checked"})
-    provider.complete_documentation()
+    return provider
+
+
+@pytest.fixture
+def guide_provider(ready_workspace_provider: StructuredReviewProvider) -> StructuredReviewProvider:
+    provider = ready_workspace_provider
+    members = ("library", "api", "infra")
+    provider.complete(dict(WORKSPACE_READY, **inspection("integration", "acceptance", "workbook and artifacts")))
+    docs = []
+    for member in members:
+        page = f"{member}/guide.md (repository)"
+        docs.extend([f"documentation:{member}", page])
+        provider.complete_lens(
+            f"member-{member}", dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", page))
+        )
+    provider.complete_documentation(evidence=inspection(*docs))
     return provider
 
 
 def documentation_evidence(provider: StructuredReviewProvider) -> dict:
     prompt = (provider.directory / "documentation-prompt").read_text()
-    return json.loads(prompt.strip().splitlines()[-1])["map"]
+    return json.loads(next(line for line in prompt.splitlines() if line.startswith('{"target":')))["map"]
 
 
 def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:
@@ -1505,9 +1519,7 @@ def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:
 
 
 @pytest.mark.parametrize("stealth_api", [False, True], ids=["embedded", "mixed"])
-def test_workspace_review_validates_each_guide_and_allows_signoff(
-    workspace_root, ready_workspace_provider, stealth_api
-):
+def test_workspace_review_validates_each_guide_and_allows_signoff(workspace_root, guide_provider, stealth_api):
     root = workspace_with_guides(workspace_root, stealth_api=stealth_api)
     target = draft_workspace_brief(root)
     if stealth_api:
@@ -1516,7 +1528,7 @@ def test_workspace_review_validates_each_guide_and_allows_signoff(
     result = flow(root, "agent", "review", "implementation", "--target", str(target))
     assert "documentation validation is repository-scoped" not in result.stdout
     assert result.stdout.strip().endswith("ready")
-    evidence = documentation_evidence(ready_workspace_provider)
+    evidence = documentation_evidence(guide_provider)
     for name, trunk in (("library", "main"), ("api", "develop"), ("infra", "main")):
         data = evidence[str(root / name)]
         assert any(row["path"] == "guide.md" for row in data["entries"])
@@ -1542,7 +1554,7 @@ def test_workspace_root_cannot_validate_docs(workspace_root):
     assert "documentation validation is repository-scoped; select a member checkout" in result.stderr
 
 
-def test_mixed_review_blocks_on_missing_member_base(workspace_root, operator, ready_workspace_provider):
+def test_mixed_review_blocks_on_missing_member_base(workspace_root, operator, guide_provider):
     root = workspace_with_guides(workspace_root, stealth_api=True)
     target = draft_workspace_brief(root)
     write_catalog(
@@ -1564,7 +1576,7 @@ def test_mixed_review_blocks_on_missing_member_base(workspace_root, operator, re
         "test-review-session",
         ok=False,
     )
-    assert "combined verdict" in mark.stderr
+    assert "Missing or stale coordinated implementation and documentation review" in mark.stderr
     assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
 
 
@@ -1598,6 +1610,14 @@ def test_execution_guide_replaces_deleted_registration_only_for_its_owner(worksp
     token = json.loads(flow(root, *args).stdout)["approval"]
     flow(root, *args, "--approve", token)
 
+    workspace_provider(
+        ready_workspace_provider,
+        "documentation:library",
+        "library/library-plan.md (repository)",
+        "library/library-guide.md (repository)",
+        "documentation:api",
+        "api/replacement.md (repository)",
+    )
     flow(root, "agent", "review", "implementation", "--target", str(target))
     evidence = documentation_evidence(ready_workspace_provider)
     api = evidence[str(root / "api")]
@@ -1608,6 +1628,7 @@ def test_execution_guide_replaces_deleted_registration_only_for_its_owner(worksp
     other = Path(create_workspace(workspace_root, "another")["path"])
     other_target = draft_workspace_brief(other)
     (other / "api/tracked").rename(other / "api/replacement.md")
+    workspace_provider(ready_workspace_provider, "documentation:api", "api/tracked (repository)")
     flow(other, "agent", "review", "implementation", "--target", str(other_target))
     control = documentation_evidence(ready_workspace_provider)[str(other / "api")]
     assert any(
@@ -1820,6 +1841,9 @@ def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guida
         ("notes", None, "none"),
     ]
     explained, _ = json.JSONDecoder().raw_decode(flow(infra, "status", "--explain").stdout)
+    owner = flow(infra, "agent", "prompt", "implement").stdout
+    assert "prompt judgement" in owner and "# Engineering Principles" not in owner
+    assert "# Engineering Principles" in flow(infra, "agent", "prompt", "judgement").stdout
     assert explained["mode"] == "workspace"
     assert explained["workspace"]["members"] == discovered["workspace"]["members"]
     for prompt in ("clarify", "implement", "review-brief", "review", "alignment-review"):

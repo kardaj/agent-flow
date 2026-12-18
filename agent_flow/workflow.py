@@ -76,6 +76,7 @@ PROMPT_NAMES = (
     "clarify",
     "review-brief",
     "implement",
+    "judgement",
     "review",
     "alignment-review",
     "testing-review",
@@ -326,6 +327,20 @@ def _check_documentation_pass(
             raise ValueError("Missing or stale combined verdict. Retry implementation and documentation review.")
 
 
+def _validate_prompt_mode(config: ProjectConfig, mode: str) -> None:
+    if mode not in PROMPT_NAMES:
+        raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
+    if config.workspace and mode in {"behaviors", "review-behaviors", "init-config"}:
+        raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
+
+
+def _judgement_prompt() -> str:
+    guidance = render_optional_template("prompts/judgement.md.j2", {})
+    if not guidance or "# Engineering Principles" not in guidance:
+        raise ValueError("Judgement guidance unavailable. Escalate the question to the operator.")
+    return guidance
+
+
 def render_prompt(
     config: ProjectConfig,
     mode: str,
@@ -341,10 +356,9 @@ def render_prompt(
     `ad_hoc` marks an explicit ad hoc objective, which never inherits the active brief's surfaces.
     """
 
-    if mode not in PROMPT_NAMES:
-        raise ValueError(f"unknown prompt {mode!r}; expected one of: {', '.join(PROMPT_NAMES)}")
-    if config.workspace and mode in {"behaviors", "review-behaviors", "init-config"}:
-        raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
+    _validate_prompt_mode(config, mode)
+    if mode == "judgement":
+        return _judgement_prompt()
     if mode == "review-behaviors":
         from agent_flow.behaviors import reviewer_prompts
 

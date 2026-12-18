@@ -869,6 +869,89 @@ def test_changed_during_managed_review_cannot_grant_a_receipt(managed):
     assert not assess(w, "--local-only")["eligible"]
 
 
+@pytest.mark.parametrize("managed", ["embedded", "stealth"], indirect=True)
+def test_judgement_scope_and_history(managed):
+    w = managed
+    original = w.book.read_bytes()
+    owner = w.run("agent", "implement", "0001").stdout
+    for instruction in (
+        "Only when implementing the active managed brief",
+        "confirmed in-scope findings",
+        "Handle routine choices yourself",
+        "Reuse an applicable decision unless new evidence changes the tradeoff",
+        "Ask the operator directly about unsettled product behavior",
+        "Only if several engineering choices meet the approved contract and you would otherwise interrupt the operator",
+        "prompt judgement",
+        "internal retry delay",
+        "possible duplicate effects cannot",
+        "fresh read-only child",
+        "Give it the question, constraints, relevant evidence and paths to the active brief and workbook",
+        "Continue independent work while waiting",
+        "contradictory requirements, scope changes or explicit approvals",
+        "If guidance or delegation is unavailable, the call fails",
+        "inconclusive, unsupported or exceeds authority",
+        "escalate to the operator with the reason, alternatives and your recommendation",
+        "Keep the affected choice pending",
+        "Record every consultation before acting, including failed attempts",
+        "workbook append --kind judgement --title <topic> --body <record>",
+        "Include the question and alternatives.",
+        "For every successful consultation identify the Judgement Agent by its child name or task label",
+        "include any host or provider identifier supplied, and record the decision and rationale",
+        "For failed or unresolved calls record any available identity, the outcome and the escalation.",
+        "If writing fails, disclose it, retain the record and retry after recovery.",
+        "Do not finish with missing evidence.",
+        "Append linked resolutions and replacements without erasing history.",
+        "Apply a supported in-scope recommendation without waiting for confirmation and verify it.",
+        "Judgement never replaces independent review or authorizes publication.",
+        "Include every judgement and outcome, even superseded ones, in the completion report.",
+    ):
+        assert instruction in owner
+    child = w.run("agent", "prompt", "judgement").stdout
+    role, principles = child.split("# Engineering Principles")
+    assert "Do not edit, delegate, approve work, publish or change gates" in role
+    assert "Read the approved brief, earlier judgements in the workbook" in role
+    assert "Compare alternatives against the same constraints" in role
+    assert "explain what the operator must resolve" in role
+    assert "distinguish observations from assumptions" in principles
+    assert "Prefer the simplest solution that satisfies the whole objective" in principles
+    assert "Favor reversible choices under uncertainty" in principles
+    for mode in ("clarify", "review-brief", "review"):
+        prompt = w.run("agent", "prompt", mode).stdout
+        assert "prompt judgement" not in prompt and "# Engineering Principles" not in prompt
+    assert "# Engineering Principles" not in owner
+    ad_hoc = w.run("agent", "implement", "Explain the API").stdout
+    assert "Mode: ad hoc implementation" in ad_hoc
+    assert "Never consult a Judgement Agent or write to the managed workbook for an ad hoc objective" in ad_hoc
+    assert "# Engineering Principles" not in ad_hoc
+    assert w.book.read_bytes() == original
+
+    def record(body, ok=True):
+        return w.run("agent", "workbook", "append", "--kind", "judgement", "--title", "Delay", "--body", body, ok=ok)
+
+    first = "How long to wait? Delay advisor (test-agent-1) chose 1s over 2s to leave room for retries."
+    record(first)
+    evidence(w)
+    review(w)
+    assert assess(w, "--local-only")["eligible"]
+    w.run("agent", "implement", "0001")
+    assert w.book.read_text().count(first) == 1
+    saved = w.book.with_suffix(".saved")
+    w.book.rename(saved)
+    w.book.mkdir()
+    failure = "Shorter deadline. Delegation unavailable. Escalated 100ms vs 200ms."
+    record(failure, ok=False)
+    w.book.rmdir()
+    saved.rename(w.book)
+    record(failure)
+    record("Operator chose 100ms, superseding 1s.")
+    history = w.book.read_text()
+    assert history.count(" - judgement: Delay") == 3
+    assert history.index(first) < history.index(failure) < history.index("superseding 1s")
+    assert not assess(w, "--local-only")["eligible"]
+    if not w.book.is_relative_to(w.source):
+        assert not (w.source / "changes").exists()
+
+
 def test_review_does_not_ignore_feedback_or_workbook_edits(managed):
     w = managed
     evidence(w)
