@@ -73,6 +73,8 @@ def test_installed_wheel_serves_packaged_manifest_and_prompts(tmp_path: Path, in
     assert not any(Path(path).is_relative_to(SOURCE) for path in located)
     assets = (
         "prompts/workspace-review.md.j2",
+        "prompts/review-feasibility.md.j2",
+        "partials/delivery-evidence.md.j2",
         "partials/workspace-coverage.md.j2",
         "partials/openapi-inspection.md.j2",
         "partials/completion-review.md.j2",

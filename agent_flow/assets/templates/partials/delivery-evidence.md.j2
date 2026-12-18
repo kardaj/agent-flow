@@ -1,0 +1,10 @@
+{% if managed_delivery or mode in ["clarify", "review-brief"] %}
+For managed changes, verify locally and independently review before publication. After publication check CI and triage feedback on the published revision. Reverify, review and republish fixes. Complete applicable PR validation before operator deployment. The operator owns deployments and production-activating merges. Respect existing local-only, direct-push, merge and guarded completion rules.
+
+Never require proof to pass a gate when passing that gate is necessary to obtain the proof. Default acceptance to local evidence.
+{% if mode is defined and mode in ["clarify", "review-brief"] %}
+At clarification, assess the plan only, including when re-reviewing an active brief. Do not inspect or require an implementation workbook, verification results, signoff or delivery evidence. Judge whether each check can be performed when due. For a feature-specific wait, identify who produces the evidence, which action produces it and which decision it protects. The standard workflow is implicit.
+{% else %}
+Require all evidence due now and a feasible handoff for later obligations. In the workbook identify each pending check, responsible operator, producing action and decision it blocks. Keep it open until actual evidence is recorded. Carry it forward in the report. Missing due proof or an unworkable handoff blocks approval. Pending future proof alone permits local readiness. Continue independent work.
+{% endif %}
+{% endif %}

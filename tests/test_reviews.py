@@ -115,6 +115,19 @@ def invoke(root: Path, *args: str, cwd: Path | None = None, **env: str) -> subpr
     )
 
 
+def brief_provider(root: Path, provider: str = "codex"):
+    from fakes import StructuredReviewProvider
+
+    pair = StructuredReviewProvider(root / "brief-tools")
+    pair.brief_pair(provider=provider)
+    pair.await_lenses("general", "feasibility")
+    config = root / "agent-flow.config"
+    config.write_text(
+        config.read_text().replace(str(root / "provider tools" / provider), str(pair.directory / provider))
+    )
+    return pair
+
+
 def review_command(gate: str, legacy: bool = False) -> list[str]:
     if legacy:
         return ["agent", "gate", "review", "--gate", gate + "-review"]
@@ -288,13 +301,17 @@ flavor="python-lib"
 """,
         )
     objective = "Remove the old field in routing"
+    pair = brief_provider(root)
     target = make_target(root)
     target.write_text(objective)
     clarify = invoke(root, "agent", "clarify", "--ad-hoc", objective)
     assert clarify.returncode == 0, clarify.stderr
     review = invoke(root, "agent", "review", "brief", "--target", str(target))
     assert review.returncode == 0, review.stderr
-    for prompt in [clarify.stdout, (root / "provider-prompt").read_text()]:
+    for prompt in [
+        clarify.stdout,
+        *((pair.directory / f"prompt-{role}").read_text() for role in ("general", "feasibility")),
+    ]:
         assert "Distinguish an intentional contract revision from an accidental contradiction" in prompt
         assert "surface unresolved decisions" in prompt
         assert "routing/migration.md" in prompt
@@ -2229,9 +2246,14 @@ def test_implementation_review_uses_explicit_objective_without_replacing_current
     root = review_project
     project = Project.discover(root)
     brief = project.new_change("unrelated-managed-change").path
-    marked = invoke(root, "agent", "gate", "mark-clean", "--target", str(brief), "--review-agent-id", "brief-reviewer")
+    brief_provider(root)
+    review = invoke(root, "agent", "review", "brief", "--target", str(brief), "--agent", "codex")
+    assert review.returncode == 0, review.stderr
+    approval = review.stdout.split("Review agent ID: ")[1].splitlines()[0]
+    marked = invoke(root, "agent", "gate", "mark-clean", "--target", str(brief), "--review-agent-id", approval)
     assert marked.returncode == 0, marked.stderr
     project.implement(brief.stem)
+    configure_review(root)
     current = project.config.paths.current
     before = {path: path.read_bytes() for path in current.rglob("*") if path.is_file()}
     target = root / "Ad hoc objective.md"
@@ -2242,6 +2264,7 @@ def test_implementation_review_uses_explicit_objective_without_replacing_current
     assert result.returncode == 0, result.stderr
     prompt = (root / "provider-prompt").read_text()
     assert "Target: Ad hoc objective.md" in prompt
+    assert "In the workbook identify" not in prompt
     assert (
         "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
         in prompt
@@ -2263,11 +2286,28 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
     nested.mkdir()
     output = nested / "new logs" / "review transcript.log"
     command = review_command(gate, legacy)
+    if gate == "brief":
+        pair = brief_provider(root, provider)
     result = invoke(
         root, *command, "--target", str(target), "--agent", provider, "-o", "new logs/review transcript.log", cwd=nested
     )
 
     assert result.returncode == 0, result.stderr
+    if gate == "brief":
+        assert pair.cwd.read_text().strip() == str(root.resolve())
+        assert result.stdout.count("## Readiness") == 1
+        for role in ("general", "feasibility"):
+            assert f"Checked {role}" in result.stdout and f"Checked {role}" in output.read_text()
+            prompt = (pair.directory / f"prompt-{role}").read_text()
+            assert "Target: target brief.md" in prompt
+            assert "Gate: brief-review" in prompt
+            assert "Never require proof" in prompt
+            assert ("independent execution feasibility reviewer" in prompt) == (role == "feasibility")
+            args = (pair.directory / f"args-{role}").read_text().splitlines()
+            assert ("read-only" if provider == "codex" else "plan") in args
+        assert "provider diagnostic" in output.read_text()
+        assert not list((root / "changes/current/gates").glob("*.json"))
+        return
     assert output.read_text() == result.stdout
     for text in (
         "session-id: review-123",
@@ -2739,6 +2779,8 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     root = review_project
     configure_review(root, review={"provider": "claude"})
     target = make_target(root)
+    if gate == "brief":
+        pair = brief_provider(root)
     before = (root / "agent-flow.config").read_bytes()
     log = root / "override.log"
     log.write_text("old transcript")
@@ -2746,7 +2788,8 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     result = invoke(root, *command, "--target", str(target), "--agent", "codex", "-o", str(log))
     assert result.returncode == 0, result.stderr
     assert "provider=codex" in result.stderr
-    assert (root / "provider-args").read_text().splitlines() == [
+    args = (pair.args if gate == "brief" else root / "provider-args").read_text().splitlines()
+    assert args[:8] == [
         "exec",
         "--ephemeral",
         "--sandbox",
@@ -2756,7 +2799,10 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
         "-c",
         'model_reasoning_effort="xhigh"',
     ]
-    assert log.read_text() == result.stdout
+    if gate == "brief":
+        assert "Checked feasibility" in log.read_text() and "Checked general" in result.stdout
+    else:
+        assert log.read_text() == result.stdout
     assert (root / "agent-flow.config").read_bytes() == before
     saved_log = log.read_bytes()
     # The default still selects Claude, requires its own model, and preserves the prior log.

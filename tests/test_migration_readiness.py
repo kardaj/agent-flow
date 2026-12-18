@@ -239,6 +239,8 @@ def test_explicit_excluded_target_executable_bit_stales_gate(tmp_path: Path) -> 
 
 
 def test_brief_review_preserves_relative_target_in_record(tmp_path: Path) -> None:
+    from fakes import review_brief
+
     Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     target = tmp_path / "changes/current/CHANGE.md"
     target.write_text("brief\n")
@@ -252,7 +254,7 @@ def test_brief_review_preserves_relative_target_in_record(tmp_path: Path) -> Non
         "--target",
         "changes/current/CHANGE.md",
         "--review-agent-id",
-        "review-1",
+        review_brief(tmp_path, target),
     )["record"]
     assert json.loads(Path(record_path).read_text())["target"] == "changes/current/CHANGE.md"
 
@@ -437,6 +439,8 @@ def test_embedded_fixed_layout_finish_does_not_move_old_history(tmp_path: Path) 
     assert _cli(tmp_path, "sync").returncode == 0
     assert _cli(tmp_path, "new", "first").returncode == 0
     brief = next((tmp_path / "changes/briefs").glob("*.md"))
+    from fakes import review_brief
+
     _json_cli(
         tmp_path,
         "agent",
@@ -447,7 +451,7 @@ def test_embedded_fixed_layout_finish_does_not_move_old_history(tmp_path: Path) 
         "--target",
         str(brief),
         "--review-agent-id",
-        "review-1",
+        review_brief(tmp_path, brief),
     )
     started = _cli(tmp_path, "implement", str(brief))
     assert started.returncode == 0, started.stderr

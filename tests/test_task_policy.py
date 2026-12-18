@@ -84,6 +84,8 @@ def test_task_aliases_launch_with_their_own_model_selection(
 ) -> None:
     root, provider = policy_project
     provider.complete(report(task))
+    if task == "BRIEF":
+        provider.brief_pair()
     before = (root / "agent-flow.config").read_bytes()
     other_tasks = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "invalid-other-task" for other in TASKS if other != task}
     override = OVERRIDES.get(task, "ignored-model:medium:fast")
@@ -180,7 +182,7 @@ def test_provider_rejection_propagates_once_without_selection_fallback(
         assert_selection(provider, "gpt-6.2-sol", "high", None)
     else:
         assert_selection(provider, "unknown-model", "high", "unknown-tier")
-    assert provider.calls.read_text().splitlines() == ["launch"]
+    assert provider.calls.read_text().splitlines() == ["launch"] * (2 if task == "BRIEF" else 1)
     assert "provider diagnostic" in transcript.read_text()
     assert "PRIVATE EXPLORATION" in transcript.read_text()
 
@@ -191,6 +193,8 @@ def test_claude_reviews_ignore_malformed_codex_task_environment(
 ) -> None:
     root, provider = policy_project
     provider.complete(report(task), provider="claude")
+    if task == "BRIEF":
+        provider.brief_pair(provider="claude")
     arguments = command_arguments(task, TASKS[task][1])
     arguments[arguments.index("codex")] = "claude"
     environment = {f"AGENT_FLOW_CODEX_{other}_REVIEW": "" for other in TASKS}

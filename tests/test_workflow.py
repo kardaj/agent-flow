@@ -833,13 +833,13 @@ def test_default_owner_prompts_require_independent_canned_quality_gates(tmp_path
         tmp_path, storage, "python-lib", "clarify", "implement"
     )
 
-    assert f"canned review-brief prompt (`{agent_cli} prompt review-brief`)" in clarify_prompt
+    assert "once per round" in clarify_prompt and "CLI manages independent review" in clarify_prompt
     assert f"{agent_cli} review brief --target <brief> -o <log>" in clarify_prompt
     assert "Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy" in clarify_prompt
     assert f"{agent_cli} gate mark-clean --gate brief-review --target <brief>" in clarify_prompt
     assert "report a blocker instead of claiming `Clarification Complete`" in clarify_prompt
     assert (
-        f"run the independent brief reviewer even if `{agent_cli} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
+        f"run the independent brief review even if `{agent_cli} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`"
         in clarify_prompt
     )
 
@@ -897,6 +897,7 @@ def test_brief_prompts_distinguish_release_order_from_blocked_work(tmp_path: Pat
     _, (author, reviewer) = installed_prompts(tmp_path, storage, "python-backend", "clarify", "review-brief")
     for prompt in (author, reviewer):
         assert "single-deployment brief needs no rollout section or justification" in prompt
+        assert "optional `## Rollout` section after Desired Behavior" in prompt
         assert "implementation and PR validation free to proceed together" in prompt
         assert "after the deployment that produces it and continue independent work" in prompt
         assert "independent implementation signoff and PR validation" in prompt
@@ -1411,7 +1412,9 @@ def test_artifact_registry_is_current_work_state(tmp_path: Path) -> None:
 def test_activation_prepares_current_after_gate(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
-    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    from fakes import review_brief
+
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, review_brief(tmp_path, brief.path))
 
     assert not hasattr(Project, "start")
     result = project.implement(brief.id)
@@ -1501,7 +1504,9 @@ def test_provider_defaults_do_not_mutate_the_launching_process_environment(
 def test_finish_archives_current_and_removes_source_brief(tmp_path: Path) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add Public API")
-    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    from fakes import review_brief
+
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, review_brief(tmp_path, brief.path))
     project.implement(brief.id)
     artifacts_dir = tmp_path / "changes" / "current" / "artifacts"
     artifacts_dir.mkdir()
@@ -1539,15 +1544,11 @@ def test_installed_cli_agent_gate_review_sends_the_brief_prompt_to_the_configure
 ) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Example")
-    codex = tmp_path / "Codex Tools" / "review-codex"
-    codex.parent.mkdir()
-    codex.write_text(
-        "#!/usr/bin/env sh\n"
-        'printf "%s\\n" "$@" > review-args.txt\n'
-        "cat > review-prompt.txt\n"
-        'printf "%s\\n" "review complete"\n'
-    )
-    codex.chmod(0o755)
+    from fakes import StructuredReviewProvider
+
+    pair = StructuredReviewProvider(tmp_path / "tools")
+    pair.brief_pair()
+    codex = pair.directory / "codex"
     write_minimal_config(
         project.config.paths.config,
         extra=[
@@ -1578,8 +1579,10 @@ def test_installed_cli_agent_gate_review_sends_the_brief_prompt_to_the_configure
         text=True,
     )
 
-    assert "review complete" in result.stdout
-    assert (tmp_path / "review-args.txt").read_text().splitlines() == [
+    assert "Checked general" in result.stdout and "Checked feasibility" in result.stdout
+    args = (pair.directory / "args-general").read_text().splitlines()
+    assert "--json" in args and "--output-schema" in args
+    assert args[: args.index("--json")] == [
         "exec",
         "--profile",
         "review team",
@@ -1590,9 +1593,8 @@ def test_installed_cli_agent_gate_review_sends_the_brief_prompt_to_the_configure
         "gpt-6-luna",
         "-c",
         'model_reasoning_effort="xhigh"',
-        "-",
     ]
-    review_prompt = (tmp_path / "review-prompt.txt").read_text()
+    review_prompt = (pair.directory / "prompt-general").read_text()
     assert review_prompt.startswith(rendered_prompt(tmp_path, "review-brief").rstrip())
     assert "Gate: brief-review" in review_prompt
     assert "Target: changes/briefs/0001-example.md" in review_prompt
@@ -1642,7 +1644,9 @@ def test_cli_clarify_with_brief_launches_brief_targeted_chat(tmp_path: Path, mon
 def test_cli_implement_without_argument_launches_current_change(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     project = Project.init(tmp_path, name="Example", flavor="python-lib", update_agents_md=False)
     brief = project.new_change("Add thing")
-    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, "review-agent")
+    from fakes import review_brief
+
+    mark_gate_clean(project.config, GateName.BRIEF_REVIEW.value, brief.path, review_brief(tmp_path, brief.path))
     project.implement(brief.id)
     monkeypatch.chdir(tmp_path)
     agent_cli = FakeAgentCli()

@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-17T22:20:30+01:00",
+  "review_agent_id": "01a285dd-2b7b-7622-b345-795e32cd8fb5",
+  "schema_version": 2,
+  "target": "changes/briefs/0048-independent-judgement-for-in-scope-implementation-questions.md",
+  "target_hash": "513e0a48b6b8117ac58a17b8747bbbb494cd4ee2ec0568e3c568b0912d29dbd7"
+}

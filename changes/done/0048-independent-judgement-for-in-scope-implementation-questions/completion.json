@@ -1,0 +1,25 @@
+{
+  "attempt": "26198af47d5144c198ec9b1ec38e80ce",
+  "delivery": [
+    {
+      "branch": "more-tweaks",
+      "head": "8664ba951bb965a2e018c383cd64b8ada328bec7",
+      "pr": 20,
+      "repository": "kardaj/agent-flow"
+    }
+  ],
+  "documentation": null,
+  "documentation_required": false,
+  "inputs": {
+    "artifacts": {},
+    "checkout": "/Users/hassene/Projects/kardaj/agent1/agent-flow",
+    "execution": "",
+    "fingerprint": "14c985ccf67699d56c52306f8d6f7eeaf163b741b75ee7d7f0a2aa985d177b77",
+    "revision": "e6977920503d054bc05911a9b92d723216bc060016cbfe5f4347e929734c7983",
+    "target": "/Users/hassene/Projects/kardaj/agent1/agent-flow/changes/current/CHANGE.md",
+    "workbook": "ba446ce0b598fda9848322d3f725dcc178ec077060fbc84bc63d9a27a94fc289"
+  },
+  "readiness": "ready",
+  "reviewer": "01a28806-e9b1-7133-a526-6ded86b04f54",
+  "workbook": "approved"
+}
