@@ -2,6 +2,16 @@
 
 This document is the durable policy for future agent-flow prompt and configuration work. It extracts the prompt workflow principles from `brainstorm/CLARIFIED.md`; brainstorm notes can remain historical context, but this file should be the concise reference.
 
+## Independent judgement
+
+During implementation of an active managed brief, the owner resolves routine questions from existing evidence. When multiple engineering approaches satisfy the contract and the owner would otherwise interrupt the operator, the owner obtains a second opinion. This includes resolving confirmed in-scope findings. Unsettled product behavior, contradictions, scope changes and approvals still go to the operator. Ad hoc objectives take precedence and skip this procedure.
+
+`agent-flow agent prompt judgement` prints the installed read-only child instructions and [Engineering Principles](engineering-principles.md). It starts no provider and changes no state. The owner uses host delegation with a fresh context. Missing guidance, unavailable delegation and unusable answers require escalation with alternatives and a recommendation.
+
+Supply the Engineering Principles only in the Judgement Agent's instructions for eligible managed implementation. Keep them out of owner, clarification, review and ad hoc prompts.
+
+Record each consultation in a `judgement` entry in the active workbook with the question and alternatives. For every successful consultation identify the Judgement Agent by child name or task label, include any host or provider identifier supplied, and record the decision and rationale. For a failed or unresolved consultation record any available identity, the outcome and the escalation. Append the eventual resolution. Recover failed writes before finishing. Reuse earlier decisions until evidence changes and list all outcomes at completion, including superseded decisions. Substantive workbook changes require renewed independent sign-off. The host carries out these instructions. Rendering a prompt establishes neither consultation nor approval.
+
 ## Principles
 
 - Keep a feature in one brief across repositories and PRs. Plan for the fewest safe deployments. An ordinary single-deployment brief needs no rollout section. For multiple deployments or an operator handoff, the author identifies what requires each boundary. The reviewer tries combining releases and removing waits independently, checking for unsafe intermediate releases, circular prerequisites and work that can proceed. A genuine wait names the blocked action and the evidence needed to resume. Record the handoff in the workbook. The operator owns deployments and production-activating merges, with independent implementation signoff and the existing PR validation loop covering each released revision.

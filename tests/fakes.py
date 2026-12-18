@@ -267,6 +267,10 @@ class StructuredReviewProvider:
             executable = directory / provider
             executable.write_text(
                 "#!/bin/sh\n"
+                f"activity={shlex.quote(str(directory / 'activity'))}\n"
+                f"echo {provider} >> {shlex.quote(str(directory / 'providers'))}\n"
+                'echo "start $$" >> "$activity"\n'
+                'trap \'echo "end $$" >> "$activity"\' EXIT\n'
                 f"printf '%s\\n' launch >> {shlex.quote(str(self.calls))}\n"
                 f"launch=$(wc -l < {shlex.quote(str(self.calls))} | tr -d ' ')\n"
                 f"pwd > {shlex.quote(str(self.cwd))}\n"
@@ -278,6 +282,8 @@ class StructuredReviewProvider:
                 f'cp "$tmp" {shlex.quote(str(self.prompt))}\n'
                 "lens=$(sed -n 's/^Lens: `\\([a-z0-9]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
+                'assignment=$(sed -n "1s/^Workspace assignment: //p" "$tmp" | tr " " "-")\n'
+                'if [ -n "$assignment" ]; then lens="$assignment"; fi\n'
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=${lens:-author}; pwd > "$dir/cwd-$lens"; fi\n'
                 'if grep -q "^agent-flow rejected your documentation-review report" "$tmp"; then lens=doc-repair; fi\n'
                 'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
@@ -298,7 +304,9 @@ class StructuredReviewProvider:
                 '  [ -f "$dir/events-$lens-$count.jsonl" ] && events="$dir/events-$lens-$count.jsonl"\n'
                 '  [ -f "$dir/exit-status-$lens" ] && status_file="$dir/exit-status-$lens"\n'
                 '  : > "$dir/started-$lens"\n'
-                '  if [ -f "$dir/barrier" ] && grep -qw "$lens" "$dir/barrier"; then\n'
+                '  if [ -p "$dir/pause-$lens" ]; then echo $$ > "$dir/pause-$lens"; exec sleep 8; fi\n'
+                '  if [ -f "$dir/stall-$lens" ]; then echo $$ > "$dir/pid-$lens"; exec sleep 6; fi\n'
+                '  if [ -f "$dir/barrier" ] && tr " " "\\n" < "$dir/barrier" | grep -Fxq "$lens"; then\n'
                 '    for other in $(cat "$dir/barrier"); do\n'
                 "      waited=0\n"
                 '      while [ ! -f "$dir/started-$other" ] && [ "$waited" -lt 200 ]; do sleep 0.05; waited=$((waited + 1)); done\n'
@@ -319,6 +327,7 @@ class StructuredReviewProvider:
                 'cat "$events"\n'
                 'if [ -p "$dir/replied" ]; then echo "$pass" > "$dir/replied"; fi\n'
                 "printf '%s\\n' 'provider diagnostic' >&2\n"
+                'if [ -n "$lens" ]; then : > "$dir/finished-$lens"; fi\n'
                 'exit "$(cat "$status_file")"\n'
             )
             executable.chmod(0o755)
@@ -336,19 +345,31 @@ class StructuredReviewProvider:
             self.events.write_text(lines)
         self.exit_status.write_text(str(returncode))
 
-    def complete_documentation(self, *, inspection: str = "complete", returncode: int = 0, **fields: Any) -> None:
+    def complete_documentation(
+        self,
+        inspection: str | None = "complete",
+        readiness: str = "ready",
+        *,
+        evidence: dict[str, Any] | None = None,
+        provider: str = "codex",
+        returncode: int = 0,
+        **fields: Any,
+    ) -> None:
         report = {
-            "readiness": "ready",
-            "report": f"Documentation inspection {inspection}",
-            "inspection": inspection,
+            "readiness": readiness,
+            "report": f"Documentation inspection {inspection or 'incomplete'}",
             "findings": [],
             **fields,
         }
-        self.documentation_response(report, returncode=returncode)
+        if evidence:
+            report.update(evidence)
+        if inspection:
+            report["inspection"] = inspection
+        self.documentation_response(report, returncode=returncode, provider=provider)
 
-    def documentation_response(self, report: dict[str, Any], *, returncode: int = 0) -> None:
+    def documentation_response(self, report: dict[str, Any], *, returncode: int = 0, provider: str = "codex") -> None:
         (self.directory / "documentation-status").write_text(str(returncode))
-        events = self._events(report, "codex", "test-doc-session")
+        events = self._events(report, provider, "test-doc-session")
         (self.directory / "documentation.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
 
     def complete_lens(self, lens: str, *reports: Any, provider: str = "codex", returncode: int | None = None) -> None:
@@ -373,8 +394,21 @@ class StructuredReviewProvider:
         else:
             exit_status.write_text(str(returncode))
 
+    def peak_concurrency(self) -> int:
+        active = set()
+        peak = 0
+        for line in (self.directory / "activity").read_text().splitlines():
+            action, pid = line.split()
+            if action == "start":
+                active.add(pid)
+                peak = max(peak, len(active))
+            else:
+                active.remove(pid)
+        assert not active
+        return peak
+
     def await_lenses(self, *lenses: str) -> None:
-        """Make every lens launch wait until each of `lenses` has started, proving they run concurrently; a launch
+        """Make each named lens launch wait until each of `lenses` has started, proving they run concurrently; a launch
         whose peer never starts within ten seconds exits 97."""
 
         (self.directory / "barrier").write_text(" ".join(lenses) + "\n")

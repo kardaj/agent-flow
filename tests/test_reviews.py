@@ -139,7 +139,11 @@ def add_documentation_rules(root: Path, rules: str) -> None:
     "rule",
     [
         'label="testing"',
+        'format="openapi"',
         'role="invalid"',
+        'role="reference",format="other"',
+        'role="reference",format=true',
+        'exclude=true,format="openapi"',
         'role="guide",label="feature"',
         'role="guide",label=["testing"]',
         'role="guide",label=false',
@@ -2760,3 +2764,52 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     assert result.returncode == 1
     assert "model is required when Claude is selected" in result.stderr
     assert log.read_bytes() == saved_log
+
+
+def test_document_format_selection(review_project: Path) -> None:
+    root = review_project
+    for name in ("sdk", "other"):
+        (root / name).mkdir()
+        (root / name / "spec.yaml").write_text("openapi: 3.1.0")
+    add_documentation_rules(
+        root,
+        """
+[documentation]
+"other/*.yaml"={role="reference",label="behavior",format="openapi"}
+"other/spec.yaml"={role="reference",label="behavior"}
+[components.sdk]
+path="sdk"
+flavor="python-lib"
+[components.sdk.documentation]
+"sdk/*.yaml"={role="reference",label="behavior",format="openapi"}
+[components.other]
+path="other"
+flavor="python-lib"
+""",
+    )
+    mapped = invoke(root, "agent", "docs", "map")
+    entries = {r["path"]: r for r in json.loads(mapped.stdout)["entries"]}
+    assert entries["sdk/spec.yaml"]["format"] == "openapi"
+    assert "openapi-tools-cli" in invoke(root, "agent", "prompt", "review").stdout
+    assert "format" not in entries["other/spec.yaml"]
+    for name in ("sdk", "other"):
+        result = invoke(root, "agent", "clarify", "--ad-hoc", name)
+        assert result.returncode == 0, result.stderr
+        assert ("openapi-tools-cli" in result.stdout) == (name == "sdk")
+    add_documentation_rules(
+        root,
+        '[components.other.documentation]\n"other/*.yaml"={role="reference"}\n"other/spec.*"={role="reference",format="openapi"}',
+    )
+    result = invoke(root, "agent", "docs", "map")
+    assert result.returncode and "Conflicting" in result.stdout + result.stderr
+
+
+def test_root_openapi_rule_survives_map_and_activates_review_prompt(review_project: Path) -> None:
+    root = review_project
+    (root / "service.yaml").write_text("openapi: 3.1.0")
+    add_documentation_rules(root, '[documentation]\n"*.yaml"={role="reference",label="behavior",format="openapi"}')
+    entries = json.loads(invoke(root, "agent", "docs", "map").stdout)["entries"]
+    assert next(entry for entry in entries if entry["path"] == "service.yaml")["format"] == "openapi"
+    prompt = invoke(root, "agent", "prompt", "review")
+    assert prompt.returncode == 0, prompt.stderr
+    assert "service.yaml" in prompt.stdout and "openapi-tools-cli" in prompt.stdout

@@ -1,6 +1,6 @@
 ---
-id: 0042-scoped-stealth-configuration-overlays
-sequence: 42
+id: 0047-scoped-stealth-configuration-overlays
+sequence: 47
 slug: scoped-stealth-configuration-overlays
 status: todo
 created_at: 2026-12-15T18:46:23+01:00

@@ -8,11 +8,40 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol
 
 from agent_flow.user_settings import provider_environment
+
+
+class ReviewCancellation:
+    """Share cancellation between the review owner and active provider calls."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._active: set[Callable[[], None]] = set()
+
+    @contextmanager
+    def track(self, stop: Callable[[], None]) -> Iterator[None]:
+        with self._lock:
+            if self._cancelled:
+                stop()
+            else:
+                self._active.add(stop)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._active.discard(stop)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            for stop in self._active:
+                stop()
 
 
 @dataclass(frozen=True)
@@ -27,7 +56,9 @@ class AgentCliInvocation:
     prompt_via_stdin: bool = False
     cwd: Path | None = None
     output_path: Path | None = None
+    on_output: Callable[[bytes], None] | None = None
     timeout_seconds: float | None = None
+    cancellation: ReviewCancellation | None = None
 
     def command_line(self) -> list[str]:
         """Build the command line shared by real adapters and fakes."""

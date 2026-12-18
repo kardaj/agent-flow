@@ -168,12 +168,18 @@ def review_jobs(
         )
         prompt = path.read_text()
         if config.documentation and key != "codex-canonical-docs-review":
-            from agent_flow.documentation import authorities
+            from agent_flow.documentation import authorities, inspection_guidance
 
             inputs = [row for row in authorities(config) if row["path"] in documents]
-            context += "\n" + render_template("partials/authority.md.j2", {}) + "\n" + json.dumps(inputs)
+            context += (
+                "\n"
+                + render_template("partials/authority.md.j2", {})
+                + "\n"
+                + json.dumps(inputs)
+                + inspection_guidance(inputs)
+            )
         if key == "codex-canonical-docs-review":
-            from agent_flow.documentation import affected
+            from agent_flow.documentation import affected, inspection_guidance
 
             evidence = affected(config, runtime.get("BASE_SHA"))
             if config.documentation:
@@ -188,6 +194,7 @@ def review_jobs(
                     + render_template("partials/documentation.md.j2", {})
                     + "\nOnly report issues material to this diff.\n"
                     + json.dumps(evidence)
+                    + inspection_guidance(evidence["entries"])
                 )
         if not documents:
             prompt = prompt.replace("{{CANONICAL_DOCS}}", "(No canonical documents configured.)")

@@ -281,7 +281,8 @@ def _effective_text(paths: ProjectPaths) -> str | None:
 def validate_docs(
     paths: ProjectPaths, base: str | None = None, *, workflow_path: Callable[[str], bool] | None = None
 ) -> dict[str, Any]:
-    if paths.workspace_id:
+    # Stealth member checkouts retain workspace identity for execution overlays.
+    if paths.mode == "workspace":
         raise ValueError("documentation validation is repository-scoped; select a member checkout")
     root = paths.root
     git = SubprocessGitAdapter(root)

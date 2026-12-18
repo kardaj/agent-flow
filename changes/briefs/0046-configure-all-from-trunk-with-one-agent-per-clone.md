@@ -1,6 +1,6 @@
 ---
-id: 0043-configure-all-from-trunk-with-one-agent-per-clone
-sequence: 43
+id: 0046-configure-all-from-trunk-with-one-agent-per-clone
+sequence: 46
 slug: configure-all-from-trunk-with-one-agent-per-clone
 status: todo
 created_at: 2026-12-15T18:46:30+01:00

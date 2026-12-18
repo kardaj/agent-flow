@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-15T16:35:02+01:00",
+  "review_agent_id": "01a27a4d-32ea-75b1-b3a3-8011792369b0",
+  "schema_version": 2,
+  "target": "changes/briefs/0042-recursive-workspace-clones-agent-catch-up-and-publish-prs.md",
+  "target_hash": "f51247838213f88b9d7e46880ae750f7164e893dcbe603986c1e97924e11dbde"
+}

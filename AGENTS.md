@@ -1,11 +1,14 @@
 ## agent-flow Project Maintenance
 
+For context on workflow design, see the [product philosophy](docs/philosophy.md) and [Engineering Principles](docs/engineering-principles.md).
+
 - When changing CLI commands, keep `agent_flow/assets/templates` prompts in sync.
 - Use the default system temporary location for review runs (`/private/tmp` on macOS). For a preview that should survive temporary-file cleanup, explicitly select a fresh directory under the Git-ignored `experiments/reviews/`.
 
 ## Local Verification
 
-- After every change, run the same steps as `.github/workflows/ci.yml`, in this order, and stop on the first failure:
+- For changes limited to Change Briefs under `changes/briefs/`, skip the local CI sequence. Follow the clarification workflow for brief validation, independent review and gate recording.
+- After every other change, run the same steps as `.github/workflows/ci.yml`, in this order, and stop on the first failure:
 
   ```sh
   uv sync --python 3.12

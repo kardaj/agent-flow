@@ -14,6 +14,10 @@ Trace affected scenarios through production decisions and check the execution ev
 
 ## Canonical alignment
 
+{% if config.workspace %}
+This is an unassigned preview. The listed paths are candidates only. The review command computes actual coverage from the target and final checkout before launching assignments.
+Agent-flow assigns each changed member to a separate reviewer, with a conditional documentation assessment and a final coordinator. Check assigned standards in full, applicable contract sections and their dependencies, including changed passages and affected guidance. Consult supporting context as needed. Expand uncertain scope or report incomplete inspection. The coordinator verifies references, shared requirements, evidence and integration. Keep unrelated legacy issues advisory.
+{% else %}
 Configured canonical documents:
 
 {% for group_id, group in canonical_docs.items() %}
@@ -24,6 +28,7 @@ Configured canonical documents:
 {% endfor %}
 
 - Before returning `ready`, read every listed document that exists; disclose any unavailable path in `Scope Notes` and do not claim it was reviewed.
+{% endif %}
 - Compare the applicable rules with both the final workspace change and the active brief or objective. Return `needs work` for a material mismatch or an unresolved conflict between the brief or objective and a canonical rule; do not silently choose one contract over the other.
 - Cite the document and rule or section, the mismatch, and the implementation location for each finding, plus the conflicting brief or objective requirement for a contract conflict.
 
@@ -56,12 +61,6 @@ Configured test review checklist:
 {% endif %}
 Ready means there are no useful findings, no blocking test gaps, no blocking workbook gaps, no actionable scope concerns, and the final workspace state has actually been reviewed.
 
-For the managed implementation schema, set `workbook` to `approved` only after independently checking the active contract has no open questions and its workbook accounts for implementation, every behavioral scenario, verification results, required artifacts, feedback and dispositions with no unresolved actionable findings. Otherwise use `incomplete`. Missing optional workbook evidence prevents guarded finish even where the ordinary gate allows it.
-
-In `delivery`, record each independently confirmed publication of this exact implementation. Compare the code with publication or watch history or read-only provider evidence. Record the full owner/repository, branch and full published head SHA. For a merged PR, set `pr` to its number and verify dispositions for all received feedback, including terminal comments. A merged PR needs no further checks.
-
-For a direct push to the remote default branch, set `pr` to zero. For historical direct pushes, include the confirmed publication candidate even when its checks still need provider verification by `finish --check`. The candidate establishes publication only. Guarded finish requires settled checks and completed triage. Verify triage against each reported result, including any associated `Reviewed checks` line. Report missing dispositions for known feedback as a workbook gap. Never infer triage from a digest alone. After recording new results and dispositions, repeat independent review and gate recording.
-
-Verify all changed members, excluding references. Require a clean checkout outside embedded current work. In a workspace, exclude the member’s own `changes/` directory only for members with embedded configuration. HEAD must match the published head or both contain the delivered revision and be reachable from the remote default branch. For a different HEAD after a PR merge, verify publication against the confirmed PR destination’s default branch and use the confirmed merge commit when available so squash and rebase merges can qualify. Reject unrelated merges, unverified local edits, ambiguous history or insufficient evidence. Use an empty array when no publication is confirmed. Missing delivery alone never prevents local readiness. Explain missing evidence in scope notes.
+{% include "partials/completion-review.md.j2" %}
 
 {% include "partials/review-output.md.j2" %}

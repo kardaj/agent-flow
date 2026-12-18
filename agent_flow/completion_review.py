@@ -89,14 +89,26 @@ def snapshot(config: ProjectConfig, fingerprint: str | None = None, reviewer: st
 def _documentation_matches(config: ProjectConfig, receipt: dict[str, Any]) -> bool:
     path = receipt_path(config).with_name("documentation-pass.json")
     evidence = read_json(path) if path.exists() else {"required": False}
-    if "documentation" not in receipt or receipt.get("documentation_required") is not evidence.get("required"):
+    coordinated = evidence.get("coordinated") is True
+    inputs = receipt.get("inputs")
+    if coordinated and (
+        not isinstance(inputs, dict)
+        or evidence.get("path") != inputs.get("target")
+        or evidence.get("fingerprint") != inputs.get("fingerprint")
+        or evidence.get("target") != _active_brief_hash(config)
+        or evidence.get("reviewer") != receipt.get("reviewer")
+    ):
+        return False
+    if config.workspace and not coordinated:
+        return False
+    required = evidence.get("documentation_required") if coordinated else evidence.get("required")
+    if "documentation" not in receipt or receipt.get("documentation_required") is not required:
         return False
     metadata = receipt["documentation"]
-    if evidence.get("required") is False:
-        return metadata is None
-    inputs = receipt.get("inputs")
+    if required is False:
+        return metadata is None and evidence.get("documentation") is None
     return (
-        evidence.get("required") is True
+        required is True
         and isinstance(metadata, dict)
         and isinstance(metadata.get("session_id"), str)
         and bool(metadata["session_id"].strip())

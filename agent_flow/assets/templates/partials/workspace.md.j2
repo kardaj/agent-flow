@@ -25,6 +25,9 @@ The workspace branch is `{{ workspace.branch }}`. Use one Change Brief, executio
 {% include "partials/flavor-focus.md.j2" %}
 {% endif %}
 {% endfor %}
+{% if mode == "review" %}
+Candidate guidance for the unassigned preview. Actual reviewers receive scoped contracts and coverage reasons.
+{% endif %}
 {% for path in member.documents %}
 - Canonical document `{{ path }}`{% if path in member.missing_documents %} is missing; inventory it as unavailable and disclose the limitation{% endif %}.
 {% endfor %}
