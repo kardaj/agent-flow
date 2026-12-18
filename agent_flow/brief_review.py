@@ -13,7 +13,7 @@ from uuid import uuid4
 from jinja2 import TemplateError
 
 from agent_flow.adapters.agent_cli import AgentCliInvocation, ReviewCancellation
-from agent_flow.adapters.structured_review import StructuredReviewAdapter
+from agent_flow.adapters.structured_review import StructuredReviewAdapter, StructuredReviewResult
 from agent_flow.config_evidence import context_record
 from agent_flow.gate_records import gate_record_lock, parse_gate_record, versioned_record, write_gate_record
 from agent_flow.models import ProjectConfig
@@ -94,8 +94,7 @@ def mark(config: ProjectConfig, target: Path, path: Path, record: Row) -> Path:
     return path
 
 
-def assess(job: AgentCliInvocation, adapter: StructuredReviewAdapter) -> Row:
-    result = adapter.review(job, SCHEMA)
+def _assessment(job: AgentCliInvocation, result: StructuredReviewResult) -> Row:
     if result.returncode:
         raise CalledProcessError(result.returncode, job.command)
     if result.error or result.log_error:
@@ -118,18 +117,23 @@ def _collect(
     errors = []
     failure = None
     with _assignment_pool(cancellation) as pool:
-        tasks = {
-            role: pool.submit(assess, job(role, prompt), adapter) for role, prompt in zip(ROLES, prompts, strict=True)
-        }
+        jobs = {role: job(role, prompt) for role, prompt in zip(ROLES, prompts, strict=True)}
+        tasks = {role: pool.submit(adapter.review, invocation, SCHEMA) for role, invocation in jobs.items()}
         for role, task in tasks.items():
+            result = None
             try:
-                reports[role] = row = task.result()
+                result = task.result()
+                reports[role] = row = _assessment(jobs[role], result)
                 message = f"## {role} ({row['session_id']}) — {row['readiness']}\n{row['report']}"
             except Exception as exc:
                 if isinstance(exc, CalledProcessError):
                     failure = failure or exc
                 message = f"{role} review failed: {exc}"
                 errors.append(message)
+                if result and isinstance(result.report, dict):
+                    findings = result.report.get("report")
+                    if isinstance(findings, str) and findings.strip():
+                        message += f"\nAvailable findings from failed assessment:\n{findings}"
             write(role, ("\n" + message + "\n").encode())
             emit(message)
     if failure:
