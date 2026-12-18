@@ -284,6 +284,7 @@ class StructuredReviewProvider:
                 f"dir={shlex.quote(str(directory))}\n"
                 'assignment=$(sed -n "1s/^Workspace assignment: //p" "$tmp" | tr " " "-")\n'
                 'if [ -n "$assignment" ]; then lens="$assignment"; fi\n'
+                'if grep -q "^Gate: brief-review" "$tmp"; then lens=general; grep -q "^You are the independent execution feasibility reviewer" "$tmp" && lens=feasibility; fi\n'
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=author; pwd > "$dir/cwd-author"; fi\n'
                 'if grep -q "^agent-flow rejected your documentation-review report" "$tmp"; then lens=doc-repair; fi\n'
                 'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
@@ -320,6 +321,7 @@ class StructuredReviewProvider:
                 'if [ -f "$dir/change" ]; then cp "$dir/change" "$(cat "$dir/change-path")" || exit $?; fi\n'
                 'rm -f "$dir/args.$$"\n'
                 "pass=implementation\n"
+                'case "$lens" in general|feasibility) pass="$lens";; esac\n'
                 'if [ "$events" = "$dir/documentation.jsonl" ]; then pass=documentation; fi\n'
                 'if [ -p "$dir/hold-$pass" ]; then read -r outcome < "$dir/hold-$pass";\n'
                 '  if [ "$outcome" = timeout ]; then echo "provider timed out" >&2; exit 124; fi\n'
@@ -344,6 +346,11 @@ class StructuredReviewProvider:
             (self.directory / f"events-{launch}.jsonl").write_text(lines)
             self.events.write_text(lines)
         self.exit_status.write_text(str(returncode))
+
+    def brief_pair(self, general="ready", feasibility="ready", *, provider="codex", returncode=0):
+        self.complete({}, provider=provider, returncode=returncode)
+        for role, verdict in (("general", general), ("feasibility", feasibility)):
+            self.complete_lens(role, {"readiness": verdict, "report": f"Checked {role}"}, provider=provider)
 
     def complete_documentation(
         self,
@@ -532,6 +539,10 @@ pathlib.Path(os.environ["FAKE_PROVIDER_LOG"]).write_text(json.dumps({"args": sys
 pathlib.Path(os.environ["FAKE_PROVIDER_LOG"] + ".home").write_text(os.environ.get("CODEX_HOME" if pathlib.Path(sys.argv[0]).name == "codex" else "CLAUDE_CONFIG_DIR", ""))
 if events := os.environ.get("FAKE_PROVIDER_EVENTS"):
     sys.stdout.write(pathlib.Path(events).read_text())
+elif "--output-schema" in sys.argv and "Gate: brief-review" in sys.stdin.read():
+    print(json.dumps({"type":"thread.started","thread_id":"test-"+str(os.getpid())}))
+    print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps({"report":"Checked","readiness":"ready"})}}))
+    print(json.dumps({"type":"turn.completed"}))
 """
             )
             executable.chmod(0o755)
@@ -633,9 +644,10 @@ review = shlex.split(re.search(r"`([^`]+ review brief --target) <brief> -o <log>
 mark = shlex.split(re.search(r"`([^`]+ gate mark-clean --gate brief-review --target) <brief>", prompt)[1])
 brief.write_text(brief.read_text() + "\nClarified acceptance criterion.\n")
 log = pathlib.Path(__file__).parent / "brief-review.log"
-subprocess.run([*review, str(brief), "--agent", "codex", "-o", str(log)], check=True)
-assert "readiness: ready" in log.read_text()
-subprocess.run([*mark, str(brief), "--review-agent-id", "test-independent-review", "--readiness", "ready"], check=True)
+result = subprocess.run([*review, str(brief), "--agent", "codex", "-o", str(log)], check=True, capture_output=True, text=True)
+assert "Readiness: ready" in log.read_text()
+approval = re.search(r"Review agent ID: (\S+)", result.stdout)[1]
+subprocess.run([*mark, str(brief), "--review-agent-id", approval, "--readiness", "ready"], check=True)
 """
         )
         (tools / "codex").write_text(
@@ -644,12 +656,17 @@ subprocess.run([*mark, str(brief), "--review-agent-id", "test-independent-review
 import sys
 prompt = sys.stdin.read() if sys.argv[-1] == "-" else sys.argv[-1]
 assert "Gate: brief-review" in prompt
-print("session-id: test-independent-review")
-print("readiness: ready")
+import json, os
+print(json.dumps({"type":"thread.started", "thread_id":"test-"+str(os.getpid())}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":json.dumps({"report":"Checked", "readiness":"ready"})}}))
+print(json.dumps({"type":"turn.completed"}))
 """
         )
 
     def mark(self, gate: str, path: Path, **kwargs):
+        reviewer = "fake-reviewed"
+        if gate == "brief-review":
+            reviewer = review_brief(kwargs.get("cwd") or self.source, path, self.env)
         return self.json(
             "agent",
             "gate",
@@ -659,9 +676,29 @@ print("readiness: ready")
             "--target",
             str(path),
             "--review-agent-id",
-            "fake-reviewed",
+            reviewer,
             **kwargs,
         )
+
+
+def review_brief(root: Path, target: Path, environment=None, *, agent="codex") -> str:
+    """Run the actual gate with two independent provider processes in a disposable project."""
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as folder:
+        provider = StructuredReviewProvider(Path(folder) / "provider")
+        provider.brief_pair(provider=agent)
+        env = dict(environment or os.environ)
+        env["PATH"] = str(provider.directory) + os.pathsep + env["PATH"]
+        result = subprocess.run(
+            ["agent-flow", "agent", "review", "brief", "--target", str(target), "--agent", agent],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stderr + result.stdout
+        return result.stdout.split("Review agent ID: ")[1].splitlines()[0]
 
 
 GH_SCRIPT = r"""import json, os, pathlib, re, sys
@@ -1092,6 +1129,45 @@ class FakeCodex:
         return (
             [json.loads(line) for line in self.calls_path.read_text().splitlines()] if self.calls_path.exists() else []
         )
+
+
+class StaggeredTimers:
+    """Start timers two simulated minutes apart. Advance through both deadlines when one job succeeds."""
+
+    def __init__(self):
+        import threading
+
+        self.clock = FakeClock()
+        self.lock = threading.Lock()
+        self.timers = []
+        self.expired = []
+
+    def timer(self, seconds, callback):
+        import threading
+
+        owner = self
+
+        class Timer(threading.Timer):
+            def start(self):
+                with owner.lock:
+                    if owner.timers:
+                        owner.clock.sleep(120)
+                    self.launched = owner.clock.elapsed_minutes()
+                    owner.timers.append(self)
+
+                    def fire():
+                        if not self.finished.is_set():
+                            owner.expired.append((self.launched, owner.clock.elapsed_minutes()))
+                            self.function()
+
+                    owner.clock.at(self.launched + self.interval / 60, fire)
+
+            def join(self, timeout=None):
+                with owner.lock:
+                    while owner.clock.elapsed_minutes() < 62:
+                        owner.clock.sleep(60)
+
+        return Timer(seconds, callback)
 
 
 class FakeClock:

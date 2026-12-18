@@ -350,6 +350,7 @@ def render_prompt(
     objective: str = "",
     configure_selection: tuple[str, str | None] | None = None,
     managed_author: bool = False,
+    feasibility: bool = False,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
 
@@ -390,6 +391,7 @@ def render_prompt(
         return render_design_review_prompt(select_scope(config, None))
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
+    context["managed_delivery"] = not ad_hoc and (config.paths.current / "CHANGE.md").is_file()
     scope, member = configure_selection or ("local", None)
     context.update(
         configure_scope=scope, member_option=f" --member {member or 'OWNER/NAME'}" if config.workspace else ""
@@ -402,7 +404,8 @@ def render_prompt(
         context["workspace_alignment_limitations"] = workspace_alignment_limitations(config)
         context["documentation_review_contract"] = render_prompt(config, "review-docs")
     _document_context(config, mode, context, objective)
-    prompt = render_template(f"prompts/{mode}.md.j2", context)
+    template = "review-feasibility" if feasibility else mode
+    prompt = render_template(f"prompts/{template}.md.j2", context)
     if "documentation_entries" in context:
         if mode != "review-docs":
             prompt += "\n" + render_template("partials/authority.md.j2", {})
@@ -572,6 +575,11 @@ def _activate_change(config: ProjectConfig, brief_or_id: str, archive_current: b
         else:
             if config.paths.external:
                 require_implementation_execution(config)
+            gate = gate_status(config, "brief-review", None)
+            if gate["state"] != "QUALITY_GATE_FRESH":
+                raise ValueError(
+                    f"Active work preserved. Run {agent_command(config.paths)} review brief --target {active['brief_path']} and record the combined ID with gate mark-clean before resuming ({gate['reason']})."
+                )
             return {"current": active, "source_brief": str(source), "git_action": "not_mutated"}
     if config.paths.external:
         return start_execution(config, brief_or_id)
@@ -748,21 +756,37 @@ def _validated_gate_status(
 ) -> dict[str, Any]:
     if record.get("readiness") != "ready":
         return _gate_result(gate_name, record, "not_ready")
-    from agent_flow.config_evidence import evidence, hashes
-
-    if (
-        gate_name == GateName.BRIEF_REVIEW.value
-        and "target_hash" in record
-        and hashes(record.get("configuration_contexts", [])) != hashes(evidence(config))
-    ):
-        return _gate_result(gate_name, record, "configuration_changed")
-    if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
-        if record.get("workspace_members_hash") != _workspace_members_hash(config):
-            return _gate_result(gate_name, record, "workspace_changed")
+    if gate_name == GateName.BRIEF_REVIEW.value:
+        return _brief_record_status(config, gate_name, record, target)
     if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
         result = _implementation_record_status(config, gate_name, record, recorded_files)
         if result is not None:
             return result
+    return _gate_target_status(config, gate_name, record, target)
+
+
+def _brief_record_status(
+    config: ProjectConfig, gate_name: str, record: dict[str, Any], target: Path | None
+) -> dict[str, Any]:
+    from agent_flow.brief_review import approved_pair
+
+    if "target_hash" not in record:
+        return _gate_result(gate_name, record, "record_outdated")
+    if not approved_pair(record):
+        return _gate_result(
+            gate_name,
+            record,
+            "combined_review_required",
+            detail="Run agent review brief --target <brief> and record the combined review ID with gate mark-clean.",
+        )
+    if not config.paths.external and record.get("brief_config") != hash_file(config.paths.config):
+        return _gate_result(gate_name, record, "configuration_changed")
+    from agent_flow.config_evidence import evidence, hashes
+
+    if hashes(record.get("configuration_contexts", [])) != hashes(evidence(config)):
+        return _gate_result(gate_name, record, "configuration_changed")
+    if config.workspace and record.get("workspace_members_hash") != _workspace_members_hash(config):
+        return _gate_result(gate_name, record, "workspace_changed")
     return _gate_target_status(config, gate_name, record, target)
 
 
@@ -1038,8 +1062,10 @@ def mark_gate_clean(
         "readiness": readiness,
         "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
-    if config.workspace and gate_name == GateName.BRIEF_REVIEW.value:
-        record["workspace_members_hash"] = _workspace_members_hash(config)
+    if gate_name == GateName.BRIEF_REVIEW.value:
+        from agent_flow.brief_review import mark
+
+        return mark(config, target, path, record)
     from agent_flow.config_evidence import context_record
 
     record.update(context_record(config))
@@ -1340,7 +1366,7 @@ def launch_plan(
 
 
 def gate_review_plan(
-    config: ProjectConfig, gate_name: str, agent: str | None = None, *, objective: str = ""
+    config: ProjectConfig, gate_name: str, agent: str | None = None, *, objective: str = "", target: Path | None = None
 ) -> dict[str, Any]:
     """Return the configured isolated reviewer invocation for a quality gate."""
 
@@ -1354,7 +1380,8 @@ def gate_review_plan(
         "review-brief" if gate is GateName.BRIEF_REVIEW else "review",
         agent,
         objective=objective,
-        render=not (config.workspace and gate is GateName.IMPLEMENTATION_REVIEW),
+        ad_hoc=target is not None and target != config.paths.current / "CHANGE.md",
+        render=gate is GateName.IMPLEMENTATION_REVIEW and not config.workspace,
     )
     return {**plan, "gate": gate.value}
 
@@ -1389,7 +1416,13 @@ def design_review_plan(config: ProjectConfig, agent: str | None = None) -> dict[
 
 
 def _review_plan(
-    config: ProjectConfig, prompt_mode: str, agent: str | None, *, render: bool = True, objective: str = ""
+    config: ProjectConfig,
+    prompt_mode: str,
+    agent: str | None,
+    *,
+    render: bool = True,
+    objective: str = "",
+    ad_hoc: bool = False,
 ) -> dict[str, Any]:
     """Resolve the shared read-only provider invocation and canned review prompt."""
 
@@ -1408,17 +1441,22 @@ def _review_plan(
         raise RuntimeError(f"review.{provider}.model is required when {provider.capitalize()} is selected")
     effort = settings.effort.strip() if settings.effort is not None else None
     command, extra_args, _ = adapter_settings(config, provider)
+    if prompt_mode == "review-brief" and provider == "codex":
+        reject_review_arguments(extra_args, provider, {"resume", "--resume", "--session-id", "--last"}, set())
     if config.workspace and provider == "codex":
         extra_args.append("--skip-git-repo-check")
     if (
         prompt_mode
         in {"alignment-review", "testing-review", "architecture-review", "design-review", "documentation-review"}
+        or prompt_mode == "review-brief"
         or (config.workspace and prompt_mode == "review")
     ) and provider == "claude":
         reject_review_arguments(extra_args, provider, {"--json-schema"})
     # Coordinated assignments resolve the command in the structured adapter
     # so a missing executable is reported inside the scoped transcript.
-    coordinated = config.workspace and prompt_mode in {"review", "documentation-review"}
+    coordinated = prompt_mode == "review-brief" or (
+        config.workspace and prompt_mode in {"review", "documentation-review"}
+    )
     if coordinated and provider == "claude":
         reject_review_arguments(
             extra_args,
@@ -1447,7 +1485,9 @@ def _review_plan(
             else PROVIDERS[provider].review_args(extra_args, model, effort)
         ),
         "model": model,
-        "prompt": render_prompt(config, prompt_mode, review_provider=provider, objective=objective) if render else "",
+        "prompt": render_prompt(config, prompt_mode, review_provider=provider, objective=objective, ad_hoc=ad_hoc)
+        if render
+        else "",
         "reasoning_effort": effort,
     }
 

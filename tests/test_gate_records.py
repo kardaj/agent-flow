@@ -683,8 +683,9 @@ def test_read_only_brief_validation_and_review_preserve_legacy_record_bytes(tmp_
     record_path.write_bytes(old_bytes)
     result = p.json("agent", "validate", "brief-review", str(brief))
     assert result["state"] == "QUALITY_GATE_FRESH"
-    p.run("agent", "review", "brief", "--target", str(brief), "-o", str(tmp_path / "test-review.log"))
     assert record_path.read_bytes() == old_bytes
+    p.run("agent", "review", "brief", "--target", str(brief), "-o", str(tmp_path / "test-review.log"))
+    assert json.loads(record_path.read_bytes())["readiness"] == "awaiting_mark"
 
 
 def test_a_64_character_git_identity_keeps_its_type_and_all_original_evidence(tmp_path: Path) -> None:

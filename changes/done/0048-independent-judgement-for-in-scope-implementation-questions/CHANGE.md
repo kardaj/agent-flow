@@ -2,10 +2,10 @@
 id: 0048-independent-judgement-for-in-scope-implementation-questions
 sequence: 48
 slug: independent-judgement-for-in-scope-implementation-questions
-status: todo
+status: done
 created_at: 2026-12-17T22:13:47+01:00
 started_at: 2026-12-17T23:06:57+01:00
-finished_at:
+finished_at: 2026-12-18T08:32:02+01:00
 branch: more-tweaks
 project_flavor: python-lib
 contact_surfaces:
@@ -24,7 +24,7 @@ When an implementer would stop to ask me to choose between valid engineering app
 
 Keep an approved Change Brief moving when the objective is clear but a consequential engineering tradeoff would interrupt implementation. The owner handles routine choices directly. Only the implementation owner of an active managed brief seeks independent judgement, including while resolving confirmed in-scope review findings.
 
-First check the brief, prior decisions, applicable rules, code, tests and documentation. If the evidence settles the question, follow it. If several approaches satisfy the same approved behavior and the owner would otherwise ask the operator, consult a fresh, read-only Judgement Agent. Give it the question, constraints, relevant evidence and access to the brief, prior judgements and [Engineering Principles](../../docs/engineering-principles.md). It weighs alternatives independently, explains its recommendation and identifies any decision outside its authority. It cannot edit, delegate, approve work or change a gate.
+First check the brief, prior decisions, applicable rules, code, tests and documentation. If the evidence settles the question, follow it. If several approaches satisfy the same approved behavior and the owner would otherwise ask the operator, consult a fresh, read-only Judgement Agent. Give it the question, constraints, relevant evidence and access to the brief, prior judgements and [Engineering Principles](../../../docs/engineering-principles.md). It weighs alternatives independently, explains its recommendation and identifies any decision outside its authority. It cannot edit, delegate, approve work or change a gate.
 
 The owner checks that the recommendation respects the contract, records it, proceeds without waiting for confirmation and verifies the result. For example, choosing a retry delay within an agreed deadline can be delegated when the delay is an internal detail. Deciding whether a failed write may be retried at all when duplicate effects are possible is a product guarantee for the operator. Defaults and architectural choices follow the same distinction.
 
@@ -39,7 +39,7 @@ Ask the operator directly about product behavior left open by the brief, contrad
 
 ## Context
 
-The [implementation workflow](../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) already separates managed and ad hoc work, requires a disposition for PR comments and reserves unsettled behavior for the user. The workbook travels with the change and substantive edits affect sign-off. [Workflow policy](../../docs/prompt-workflow-philosophy.md) separates the owner from independent reviewers.
+The [implementation workflow](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) already separates managed and ad hoc work, requires a disposition for PR comments and reserves unsettled behavior for the user. The workbook travels with the change and substantive edits affect sign-off. [Workflow policy](../../../docs/prompt-workflow-philosophy.md) separates the owner from independent reviewers.
 
 ## Edge Cases
 

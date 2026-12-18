@@ -2,6 +2,14 @@
 
 Gate schema version 2 requires agent-flow **0.2.0 or later**. Commit `ecf5ae8baa829294707dd5a4de8e292611e9ed2e` introduced the compatible reader. For revision-based installs, verify that the selected revision includes this reader. Version 0.1.0 lacks schema 2 support. Upgrade every binary reading or writing shared workflow storage before allowing new-format gate writes or running sync. Upgraded readers continue accepting legacy records without requiring migration first.
 
+## Brief review
+
+Before sharing paired approvals, upgrade all readers and writers of that store to builds supporting paired brief review. This includes local CLI installations and automation. Schema 2 can carry the extra fields, but a reader that only checks single approvals cannot enforce this policy. Mixed-version access is unsupported. An upgraded reader rejects single approvals even if an older writer replaces an existing record.
+
+A new review supersedes the previous attempt for that brief. While the reviews run or if they fail, the gate is pending. Joint readiness records both session identities and verdicts against one input snapshot with state `awaiting_mark`. The author runs `agent-flow agent gate mark-clean --gate brief-review --target <brief> --review-agent-id <combined-id> --readiness ready` and confirms `agent-flow agent gate status --gate brief-review --target <brief>` returns `QUALITY_GATE_FRESH`. Individual session IDs cannot authorize this step.
+
+Earlier single approvals remain readable. A ready record without both assessments reports `combined_review_required`. Run `agent-flow agent review brief --target <brief>` again and record the new ID. Use the queued file before activation or the current Change Brief for an active change. Preserve the active workbook and source changes. For a changed external canonical brief follow the existing adoption procedure first. Archived evidence needs no rewrite.
+
 ## Evidence for guarded completion
 
 Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.

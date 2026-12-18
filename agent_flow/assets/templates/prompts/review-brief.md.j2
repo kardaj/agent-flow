@@ -23,6 +23,7 @@ Readability is an implementation-clarity judgment, not a word, bullet, section, 
 - Multi-field shapes under `request`, `response`, `columns`, `args`, or similar keys need one field or object member per nested bullet, nested under the parent field (for example `data_partitions: DataPartition[]` with child bullets). Return `needs clarification` for dense inline comma-separated backtick lists or long repeated `each X includes ...` sibling bullets. Compact single-field or scalar contracts and one-line DBML columns are fine.
 - When internal detail can be removed or moved to `High-Level Implementation Notes` without changing behavior, recommend that structural fix instead of a user question. Never ask for more internal detail to fill a contact-surface entry.
 
+{% include "partials/delivery-evidence.md.j2" %}
 {% set review_voice = true %}
 {% include "partials/brief-deployments.md.j2" %}
 
@@ -44,9 +45,7 @@ List material issues only, with why each matters and the brief section or canoni
 
 List the smallest useful set of questions the clarification agent should ask the user, as concrete choices when possible. Ask only when resolving a finding requires a behavior, scope, compatibility, or test-expectation decision.
 
-## Readiness
-
-Write one of:
+Use the separate readiness field for one of:
 
 - `ready`
 - `needs clarification`
