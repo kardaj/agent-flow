@@ -116,12 +116,21 @@ def test_joint_verdict_supersedes_unused_approval(pair, general, focused, expect
 
 
 @pytest.mark.parametrize("role", ["general", "feasibility"])
-def test_invalid_report_preserves_other_findings_and_requires_fresh_pair(pair, role):
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_failed_review_preserves_both_findings_and_requires_fresh_pair(pair, role, exit_code):
     w = pair
-    w.provider.complete_lens(role, {"report": "Missing verdict"})
+    finding = "A live pilot must precede expansion."
+    report = {"report": finding}
+    if exit_code:
+        report["readiness"] = "ready"
+    w.provider.complete_lens(role, report, returncode=exit_code)
     other = "general" if role == "feasibility" else "feasibility"
     result = w.run(*w.review, ok=False)
-    assert f"{role.title()} review failed" in result.stderr
+    assert result.returncode == (exit_code or 1)
+    assert f"{role.title()} review failed" in result.stdout
+    assert finding in result.stdout
+    assert finding in w.log.read_text().split(f"{role.title()} review failed", 1)[1]
+    assert w.json("agent", "validate", "brief-review", "0001")["state"] == "QUALITY_GATE_REQUIRED"
     assert f"Checked {other}" in result.stdout and "Review agent ID:" not in result.stdout
     assert f"Checked {other}" in w.log.read_text()
     w.provider.brief_pair()
