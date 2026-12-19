@@ -1,0 +1,18 @@
+## Review procedure
+
+1. Act as the coordinator: start separate documentation and repository-alignment children before waiting for either. When a test checklist is configured, also start the checklist workers below. These are native child tasks within this provider invocation; do not launch separate alignment-review commands or nested reviewers.
+2. Give each child its complete contract and document inventory in a fresh context. Read every listed document yourself, check assignment coverage, and verify returned evidence against the applicable documents and repository paths. Text searches alone do not establish alignment.
+3. Wait for every mandatory child, verify and deduplicate findings, reconcile all document and checklist coverage, and return the final report. Self-review cannot substitute for a missing mandatory child. Failed delegation or unfinished work must be disclosed as a limitation and prevents `aligned`.
+4. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
+
+## Documentation coherence and durability review
+
+- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `{{ agent_cli }} prompt review-docs` and the complete configured document inventory. The current contract is embedded below: pass it to the child verbatim instead of fetching it through another installed executable or reusing a stale copy. It checks coherence and durability using only canonical documents; it must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
+- Verify its findings against the documents themselves. Report confirmed conflicts, material unresolved ambiguities, and temporary work information or unnecessary minutiae as `documentation` findings, with a concrete correction or decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts. Preserve precise lasting contracts, useful operational detail, enduring limitations and necessary rationale.
+- Its identity, documents, comparisons, conclusion, and limitations go in `documentation_coherence`. Do not claim the parent completed this pass. If the sub-agent is unavailable, fails, or leaves documents unreviewed, coverage is incomplete and the result cannot be `aligned`.
+
+## Repository-alignment review
+
+- Always launch a separate read-only repository-alignment child with the complete canonical-document inventory. It reads every listed document and compares each applicable rule with implementation, configuration and rendered prompts, including pre-existing behavior and relevant untracked files. It may inspect tests as evidence of behavior; checklist compliance belongs to the checklist workers.
+- It reports confirmed mismatches with rule citations, expected and observed behavior, concrete repository evidence and the smallest correction. Unverified concerns and missing coverage are limitations. It must not use current implementation to settle documentation conflicts or invent new requirements.
+- Include the child's identity and verified contributions in the relevant document `coverage` evidence. If it is unavailable, fails or leaves areas unreviewed, disclose that limitation; coordinator self-review cannot substitute for this mandatory pass.

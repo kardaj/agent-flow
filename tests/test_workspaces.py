@@ -22,8 +22,11 @@ from fakes import (
     StructuredReviewProvider,
     complete_workbook_entry,
 )
+from prompt_checks import PromptProbe, configuration_sources, objects
 
 from agent_flow.cli import CliAdapters, cli
+from agent_flow.config import load_config
+from agent_flow.workflow import render_prompt
 
 
 def register_member(root: Path, name: str) -> Path:
@@ -434,10 +437,8 @@ def test_workspace_configure_grants_selected_member(workspace_root: Path, monkey
     assert str(base.parent) in grants and state in grants
     assert str(sibling.parent) not in grants
     prompt = log.read_text()
-    assert "Flavor source: explicit" in prompt
-    assert "Surface source: explicit" in prompt
+    assert configuration_sources(prompt)[1:] == ["explicit", "explicit"]
     assert "python-lib" in prompt and "public_api" in prompt
-    assert "Suggested contact surfaces" not in prompt
 
 
 def test_workspace_configure_prompt_uses_preview(workspace_root: Path):
@@ -448,7 +449,6 @@ def test_workspace_configure_prompt_uses_preview(workspace_root: Path):
     assert "workspace.json" not in guidance
     assert "--member example/infra" in guidance and str(base) in guidance and "--scope local" in guidance
     prompt = flow(root, "agent", "prompt", "configure").stdout
-    assert "Validate, replace, and sync" not in prompt
     assert "--approve TOKEN" in prompt
 
 
@@ -1527,7 +1527,7 @@ def guide_provider(ready_workspace_provider: StructuredReviewProvider) -> Struct
 
 def documentation_evidence(provider: StructuredReviewProvider) -> dict:
     prompt = (provider.directory / "documentation-prompt").read_text()
-    return json.loads(next(line for line in prompt.splitlines() if line.startswith('{"target":')))["map"]
+    return next(row["map"] for row in objects(prompt) if "target" in row and "map" in row)
 
 
 def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:
@@ -1717,13 +1717,20 @@ def test_unconfigured_member_code_change_reports_missing_guidance(
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     workspace_provider(provider, "documentation:library", *(["library/README.md (repository)"] if with_readme else []))
     result = flow(root, "agent", "review", "implementation", "--target", str(target))
-    assert "loader.py" in (provider.directory / "prompt-member-library").read_text()
+    member_prompt = (provider.directory / "prompt-member-library").read_text()
+    member = next(row for row in objects(member_prompt) if row.get("path") == str(library) and "configuration" in row)
+    assert member["configuration"] == "none" and member["flavor"] is None
+    coverage = next(row for row in objects(member_prompt) if "documentation_map" in row)
+    assert coverage["documentation_map"] is None and coverage["limitations"]
+    assert "loader.py" in coverage["changes"]
     assert "## Documentation" in result.stdout
-    assert f"Documentation limitation for {library}: Member has no documentation configuration" in result.stdout
-    prompt = (provider.directory / "documentation-prompt").read_text()
-    assert "Member has no documentation configuration" in prompt
-    assert "loader.py" in prompt and str(root / "infra") not in prompt
-    assert ("README.md" in prompt) == with_readme
+    evidence = documentation_evidence(provider)
+    assert str(root / "infra") not in evidence
+    data = evidence[str(library)]
+    assert data["limitations"] == coverage["limitations"]
+    assert any(reason in result.stdout and str(library) in result.stdout for reason in data["limitations"])
+    assert "loader.py" in data["changes"]
+    assert {row["path"] for row in data["entries"]} == ({"README.md"} if with_readme else set())
 
 
 def test_documentation_unconfigured_member_requires_review(workspace_root: Path) -> None:
@@ -1882,9 +1889,7 @@ def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guida
     for prompt in ("clarify", "implement", "review-brief", "review", "alignment-review"):
         output = flow(infra, "agent", "prompt", prompt).stdout
         assert all(str(member / "AGENTS.md") in output for member in (api, library, infra))
-        notes = output.split("### notes (reference)", 1)[1]
-        assert "No repository instructions are available" in notes
-        assert "No agent-flow configuration, flavor guidance or canonical documents" in output
+        assert "### notes (reference)" in output
         assert str(library / "checklist.md") in output and str(api / "contract.md") in output
         assert "`api` depends_on `library`" in output and "`infra` deploys `api`" in output
     new_doc = library / "release.md"
@@ -1895,15 +1900,16 @@ def test_workspace_discovers_live_member_configs_and_applies_scoped_review_guida
         assert str(new_doc) in flow(infra, "agent", "prompt", prompt).stdout
     documentation = flow(infra, "agent", "prompt", "review-docs").stdout
     assert str(api / "contract.md") in documentation and str(new_doc) in documentation
-    assert "Repository instructions" not in documentation
-    assert "repository instructions when working in that member" not in documentation
-    assert "Flavor `web-app`" in documentation and "Preserve route/page behavior" not in documentation
-    assert "Preserve route/page behavior" in flow(infra, "agent", "prompt", "review").stdout
+    from agent_flow.templates import render_template
+
+    focus = render_template("partials/flavor-focus.md.j2", {"focus_flavor": "web-app"}).strip()
+    assert "Flavor `web-app`" in documentation and focus not in documentation
+    assert focus in flow(infra, "agent", "prompt", "review").stdout
     (api / "contract.md").unlink()
     failure = flow(infra, "agent", "prompt", "review", ok=False)
     assert "example/api" in failure.stderr and "contract.md" in failure.stderr
     alignment = flow(infra, "agent", "prompt", "alignment-review").stdout
-    assert f"`{api / 'contract.md'}` is missing; inventory it as unavailable" in alignment
+    assert str(api / "contract.md") in alignment
     assert str(new_doc) in alignment
 
 
@@ -1914,10 +1920,7 @@ def test_workspace_prompts_omit_sibling_guidance_when_its_repositories_have_no_e
     for prompt in ("clarify", "implement", "review-brief", "review"):
         output = flow(root, "agent", "prompt", prompt).stdout
         assert "### Declared relationships" not in output
-        if prompt in ("clarify", "review-brief"):
-            assert "Keep one feature brief across repositories and PRs" in output
-            assert "independent implementation signoff and PR validation" in output
-        assert "against the sibling clone" not in output
+        assert " depends_on `" not in output and " deploys `" not in output
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -1929,12 +1932,8 @@ def test_single_repository_prompts_explain_workspace_selection(repo: Path, mode:
 
     for prompt in ("clarify", "implement"):
         output = flow(repo, "agent", "prompt", prompt).stdout
-        assert "Use the coordinator ID" not in output
-        assert "State the workspace ID, changed members and reference members." in output
-        assert "Ask first when you inferred members." in output
         assert "agent-flow agent workspace create <id>" in output
         assert f"agent-flow agent --workspace <id> {prompt}" in output
-        assert "ask before moving the work to a workspace" in output
         assert "agent-flow agent workspace add <id>" in output
 
 
@@ -3068,11 +3067,9 @@ def test_scoped_workspace_assignments(workspace_root: Path, monkeypatch: pytest.
     assert provider.peak_concurrency() == 2
     assert not git(root / "infra", "status", "--porcelain")
     local = (provider.directory / "prompt-member-library").read_text()
-    assert "contract.yaml" in local and "inherited security" in local and "tracking cycles" in local
-    assert "transitive references" in local and "consumers of shared changes" in local
+    assert "contract.yaml" in local
     assert "openapi-tools-cli" in local and "--no-resolve-refs" in local
     assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
-    assert "read every listed document" not in local
     coord = (provider.directory / "prompt-coordinator").read_text()
     assert "API checked" in coord and "Source checked" in coord
     for fact in (
@@ -3325,7 +3322,7 @@ def test_unchanged_reference_contract_and_legacy_standard_have_assigned_coverage
     assert (provider.directory / "prompt-member-api").exists()
     coordinator = (provider.directory / "prompt-coordinator").read_text()
     local = (provider.directory / "prompt-member-library").read_text()
-    assert "rules.md" in local and '"coverage": "full"' in local
+    assert "rules.md" in local and any(row.get("coverage") == "full" for row in objects(local))
     assert "identity.yaml" in coordinator and "openapi-tools-cli" in coordinator
     assert "Missing OpenAPI inspection" in result.stdout
     assert "Missing evidence for infra/identity.yaml" in result.stdout
@@ -3337,8 +3334,34 @@ def test_unchanged_reference_contract_and_legacy_standard_have_assigned_coverage
 def test_workspace_preview_distinguishes_candidates_from_assignments(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     preview = flow(root, "agent", "prompt", "review").stdout
-    assert "unassigned preview" in preview
-    assert "read every listed document" not in preview
+    assert "Workspace assignment:" not in preview
+    assert "### api (changed)" in preview
+
+
+def test_workspace_owner_gets_assignment_rules_and_each_member_once(workspace_root):
+    root = Path(create_workspace(workspace_root)["path"])
+    register_member(root, "api")
+    config = load_config(root)
+    assignment = "partials/workspace-assignments.md.j2"
+    member = "partials/workspace-member.md.j2"
+    selection = "partials/workspace-conversation.md.j2"
+    probe = PromptProbe(assignment, member, selection)
+    for mode in ("implement", "clarify", "review-brief", "review", "alignment-review", "review-docs"):
+        strict = render_prompt(config, mode, render=PromptProbe())
+        assert strict == render_prompt(config, mode)
+        for name in ("library", "api", "infra"):
+            assert f"`{root / name}`" in strict
+        expected = [member] * 3
+        if mode == "implement":
+            expected.append(assignment)
+        prompt = render_prompt(config, mode, render=probe)
+        if mode == "alignment-review":
+            # The coordinator and its embedded documentation child each receive the inventory.
+            before, child = prompt.split("<documentation_review_contract>")
+            child, after = child.split("</documentation_review_contract>")
+            probe.assert_blocks(child, *expected)
+            prompt = before + after
+        probe.assert_blocks(prompt, *expected)
 
 
 def test_explicit_target_and_consolidated_conflict_override_active_work(
@@ -3363,9 +3386,7 @@ def test_explicit_target_and_consolidated_conflict_override_active_work(
     for role in ("member-api", "member-library", "coordinator"):
         prompt = (provider.directory / f"prompt-{role}").read_text()
         assert str(target) in prompt and str(active) not in prompt
-        assert "In the workbook identify" not in prompt
     coordinator = (provider.directory / "prompt-coordinator").read_text()
-    assert "Deduplicate" in coordinator and "advisory" in coordinator
     assert coordinator.count(conflict) == 2
     assert result.stdout.count(conflict) == 1 and "Advisory" in result.stdout
     assert result.stdout.strip().endswith("needs work")
@@ -3414,7 +3435,7 @@ def test_inferred_workspace_review_requires_a_recordable_target_for_signoff(
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     workspace_provider(provider)
     result = flow(root, "agent", "review", "implementation")
-    assert "Infer the objective" in (provider.directory / "prompt-coordinator").read_text()
+    assert "Workspace assignment: coordinator" in (provider.directory / "prompt-coordinator").read_text()
     assert result.stdout.strip().endswith("blocked") and "--target" in result.stdout
     target = draft_workspace_brief(root)
     flow(
@@ -3481,7 +3502,7 @@ def test_unlabeled_standard_read_in_full_without_granting_authority(
     workspace_provider(provider)
     flow(root, "agent", "review", "implementation", "--target", str(target))
     local = (provider.directory / "prompt-member-api").read_text()
-    assert '"coverage": "full"' in local and '"label": null' in local
+    assert any(row.get("coverage") == "full" and row.get("label", "") is None for row in objects(local))
 
 
 @pytest.mark.parametrize(
@@ -3712,7 +3733,7 @@ def test_workspace_requires_standing_canonical_guide(workspace_root: Path, monke
     workspace_provider(provider)
     result = flow(root, "agent", "review", "implementation", "--target", str(target))
     local = (provider.directory / "prompt-member-library").read_text()
-    assert "procedures.md" in local and '"coverage": "full"' in local
+    assert "procedures.md" in local and any(row.get("coverage") == "full" for row in objects(local))
     assert "Missing evidence for library/procedures.md" in result.stdout and result.stdout.strip().endswith("blocked")
 
 
@@ -3735,7 +3756,7 @@ def test_required_context_spec_gets_inspection_instructions(
     result = flow(root, "agent", "review", "implementation", "--target", str(target))
     prompt = (provider.directory / "prompt-coordinator").read_text()
     assert "Missing OpenAPI inspection for infra/policy.yaml" in result.stdout
-    assert '"coverage": "context"' in prompt and "openapi-tools-cli" in prompt
+    assert any(row.get("coverage") == "context" for row in objects(prompt)) and "openapi-tools-cli" in prompt
     assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
 
 
@@ -3818,7 +3839,7 @@ def test_coordinator_can_expand_to_registered_contracts_with_complete_evidence(
     assert "routes.yaml" not in (provider.directory / "prompt-member-library").read_text()
     coordinator = (provider.directory / "prompt-coordinator").read_text()
     assert "openapi-tools-cli" in coordinator and "--no-resolve-refs" in coordinator
-    assert "runtime rules permit" in coordinator and "fallback_reason" in coordinator
+    assert "fallback_reason" in coordinator
     assert "openapi-tools-cli" not in (provider.directory / "prompt-member-api").read_text()
     provider.complete_lens("coordinator", dict(COORDINATED, **evidence))
     assert flow(root, *review).stdout.strip().endswith("ready")
@@ -3969,12 +3990,6 @@ def test_workspace_selected_provider_reaches_all_assignments(
         assert args[args.index("--model") + 1] == "test-claude"
         assert args[args.index("--effort") + 1] == "high"
         assert "--test-extra" in args
-    owner = flow(root, "agent", "prompt", "implement").stdout
-    assert "Use the coordinator ID" in owner and "each changed member" in owner
-    assert "overrides it for the entire run" in owner
-    assert "Codex member reviewers and the coordinator use the implementation model and reasoning effort" in owner
-    assert "Codex documentation reviewer uses the dedicated Luna model and reasoning effort" in owner
-    assert "Claude uses its configured review model and effort for all assignments" in owner
 
 
 @pytest.mark.parametrize("provider,model", [("codex", "test-claude"), ("claude", "test-other")])

@@ -4,9 +4,9 @@ sequence: 51
 slug: test-prompt-contracts-independently-of-prose
 status: todo
 created_at: 2026-12-18T22:16:16+01:00
-started_at:
+started_at: 2026-12-19T08:35:04+01:00
 finished_at:
-branch:
+branch: testing-prompts
 project_flavor: python-lib
 contact_surfaces:
   - public_api

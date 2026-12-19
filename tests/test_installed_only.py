@@ -261,7 +261,6 @@ def test_prompts_and_new_briefs_ignore_retired_templates_before_sync(tmp_path: P
     (templates / "briefs/change.md.j2").write_text("retired custom brief")
     result = invoke(tmp_path, "agent", "prompt", "implement")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.startswith("You are implementing a repository change.")
     assert "agent-flow agent status" in result.stdout
     assert "cli.sh" not in result.stdout
     assert "retired custom" not in result.stdout

@@ -309,9 +309,4 @@ def test_monorepo_architecture_prompt_points_the_recommendation_at_component_tab
 
     prompt = design.run("agent", "prompt", "architecture-review").stdout
 
-    if enabled:
-        assert "recommends agent-flow's design review loop" in prompt
-        assert "`[components.<id>.design_review]` for a `web-app` component" in prompt
-    else:
-        assert "the design review recommendation, is disabled" in prompt
-        assert "recommends agent-flow's design review loop" not in prompt
+    assert ("`[components.<id>.design_review]`" in prompt) == enabled

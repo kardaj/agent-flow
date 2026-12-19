@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from fakes import ReviewGitHub
+from prompt_checks import objects
 
 from agent_flow.adapters import kardaj_review, personal_review, pr_preview
 from agent_flow.diff_review import snapshot
@@ -515,8 +516,9 @@ def test_documentation_diff_prompt_selects_examples_and_incoming_references(tmp_
         assert "example.py" not in prompt
     elif change == "loader.py":
         assert sorted(inputs) == ["example.py", "policy.md", "rollout.md"]
-        assert '"role": "usage-example", "label": null' in prompt
-        assert '"role": "plan", "label": null' in prompt
+        assert {"usage-example", "plan"} <= {
+            row["role"] for row in objects(prompt) if row.get("label", "") is None and "role" in row
+        }
         assert "example.py" in prompt and "loader.py: repository guidance" in prompt
     else:
         assert "guide.md#old" in prompt and "missing heading" in prompt
@@ -708,7 +710,9 @@ root = Path(os.environ["REPOSITORY_ROOT"])
 branch = os.environ["TARGET_KIND"] == "branch"
 if branch:
     assert os.environ["HEAD_SHA"] == os.environ["REQUESTED_HEAD"]
-assert any("This is a local diff review." in p.read_text() for p in Path(".github/prompts").glob("*"))
+prompts = [p.read_text() for p in Path(".github/prompts").glob("*")]
+assert any("python-lib" in body for body in prompts)
+assert all("diff-review refresh DIRECTORY" not in body for body in prompts)
 assert (root / "feature").read_text() == ("committed" if branch else "working")
 assert (root / "fresh file").exists() != branch
 assert (root / "deleted").exists() == branch
@@ -1022,7 +1026,8 @@ if mode == "review":
         if key == "codex-canonical-docs-review":
             prompt = Path(".github/prompts/canonical-docs-review-prompt.md").read_text()
             label = {"mapped-architecture": "architecture", "mapped-behavior": "behavior"}[guidance]
-            assert '"role": "reference", "label": "' + label + '"' in prompt
+            inventory = next(json.loads(line) for line in prompt.splitlines() if line.startswith("{") and '"entries"' in line)
+            assert any(row.get("role")=="reference" and row.get("label")==label for row in inventory["entries"])
             assert "README.md" in prompt
     else:
         test_docs = {"none": "", "canonical": "guide.md\\ntests.md", "both": "guide.md\\ntests.md", "checklist": "tests.md", "distinct": "guide.md\\ntests.md\\nchecklist.md"}[guidance]
@@ -1030,10 +1035,7 @@ if mode == "review":
     assert os.environ["CANONICAL_DOCS"] == {"codex-review":"", "codex-test-design-review":test_docs}.get(key, docs)
     if key == "codex-test-design-review":
         prompt = Path(".github/prompts/test-design-review-prompt.md").read_text()
-        assert "recurring live dependency" in prompt
-        assert "Keep checks of platform-owned outcomes separate" in prompt
         assert ("Testing principles" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
-        assert ("Apply each applicable checklist item to every new or edited test scenario" in prompt) == (os.environ["GUIDANCE"] in ("checklist", "both", "distinct"))
         assert "{{CANONICAL_DOCS}}" in prompt
     if os.environ["FAIL"] == key:
         sys.exit(1)

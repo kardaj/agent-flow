@@ -111,10 +111,9 @@ def test_task_aliases_launch_with_their_own_model_selection(
         assert f'agents.default_subagent_model="{model}"' in args
         assert f'agents.default_subagent_reasoning_effort="{effort}"' in args
         prompt = provider.prompt.read_text()
-        assert f"Documentation reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
-        assert f"Repository-alignment reviewer: model `{model}`, reasoning effort `{effort}`" in prompt
-        assert "before waiting for either" in prompt
-        assert "Code/test checklist workers:" not in prompt  # No checklist is configured here.
+        assert prompt.count(f"`{model}`") >= 3
+        assert prompt.count(f"`{effort}`") >= 3
+        assert "`gpt-6-luna`" not in prompt
         rendered = invoke(root, "agent", "prompt", "alignment-review", **environment)
         assert rendered.returncode == 0 and rendered.stdout.rstrip() in prompt
 

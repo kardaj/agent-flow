@@ -68,6 +68,7 @@ from agent_flow.models import (
 )
 from agent_flow.storage import agent_command, check_write_paths, cli_command, explain
 from agent_flow.templates import (
+    Renderer,
     render_optional_template,
     render_template,
 )
@@ -334,8 +335,8 @@ def _validate_prompt_mode(config: ProjectConfig, mode: str) -> None:
         raise ValueError(f"{mode} is repository-scoped; enter a member and select --mode embedded or --mode stealth")
 
 
-def _judgement_prompt() -> str:
-    guidance = render_optional_template("prompts/judgement.md.j2", {})
+def _judgement_prompt(render: Renderer) -> str:
+    guidance = render_optional_template("prompts/judgement.md.j2", {}, render=render)
     if not guidance or "# Engineering Principles" not in guidance:
         raise ValueError("Judgement guidance unavailable. Escalate the question to the operator.")
     return guidance
@@ -351,6 +352,7 @@ def render_prompt(
     configure_selection: tuple[str, str | None] | None = None,
     managed_author: bool = False,
     feasibility: bool = False,
+    render: Renderer = render_template,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
 
@@ -359,17 +361,17 @@ def render_prompt(
 
     _validate_prompt_mode(config, mode)
     if mode == "judgement":
-        return _judgement_prompt()
+        return _judgement_prompt(render)
     if mode == "review-behaviors":
         from agent_flow.behaviors import reviewer_prompts
 
-        return "\n\n".join(reviewer_prompts().values())
+        return "\n\n".join(reviewer_prompts(render=render).values())
     if mode == "behaviors":
         from agent_flow.behaviors import MAX_FOLLOW_UPS, record_directory
         from agent_flow.defaults import SOL
         from agent_flow.documentation import objective_entries
 
-        return render_template(
+        return render(
             "prompts/behaviors.md.j2",
             {
                 "agent_cli": agent_command(config.paths),
@@ -383,7 +385,7 @@ def render_prompt(
     if mode in {"testing-review", "architecture-review"}:
         from agent_flow.practice_review import KINDS, render_review_prompt
 
-        return render_review_prompt(KINDS[mode], config)
+        return render_review_prompt(KINDS[mode], config, render=render)
     if mode == "design-review":
         from agent_flow.design_review import render_prompt as render_design_review_prompt
         from agent_flow.design_review import select_scope
@@ -402,22 +404,22 @@ def render_prompt(
         context["alignment_selection"] = ALIGNMENT_REVIEW
         context["alignment_roles"] = ALIGNMENT_REVIEW_ROLES
         context["workspace_alignment_limitations"] = workspace_alignment_limitations(config)
-        context["documentation_review_contract"] = render_prompt(config, "review-docs")
+        context["documentation_review_contract"] = render_prompt(config, "review-docs", render=render)
     _document_context(config, mode, context, objective)
     template = "review-feasibility" if feasibility else mode
-    prompt = render_template(f"prompts/{template}.md.j2", context)
+    prompt = render(f"prompts/{template}.md.j2", context)
     if "documentation_entries" in context:
         if mode != "review-docs":
-            prompt += "\n" + render_template("partials/authority.md.j2", {})
+            prompt += "\n" + render("partials/authority.md.j2", {})
         from agent_flow.documentation import inspection_guidance
 
         rows = context["documentation_entries"]
         prompt += inspection_guidance([r for group in rows.values() for r in group] if isinstance(rows, dict) else rows)
         prompt += "\n" + json.dumps(rows)
-    return prompt + _prompt_scope(config, mode, context)
+    return prompt + _prompt_scope(config, mode, context, render)
 
 
-def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any]) -> str:
+def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any], render: Renderer) -> str:
     prompt = ""
     if config.workspace:
         from agent_flow.workspace_context import template_members, validate_member_authorities
@@ -434,15 +436,15 @@ def _prompt_scope(config: ProjectConfig, mode: str, context: dict[str, Any]) -> 
             workspace_members=members,
             workspace_edges=config.workspace.edges(),
         )
-        prompt += "\n\n" + render_template("partials/workspace.md.j2", context)
+        prompt += "\n\n" + render("partials/workspace.md.j2", context)
         prompt += (
             f"\nWorkspace briefs: `{config.paths.briefs}`. "
             f"Execution: `{config.paths.current}`. Local gates: `{config.paths.gate_dir}`.\n"
         )
     elif config.components:
-        prompt += "\n\n" + render_template("partials/components.md.j2", context)
+        prompt += "\n\n" + render("partials/components.md.j2", context)
     if config.workspace is None and mode in {"clarify", "implement"}:
-        prompt += "\n\n" + render_template("partials/workspace-conversation.md.j2", context)
+        prompt += "\n\n" + render("partials/workspace-conversation.md.j2", context)
     if config.paths.mode == "stealth":
         prompt += (
             "\n\nStealth storage contract:\n"

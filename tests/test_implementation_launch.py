@@ -177,13 +177,12 @@ def test_implement_confirmation_uses_the_selected_provider(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("mode", ["configure", "init-config"])
-def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_path: Path, mode: str) -> None:
+def test_configuration_prompts_expose_launch_settings(tmp_path: Path, mode: str) -> None:
     local_cli, _ = launch_project(tmp_path)
 
     result = subprocess.run([str(local_cli), "agent", "prompt", mode], cwd=tmp_path, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
-    assert "explicit `implement` command offers a one-time launch confirmation" in result.stdout
     assert "[adapters.codex.env]" in result.stdout
     assert "CODEX_HOME" in result.stdout
     assert "[adapters.claude.env]" in result.stdout

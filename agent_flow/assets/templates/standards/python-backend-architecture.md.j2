@@ -4,36 +4,4 @@ A Python backend is a hexagonal core behind thin inbound adapters: HTTP routes, 
 
 {% include "standards/partials/architecture-core.md.j2" %}
 
-## Python Backend Overlay
-
-When ORM models also serve as the domain, record that as a repository decision instead of demanding a rewrite. Enforce the other items around that decision, such as transaction ownership, side-effect timing, and serialization.
-
-13. **Keep inbound adapters thin.** HTTP handlers, task wrappers, and command-line entry points only parse input, authenticate, call one use case, and translate its result and domain errors to their transport.
-
-14. **Separate authentication from authorization.** Route-entry authentication establishes the caller; business authorization decisions belong to the use case.
-
-15. **Raise no transport exceptions inside the core or adapters.** Services, use cases, and outbound adapters raise domain errors; only inbound adapters translate them into HTTP or other transport failures.
-
-16. **Make each inbound call one unit of work.** The inbound adapter or use case owns the transaction. Persistence code never commits on its own initiative and never triggers side effects.
-
-17. **Run side effects after commit.** Enqueueing, email, notifications, and audit records happen after the unit of work commits or through an outbox, never before commit or from inside persistence code.
-
-18. **Keep background tasks thin.** Tasks deserialize their arguments, call one use case, and report the outcome; they hold no business rules.
-
-19. **Keep serialization query-free and test query budgets.** Serializers and response mappers read already loaded data and trigger no queries. Endpoints with list or nested responses have tested query budgets.
-
-20. **Cover authorization and audit across the whole API.** Every endpoint and command declares its authorization and audit behavior; none relies on an implicit default.
-
-21. **Enforce layer contracts mechanically.** Import contracts and framework or SDK import bans for the domain and application layers run in the normal verification path, for example through an import-linter contract, a banned-API lint rule, or an architecture test.
-
-## Repository Guide
-
-The repository's architecture document binds this standard to local structure and records only:
-
-- The layer map and dependency rule with actual package paths.
-- Each process's composition root, such as the application factory, worker entry point, and command-line entry point.
-- The port inventory, the naming convention, and where fakes live.
-- Recorded decisions, such as ORM models serving as the domain, and approved exceptions, each with its reason.
-- Unit-of-work ownership and the side-effect mechanism, such as after-commit hooks or an outbox.
-- The mechanical boundary checks and the verification path that runs them.
-- The migration backlog.
+{% include "standards/partials/python-backend-architecture-overlay.md.j2" %}

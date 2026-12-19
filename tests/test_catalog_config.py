@@ -622,7 +622,7 @@ def test_provider_output_redaction_and_help(catalog):
     assert "test-private-note" not in next(work_home().rglob(result["run_id"] + ".json")).read_text()
     assert "visual_moments.instruction" in result["results"][0]["diff"]
     assert "test-private-note" in config(API).read_text()
-    assert "Inspect only this isolated checkout" in (catalog / "prompt-api").read_text()
+    assert API in (catalog / "prompt-api").read_text()
 
 
 @pytest.mark.parametrize("kind", ["directory", "git", "unlisted", "subdirectory"])

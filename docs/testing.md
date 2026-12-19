@@ -17,6 +17,14 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 - Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
 - Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
 
+## Prompt tests
+
+Test which instructions reach each recipient. For composition, substitute unique markers for selected resources in a test renderer and count the markers in the output. This catches nested, skipped and repeated includes even when Jinja caches a template. Check order when it affects the contract. Exercise the real packaged bodies separately with strict undefined handling in tests, including optional and disabled branches.
+
+Specify the selected paths, roles, scopes and configuration values independently of the renderer. Use distinct inputs to trace their bindings and check for leakage across recipients. For delivery, compare the complete captured payload with the installed command's output for equivalent inputs, accounting explicitly for transport framing and launch-specific fields. Agreement between the two paths alone cannot establish that either selected the right inputs.
+
+An editorial rewrite should leave deterministic tests green. Reviewers assess whether the advice is sound. A test can prove that a reviewer received guidance, but cannot establish whether a model will follow it.
+
 ## Review Checklist
 
 Apply each item to every new or edited test scenario.
@@ -29,6 +37,7 @@ Apply each item to every new or edited test scenario.
 - Assertions cover user-visible outcomes: created and preserved files, rendered prompt text, status JSON, gate state, exit codes, and project-local metadata. For sync, init, and migration, assert the project filesystem contract.
 - When a scenario changes the world, check the world and the checkout with separate assertions.
 - Expected values are written out or derived independently; they are not computed with the production helper under test.
+- For prompt tests, check block selection, multiplicity and meaningful order, independently expected inputs, their bindings and full delivery where applicable. Flag quoted instructions used to infer inclusion and explain which behavior the test should protect. Keep exact checks for executable syntax, paths, identifiers and required protocol tokens. Compare structured data by value. Check fake routing for the same dependence on editorial wording.
 - Idempotency claims compare byte content or hashes of managed outputs across repeated commands.
 - Material negative cases are covered when they guard plausible regressions, such as stale metadata, corrupt artifacts, missing config, an unchanged version with changed source, or a repeated command dirtying generated files.
 - Template changes are verified through the installed CLI serving `agent-flow agent prompt <mode>` from disposable projects in both modes. Prompts and brief templates always use package resources.

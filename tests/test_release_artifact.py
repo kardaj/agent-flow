@@ -93,11 +93,11 @@ def test_installed_wheel_serves_packaged_manifest_and_prompts(tmp_path: Path, in
     for mode in ("init-config", "configure", "clarify", "implement"):
         assert "agent-flow agent" in run("agent-flow", "agent", "prompt", mode)
     judgement = run("agent-flow", "agent", "prompt", "judgement")
-    assert "Favor reversible choices under uncertainty" in judgement.split("# Engineering Principles")[1]
+    assert judgement.count("# Engineering Principles") == 1
     asset = Path(located[0]).parent / "assets/templates/prompts/judgement.md.j2"
     asset.rename(asset.with_suffix(".missing"))
     failed = subprocess.run(
         ["agent-flow", "agent", "prompt", "judgement"], cwd=project, env=env, text=True, capture_output=True
     )
     assert failed.returncode and "Escalate" in failed.stderr and not failed.stdout
-    assert "guidance or delegation is unavailable" in run("agent-flow", "agent", "prompt", "implement")
+    assert "agent-flow agent prompt judgement" in run("agent-flow", "agent", "prompt", "implement")
