@@ -278,6 +278,16 @@ def _effective_text(paths: ProjectPaths) -> str | None:
     return effective
 
 
+def registered_document_paths(paths: ProjectPaths) -> list[str]:
+    """Expose the same literal entry points protected by reference validation."""
+    text = _effective_text(paths)
+    if text is None:
+        if not paths.config.is_file():
+            return []
+        text = paths.config.read_text(encoding="utf-8")
+    return sorted({ref.target.lstrip("/") for ref in _config_page(text).references})
+
+
 def validate_docs(
     paths: ProjectPaths, base: str | None = None, *, workflow_path: Callable[[str], bool] | None = None
 ) -> dict[str, Any]:
