@@ -1,6 +1,6 @@
 # Behavior documentation workflow
 
-`agent-flow behaviors [request]` runs Sol through Codex exec. The author consolidates current behavior in `<project>/docs/behaviors.md` and `<project>/docs/behaviors/`, retires superseded guides, links mixed documents to the new sections and repairs incoming references. Use the optional request to narrow scope or restrict edits. For an agent managing its own loop, `agent-flow agent behaviors [request]` prints the manual workflow.
+`agent-flow document behaviors [request]` runs Sol through Codex exec. The author consolidates current behavior in `<project>/docs/behaviors.md` and `<project>/docs/behaviors/`, retires superseded guides, links mixed documents to the new sections and repairs incoming references. Use the optional request to narrow scope or restrict edits. For an agent managing its own loop, `agent-flow agent behaviors [request]` prints the manual workflow.
 
 ## Current workflow
 
@@ -116,4 +116,4 @@ After the first passing follow-up use `--blind-after <review-id>` once on the sa
 
 Reader questions go back to Sol for source verification before escalation. Sol can stop for a product decision, and Luna can flag one on an open recheck after receiving the author's response. Resuming an older initial or blind reader decision on an unchanged draft returns the question to Sol within the existing review limit.
 
-Use `agent-flow behaviors --resume` after an interrupted run. The CLI saves the active author step in `run.json` before launching Sol. If interrupted mid-turn, a fresh author inspects the edits and any partial report while retaining the original request and review chain. A completed submission resumes at validation. The CLI retries an unsuccessful reader round once and can resume from a verified draft without repeating the author turn. Starting without `--resume` starts a new run. Resolve product decisions before starting a new request with the answer. Check the last review with `agent-flow agent review behaviors --status`.
+Use `agent-flow document behaviors --resume` after an interrupted run. The CLI saves the active author step in `run.json` before launching Sol. If interrupted mid-turn, a fresh author inspects the edits and any partial report while retaining the original request and review chain. A completed submission resumes at validation. The CLI retries an unsuccessful reader round once and can resume from a verified draft without repeating the author turn. Starting without `--resume` starts a new run. Resolve product decisions before starting a new request with the answer. Check the last review with `agent-flow agent review behaviors --status`.
