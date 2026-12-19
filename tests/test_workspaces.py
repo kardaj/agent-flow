@@ -126,18 +126,7 @@ def test_reference_overlay_and_promotion_require_compatible_catalog_trunk(worksp
         assert row["status"] == proposal["impact"]["gates"][row["gate"]] == expected
     assert [f.read_bytes() for f in protected] == snapshot
     assert base.read_bytes() == original
-    flow(
-        second,
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "brief-review",
-        "--target",
-        str(briefs[second]),
-        "--review-agent-id",
-        "test-new-reviewer",
-    )
+    mark_ready(second, "brief-review", briefs[second])
     assert "Refresh preview" in flow(first, *promote, "--approve", proposal["approval"], ok=False).stderr
     assert [f.read_bytes() for f in protected] == snapshot
     proposal = json.loads(flow(first, *promote).stdout)
@@ -1453,8 +1442,10 @@ def workspace_provider(
     provider.complete_documentation(evidence=inspection(*docs))
 
 
-def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) -> None:
-    reviewer = "test-review"
+def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) -> Path:
+    from fakes import review_brief
+
+    reviewer = review_brief(root, target) if gate == "brief-review" else "test-review"
     if gate == "implementation-review":
         from tempfile import TemporaryDirectory
 
@@ -1464,7 +1455,45 @@ def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) ->
             workspace_provider(provider, completion={"workbook": "incomplete", "delivery": []} if managed else None)
             flow(root, "agent", "review", "implementation", "--target", str(target))
             reviewer = "test-review-session"
-    flow(root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer)
+    result = flow(
+        root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer
+    )
+    return Path(json.loads(result.stdout)["record"])
+
+
+def test_workspace_recovers_single_approval_before_activation_and_resume(workspace_root: Path) -> None:
+    root = Path(create_workspace(workspace_root)["path"])
+    queued = public_api_workspace_brief(root)
+    add_member_contracts(queued)
+    original = queued.read_bytes()
+
+    def recover(target: Path) -> None:
+        gate = mark_ready(root, "brief-review", target)
+        record = json.loads(gate.read_text())
+        del record["assessments"]
+        gate.write_text(json.dumps(record))
+        status = ("agent", "gate", "status", "--gate", "brief-review", "--target", str(target))
+        assert json.loads(flow(root, *status).stdout)["reason"] == "combined_review_required"
+        flow(root, "agent", "implement", "0001", ok=False)
+        mark_ready(root, "brief-review", target)
+        assert json.loads(flow(root, *status).stdout)["state"] == "QUALITY_GATE_FRESH"
+        flow(root, "agent", "implement", "0001")
+
+    recover(queued)
+    current = json.loads(flow(root, "agent", "current").stdout)
+    active = Path(current["brief_path"])
+    book = Path(current["workbook_path"])
+    flow(
+        root, "agent", "workbook", "append", "--kind", "progress", "--title", "Checkpoint", "--body", "Keep this work."
+    )
+    before = book.read_bytes()
+    member = root / "library" / "in-progress.txt"
+    member.write_text("pending work")
+    recover(active)
+    assert json.loads(flow(root, "agent", "current").stdout)["brief_path"] == str(active)
+    assert active.read_bytes() == queued.read_bytes() == original
+    assert book.read_bytes() == before
+    assert member.read_text() == "pending work"
 
 
 def implementation_gate(root: Path, target: Path) -> dict:
@@ -1795,14 +1824,18 @@ def test_workspace_selects_named_member_before_diff(workspace_root: Path, monkey
     for member in ("library", "infra"):
         configure_member_rollout(root / member)
     provider = StructuredReviewProvider(workspace_root.parent / "test-brief-provider")
-    provider.complete({"report": "Reviewed"})
+    provider.brief_pair()
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     objective = "Finish the library rollout"
     target = root / "library" / "objective.md"
     target.write_text(objective)
     clarify = flow(root, "agent", "clarify", "--ad-hoc", objective)
     flow(root, "agent", "review", "brief", "--target", str(target))
-    for prompt in [clarify.stdout, provider.prompt.read_text()]:
+    for prompt in [
+        clarify.stdout,
+        (provider.directory / "prompt-general").read_text(),
+        (provider.directory / "prompt-feasibility").read_text(),
+    ]:
         assert "library-plan.md" in prompt and "library-guide.md" in prompt
         assert "infra-plan.md" not in prompt and "infra-guide.md" not in prompt
         assert "objective names library" in prompt
@@ -3330,6 +3363,7 @@ def test_explicit_target_and_consolidated_conflict_override_active_work(
     for role in ("member-api", "member-library", "coordinator"):
         prompt = (provider.directory / f"prompt-{role}").read_text()
         assert str(target) in prompt and str(active) not in prompt
+        assert "In the workbook identify" not in prompt
     coordinator = (provider.directory / "prompt-coordinator").read_text()
     assert "Deduplicate" in coordinator and "advisory" in coordinator
     assert coordinator.count(conflict) == 2
@@ -4033,6 +4067,39 @@ def test_workspace_reports_all_concurrent_failures_without_signoff(
     for scope, code in (("library", 7), ("api", 9)):
         message = f"member {scope} failed: configured reviewer exited with status {code}"
         assert message in log.read_text() and message in result.stderr
+
+
+@pytest.mark.parametrize("stalled", ["general", "feasibility"])
+def test_brief_deadlines_are_per_launch_and_ignore_workspace_override(workspace_root, monkeypatch, stalled):
+    from click.testing import CliRunner
+    from fakes import StaggeredTimers
+
+    from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
+    from agent_flow.cli import CliAdapters, cli
+
+    root = Path(create_workspace(workspace_root)["path"])
+    target = draft_workspace_brief(root)
+    provider = StructuredReviewProvider(workspace_root.parent / "test-brief-timers")
+    provider.brief_pair()
+    provider.await_lenses("general", "feasibility")
+    (provider.directory / f"stall-{stalled}").touch()
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS", "60")
+    monkeypatch.chdir(root)
+    timers = StaggeredTimers()
+    adapter = SubprocessStructuredReviewAdapter(timer_factory=timers.timer)
+    result = CliRunner().invoke(
+        cli, ["agent", "review", "brief", "--target", str(target)], obj=CliAdapters(structured_review=adapter)
+    )
+    assert result.exit_code != 0 and f"{stalled.title()} review failed: provider timed out" in result.output, (
+        result.output
+    )
+    assert "Review agent ID:" not in result.output
+    assert "Checked " + ("general" if stalled == "feasibility" else "feasibility") in result.output
+    assert [(t.launched, t.interval) for t in timers.timers] == [(0, 3600), (2, 3600)]
+    assert timers.expired in ([(0, 60)], [(2, 62)])
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((provider.directory / f"pid-{stalled}").read_text()), 0)
 
 
 def test_workspace_timeout_reaps_stalled_provider_and_revokes_approval(

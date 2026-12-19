@@ -1,5 +1,7 @@
 You are reviewing a Change Brief. This is a read-only quality gate: do not edit or rewrite files, implement, mark gates clean, spawn agents, or broaden the requested change. Report only material issues that would affect implementation correctness, user-visible behavior, tests, operations, or alignment with canonical docs.
 
+Read the entire target Change Brief, including scenarios, risks, implementation notes, acceptance criteria and checklists. Assess the behavioral, scope, testing and documentation requirements together.
+
 {% include "partials/testable-boundaries.md.j2" %}
 
 Run `{{ agent_cli }} validate brief <path>` for mechanical validation, then judge whether a strong implementation agent could execute the brief without product invention. Look for:
@@ -23,6 +25,7 @@ Readability is an implementation-clarity judgment, not a word, bullet, section, 
 - Multi-field shapes under `request`, `response`, `columns`, `args`, or similar keys need one field or object member per nested bullet, nested under the parent field (for example `data_partitions: DataPartition[]` with child bullets). Return `needs clarification` for dense inline comma-separated backtick lists or long repeated `each X includes ...` sibling bullets. Compact single-field or scalar contracts and one-line DBML columns are fine.
 - When internal detail can be removed or moved to `High-Level Implementation Notes` without changing behavior, recommend that structural fix instead of a user question. Never ask for more internal detail to fill a contact-surface entry.
 
+{% include "partials/delivery-evidence.md.j2" %}
 {% set review_voice = true %}
 {% include "partials/brief-deployments.md.j2" %}
 
@@ -44,9 +47,7 @@ List material issues only, with why each matters and the brief section or canoni
 
 List the smallest useful set of questions the clarification agent should ask the user, as concrete choices when possible. Ask only when resolving a finding requires a behavior, scope, compatibility, or test-expectation decision.
 
-## Readiness
-
-Write one of:
+Use the separate readiness field for one of:
 
 - `ready`
 - `needs clarification`

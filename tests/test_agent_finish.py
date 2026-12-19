@@ -192,6 +192,45 @@ def evidence(w):
     )
 
 
+def test_future_pilot_remains_pending_through_local_review(managed):
+    w = managed
+    evidence(w)
+    pending = "Operator must run the pilot after deployment. Wider rollout waits for a successful comparison."
+    workbook_entry(w, "review", "Pilot handoff", "Independent local checks", "No local gaps", pending)
+    w.provider.complete({"readiness": "ready", "report": pending, "workbook": "approved", "delivery": []})
+    result = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert pending in result.stdout and "## Readiness\nready" in result.stdout
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    assert w.json("agent", "gate", "status", "--gate", "implementation-review")["state"] == "QUALITY_GATE_FRESH"
+    w.run(
+        "agent",
+        "workbook",
+        "append",
+        "--kind",
+        "verification",
+        "--title",
+        "Deployment",
+        "--body",
+        "Operator deployed. Pilot pending.",
+    )
+    assert pending in w.book.read_text() and "Pilot passed" not in w.book.read_text()
+    result_text = "Pilot passed. The operator compared all rows of test-dataset and found zero differences. Wider rollout may proceed."
+    w.run("agent", "workbook", "append", "--kind", "verification", "--title", "Pilot", "--body", result_text)
+    book = w.book.read_text()
+    assert book.index(pending) < book.index("Pilot pending") < book.index(result_text)
+    assert w.json("agent", "workbook", "validate")["ok"]
+
+
 def record_triage(w, result, disposition):
     workbook_entry(
         w, "review", "External review", "Checks", f"{disposition}\n{result['delivery'][0]['triage_key']}", "Direct push"

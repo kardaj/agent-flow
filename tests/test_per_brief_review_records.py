@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from fakes import WorkflowWorkspace
+from fakes import WorkflowWorkspace, review_brief
 
 from agent_flow.project import Project
 
@@ -44,7 +44,7 @@ def _mark(root: Path, brief: Path, reviewer: str) -> Path:
         "--target",
         str(brief.relative_to(root)),
         "--review-agent-id",
-        reviewer,
+        review_brief(root, brief),
     )
     return Path(result["record"])
 
@@ -53,11 +53,6 @@ def _status(root: Path, brief: Path) -> dict[str, object]:
     return _json_cli(
         root, "agent", "gate", "status", "--gate", "brief-review", "--target", str(brief.relative_to(root))
     )
-
-
-def _disable_start_branches(root: Path) -> None:
-    with (root / "agent-flow.config").open("a") as config:
-        config.write("\n[git]\ncreate_branch_on_start = false\n")
 
 
 def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path) -> None:
@@ -75,7 +70,6 @@ def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path
     assert _status(tmp_path, b.path)["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "validate", "brief-review", a.id)["state"] == "QUALITY_GATE_FRESH"
 
-    _disable_start_branches(tmp_path)
     started = _cli(tmp_path, "implement", a.id)
     assert started.returncode == 0, started.stderr
     current_record = tmp_path / "changes/current/gates/brief-review.json"
@@ -86,11 +80,10 @@ def test_queued_reviews_stay_independent_and_started_record_moves(tmp_path: Path
     assert _status(tmp_path, b.path)["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "status")["checks"]["brief_review_gate"]["state"] == "QUALITY_GATE_FRESH"
     targeted_current = _status(tmp_path, tmp_path / "changes/current/CHANGE.md")
-    assert targeted_current["state"] == "QUALITY_GATE_REQUIRED"
-    assert targeted_current["reason"] == "target_changed"
+    assert targeted_current["state"] == "QUALITY_GATE_FRESH"
     assert _json_cli(tmp_path, "agent", "gate", "status", "--gate", "brief-review")["state"] == "QUALITY_GATE_FRESH"
     assert _mark(tmp_path, tmp_path / "changes/current/CHANGE.md", "active") == current_record
-    assert json.loads(current_record.read_text())["review_agent_id"] == "active"
+    assert json.loads(current_record.read_text())["review_agent_id"] != json.loads(before)["review_agent_id"]
     assert _status(tmp_path, tmp_path / "changes/current/CHANGE.md")["state"] == "QUALITY_GATE_FRESH"
 
 
@@ -126,7 +119,6 @@ def test_finish_archives_the_moved_brief_review_record(tmp_path: Path) -> None:
     brief = project.new_change("first")
     queued = _mark(tmp_path, brief.path, "review-a")
     before = queued.read_bytes()
-    _disable_start_branches(tmp_path)
     assert _cli(tmp_path, "implement", brief.id).returncode == 0
     finished = _cli(tmp_path, "finish")
     assert finished.returncode == 0, finished.stderr
@@ -340,7 +332,6 @@ def test_activation_succeeds_after_sync_migrates_legacy_record(tmp_path: Path) -
     assert _cli(tmp_path, "sync").returncode == 0
     assert record.exists()
     assert not legacy.exists()
-    _disable_start_branches(tmp_path)
     started = _cli(tmp_path, "implement", a.id)
     assert started.returncode == 0, started.stderr
     assert not record.exists()
@@ -402,7 +393,7 @@ def test_explicit_queued_record_target_stales_after_review_update(tmp_path: Path
         "--target",
         str(brief),
         "--review-agent-id",
-        "second-review",
+        review_brief(world.source, brief, world.env),
     )
 
     result = world.json("agent", "gate", "status", "--gate", "implementation-review")

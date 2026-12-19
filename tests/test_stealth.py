@@ -1094,6 +1094,7 @@ def test_agent_implement_keeps_ad_hoc_objective_out_of_managed_state(workspace, 
     before = sorted(briefs.glob("*"))
     prompt = w.run("agent", "implement", "Fix the typo").stdout
     assert "Mode: ad hoc implementation\nObjective: Fix the typo\n" in prompt
+    assert "In the workbook identify" not in prompt
     assert w.json("agent", "current") == {}
     assert sorted(briefs.glob("*")) == before
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()

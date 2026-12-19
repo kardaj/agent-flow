@@ -667,6 +667,8 @@ def test_protected_operator_retry_preserves_invalidated_gate(feature):
 
 
 def activate_stealth(feature):
+    from fakes import review_brief
+
     flow(feature, "init", "--mode", "stealth", "--no-agent")
     brief = Path(flow(feature, "new", "Catch up feature").stdout.strip())
     flow(
@@ -679,7 +681,7 @@ def activate_stealth(feature):
         "--target",
         str(brief),
         "--review-agent-id",
-        "test-reviewer",
+        review_brief(feature, brief),
     )
     flow(feature, "agent", "implement", str(brief))
     paths = json.loads(flow(feature, "agent", "paths").stdout)
