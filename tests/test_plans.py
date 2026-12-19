@@ -12,6 +12,9 @@ COMMAND = ("document", "plans")
 PASS = {"checks": "Checked deployment constraints against guide.md", "findings": []}
 CASE = {"name": "Move data", "sources": ["guide.md"], "rationale": "Dual writes before cutover"}
 ASSESSMENT = {
+    "basis": "unknown",
+    "dependency": "Unconfirmed",
+    "gaps": [],
     "status": "uncertain",
     "evidence": "No cutover evidence",
     "outstanding": ["Verify deployment"],
@@ -28,7 +31,8 @@ def project(tmp_path: Path):
     (world.source / "docs").mkdir()
     world.set_files(INDEX)
     provider.complete_lens("inventory", {"search": "Read guides and code", "candidates": []})
-    provider.complete_lens("writer", {"summary": "Index updated", "decisions": []})
+    provider.complete_lens("architecture", {"search": "Checked boundaries and exceptions", "candidates": []})
+    provider.complete_lens("writer", {"summary": "Index updated", "disputes": [], "decisions": []})
     provider.change_during_lens("writer", world.source / INDEX, "# Active plans\n\nNo active plans.\n")
     for lens in ("transition", "preservation"):
         provider.complete_lens(lens, PASS)
@@ -44,13 +48,106 @@ def test_empty_index_and_storage(project, mode):
     assert "Plan index ready" in result.stdout
     assert "Keep existing runbooks" in (provider.directory / "prompt-writer").read_text()
     assert "workspace-write" in (provider.directory / "args-writer").read_text()
-    for lens in ("inventory", "transition", "preservation"):
+    for lens in ("inventory", "architecture", "transition", "preservation"):
         assert "read-only" in (provider.directory / f"args-{lens}").read_text()
     base = world.state if mode == "stealth" else world.source
     (record,) = base.rglob("plan-reviews/*.json")
     assert json.loads(record.read_text())["state"] == "ready"
     if mode == "stealth":
         assert not (world.source / "changes").exists()
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_architecture_slices_reach_writer_and_readers_once(project, overlap):
+    world, provider = project
+    world.init()
+    structural = dict(CASE, sources=["architecture.md"], rationale="Temporary adapter across slices")
+    provider.complete_lens("architecture", {"search": "Checked boundaries", "candidates": [structural]})
+    if overlap:
+        provider.complete_lens("inventory", {"search": "Checked deployments", "candidates": [CASE]})
+    provider.complete_lens(
+        "investigate",
+        dict(
+            ASSESSMENT,
+            status="active",
+            basis="committed",
+            dependency="Adapter required until callers migrate",
+            outstanding=["Remove old adapter after final caller"],
+        ),
+    )
+    provider.complete_lens(
+        "writer",
+        {
+            "summary": "Recorded migration",
+            "disputes": [],
+            "decisions": [{"name": "Move data", "destination": "docs/plans/move.md", "reason": "Adapter still used"}],
+        },
+    )
+    folder = world.source / "docs/plans"
+    folder.mkdir()
+    (folder / "move.md").write_text("# Move data")
+    world.set_files(INDEX, "docs/plans/move.md")
+    provider.change_during_lens("writer", world.source / INDEX, "# Plans\n[Move data](plans/move.md)\n")
+    world.run(*COMMAND, "Preserve client docs")
+    assert provider.lens_launches("architecture") == 1
+    assert provider.lens_launches("investigate") == 1
+    assert "Preserve client docs" in (provider.directory / "prompt-architecture").read_text()
+    for lens in ("investigate", "writer", "transition", "preservation"):
+        prompt = (provider.directory / f"prompt-{lens}").read_text()
+        assert "architecture.md" in prompt
+        assert "Absent from HEAD" in prompt
+        assert "unmerged branch" in prompt
+        if overlap:
+            assert "Dual writes before cutover" in prompt
+        if lens != "investigate":
+            assert "Remove old adapter after final caller" in prompt
+
+
+def test_satisfactory_index_is_reviewed_without_writing(project):
+    world, provider = project
+    world.init()
+    index = world.source / INDEX
+    index.write_text("# Plans\n\nNo current transitions.\n")
+    provider.complete_lens("inventory", {"search": "Read guide", "candidates": [CASE]})
+    provider.complete_lens("investigate", dict(ASSESSMENT, status="active", basis="proposal"))
+    result = world.run(*COMMAND)
+    assert "No documentation edits needed" in result.stdout
+    assert provider.lens_launches("writer") == 0
+    assert index.read_text() == "# Plans\n\nNo current transitions.\n"
+    for lens in ("transition", "preservation"):
+        assert provider.lens_launches(lens) == 1
+    (record,) = world.state.rglob("plan-reviews/*.json")
+    run = json.loads(record.read_text())
+    assert run["state"] == "ready"
+    assert run["cases"][0]["status"] == "uncertain"
+
+
+@pytest.mark.parametrize("source", ["investigation", "reader"])
+def test_only_concrete_defects_reopen_existing_index(project, source):
+    world, provider = project
+    world.init()
+    (world.source / INDEX).write_text("# Plans\n")
+    defect = "Missing prerequisite in guide.md"
+    provider.complete_lens("inventory", {"search": "Read guide", "candidates": [CASE]})
+    provider.complete_lens("investigate", dict(ASSESSMENT, gaps=[defect] if source == "investigation" else []))
+    if source == "reader":
+        provider.complete_lens(
+            "transition",
+            dict(PASS, findings=[{"anchors": [], "passage": "guide", "evidence": defect, "fix": "Restore gate"}]),
+            PASS,
+        )
+    provider.complete_lens(
+        "writer",
+        {
+            "summary": "Restored prerequisite",
+            "disputes": [],
+            "decisions": [{"name": "Move data", "destination": "guide.md", "reason": "Prerequisite"}],
+        },
+    )
+    world.run(*COMMAND)
+    assert provider.lens_launches("writer") == 1
+    assert defect in (provider.directory / "prompt-writer").read_text()
+    assert provider.lens_launches("transition") >= 2
 
 
 def test_registered_entry_point_is_visible_before_first_write(project):
@@ -75,11 +172,12 @@ def test_repair_followed_by_blind_confirmation(project):
         "writer",
         {
             "summary": "Preserved guide",
+            "disputes": [],
             "decisions": [{"name": "Move data", "destination": "guide.md", "reason": "Pending"}],
         },
     )
-    finding = {"passage": "guide", "evidence": "No rollout record", "fix": "Keep dual writes"}
-    second = {"passage": "index", "evidence": "Missing link", "fix": "Link the guide"}
+    finding = {"anchors": [], "passage": "guide", "evidence": "No rollout record", "fix": "Keep dual writes"}
+    second = {"anchors": [], "passage": "index", "evidence": "Missing link", "fix": "Link the guide"}
     provider.complete_lens("preservation", dict(PASS, findings=[finding]), dict(PASS, findings=[second]), PASS)
     world.run(*COMMAND)
     assert provider.lens_launches("writer") == 3
@@ -99,6 +197,7 @@ def test_contradictory_retirement_is_preserved_for_review(project):
         "writer",
         {
             "summary": "Retained guide",
+            "disputes": [],
             "decisions": [{"name": "Move data", "destination": "guide.md", "reason": "Pending"}],
         },
     )
@@ -119,6 +218,63 @@ def test_orphan_plan_blocks_readiness_and_bounds_repairs(project):
     assert provider.lens_launches("transition") == 0
     assert provider.lens_launches("writer") == 4
     assert "Link docs/plans/move.md" in (provider.directory / "prompt-writer").read_text()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_anchor_dispute_uses_the_actual_link_and_heading(project, valid):
+    world, provider = project
+    world.init()
+    target = "../behaviors/data.md#export-dates-and-write-mode"
+    source = "docs/plans/datastore.md"
+    for folder in ("plans", "behaviors"):
+        (world.source / "docs" / folder).mkdir()
+    (world.source / INDEX).write_text("[Plan](plans/datastore.md)")
+    (world.source / source).write_text(f"[Export]({target})")
+    (world.source / "docs/behaviors/data.md").write_text("### Export dates and write mode" if valid else "### Other")
+    world.set_files(INDEX, source, "docs/behaviors/data.md")
+    provider.change_during_lens("writer", world.source / INDEX, "[Plan](plans/datastore.md)")
+    finding = {
+        "passage": "datastore.md:1",
+        "evidence": "Heading missing",
+        "fix": "Fix anchor",
+        "anchors": [{"source": source, "line": 1, "target": target}],
+    }
+    for lens in ("transition", "preservation"):
+        provider.complete_lens(lens, dict(PASS, findings=[finding]))
+    world.run(*COMMAND, ok=valid)
+    (record,) = world.state.rglob("plan-reviews/*.json")
+    run = json.loads(record.read_text())
+    assert (run["state"] == "ready") == valid
+    assert provider.lens_launches("writer") == (0 if valid else 4)
+    assert provider.lens_launches("adjudicate") == 0
+    if valid:
+        assert run["initial_review"]["blind"]["transition"]["verified_links"][0]["target"] == target
+
+
+@pytest.mark.parametrize("verdict", ["dismiss", "uphold", "uncertain", "missing"])
+def test_disputed_findings_require_independent_evidence(project, verdict):
+    world, provider = project
+    world.init()
+    (world.source / INDEX).write_text("# Plans")
+    finding = {"passage": "guide", "evidence": "No rollback gate", "fix": "Describe stop condition", "anchors": []}
+    provider.complete_lens("transition", dict(PASS, findings=[finding]), PASS)
+    draft = {"summary": "Checked guide", "decisions": [], "disputes": []}
+    dispute = {"id": "transition-1", "evidence": "guide.md section Stop already specifies a gate"}
+    provider.complete_lens("writer", dict(draft, disputes=[dispute]), draft)
+    ruling = {"id": "transition-1", "verdict": verdict, "evidence": "Checked Stop against deployment code"}
+    provider.complete_lens("adjudicate", {"rulings": [] if verdict == "missing" else [ruling]})
+    result = world.run(*COMMAND, ok=verdict != "missing")
+    assert provider.lens_launches("adjudicate") == 1
+    assert "read-only" in (provider.directory / "args-adjudicate").read_text()
+    assert dispute["evidence"] in (provider.directory / "prompt-adjudicate").read_text()
+    if verdict == "missing":
+        assert "ruling" in result.stderr
+        return
+    assert provider.lens_launches("writer") == (1 if verdict == "dismiss" else 2)
+    assert provider.lens_launches("transition") >= 2
+    assert dispute["evidence"] not in (provider.directory / "prompt-transition").read_text()
+    if verdict != "dismiss":
+        assert ruling["evidence"] in (provider.directory / "prompt-writer").read_text()
 
 
 def test_document_group_and_compatibility_alias(project):

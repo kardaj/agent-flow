@@ -773,7 +773,7 @@ cli.add_command(behaviors)
 @document.command("plans")
 @click.argument("request", required=False)
 def document_plans(request: str | None) -> None:
-    """Consolidate multi-deployment plans and retire verified transitions."""
+    """Maintain deployment and architecture migration plans and retire completed work."""
     config = _config()
     if config.workspace:
         raise click.ClickException("plans is repository-scoped. Enter a member checkout.")

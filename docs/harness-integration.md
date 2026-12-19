@@ -29,7 +29,7 @@ During managed implementation, the owner can ask the host to delegate a fresh, r
 
 `agent-flow document behaviors [request]` runs the automated documentation workflow. Use `agent-flow document behaviors --resume` after an interruption. For an agent managing its own loop, `agent-flow agent behaviors [request]` prints the manual instructions. See the [behavior documentation workflow](behavior-workflow.md) for role assignments, discovery, migration, review and recovery.
 
-`agent-flow behaviors` remains an alias. Use `agent-flow document plans [request]` to maintain [multi-deployment plans](plan-workflow.md). Both commands operate on a single checkout.
+`agent-flow behaviors` remains an alias. Use `agent-flow document plans [request]` to maintain [deployment and architecture plans](plan-workflow.md). Both commands operate on a single checkout.
 
 `agent architecture-review --flavor python-lib|python-backend|swift-app|web-app|typescript-backend` and its `agent review architecture` alias are likewise available to agents without initialization; the root `architecture-review` spelling remains operator-only. `agent prompt architecture-review --flavor <flavor>` renders the architecture contract without launching a provider. `--no-design-review` disables the `web-app` design review recommendation for one invocation. See [architecture review](architecture-review.md).
 
