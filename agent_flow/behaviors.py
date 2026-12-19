@@ -21,7 +21,7 @@ from agent_flow.doc_refs import Snapshot, validate_docs
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
 from agent_flow.storage import check_write_paths, local_lock, read_json, write_json
-from agent_flow.templates import render_template
+from agent_flow.templates import Renderer, render_template
 
 MAX_FOLLOW_UPS = 4
 MAX_AUDIT_REPAIRS = 5
@@ -29,9 +29,9 @@ MAX_STALLED_REPAIRS = 2
 LENSES = {"domain": "D", "behavior": "B"}
 
 
-def reviewer_prompts() -> dict[str, str]:
+def reviewer_prompts(*, render: Renderer = render_template) -> dict[str, str]:
     return {
-        lens: render_template("prompts/review-behaviors.md.j2", {"lens": lens, "prefix": prefix})
+        lens: render("prompts/review-behaviors.md.j2", {"lens": lens, "prefix": prefix})
         for lens, prefix in LENSES.items()
     }
 

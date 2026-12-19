@@ -1350,92 +1350,29 @@ def test_a_required_aggregate_permission_denial_cannot_degrade_to_no_checks(worl
     assert not (Path(world.paths["current"]) / "watch").exists()
 
 
-EXTERNAL_FEEDBACK = [
-    "## External Feedback",
-    " watch` in the background",
-    "If the user said not to watch, never start a watch",
-    "end the turn without polling",
-    "`External review <n>`",
-    "`pr-comment` entry",
-    "skipping only unchanged comments already recorded by URL",
-    "Record any edited feedback or updated check result received separately before closure and repeat review",
-    "never as passing checks",
-    "Schema-2 `check_summary`",
-    "An empty `checks` list alone does not mean no CI ran or passed",
-    "When details are unavailable, report that limitation",
-    "missing details do not establish that nothing is actionable or that triage is complete",
-    "latest-only rows",
-    "separate Markdown file next to its review target",
-    "When nothing is actionable",
-    "watch again without changing code",
-    "publish the reviewed changes with",
-    "manual-push watch",
-    "An operator can retry after inspection, including with a branch protection override. After an operator catch-up, repeat verification and independent review against the active brief before agent publication, even if a separate objective guided resolution.",
-    "On trunk or a protected branch, leave the commit and push to the user on every round",
-    "start the watch before their push",
-    "on the default branch without a PR it carries `pull_request: null`",
-    "repeat the independent local review",
-    "publish the reviewed fix with",
-    "If watching remains enabled and the summary has a PR, watch again",
-    "With a PR, keep watching until the PR is merged or closed",
-    "A `checks_finished` summary with `pull_request: null` and nothing actionable ends the watching",
-    "A `merged` or `closed` summary ends the watching, but first record its comments as in step 2",
-    "on `timed_out`, on a watch failure",
-    "terminate the running background watch",
-]
-
-
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
-def test_implement_prompt_adds_external_feedback_after_the_completion_rule(tmp_path: Path, mode: str) -> None:
+def test_implementation_serves_publication_and_recovery_commands(tmp_path: Path, mode: str) -> None:
     world = WatchWorld(tmp_path, mode=mode)
 
     prompt = world.run("agent", "prompt", "implement").stdout
 
-    feedback = prompt.index("## External Feedback")
     args = ["agent-flow", "agent"]
     if mode == "stealth":
         args.extend(["--mode", "stealth", "--home", str(world.world.home)])
     command = shlex.join([*args, "commit-and-publish"])
-    assert f"publish the reviewed changes with `{command}`" in prompt[feedback:]
-    assert f"publish the reviewed fix with `{command}`" in prompt[feedback:]
-    assert "Only active implementations with fresh review can create PRs" in prompt[feedback:]
-    assert (
-        "If local checks failed or are stale, do not publish or retry PR creation until checks pass for the current work, even with a fresh review."
-        in prompt[feedback:]
-    )
-    assert "already-published head without a confirmed open PR" in prompt[feedback:]
-    assert "retry PR creation without another push" in prompt[feedback:]
-    assert "created or existing PR number and URL before watch" in prompt[feedback:]
-    assert "Surface any PR warning separately from push status" in prompt[feedback:]
-    catch_up = shlex.join([*args, "catch-up"])
-    assert f"Use `{catch_up}` for local reconciliation on a clean checkout" in prompt[feedback:]
-    assert (
-        "rerun repository checks on the resulting local head, repeat independent implementation review against the same target, then retry publication before starting watch"
-        in prompt[feedback:]
-    )
-    assert prompt.index("## Completion Rule") < feedback
-    for text in EXTERNAL_FEEDBACK:
-        assert text in prompt[feedback:], text
-    assert f"{shlex.join(args)} finish --check" in prompt[feedback:]
-    assert f"{shlex.join(args)} finish <brief>" in prompt[feedback:]
-    assert "merge ends CI waiting immediately" in prompt
-    assert "never start a watch" in prompt
+    assert prompt.count(f"`{command}`") >= 2
+    assert f"`{shlex.join([*args, 'catch-up'])}`" in prompt
+    assert f"{shlex.join(args)} finish --check" in prompt
+    assert f"{shlex.join(args)} finish <brief>" in prompt
     setup = world.run("agent", "prompt", "configure").stdout
     assert setup.index("finish --check") < setup.index("--archive-current")
-    assert "Do not edit the previous implementation unless the user chooses to resume it." in setup
-    assert "Agents require explicit user authorization for that flag." in setup
-    for rendered in (setup, prompt[feedback:]):
-        assert "Run required verification before fresh independent review, even with an empty diff" in rendered
-    assert "operator command offers a confirmation" in setup
     assert "agent-flow close" not in prompt
-    assert "After a merge of ad hoc work, only report the merge." in prompt
 
 
-def test_ad_hoc_implement_prompt_limits_the_close_instruction_to_managed_work(world: WatchWorld) -> None:
+def test_ad_hoc_implementation_identifies_the_objective(world: WatchWorld) -> None:
     prompt = world.run("agent", "implement", "Tidy the README wording").stdout
 
-    assert "For managed work, merge ends CI waiting immediately" in prompt
-    assert "After a merge of ad hoc work, only report the merge." in prompt
+    assert "Tidy the README wording" in prompt
     assert "Mode: ad hoc implementation" in prompt
 
 

@@ -13,24 +13,7 @@ You are reviewing the whole repository, read-only, for alignment with its config
 {% endfor %}
 {% endfor %}
 
-## Review procedure
-
-1. Act as the coordinator: start separate documentation and repository-alignment children before waiting for either. When a test checklist is configured, also start the checklist workers below. These are native child tasks within this provider invocation; do not launch separate alignment-review commands or nested reviewers.
-2. Give each child its complete contract and document inventory in a fresh context. Read every listed document yourself, check assignment coverage, and verify returned evidence against the applicable documents and repository paths. Text searches alone do not establish alignment.
-3. Wait for every mandatory child, verify and deduplicate findings, reconcile all document and checklist coverage, and return the final report. Self-review cannot substitute for a missing mandatory child. Failed delegation or unfinished work must be disclosed as a limitation and prevents `aligned`.
-4. For each finding, cite the rule, the document and repository locations, expected and observed behavior, and evidence, and describe the smallest correction or decision needed without implementing it.
-
-## Documentation coherence and durability review
-
-- Always launch one dedicated read-only documentation coherence sub-agent, even for a small repository, with the canned contract from `{{ agent_cli }} prompt review-docs` and the complete configured document inventory. The current contract is embedded below: pass it to the child verbatim instead of fetching it through another installed executable or reusing a stale copy. It checks coherence and durability using only canonical documents; it must not use implementation, tests, diffs, Change Briefs, or unconfigured documents to settle their meaning.
-- Verify its findings against the documents themselves. Report confirmed conflicts, material unresolved ambiguities, and temporary work information or unnecessary minutiae as `documentation` findings, with a concrete correction or decision needed. Differences with distinct scopes, explicit exceptions, harmless repetition, and style preferences are not conflicts. Preserve precise lasting contracts, useful operational detail, enduring limitations and necessary rationale.
-- Its identity, documents, comparisons, conclusion, and limitations go in `documentation_coherence`. Do not claim the parent completed this pass. If the sub-agent is unavailable, fails, or leaves documents unreviewed, coverage is incomplete and the result cannot be `aligned`.
-
-## Repository-alignment review
-
-- Always launch a separate read-only repository-alignment child with the complete canonical-document inventory. It reads every listed document and compares each applicable rule with implementation, configuration and rendered prompts, including pre-existing behavior and relevant untracked files. It may inspect tests as evidence of behavior; checklist compliance belongs to the checklist workers.
-- It reports confirmed mismatches with rule citations, expected and observed behavior, concrete repository evidence and the smallest correction. Unverified concerns and missing coverage are limitations. It must not use current implementation to settle documentation conflicts or invent new requirements.
-- Include the child's identity and verified contributions in the relevant document `coverage` evidence. If it is unavailable, fails or leaves areas unreviewed, disclose that limitation; coordinator self-review cannot substitute for this mandatory pass.
+{% include "partials/alignment-children.md.j2" +%}
 
 {% if test_review or checklists %}
 ## Test checklist
@@ -51,9 +34,7 @@ For every configured checklist scope, assign workers to the applicable source/te
 {% endfor %}
 The singular `test_checklist.path` and `section` fields retain the root selection (or null); scoped area entries establish all component checklist coverage. The canonical document inventory also includes each configured checklist so its rules and scope are reviewed.
 {% endif %}
-- Launch one or more read-only checklist workers for disjoint code/test areas, applying each applicable checklist item to all existing test scenarios, including unchanged tests. Assign shared fixtures and cross-area behavior to an explicit worker. Each worker inventories its areas and reports checked items, evidence, failures, not-applicable items with reasons, and unverified items, citing checklist rules and code/test locations.
-- Include worker identities and verified contributions in each checklist area's evidence. Even when no tests or applicable checklist items exist, a worker must report its inventory and explain not-applicability. Coordinator self-review cannot substitute for these configured checklist workers.
-- Missing or unreadable checklist content and unfinished checklist work prevent an `aligned` conclusion.
+{% include "partials/alignment-checklist-workers.md.j2" +%}
 
 {% endif %}
 ## Delegation

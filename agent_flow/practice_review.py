@@ -25,7 +25,7 @@ from agent_flow.review_schema import (
     validate_report_schema,
 )
 from agent_flow.storage import OPTIONS, resolve_paths
-from agent_flow.templates import render_template
+from agent_flow.templates import Renderer, render_template
 
 
 @dataclass(frozen=True)
@@ -247,18 +247,18 @@ def registered_documents(owner: ProjectConfig | ComponentConfig) -> list[str]:
     return list(dict.fromkeys(path for paths in owner.canonical_docs.values() for path in paths))
 
 
-def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
+def render_review_prompt(kind: PracticeKind, config: ProjectConfig, *, render: Renderer = render_template) -> str:
     if config.components:
         from agent_flow.monorepo_review import render_prompt
 
-        return render_prompt(kind, config)
+        return render_prompt(kind, config, render=render)
     if config.flavor not in kind.flavors:
         raise ValueError(f"{kind.command} does not yet support flavor {config.flavor!r}")
     registered = registered_documents(config)
     checklist = [config.test_review.checklist_path] if kind.test_checklists and config.test_review else []
     guidance = list(dict.fromkeys([config.paths.display(config.paths.root / "AGENTS.md"), *registered, *checklist]))
     recommendations = recommendation_context(kind, config, [config.flavor])
-    return render_template(
+    return render(
         f"prompts/{kind.command}.md.j2",
         {
             "root": config.paths.root,
@@ -268,7 +268,7 @@ def render_review_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
             "guidance": guidance,
             "registered": registered,
             "testing_sources": authorities(config) if kind.test_checklists else [],
-            "checklist": render_template(f"standards/{kind.standards[config.flavor]['id']}.md.j2", recommendations),
+            "checklist": render(f"standards/{kind.standards[config.flavor]['id']}.md.j2", recommendations),
             **recommendations,
         },
     )

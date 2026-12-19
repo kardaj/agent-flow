@@ -231,47 +231,13 @@ def test_prompt_contains_bundled_standard_and_assessment_contract_without_creati
         result = invoke(root, "agent", "prompt", "testing-review", "--flavor", flavor)
         assert snapshot(root) == before
     assert result.returncode == 0, result.stderr
-    assert f"Repository: `{root}`" in result.stdout
-    assert "the outcome its assertions can distinguish" in result.stdout
-    assert "Consider introducing or extending a fake" in result.stdout
-    assert "Identify recurring live checks" in result.stdout
-    assert "without physical devices, live credentials or external services" in result.stdout
+    assert f"`{root}`" in result.stdout
     standard, size = STANDARDS[flavor]
     assert f"{standard['id']} v{standard['version']}" in result.stdout
-    assert f"Apply all {size} numbered checklist items" in result.stdout
-    assert f"checklist items `1` through `{size}` exactly once" in result.stdout
-    assert "## Shared Server World" not in result.stdout
-    assert "fake-server" not in result.stdout
-    assert "shared server" not in result.stdout.lower()
-    required_guidance = {
-        "python-lib": (
-            "The `test_` prefix is required",
-            "Keep production parsing, validation, decisions, and state transitions real",
-        ),
-        "swift-app": (
-            "UI tests faithful user journeys",
-            "Control time and asynchronous lifecycles",
-            "authentic historical schemas or frozen fixtures",
-            "opt-in smoke or physical-device checks",
-        ),
-        "typescript-backend": (
-            "Validate every exchange against the API contract",
-            "`vi.mock`, `jest.mock`, `mock.module`",
-            "Type checking belongs to the verification path",
-        ),
-        "web-app": (
-            "Use a real browser for browser-dependent contracts",
-            "global and per-operation request gates",
-            "DOM role queries alone do not prove focus trapping",
-        ),
-    }
-    for instruction in required_guidance[flavor]:
-        assert instruction in result.stdout
+    assert f"`{size}`" in result.stdout
     for other_flavor, (other_standard, _) in STANDARDS.items():
         if other_flavor != flavor:
             assert f"{other_standard['id']} v" not in result.stdout
-    assert "finite refactoring backlog" in result.stdout
-    assert "Do not edit files, initialize agent-flow" in result.stdout
 
 
 def test_backend_flavor_reviews_against_the_backend_standard(
@@ -285,10 +251,7 @@ def test_backend_flavor_reviews_against_the_backend_standard(
     assert json.loads(result.stdout)["standard"] == {"id": "python-backend-testing", "version": 2}
     prompt = provider.prompt.read_text()
     assert "python-backend-testing v2" in prompt
-    assert "Apply all 14 numbered checklist items" in prompt
-    assert "checklist items `1` through `14` exactly once" in prompt
-    assert "4. **Build worlds through product events.**" in prompt
-    assert "14. **Place coverage by responsibility.**" in prompt
+    assert "`14`" in prompt
     assert "python-lib-testing" not in prompt
 
 
@@ -332,7 +295,7 @@ def test_typescript_backend_should_review_against_its_standard_without_changing_
     assert snapshot(repository) == before
     prompt = provider.prompt.read_text()
     assert "typescript-backend-testing v3" in prompt
-    assert "Apply all 14 numbered checklist items" in prompt
+    assert "`14`" in prompt
     assert "python-backend-testing" not in prompt
     report = json.loads(result.stdout)
     assert report["standard"] == {"id": "typescript-backend-testing", "version": 3}

@@ -1,0 +1,7 @@
+Configured test review checklist:
+
+- Apply the configured checklist to every new or edited test scenario in the reviewed change.
+- Checklist file: `{{ test_review.checklist_path }}`
+{% if test_review.checklist_section -%}
+- Checklist section: `{{ test_review.checklist_section }}`
+{% endif %}

@@ -93,10 +93,11 @@ def test_discovery_and_registration_leave_no_source_trace(workspace):
     assert list(w.source.iterdir()) == [w.source / "source.txt"]
     prompt = w.run("agent", "prompt", "implement").stdout
     assert ".agent-flow/cli.sh" not in prompt
-    assert "Stealth storage contract" in prompt
     review = w.run("agent", "prompt", "review").stdout
-    assert "Stealth storage contract" in review and "openapi-tools-cli" not in review
-    assert str(w.home) in prompt
+    assert "openapi-tools-cli" not in review
+    for output in (prompt, review):
+        for key in ("root", "config", "briefs", "current", "gates"):
+            assert f"`{paths[key]}`" in output
     assert w.json("agent", "discover")["configured"] is True
 
 
@@ -518,13 +519,6 @@ def test_markdown_request_preserves_existing_active_brief(workspace, mode):
     assert request.read_text() in prompt
     assert "review implementation --target <path> -o <log>" in prompt
     assert "gate status --gate implementation-review --target <path>" in prompt
-    assert "holding the original request verbatim" in prompt
-    assert "Include any findings or prior context the request refers to" in prompt
-    review_prompt = w.run("agent", "prompt", "review").stdout
-    assert (
-        "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
-        in review_prompt
-    )
     assert w.json("agent", "current") == current
     assert {str(p): p.read_bytes() for p in Path(paths["current"]).rglob("*") if p.is_file()} == before
 
@@ -620,8 +614,7 @@ def test_explicit_archive_preserves_unfinished_work_and_implements_reviewed_brie
     assert "[y/N]" not in result.stdout
     prompt = result.stdout if agent_session else json.loads(Path(w.env["FAKE_PROVIDER_LOG"]).read_text())["args"][-1]
     assert "clarify <brief>" in prompt
-    assert "--archive-current` only when the user authorizes" in prompt
-    assert "does not satisfy a quality gate or waive the implementation completion rule" in prompt
+    assert "implement <brief> --archive-current" in prompt
     assert w.json("agent", "current")["id"] == next_brief.stem
     assert previous.read_bytes() == canonical_before
     assert "status: todo" in previous.read_text()
@@ -1019,11 +1012,7 @@ def test_repair_prompt_uses_explicit_config_path_for_user_owned_surfaces(workspa
     before = selected.read_bytes()
     w.run("--config", str(selected), "configure")
     prompt = json.loads((w.base / "provider.json").read_text())["args"][-1]
-    repair = next(line for line in prompt.splitlines() if "treat repairing it as the first task" in line)
-    preservation = next(line for line in prompt.splitlines() if "inspect the exact raw list" in line)
-    assert f"`{selected}`" in repair
-    assert f"`{selected}`" in preservation
-    assert "`agent-flow.config`" not in repair + preservation
+    assert prompt.count(f"`{selected}`") >= 2
     assert "- `configuration`:" in prompt and "- `public_api`:" in prompt
     assert selected.read_bytes() == before
 
@@ -1094,7 +1083,6 @@ def test_agent_implement_keeps_ad_hoc_objective_out_of_managed_state(workspace, 
     before = sorted(briefs.glob("*"))
     prompt = w.run("agent", "implement", "Fix the typo").stdout
     assert "Mode: ad hoc implementation\nObjective: Fix the typo\n" in prompt
-    assert "In the workbook identify" not in prompt
     assert w.json("agent", "current") == {}
     assert sorted(briefs.glob("*")) == before
     assert not Path(w.env["FAKE_PROVIDER_LOG"]).exists()

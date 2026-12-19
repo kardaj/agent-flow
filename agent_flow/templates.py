@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 from jinja2 import Environment, FunctionLoader, TemplateNotFound
 
 PACKAGE_TEMPLATE_ROOT = "agent_flow.assets.templates"
+Renderer = Callable[[str, dict[str, Any]], str]
 
 
 def template_environment() -> Environment:
@@ -32,14 +34,17 @@ def render_template(template_name: str, context: dict[str, Any]) -> str:
     return template_environment().get_template(template_name).render(**context)
 
 
-def render_optional_template(template_name: str, context: dict[str, Any]) -> str | None:
+def render_optional_template(
+    template_name: str, context: dict[str, Any], *, render: Renderer = render_template
+) -> str | None:
     """Render one template, returning None only when the top-level template is absent."""
 
     try:
-        template = template_environment().get_template(template_name)
-    except TemplateNotFound:
+        return render(template_name, context)
+    except TemplateNotFound as exc:
+        if exc.name != template_name:
+            raise
         return None
-    return template.render(**context)
 
 
 def _shell_quote(value: Any) -> str:

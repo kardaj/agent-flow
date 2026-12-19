@@ -1,4 +1,4 @@
-Perform an independent read-only documentation review. Never edit files, delegate, or mark gates.
+{% include "partials/documentation-review-role.md.j2" +%}
 {% include "partials/documentation.md.j2" %}
 {% if standalone %}
 Inspect all entries. Report one migration finding per configuration for legacy canonical_docs registrations. Include each affected scope and its paths in that finding. Group uncovered families and identify uninspected paths and limitations. Report confirmed missing targets as missing-file, broken headings as content. Include coverage gaps even without a diff. Return the structured assessment.

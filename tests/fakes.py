@@ -18,6 +18,7 @@ from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCli
 from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
 from agent_flow.design_review import VARIANTS_VARIABLE
 from agent_flow.gate_records import write_gate_record
+from agent_flow.templates import package_template_bytes
 from agent_flow.trunk import CatalogGit
 
 
@@ -263,6 +264,16 @@ class StructuredReviewProvider:
         self.prompt = directory / "prompt"
         self.cwd = directory / "cwd"
         self.calls = directory / "calls"
+
+        # The provider gets no role flag. Route by the dedicated role resource,
+        # independently of which prompt includes it or where it appears.
+        def role_pattern(role):
+            source = package_template_bytes(f"partials/{role}-review-role.md.j2")
+            assert source and source.strip()
+            return shlex.quote(source.decode().strip())
+
+        feasibility = role_pattern("feasibility")
+        documentation = role_pattern("documentation")
         for provider in ("codex", "claude"):
             executable = directory / provider
             executable.write_text(
@@ -284,13 +295,14 @@ class StructuredReviewProvider:
                 f"dir={shlex.quote(str(directory))}\n"
                 'assignment=$(sed -n "1s/^Workspace assignment: //p" "$tmp" | tr " " "-")\n'
                 'if [ -n "$assignment" ]; then lens="$assignment"; fi\n'
-                'if grep -q "^Gate: brief-review" "$tmp"; then lens=general; grep -q "^You are the independent execution feasibility reviewer" "$tmp" && lens=feasibility; fi\n'
+                'has_role() { case "$(cat "$tmp")" in *"$1"*) return 0 ;; *) return 1 ;; esac; }\n'
+                f'if grep -q "^Gate: brief-review" "$tmp"; then lens=general; has_role {feasibility} && lens=feasibility; fi\n'
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=${lens:-author}; pwd > "$dir/cwd-$lens"; fi\n'
                 'if grep -q "^agent-flow rejected your documentation-review report" "$tmp"; then lens=doc-repair; fi\n'
-                'if grep -q "^Perform an independent read-only documentation review" "$tmp"; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
+                f'if has_role {documentation}; then cp "$tmp" "$dir/documentation-prompt"; cp "$dir/args.$$" "$dir/documentation-args"; fi\n'
                 'events="$dir/events-$launch.jsonl"\n'
                 f'[ -f "$events" ] || events={shlex.quote(str(self.events))}\n'
-                'if [ -f "$dir/documentation.jsonl" ] && grep -q "^Perform an independent read-only documentation review" "$tmp"; then events="$dir/documentation.jsonl"; fi\n'
+                f'if [ -f "$dir/documentation.jsonl" ] && has_role {documentation}; then events="$dir/documentation.jsonl"; fi\n'
                 f"status_file={shlex.quote(str(self.exit_status))}\n"
                 'if [ "$events" = "$dir/documentation.jsonl" ] && [ "$lens" != doc-repair ]; then status_file="$dir/documentation-status"; fi\n'
                 'if [ -n "$lens" ]; then\n'

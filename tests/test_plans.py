@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
+from prompt_checks import PromptProbe, objects
 
 INDEX = "docs/plans.md"
 COMMAND = ("document", "plans")
@@ -20,6 +21,27 @@ ASSESSMENT = {
     "outstanding": ["Verify deployment"],
     "durable": [],
 }
+
+
+@pytest.mark.parametrize(
+    "lens", ["inventory", "architecture", "investigate", "writer", "transition", "preservation", "adjudicate"]
+)
+def test_each_plan_lens_receives_materiality_rules_once(lens):
+    policy = "partials/plan-materiality.md.j2"
+    probe = PromptProbe(policy)
+    context = {
+        "lens": lens,
+        "request": None,
+        "registered": [],
+        "candidate": CASE,
+        "cases": [CASE],
+        "inventory": [CASE],
+        "prior": [],
+        "feedback": {},
+        "disputes": [],
+    }
+    prompt = probe("prompts/plans.md.j2", context)
+    probe.assert_blocks(prompt, policy)
 
 
 @pytest.fixture
@@ -92,11 +114,11 @@ def test_architecture_slices_reach_writer_and_readers_once(project, overlap):
     assert provider.lens_launches("architecture") == 1
     assert provider.lens_launches("investigate") == 1
     assert "Preserve client docs" in (provider.directory / "prompt-architecture").read_text()
+    policy = PromptProbe()("partials/plan-materiality.md.j2", {})
     for lens in ("investigate", "writer", "transition", "preservation"):
         prompt = (provider.directory / f"prompt-{lens}").read_text()
         assert "architecture.md" in prompt
-        assert "Absent from HEAD" in prompt
-        assert "unmerged branch" in prompt
+        assert policy and prompt.count(policy) == 1
         if overlap:
             assert "Dual writes before cutover" in prompt
         if lens != "investigate":
@@ -203,7 +225,7 @@ def test_contradictory_retirement_is_preserved_for_review(project):
     )
     world.run(*COMMAND)
     prompt = (provider.directory / "prompt-writer").read_text()
-    assert '"status": "uncertain"' in prompt
+    assert any(row.get("name") == CASE["name"] and row.get("status") == "uncertain" for row in objects(prompt))
     assert "Verify deployment" in prompt
     assert "Verify deployment" in (provider.directory / "prompt-preservation").read_text()
 

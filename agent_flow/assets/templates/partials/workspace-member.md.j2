@@ -1,0 +1,34 @@
+### {{ member.name }} ({{ member.role }})
+
+- Repository `{{ member.repository }}`, clone `{{ member.path }}`, trunk `{{ member.trunk or "unknown" }}`.
+{% if mode == "review-docs" %}
+{% elif member.instructions %}
+- Repository instructions{% for path in member.instructions %} `{{ path }}`{% if not loop.last %},{% endif %}{% endfor %}.
+{% else %}
+- No repository instructions are available.
+{% endif %}
+{% if member.flavor %}
+- Flavor `{{ member.flavor }}` from {{ member.configuration }} configuration.
+{% if mode != "review-docs" %}
+{% set focus_flavor = member.flavor %}
+{% include "partials/flavor-focus.md.j2" %}
+{% endif %}
+{% for identifier, component in member.components.items() %}
+- Component `{{ identifier }}` under `{{ member.path }}/{{ component.path }}`, flavor `{{ component.flavor }}`.
+{% if mode != "review-docs" %}
+{% set focus_flavor = component.flavor %}
+{% include "partials/flavor-focus.md.j2" %}
+{% endif %}
+{% endfor %}
+{% if mode == "review" %}
+Candidate guidance for the unassigned preview. Actual reviewers receive scoped contracts and coverage reasons.
+{% endif %}
+{% for path in member.documents %}
+- Canonical document `{{ path }}`{% if path in member.missing_documents %} is missing; inventory it as unavailable and disclose the limitation{% endif %}.
+{% endfor %}
+{% for scope, checklist in member.checklists.items() %}
+- Test checklist for `{{ scope }}` at `{{ member.path }}/{{ checklist.checklist_path }}`{% if checklist.checklist_section %}, heading {{ checklist.checklist_section | tojson }}{% endif %}.
+{% endfor %}
+{% else %}
+- No agent-flow configuration, flavor guidance or canonical documents are available. Inspect this member and disclose this limitation in review.
+{% endif %}

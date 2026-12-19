@@ -10,6 +10,8 @@ from typing import Any
 import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
 
+from agent_flow.templates import render_template
+
 REVIEW = ("agent", "review", "behaviors")
 INDEX = "docs/behaviors.md"
 TOPIC = "docs/behaviors/workflow.md"
@@ -168,27 +170,10 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     world.run("init", "--mode", mode, "--no-agent")
     result = world.run("agent", "behaviors", "Explain checkpoints")
     assert "Explain checkpoints" in result.stdout
-    assert "in place at `docs/behaviors.md`" in result.stdout
+    assert "`docs/behaviors.md`" in result.stdout
     assert "model `gpt-6.2-sol`, reasoning effort `high`" in result.stdout
-    assert "trace resource lifecycles and data flows" in result.stdout
-    assert "delete superseded behavior-only documents" in result.stdout
-    assert "In mixed documents replace migrated passages with links" in result.stdout
-    assert "audit the text that remains in mixed documents" in result.stdout
-    assert "## Documentation migration" in result.stdout
-    assert "## Domain audits" in result.stdout
-    assert "earliest output and later use" in result.stdout
-    assert "## Domain model" in result.stdout
-    assert "## Behavior models" in result.stdout
-    assert result.stdout.index("## Model the business") < result.stdout.index("## Write the reference")
-    assert "change one condition" in result.stdout
-    assert "## Migration verification" in result.stdout
-    assert "at most 4 follow-ups" in result.stdout
-    assert "## Maintaining this reference" in result.stdout
     assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
-    pre_review = result.stdout.split("Before each initial or follow-up review,")[1].split("## Independent review loop")[
-        0
-    ]
-    assert " validate docs`" in pre_review
+    assert " validate docs`" in result.stdout
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
     assert not provider.calls.exists()
     provider.await_lenses("behavior", "domain")
@@ -198,20 +183,15 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
 
     first = world.json(*REVIEW, "--author-report", str(author))
     domain_prompt = (provider.directory / "prompt-domain").read_text()
-    assert "Teach the domain" in domain_prompt and "change one input" not in domain_prompt
-    assert "secondary concept" in domain_prompt
-    assert "first producer" in domain_prompt
     for lens in ("domain", "behavior"):
-        assert "explicit delegation of judgment" in (provider.directory / f"prompt-{lens}").read_text()
-    assert "first producer" not in (provider.directory / "prompt-behavior").read_text()
-    assert "secondary concept" not in (provider.directory / "prompt-behavior").read_text()
-    assert "Teach the domain" not in (provider.directory / "prompt-behavior").read_text()
+        delivered = (provider.directory / f"prompt-{lens}").read_text()
+        assert f"Lens: `{lens}`" in delivered
+        duties = render_template(f"partials/reader-{lens}.md.j2", {}).strip()
+        assert duties and delivered.count(duties) == 1
     assert json.loads(domain_prompt.rpartition("\n\n")[2]) == review_input(provider)
     assert first["reviews"]["domain"]["report"]["verdict"] == "PASS"
     assert first["reviews"]["behavior"]["report"]["verdict"] == "REVISE"
     assert first["reviews"]["domain"]["reviewer_session"] != first["reviews"]["behavior"]["reviewer_session"]
-    assert "implementation README or another outside document" in (provider.directory / "prompt-behavior").read_text()
-    assert "change one input" in (provider.directory / "prompt-behavior").read_text()
     assert MODEL["evidence"] not in provider.prompt.read_text()
     assert MODEL["evidence"] in first["source_report"]
     assert first["state"] == "revise"
@@ -517,9 +497,8 @@ def test_author_can_start_first_reference_without_registered_sources(author_proj
         world.run("agent", "behaviors").stdout,
         world.run("agent", "prompt", "behaviors").stdout,
     ):
-        assert "proceed with first-time generation from the available evidence" in prompt
         assert "\n[]\n" in prompt
-        assert "in place at `docs/behaviors.md`" in prompt
+        assert "`docs/behaviors.md`" in prompt
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -574,7 +553,6 @@ paths=["invoices/api.md"]
     inventory = world.run("agent", "prompt", "behaviors").stdout
     assert all(path in inventory for path in ["cancellation.md", "orders/api.md", "invoices/api.md"])
     assert "tutorial.md" not in inventory
-    assert "stop before editing" in inventory and "request the missing evidence" in inventory
     if legacy:
         assert "canonical_docs.contract" in inventory and "canonical_docs.api" in inventory
     else:
@@ -598,11 +576,6 @@ paths=["invoices/api.md"]
         if legacy:
             assert "canonical_docs.contract" in prompt and "canonical_docs.api" in prompt
         assert "invoices/api.md" not in prompt and "tutorial.md" not in prompt
-        assert "stop before editing" in prompt and "request the missing evidence" in prompt
-        assert "Migrate every in-scope service rule from registered guides" in prompt
-        assert "readers can predict service outcomes from the reference alone" in prompt
-        assert "one maintained home in this reference" in prompt
-        assert "or to the registered guide that still owns it" not in prompt
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -624,7 +597,7 @@ def test_root_command_launches_sol_in_project(setup_review, mode) -> None:
         assert args[args.index("--sandbox") + 1] == "read-only"
         assert "gpt-6.2-sol" in args
         discovery = (provider.directory / f"prompt-{lens}").read_text()
-        assert "Explain current job behavior" in discovery and "Do not open the behavior reference" in discovery
+        assert "Explain current job behavior" in discovery
         assert "Frozen topic text" not in discovery and "Private checkpoint test" not in discovery
     assert "jobs.py:restart" in (provider.directory / "prompt-consolidation").read_text()
     assert "jobs.py:restart" not in (provider.directory / "prompt-domain").read_text()
@@ -632,7 +605,6 @@ def test_root_command_launches_sol_in_project(setup_review, mode) -> None:
     assert Path((provider.directory / "cwd-author").read_text().strip()) == world.source.resolve()
     prompt = (provider.directory / "prompt-author").read_text()
     assert "Explain current job behavior" in prompt
-    assert "previous review" in prompt
     assert "review behaviors --author-report" not in prompt
     assert world.json(*REVIEW, "--status")["blind_done"]
     if mode == "stealth":

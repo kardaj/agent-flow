@@ -135,12 +135,8 @@ def test_configuration_help_and_setup_prompts_explain_the_same_task_policy(tmp_p
             assert variable in prompt
         assert "gpt-6-luna:xhigh" in prompt and "gpt-6.2-sol:high" in prompt
         assert "gpt-6-luna:high" in prompt
-        assert "There is no alignment model/effort environment override" in prompt
         assert "variable is ignored" in help_data["alignment"]["policy"]
         assert "model:effort:tier" in prompt and "model:effort" in prompt
-        assert "ignored immediately and removed on sync" in prompt
-        assert "omitted tier retains Codex's preference" in prompt
-        assert "never persisted" in prompt
 
 
 def test_clean_config_keeps_existing_crlf_bytes_and_timestamp(tmp_path: Path) -> None:

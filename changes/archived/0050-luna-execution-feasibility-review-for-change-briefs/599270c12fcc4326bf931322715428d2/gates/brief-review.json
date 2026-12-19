@@ -1,0 +1,25 @@
+{
+  "assessments": {
+    "Feasibility": {
+      "readiness": "ready",
+      "session_id": "01a28985-e733-7c72-a96f-172c31f741c7"
+    },
+    "General": {
+      "readiness": "ready",
+      "session_id": "01a28985-e73e-73a3-9ec8-639915ca504b"
+    }
+  },
+  "attempt": "58064d074bfc472ca19b57aeac782202",
+  "brief_config": "82cd80594ae41698e7df604f7f262c6733c8f51404615163613a70e2a14ce911",
+  "gate": "brief-review",
+  "inputs": {
+    "brief_config": "82cd80594ae41698e7df604f7f262c6733c8f51404615163613a70e2a14ce911",
+    "target_hash": "a2c4697241a749cb652d47040b1f14ab0153cd20f5f7cc5982aaa204a2ad2a1d"
+  },
+  "readiness": "ready",
+  "recorded_at": "2026-12-18T15:23:09+01:00",
+  "review_agent_id": "e3320133e68b41b5adbf69a84f538905",
+  "schema_version": 2,
+  "target": "changes/current/CHANGE.md",
+  "target_hash": "a2c4697241a749cb652d47040b1f14ab0153cd20f5f7cc5982aaa204a2ad2a1d"
+}

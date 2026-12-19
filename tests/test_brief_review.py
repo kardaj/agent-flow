@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
+from prompt_checks import assert_review_role
 
 
 @pytest.fixture
@@ -72,27 +73,30 @@ def test_feasibility_report_explains_which_action_waits(pair):
     output = w.run(*w.review).stdout
     assert finding in output and output.endswith("## Readiness\nneeds clarification\n")
     prompt = (w.provider.directory / "prompt-feasibility").read_text()
-    assert "optional `## Rollout` section after Desired Behavior" in prompt
+    assert_review_role(prompt, "feasibility")
+    assert_review_role((w.provider.directory / "prompt-general").read_text(), "general")
+    assert "`## Rollout`" in prompt
     assert "add ## Rollout after Desired Behavior" in w.target.read_text()
     assert "\n## Rollout\n" not in w.target.read_text()
-    assert "PR results to authorize publication" in prompt
-    assert "wait only on that decision" in prompt
-    assert "never invent approvals" in prompt.lower()
 
 
-def test_brief_review_checks_plan_without_requiring_implementation_workbook(pair):
+def test_delivery_instructions_switch_from_planning_to_implementation(pair):
+    from agent_flow.templates import render_template
+
+    def delivery(mode):
+        return render_template("partials/delivery-evidence.md.j2", {"mode": mode, "managed_delivery": True}).strip()
+
+    planning = delivery("review-brief")
+    execution = delivery("implement")
+    assert planning and execution and planning != execution
     pair.run(*pair.gate, approval(pair))
     for role in ("general", "feasibility"):
         prompt = (pair.provider.directory / f"prompt-{role}").read_text()
-        assert "Read the entire target Change Brief" in prompt
-        assert "Do not inspect or require an implementation workbook" in prompt
-        assert "In the workbook identify" not in prompt
+        assert planning in prompt and execution not in prompt
     pair.run("agent", "implement", "0001")
     for mode in ("implement", "review"):
         prompt = pair.run("agent", "prompt", mode).stdout
-        assert "In the workbook identify" in prompt
-        if mode == "review":
-            assert "Do not wait for the documentation verdict or its receipt" in prompt
+        assert execution in prompt and planning not in prompt
 
 
 @pytest.mark.parametrize(

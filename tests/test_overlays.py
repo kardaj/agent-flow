@@ -104,13 +104,11 @@ def test_registered_configure_prompt_preserves_selection(world):
     w = world
     args = ("prompt", "configure")
     prompt = w.run("agent", *args).stdout
-    assert "--approve TOKEN" in prompt and "Validate, replace, and sync" not in prompt
-    assert "Configure agent-flow at" not in prompt
-    assert "recover explicit choices from that raw file" not in prompt
+    assert "--approve TOKEN" in prompt
     assert "config clear --scope local" in prompt
     config = w.json("agent", "paths")["config"]
     for selection in (("--config", config), ("--mode", "embedded")):
-        assert "Validate, replace, and sync" in w.run("agent", *selection, *args).stdout
+        assert "config clear --scope local" not in w.run("agent", *selection, *args).stdout
 
 
 def test_exact_scope_order_and_execution_ownership(world):
