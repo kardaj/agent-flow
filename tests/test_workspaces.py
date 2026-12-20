@@ -5,11 +5,10 @@ from __future__ import annotations
 import io
 import json
 import os
-import select
 import shutil
-import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -20,20 +19,43 @@ from fakes import (
     FakeGitHub,
     MovingTrunk,
     StructuredReviewProvider,
-    complete_workbook_entry,
 )
 from prompt_checks import PromptProbe, configuration_sources, objects
+from support_workspaces import (
+    COORDINATED,
+    WORKSPACE_READY,
+    add_member_contracts,
+    create_origin,
+    create_workspace,
+    documentation_evidence,
+    draft_workspace_brief,
+    fail_api_assignment,
+    flow,
+    git,
+    implementation_gate,
+    inspection,
+    local_transport,
+    mark_ready,
+    nested_dependency,
+    public_api_workspace_brief,
+    record_verified_workspace_implementation,
+    register_member,
+    remote_branches,
+    workspace_provider,
+    workspace_with_guides,
+    write_catalog,
+)
+from support_workspaces import operator as operator_fixture
+from support_workspaces import repo as repo_fixture
+from support_workspaces import workspace_root as workspace_root_fixture
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import load_config
 from agent_flow.workflow import render_prompt
 
-
-def register_member(root: Path, name: str) -> Path:
-    member = root / name
-    git(member, "remote", "set-url", "origin", f"https://github.com/example/{name}.git")
-    flow(member, "--mode", "stealth", "init", "--no-agent")
-    return Path(json.loads(flow(member, "agent", "--mode", "stealth", "paths").stdout)["config"])
+operator = operator_fixture
+repo = repo_fixture
+workspace_root = workspace_root_fixture
 
 
 def test_reference_overlay_and_promotion_require_compatible_catalog_trunk(workspace_root: Path):
@@ -452,22 +474,6 @@ def test_workspace_configure_prompt_uses_preview(workspace_root: Path):
     assert "--approve TOKEN" in prompt
 
 
-def git(root: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-def flow(root: Path, *args: str, ok: bool = True) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(["agent-flow", *args], cwd=root, capture_output=True, text=True)
-    assert (result.returncode == 0) == ok, (result.args, result.stdout, result.stderr)
-    return result
-
-
 def test_agent_workspace_help_explains_when_to_create_a_workspace(tmp_path: Path) -> None:
     assert "explicit request or approval" in flow(tmp_path, "agent", "--help").stdout
     for args in [("workspace",), ("workspace", "create")]:
@@ -475,115 +481,6 @@ def test_agent_workspace_help_explains_when_to_create_a_workspace(tmp_path: Path
         assert "current checkout by default" in help_text
         assert "multiple repositories" in help_text
         assert "user explicitly requests or approves" in help_text
-
-
-@pytest.fixture
-def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_config) -> Path:
-    catalog = tmp_path / "repos.toml"
-    monkeypatch.setenv("AGENT_FLOW_REPOS_CONFIG", str(catalog))
-    monkeypatch.setenv("TEST_OPERATOR_DIRECTORY", str(tmp_path))
-    for kind in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{kind}_NAME", "Test Operator")
-        monkeypatch.setenv(f"GIT_{kind}_EMAIL", "test-operator@example.invalid")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
-    codex = bin_dir / "codex"
-    codex.write_text(
-        """#!/bin/sh
-invocation="$*"
-if [ -n "$TEST_OWNER_ARGS" ]; then
-  printf '%s\\n' "$@" > "$TEST_OWNER_ARGS"
-  exit 0
-fi
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--output-last-message" ]; then
-    response="$2"
-    shift
-  fi
-  shift
-done
-cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
-case "$invocation" in
-    *workspace-write*)
-        echo "$invocation" >> "$TEST_OPERATOR_DIRECTORY/resolver-calls"
-        if [ -f "$TEST_OPERATOR_DIRECTORY/fail-resolution" ]; then exit 2; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-tracked" tracked; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-policy" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-policy" policy; fi
-        keep='[]'
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ] || [ -f "$TEST_OPERATOR_DIRECTORY/keep-tracked" ]; then keep='["tracked"]'; fi
-        echo '{"summary":"Combined both branches. Kept the documented policy.","delete":[],"keep":'"$keep"'}' > "$response"
-        exit 0 ;;
-esac
-if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
-  printf 'Error: test provider unavailable\n' >&2
-  exit 2
-fi
-if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
-  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
-fi
-if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
-  printf 'changed during generation\n' > tracked
-  git add tracked
-fi
-if [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
-  printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
-else
-  printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
-fi
-printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
-"""
-    )
-    codex.chmod(0o755)
-    gh = bin_dir / "gh"
-    gh.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("publication_gh.py").read_text())
-    gh.chmod(0o755)
-    return catalog
-
-
-def local_transport(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ssh = directory / "test-ssh"
-    ssh.write_text("""#!/bin/sh
-case "$*" in *git-upload-pack*) service=git-upload-pack ;; *git-receive-pack*) service=git-receive-pack ;; *) exit 1 ;; esac
-case "$*" in
-    *example/library.git*) repo=library ;; *example/api.git*) repo=api ;; *example/other.git*) repo=other ;;
-    *) exit 1 ;;
-esac
-echo "$service $repo" >> "$TEST_OPERATOR_DIRECTORY/transport-events"
-if [ "$service" = git-upload-pack ] && [ -f "$TEST_OPERATOR_DIRECTORY/deny-read-$repo" ]; then
-    echo "test repository access denied" >&2
-    exit 1
-fi
-exec "$service" "$TEST_OPERATOR_DIRECTORY/$repo.git"
-""")
-    ssh.chmod(0o755)
-    monkeypatch.setenv("GIT_SSH_COMMAND", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
-
-
-def create_origin(base: Path, name: str, trunk: str = "main") -> Path:
-    remote = base / f"{name}.git"
-    git(base, "init", "--bare", "--initial-branch", trunk, str(remote))
-    seed = base / f"seed-{name}"
-    git(base, "clone", str(remote), str(seed))
-    (seed / "tracked").write_text("initial\n")
-    git(seed, "add", ".")
-    git(seed, "commit", "-m", "Seed repository")
-    git(seed, "push", "-u", "origin", trunk)
-    git(base, "config", "--global", f"url.{remote}.insteadOf", f"ssh://git@github.com/example/{name}.git")
-    return remote
-
-
-@pytest.fixture
-def repo(operator: Path) -> Path:
-    origin = create_origin(operator.parent, "library")
-    root = origin.parent / "library"
-    git(origin.parent, "clone", "ssh://git@github.com/example/library.git", str(root))
-    return root
-
-
-def write_catalog(path: Path, repos: str = '[repos."example/library"]\n') -> None:
-    path.write_text('schema_version = 1\n[orgs.example]\ntrunk = "main"\nprotected = ["release/*"]\n' + repos)
 
 
 def test_catalog_follows_selected_home_and_explicit_override(repo, operator, monkeypatch):
@@ -882,55 +779,6 @@ def test_invalid_subject_retries_and_changed_index_blocks_commit(
     assert git(repo, "rev-parse", "HEAD") == head
 
 
-@pytest.fixture
-def workspace_root(operator: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = operator.parent / "clones"
-    monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(root))
-    for member, trunk in (("library", "main"), ("api", "develop"), ("infra", "main")):
-        create_origin(operator.parent, member, trunk)
-    write_catalog(
-        operator,
-        '[repos."example/library"]\n[repos."example/api"]\ntrunk = "develop"\n'
-        'depends_on = ["example/library"]\n[repos."example/infra"]\ndeploys = ["example/api"]\n',
-    )
-    return root
-
-
-def create_workspace(root: Path, name: str = "feature-work", *, agent: bool = False) -> dict:
-    args = ("agent",) if agent else ()
-    result = flow(
-        root.parent,
-        *args,
-        "workspace",
-        "create",
-        name,
-        "--repo",
-        "example/library",
-        "--repo",
-        "example/api",
-        "--reference",
-        "example/infra",
-    )
-    return json.loads(result.stdout)
-
-
-def nested_dependency(parent: Path):
-    git(parent, "config", "--global", "protocol.file.allow", "always")
-    leaf = create_origin(parent, "leaf")
-    tools = create_origin(parent, "tools")
-    pinned = git(leaf, "rev-parse", "HEAD")
-    for member, dependency in (("tools", leaf), ("library", tools), ("infra", tools)):
-        seed = parent / f"seed-{member}"
-        git(seed, "submodule", "add", str(dependency), "dep")
-        git(seed, "commit", "-m", "Add dependency")
-        git(seed, "push")
-    seed = parent / "seed-leaf"
-    (seed / "tracked").write_text("newer")
-    git(seed, "commit", "-am", "Advance dependency")
-    git(seed, "push")
-    return pinned
-
-
 @pytest.mark.parametrize("agent", [True, False])
 def test_create_and_add_pin_nested_submodules_for_both_roles(workspace_root, agent):
     parent = workspace_root.parent
@@ -1107,12 +955,6 @@ def test_second_promotion_failure_restores_first_reference_and_allows_retry(work
     assert all(git(repo, "branch", "--show-current") == "feature/work" for repo in (library, api))
     assert (library / "tracked").read_text() == "keep this edit"
     assert [member["role"] for member in json.loads(record.read_text())["members"]] == ["changed", "changed"]
-
-
-def remote_branches(remote: Path) -> dict[str, str]:
-    """Every branch the origin accepted, mapped to its commit."""
-    refs = git(remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads")
-    return dict(line.split(" ", 1) for line in refs.splitlines())
 
 
 @pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
@@ -1358,109 +1200,6 @@ def test_list_and_delete_keep_local_work_and_portable_records(workspace_root: Pa
     assert all(member["path"] is None for member in row["members"])
 
 
-def draft_workspace_brief(root: Path) -> Path:
-    flow(root / "library", "agent", "clarify", "Test workspace contract")
-    paths = json.loads(flow(root, "agent", "paths").stdout)
-    [brief] = Path(paths["briefs"]).glob("*.md")
-    return brief
-
-
-def public_api_workspace_brief(root: Path) -> Path:
-    brief = draft_workspace_brief(root)
-    frontmatter, body = brief.read_text().split("contact_surfaces:", 1)
-    brief.write_text(frontmatter + "contact_surfaces:\n  - public_api\n---\n" + body.split("\n---\n", 1)[1])
-    return brief
-
-
-def add_member_contracts(brief: Path, order: str = "1. library: release first\n2. api: then deploy") -> None:
-    brief.write_text(
-        brief.read_text().replace(
-            "## Landing Order",
-            "### library\n\nLibrary change.\n\n### api\n\nAPI change.\n\n## Landing Order\n\n" + order,
-        )
-    )
-
-
-def spec_evidence(finding: str, *pointers: str) -> dict:
-    return {"pointers": list(pointers), "finding": finding, "not_applicable_reason": ""}
-
-
-def inspection(*obligations: str, specs: tuple[str, ...] = ()) -> dict:
-    return {
-        "coverage": [
-            {
-                "obligation": key,
-                "status": "verified",
-                "citations": [{"path": "library/tracked", "line": 1}],
-                "evidence": f"{key} checked against tracked and target",
-            }
-            for key in (*obligations, *specs)
-        ],
-        "openapi": [
-            {
-                "obligation": key,
-                "method": "fallback",
-                "operations": spec_evidence(
-                    "GET /filters and GET /favorites, query domain", "#/paths/~1filters/get", "#/paths/~1favorites/get"
-                ),
-                "security": spec_evidence("Inherited bearer token via session on both operations", "#/security"),
-                "components": spec_evidence("Filter.visibility, response 200", "#/components/schemas/Filter"),
-                "limitations": "",
-                "references": spec_evidence(
-                    "#/components/schemas/Filter -> FilterVisibility.parent -> Filter (cycle)",
-                    "#/components/schemas/FilterVisibility/properties/parent",
-                ),
-                "unresolved_required_references": [],
-                "fallback_reason": "CLI unavailable, traced local schema references manually",
-            }
-            for key in specs
-        ],
-    }
-
-
-WORKSPACE_READY = {
-    "inspection": "complete",
-    "readiness": "ready",
-    "report": "Source checked",
-    **inspection("implementation", "tests", "contracts"),
-}
-COORDINATED = dict(
-    WORKSPACE_READY, **inspection("integration", "acceptance", "workbook and artifacts", "reference:infra")
-)
-
-
-def workspace_provider(
-    provider: StructuredReviewProvider,
-    *docs: str,
-    report: str = "Source checked",
-    readiness: str = "ready",
-    completion: dict | None = None,
-) -> None:
-    provider.complete(dict(COORDINATED, report=report, readiness=readiness, **(completion or {})))
-    for member in ("library", "api"):
-        provider.complete_lens(f"member-{member}", dict(WORKSPACE_READY, report=report, readiness=readiness))
-    provider.complete_documentation(evidence=inspection(*docs))
-
-
-def mark_ready(root: Path, gate: str, target: Path, *, managed: bool = False) -> Path:
-    from fakes import review_brief
-
-    reviewer = review_brief(root, target) if gate == "brief-review" else "test-review"
-    if gate == "implementation-review":
-        from tempfile import TemporaryDirectory
-
-        with TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as environment:
-            provider = StructuredReviewProvider(Path(directory) / "provider")
-            environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-            workspace_provider(provider, completion={"workbook": "incomplete", "delivery": []} if managed else None)
-            flow(root, "agent", "review", "implementation", "--target", str(target))
-            reviewer = "test-review-session"
-    result = flow(
-        root, "agent", "gate", "mark-clean", "--gate", gate, "--target", str(target), "--review-agent-id", reviewer
-    )
-    return Path(json.loads(result.stdout)["record"])
-
-
 def test_workspace_recovers_single_approval_before_activation_and_resume(workspace_root: Path) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     queued = public_api_workspace_brief(root)
@@ -1496,12 +1235,6 @@ def test_workspace_recovers_single_approval_before_activation_and_resume(workspa
     assert member.read_text() == "pending work"
 
 
-def implementation_gate(root: Path, target: Path) -> dict:
-    return json.loads(
-        flow(root, "agent", "gate", "status", "--gate", "implementation-review", "--target", str(target)).stdout
-    )
-
-
 @pytest.fixture
 def ready_workspace_provider(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
     provider = StructuredReviewProvider(workspace_root.parent / "test-workspace-provider")
@@ -1523,28 +1256,6 @@ def guide_provider(ready_workspace_provider: StructuredReviewProvider) -> Struct
         )
     provider.complete_documentation(evidence=inspection(*docs))
     return provider
-
-
-def documentation_evidence(provider: StructuredReviewProvider) -> dict:
-    prompt = (provider.directory / "documentation-prompt").read_text()
-    return next(row["map"] for row in objects(prompt) if "target" in row and "map" in row)
-
-
-def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:
-    members = ("library", "api", "infra")
-    args = [arg for name in members for arg in ("--repo", f"example/{name}")]
-    root = Path(json.loads(flow(workspace_root.parent, "workspace", "create", "guides", *args).stdout)["path"])
-    for name in members:
-        member = root / name
-        if name == "api" and stealth_api:
-            config = register_member(root, name)
-        else:
-            flow(member, "--mode", "embedded", "init", "--no-agent", "--flavor", "python-lib")
-            config = member / "agent-flow.config"
-        with config.open("a") as stream:
-            stream.write('\n[documentation]\n"guide.md"={role="guide"}\n')
-        (member / "guide.md").write_text("# Contract\n")
-    return root
 
 
 @pytest.mark.parametrize("stealth_api", [False, True], ids=["embedded", "mixed"])
@@ -2007,21 +1718,6 @@ def test_workspace_alignment_requires_disclosure_of_members_without_guidance(
     assert json.loads(accepted.stdout)["status"] == "blocked"
 
 
-def record_verified_workspace_implementation(root: Path, book: Path) -> None:
-    flow(root, "agent", "workbook", "append", "--kind", "implementation", "--title", "Scenarios")
-    assert not json.loads(flow(root, "agent", "workbook", "validate").stdout)["ok"]
-    complete_workbook_entry(
-        book,
-        "Updated both members.",
-        "Both member contracts are covered.",
-        "Verified both members.",
-        "None.",
-        "Both deliveries are required.",
-        "None.",
-    )
-    assert json.loads(flow(root, "agent", "workbook", "validate").stdout)["ok"]
-
-
 def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, monkeypatch, github):
     root = Path(create_workspace(workspace_root)["path"])
     flow(root / "library", "--mode", "embedded", "init", "--no-agent")
@@ -2043,7 +1739,8 @@ def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, 
         repo, head = "example/" + member, git(root / member, "rev-parse", "HEAD")
         rows.append({"repository": repo, "branch": root.name, "head": head, "pr": 3})
         github.open_pull_request(repo, 3, f"example:{root.name}", head=head)
-        github.close_pull_request(3, merged=True)
+    for member in ("library", "api"):
+        github.close_pull_request("example/" + member, 3, merged=True)
         workspace_provider(
             provider,
             "documentation:library",
@@ -2298,7 +1995,11 @@ def github(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     for key, value in world.env.items():
         monkeypatch.setenv(key, value)
     for name in ("library", "api", "infra"):
-        world.repository(f"example/{name}")
+        world.repository(
+            f"example/{name}",
+            remote=workspace_root.parent / f"{name}.git",
+            default_branch="develop" if name == "api" else "main",
+        )
     return world
 
 
@@ -2319,7 +2020,7 @@ def test_gc_reports_off_branch_rechecks_safety_and_only_deletes_collectable(
     flow(parent, "workspace", "create", "context-only", "--reference", "example/infra")
     [tip] = publish_workspace(root, "library").values()
     url = github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     git(root / "library", "switch", "main")
     rows = json.loads(flow(parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
     by_id = {row["id"]: row for row in rows}
@@ -2370,7 +2071,7 @@ def test_gc_keeps_all_member_states_when_verdict_has_precedence(
             head = "b" * 40 if state == "ahead of merge" else heads[member]
             github.open_pull_request(repository, number, "example:feature/feature-work", head=head)
             if state != "in review":
-                github.close_pull_request(number, merged=state != "rejected upstream")
+                github.close_pull_request(repository, number, merged=state != "rejected upstream")
     [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
     assert row["verdict"] == verdict and row["reason"] and not row["deleted"]
     assert [member["state"] for member in row["members"]] == [left, right, None]
@@ -2379,8 +2080,6 @@ def test_gc_keeps_all_member_states_when_verdict_has_precedence(
 
 def open_workspace_requests(root: Path, github: FakeGitHub) -> dict[str, str]:
     heads = publish_workspace(root, "library", "api")
-    for member, head in heads.items():
-        github.push(f"example/{member}", "feature/feature-work", head)
     for number, (member, head) in enumerate(heads.items(), 11):
         github.open_pull_request(f"example/{member}", number, "example:feature/feature-work", head=head)
     return heads
@@ -2397,10 +2096,10 @@ def test_gc_keeps_unmerged_requests_even_when_their_tip_is_already_on_trunk(
     library_tip = publish_workspace(root, "library")["library"]
     api_tip = git(root / "api", "rev-parse", "origin/develop")
     github.open_pull_request("example/library", 11, "example:feature/feature-work", head=library_tip)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     api_url = github.open_pull_request("example/api", 12, "example:feature/feature-work", head=api_tip)
     if closed:
-        github.close_pull_request(12, merged=False)
+        github.close_pull_request("example/api", 12, merged=False)
 
     [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
 
@@ -2444,7 +2143,7 @@ def test_workspace_watch_reports_terminal_state_and_preserves_pending_member_for
     root = Path(create_workspace(workspace_root)["path"])
     heads = open_workspace_requests(root, github)
     github.check_run("example/api", heads["api"], 2, "test deployment")
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     result = watch_workspace(root, monkeypatch, FakeClock())
     assert result.exit_code == 0, result.stderr
     first, second = json.loads(result.stdout)["members"]
@@ -2465,7 +2164,7 @@ def test_required_watch_failure_saves_no_member_cursor(
 ) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     open_workspace_requests(root, github)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     github.fail("HTTP 401: Bad credentials", endpoint="repos/example/api")
     result = watch_workspace(root, monkeypatch, FakeClock())
     assert result.exit_code == 1
@@ -2486,11 +2185,10 @@ def test_invalid_merge_marker_fails_watch_and_prevents_collection(
 ) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     [tip] = publish_workspace(root, "library").values()
-    github.push("example/library", "feature/feature-work", tip)
     github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
     if closed:
-        github.close_pull_request(11, merged=False)
-    github.set_pull_request_merge_marker(11, marker)
+        github.close_pull_request("example/library", 11, merged=False)
+    github.set_pull_request_merge_marker("example/library", 11, marker)
 
     watch = subprocess.run(["agent-flow", "agent", "watch"], cwd=root, capture_output=True, text=True, timeout=15)
     [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
@@ -2524,7 +2222,7 @@ def test_workspace_watch_does_not_report_during_a_transient_member_failure(
 ) -> None:
     root = Path(create_workspace(workspace_root)["path"])
     open_workspace_requests(root, github)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     github.fail("HTTP 502: Bad gateway", endpoint="repos/example/api")
     clock = FakeClock()
     clock.at(polls, lambda: github.fail(""))
@@ -2643,7 +2341,7 @@ def test_nested_local_history_prevents_delete_and_gc(workspace_root, github, kin
     root = Path(create_workspace(workspace_root)["path"])
     [tip] = publish_workspace(root, "library").values()
     github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     preview = json.loads(flow(parent, "workspace", "gc", "--json").stdout)["workspaces"][0]
     assert preview["verdict"] == "collectable"
     leaf = root / "infra/dep/dep"
@@ -2712,7 +2410,7 @@ def test_gc_rechecks_for_local_edits_after_reading_pull_requests(
     root = Path(create_workspace(workspace_root)["path"])
     [tip] = publish_workspace(root, "library").values()
     github.open_pull_request("example/library", 11, "example:feature/feature-work", head=tip)
-    github.close_pull_request(11, merged=True)
+    github.close_pull_request("example/library", 11, merged=True)
     change = root / "infra" / "new-work"
     github.write_during("repos/example/library/pulls", change, "preserve this")
     [row] = json.loads(flow(workspace_root.parent, "workspace", "gc", "--apply", "--json").stdout)["workspaces"]
@@ -3126,24 +2824,6 @@ def test_scoped_workspace_assignments(workspace_root: Path, monkeypatch: pytest.
     assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"
 
 
-def fail_api_assignment(provider: StructuredReviewProvider, failure: str) -> None:
-    assessment = dict(WORKSPACE_READY, report="API evidence")
-    if failure == "malformed":
-        assessment.pop("inspection")
-    elif failure == "incomplete":
-        assessment["inspection"] = "incomplete"
-    elif failure in ("needs work", "blocked"):
-        assessment["readiness"] = failure
-    provider.complete_lens(
-        "member-api", assessment, returncode={"exit": 1, "timeout": 124, "interrupted": 130}.get(failure)
-    )
-    if failure == "missing-id":
-        for events in provider.directory.glob("events-member-api-*.jsonl"):
-            events.write_text(
-                "".join(line for line in events.read_text().splitlines(True) if "thread.started" not in line)
-            )
-
-
 @pytest.mark.parametrize(
     "failure",
     ["blocked", "needs work", "malformed", "incomplete", "exit", "timeout", "launch", "interrupted", "missing-id"],
@@ -3182,12 +2862,7 @@ def test_workspace_failed_rerun_invalidates_approval(
     receipt = Path(json.loads(flow(root, "agent", "paths").stdout)["gates"]).parent / "documentation-pass.json"
     assert json.loads(receipt.read_text())["coordinated"]
     fail_api_assignment(provider, failure)
-    with monkeypatch.context() as env:
-        if failure == "launch":
-            (provider.directory / "codex").unlink()
-            env.setenv(
-                "PATH", str(provider.directory) + ":/usr/bin:/bin:" + str(Path(shutil.which("agent-flow") or "").parent)
-            )
+    with provider.unavailable() if failure == "launch" else nullcontext():
         log = workspace_root.parent / "rerun.log"
         result = flow(root, *review, "-o", str(log), ok=failure in ("needs work", "blocked", "incomplete"))
     assert json.loads(receipt.read_text()) == {"required": True}
@@ -4097,7 +3772,7 @@ def test_brief_deadlines_are_per_launch_and_ignore_workspace_override(workspace_
     provider = StructuredReviewProvider(workspace_root.parent / "test-brief-timers")
     provider.brief_pair()
     provider.await_lenses("general", "feasibility")
-    (provider.directory / f"stall-{stalled}").touch()
+    provider.stall(stalled)
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS", "60")
     monkeypatch.chdir(root)
@@ -4113,8 +3788,7 @@ def test_brief_deadlines_are_per_launch_and_ignore_workspace_override(workspace_
     assert "Checked " + ("general" if stalled == "feasibility" else "feasibility") in result.output
     assert [(t.launched, t.interval) for t in timers.timers] == [(0, 3600), (2, 3600)]
     assert timers.expired in ([(0, 60)], [(2, 62)])
-    with pytest.raises(ProcessLookupError):
-        os.kill(int((provider.directory / f"pid-{stalled}").read_text()), 0)
+    provider.assert_reaped(stalled)
 
 
 def test_workspace_timeout_reaps_stalled_provider_and_revokes_approval(
@@ -4126,14 +3800,13 @@ def test_workspace_timeout_reaps_stalled_provider_and_revokes_approval(
     provider = StructuredReviewProvider(workspace_root.parent / "stalled")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     workspace_provider(provider)
-    (provider.directory / "stall-member-api").touch()
+    provider.stall("member-api")
     monkeypatch.setenv("AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS", "2")
     log = workspace_root.parent / "stall.log"
     result = flow(root, "agent", "review", "implementation", "--target", str(target), "-o", str(log), ok=False)
     assert "member api failed: provider timed out" in result.stderr
     assert "member api failed: provider timed out" in log.read_text()
-    with pytest.raises(ProcessLookupError):
-        os.kill(int((provider.directory / "pid-member-api").read_text()), 0)
+    provider.assert_reaped("member-api")
     assert provider.lens_launches("coordinator") == 0
     assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
 
@@ -4165,31 +3838,10 @@ def test_interrupt_cancels_running_and_queued_workspace_reviews(
     provider = StructuredReviewProvider(workspace_root.parent / "interrupt")
     monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
     workspace_provider(provider)
-    pipes = [provider.directory / f"pause-member-{name}" for name in ("library", "api")]
-    for pipe in pipes:
-        os.mkfifo(pipe)
     log = workspace_root.parent / "interrupt.log"
-    with (
-        pipes[0].open("r+b", buffering=0) as first,
-        pipes[1].open("r+b", buffering=0) as second,
-        subprocess.Popen(
-            ["agent-flow", "agent", "review", "implementation", "--target", str(target), "-o", str(log)],
-            cwd=root,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        ) as process,
-    ):
-        children = []
-        for pipe in (first, second):
-            assert select.select([pipe], [], [], 20)[0]
-            children.append(int(pipe.readline()))
-        process.send_signal(signal.SIGINT)
-        stdout, _ = process.communicate(timeout=4)
-        assert process.returncode and "Review agent ID:" not in stdout
-    for pid in children:
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+    command = ["agent", "review", "implementation", "--target", str(target), "-o", str(log)]
+    interrupted = provider.interrupt_when_running(root, command, "member-library", "member-api")
+    assert interrupted.returncode and "Review agent ID:" not in interrupted.stdout
     assert provider.lens_launches("coordinator") == 0
     assert not (provider.directory / "documentation-prompt").exists()
     assert "interrupted" in log.read_text()
@@ -4207,6 +3859,8 @@ def test_interrupt_cancels_running_and_queued_workspace_reviews(
         "test-review-session",
         ok=False,
     )
+    workspace_provider(provider, "documentation:api", "api/new.md (repository)")
+    assert "Review agent ID:" in flow(root, *command).stdout
 
 
 @pytest.mark.parametrize(

@@ -7,21 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_design_review import CONFIG, DesignWorld, design_report, finding
+from support_component_design_review import WEB, WEB_REPORT, monorepo
+from support_design_review import CONFIG, design_report, finding
 
 from agent_flow.config import ConfigError, config_from_data
 
-WEB = """
-[components.web]
-path = "web"
-flavor = "web-app"
-
-[components.web.design_review]
-capture = ["capture-ui", "web"]
-docs = ["web/DESIGN.md"]
-themes = ["light"]
-viewports = [{ id = "wide", width = 1280, height = 720 }]
-"""
 ADMIN = """
 [components.admin]
 path = "admin"
@@ -37,17 +27,7 @@ LIB = """
 path = "lib"
 flavor = "python-lib"
 """
-WEB_REPORT = design_report(["wide-light"], docs=["web/DESIGN.md"])
 ADMIN_REPORT = design_report(["narrow-light"], docs=[])
-
-
-def monorepo(tmp_path: Path, config: str, mode: str = "embedded") -> DesignWorld:
-    design = DesignWorld(tmp_path, mode=mode, config=config)
-    for name in ("web", "admin", "lib"):
-        (design.source / name).mkdir()
-    (design.source / "web" / "DESIGN.md").write_text("# Web design\n\n## Tokens\n\nUse the spacing scale.\n")
-    design.provider.complete(WEB_REPORT)
-    return design
 
 
 def scope_files(directory: str) -> dict[str, bytes]:

@@ -17,6 +17,24 @@ Tests run the real agent-flow against a controlled stand-in for everything it do
 - Provider runs are one-shot processes, so provider stubs replay provider output (review text, structured events) and faults (non-zero exits, malformed or oversized output) selected by the scenario. Keep workflow decisions out of stubs; fakes with state, such as a work repository shared by several checkouts, derive their responses from that state.
 - Use `monkeypatch` only for the process environment at its real boundary: environment variables, the working directory, `PATH`, or `sys.modules` to simulate a missing package. Do not replace agent-flow's own functions, classes, or module attributes; add a seam instead.
 
+## Choosing the smallest faithful scenario
+
+Start with the failure a user would observe. Exercise a shared input rule directly with its distinct good and bad inputs. Keep installed command cases for discovery, error reporting, persistence, recovery, transport and interactions between them. For example, a malformed target type is invalid in either store. A full checkout per store for each invalid type repeats work. In contrast, the meaning of `@head` depends on storage. Exercise that interaction explicitly.
+
+Use the shared project and review builders in `tests/support_*.py` and `tests/fakes.py`. A `LocalProject` has a real local Git checkout. The installed workspace scenarios in `tests/test_workspaces.py` import their shared helpers from `tests/support_workspaces.py`. Use that support module for local bare remotes, private clones, transport failures and `workspace_with_guides` for embedded or mixed workspaces. Copy immutable seeds into the test directory before giving any process write access. Reserve the scripted `WorkflowWorkspace` for scenarios that need control of synthetic histories, refs, invalid responses or checkout state. Keep shared setup independent of test modules.
+
+For a journey across commands, let the next command read the previous action's effects. For example, attach the hosted repository to its bare remote, publish, and inspect the resulting PR before simulating feedback. Never invent a successful push or recreate the PR after publication to make the next assertion pass. Identify PRs by repository and number. Model a check retry by identifying the attempt it replaces. Equal display names alone tell us nothing about whether two checks are independent.
+
+Keep the fake's own contract tests separate from workflow tests. Use independently known outcomes, disposable Git repositories and sanitized observations to check the production adapter against the stand-in. When an observed discrepancy exposes a missing condition, reproduce it at that boundary first. Use explicit readiness signals for concurrency. Verify cancellation, child cleanup, queued work and retry separately from any elapsed-time requirement. Keep a bounded watchdog for hung tests.
+
+## Checking cost and sensitivity locally
+
+For a performance change, run `uv run --active pytest tests --durations=0 -vv` before and after on the same host with the same worker count, coverage and cache policy. Record commands, revisions, host load, skipped and failed cases, setup and call costs, and the last work assigned to each worker. Compare individual successful runs and medians. To investigate scheduling, vary only `--dist` between `loadscope`, `load` and `worksteal`. Check isolation serially and concurrently before changing defaults. Count expensive operations alongside test cases. Keep an account of which checks protect each removed scenario.
+
+For a focused mutation check, copy `agent_flow/` and `tests/` into a fresh temporary directory outside the checkout. Exclude bytecode caches. Run the selected test there with that directory first on `PYTHONPATH` for both pytest and installed CLI children. Use the project's active environment and `uv run --active pytest -n 0 --no-cov --tb=short <node-id>` for this focused experiment. Confirm a passing control and verify imports resolve to the copy. Change one decision in that copy, rerun and inspect the failing assertion. A collection, setup or import error gives no evidence of detection. Discard the copy after each experiment. Run normal verification on unchanged sources.
+
+For example, omit the initial approval invalidation during a failed workspace receipt reset, admit an unrelated component's guidance, write old bytes during atomic replacement, or ignore both a provider's nonzero exit status and the corresponding provider error while preserving log error handling. Expect the stale approval, incorrect scope, wrong persisted bytes or failed launch handling to be detected respectively. Keep the results in the implementation workbook. Routine CI needs no mutation or live provider runs.
+
 ## Prompt tests
 
 Test which instructions reach each recipient. For composition, substitute unique markers for selected resources in a test renderer and count the markers in the output. This catches nested, skipped and repeated includes even when Jinja caches a template. Check order when it affects the contract. Exercise the real packaged bodies separately with strict undefined handling in tests, including optional and disabled branches.
@@ -30,6 +48,8 @@ An editorial rewrite should leave deterministic tests green. Reviewers assess wh
 Apply each item to every new or edited test scenario.
 
 - What user-visible regression would escape the existing suite without this scenario? For a parameterized case, identify the behavior or input rule each row protects. Exercise shared rules directly and keep command-level cases for outcomes that depend on the command.
+- Flag repeated costly setup when a cheaper test would detect the same defect. Name the surviving check and the distinct interaction, if any, that still needs a command. Keep cases independently diagnosable.
+- Can a fake hide a failure by sharing writable state across tests, treating distinct resources as identical or reconstructing a successful result between commands? Check its fidelity and the independent external and checkout probes. Use shared controls for recurring faults and synchronization.
 - The test name states the behavior, not the function under test.
 - The test body shows only what differs from shared setup. Setup that edits workflow files by string surgery lives in a named helper that states the domain fact it creates; an inline edit is acceptable only when it is the malformed or corrupt input under test.
 - Use real commands or the `Project` API to create normal current state. Seed explicit historical, partial, stale or corrupt records when their stored representation is the input under test. In focused adapter tests, supply the inputs that the external interface can actually return.

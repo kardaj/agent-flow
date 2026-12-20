@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import StructuredReviewProvider, WorkflowWorkspace
+from fakes import LocalProject, StructuredReviewProvider
 
 from agent_flow.templates import render_template
 
@@ -116,8 +116,8 @@ FINDING = {
 
 
 @pytest.fixture
-def author_project(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewProvider]:
-    world = WorkflowWorkspace(tmp_path)
+def author_project(tmp_path: Path) -> tuple[LocalProject, StructuredReviewProvider]:
+    world = LocalProject(tmp_path)
     provider = StructuredReviewProvider(tmp_path / "behavior-provider")
     provider.complete(report())
     provider.complete_lens("scope", PLAN)
@@ -132,7 +132,7 @@ def author_project(tmp_path: Path) -> tuple[WorkflowWorkspace, StructuredReviewP
 
 
 @pytest.fixture
-def setup_review(tmp_path: Path, author_project) -> tuple[WorkflowWorkspace, StructuredReviewProvider, Path]:
+def setup_review(tmp_path: Path, author_project) -> tuple[LocalProject, StructuredReviewProvider, Path]:
     world, provider = author_project
     (world.source / TOPIC).parent.mkdir(parents=True)
     (world.source / INDEX).write_text("# Behavior reference\n")
@@ -547,8 +547,10 @@ flavor="python-backend"
 paths=["invoices/api.md"]
 """)
     (world.source / "orders/api.md").touch()
+    (world.source / "invoices/api.md").touch()
+    if not legacy:
+        (world.source / "tutorial.md").touch()
     if legacy:
-        (world.source / "invoices/api.md").touch()
         (world.source / "cancellation.md").write_text("# Cancellation")
     inventory = world.run("agent", "prompt", "behaviors").stdout
     assert all(path in inventory for path in ["cancellation.md", "orders/api.md", "invoices/api.md"])
@@ -1016,7 +1018,11 @@ def test_only_behavior_review_scopes_existing_link_debt(setup_review) -> None:
     world, _, author = setup_review
     old = "[Old](missing.md)\n"
     (world.source / "README.md").write_text(old)
-    world.docs_baseline("origin/develop", "c" * 40, {"README.md": old, INDEX: old}, ["README.md", INDEX, TOPIC])
+    index = world.source / INDEX
+    current = index.read_bytes()
+    index.write_text(old)
+    world.commit_baseline("develop")
+    index.write_bytes(current)
     ready = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
     assert ready["state"] == "ready"
     assert not ready["reference_check"]["findings"][0]["blocking"]
@@ -1031,13 +1037,10 @@ def test_ready_depends_on_references_outside_reviewed_pages(setup_review) -> Non
     world, provider, author = setup_review
     source = world.source / "README.md"
     source.write_text("[Runbook](docs/run.md)\n")
-    commit = "c" * 40
-    world.docs_baseline(
-        "origin/develop",
-        commit,
-        {"README.md": source.read_text(), "docs/run.md": "# Recovery\n"},
-        ["README.md", INDEX, TOPIC, "docs/run.md"],
-    )
+    runbook = world.source / "docs/run.md"
+    runbook.write_text("# Recovery\n")
+    world.commit_baseline("develop")
+    runbook.unlink()
     provider.complete(report())
     reviewed = world.json(*REVIEW, "--base", "origin/develop", "--author-report", str(author))
     assert reviewed["state"] == "references_blocked"

@@ -37,13 +37,8 @@ def approval(w):
 @pytest.mark.parametrize(("held", "other"), [("general", "feasibility"), ("feasibility", "general")])
 def test_one_answer_cannot_authorize_the_gate(pair, held, other):
     w = pair
-    hold = w.provider.directory / f"hold-{held}"
-    replied = w.provider.directory / "replied"
-    os.mkfifo(hold)
-    os.mkfifo(replied)
     with (
-        hold.open("r+b", buffering=0) as release,
-        replied.open("r+b", buffering=0) as signal,
+        w.provider.hold_reply(held) as (await_reply, release),
         subprocess.Popen(
             ["agent-flow", *w.review],
             cwd=w.source,
@@ -54,13 +49,12 @@ def test_one_answer_cannot_authorize_the_gate(pair, held, other):
         ) as process,
     ):
         try:
-            assert select.select([signal], [], [], 15)[0]
-            assert signal.readline().strip() == other.encode()
+            await_reply(other)
             status = w.json("agent", "validate", "brief-review", "0001")
             assert status["record"]["readiness"] == "pending"
             w.run(*w.gate, f"test-{other}-session-1", ok=False)
         finally:
-            release.write(b"finish\n")
+            release()
         output, errors = process.communicate(timeout=20)
     assert process.returncode == 0, errors
     assert output.count("Review agent ID: ") == 1

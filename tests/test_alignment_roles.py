@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_stealth import Workspace
+from fakes import LocalProject as Workspace
 
 
 def configure_alignment_inputs(

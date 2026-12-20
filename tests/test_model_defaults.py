@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from test_stealth import Workspace
+from fakes import LocalProject as Workspace
 
 TASK_VARIABLES = (
     "AGENT_FLOW_CODEX_BRIEF_REVIEW",

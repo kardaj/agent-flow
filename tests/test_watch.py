@@ -402,8 +402,8 @@ def test_a_rerun_replaces_the_earlier_run_of_its_check_and_is_waited_for(world: 
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests", conclusion="failure")
     clock = FakeClock()
-    clock.at(1, lambda: world.github.check_run(REPO, H1, 2, "tests"))
-    clock.at(6, lambda: world.github.check_run(REPO, H1, 2, "tests", conclusion="success"))
+    clock.at(1, lambda: world.github.check_run(REPO, H1, 2, "tests", replaces=1))
+    clock.at(6, lambda: world.github.check_run(REPO, H1, 2, "tests", replaces=1, conclusion="success"))
 
     report = world.report(clock)
 
@@ -442,7 +442,7 @@ def test_merge_or_close_while_checks_are_pending_is_reported_immediately(
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests")
     clock = FakeClock()
-    clock.at(1, lambda: world.github.close_pull_request(7, merged=merged))
+    clock.at(1, lambda: world.github.close_pull_request(REPO, 7, merged=merged))
 
     report = world.report(clock)
 
@@ -456,7 +456,7 @@ def test_a_merge_after_a_clean_report_is_noticed_while_waiting_for_comments(worl
     world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
     world.report(FakeClock())
     clock = FakeClock(start="2026-01-01T02:00:00+00:00")
-    clock.at(5, lambda: world.github.close_pull_request(7, merged=True))
+    clock.at(5, lambda: world.github.close_pull_request(REPO, 7, merged=True))
 
     report = world.report(clock)
 
@@ -469,7 +469,7 @@ def test_a_comment_arriving_just_before_a_merge_is_carried_by_the_merge_summary(
     world.report(FakeClock())
     clock = FakeClock(start="2026-01-01T02:00:00+00:00")
     clock.at(1, lambda: world.github.comment(REPO, 7, "comment", "alice", clock.stamp(1), "One last nit."))
-    clock.at(2, lambda: world.github.close_pull_request(7, merged=True))
+    clock.at(2, lambda: world.github.close_pull_request(REPO, 7, merged=True))
 
     report = world.report(clock)
 
@@ -503,7 +503,7 @@ def test_a_fork_pull_request_against_the_parent_is_found_and_preferred_over_a_cl
     world.github.repository("me/project", parent=REPO)
     world.push("me/project", "feature", H1)
     world.github.open_pull_request("me/project", 3, "me:feature", head=H1, updated_at="2026-06-01T00:00:00Z")
-    world.github.close_pull_request(3, merged=False)
+    world.github.close_pull_request("me/project", 3, merged=False)
     url = world.github.open_pull_request(REPO, 9, "me:feature", head=H1)
     world.github.check_run(REPO, H1, 1, "upstream-ci", conclusion="success")
 
@@ -669,7 +669,7 @@ def test_a_default_branch_proposed_by_a_fork_behaves_as_a_pull_request_branch(
     world.github.comment(REPO, 9, "comment", "alice", FakeClock().stamp(0), "Thanks.")
 
     first = world.report(FakeClock())
-    world.github.close_pull_request(9, merged=merged)
+    world.github.close_pull_request(REPO, 9, merged=merged)
     second = world.report(FakeClock(start="2026-01-01T01:00:00+00:00"))
 
     assert (first["status"], first["pull_request"]) == ("checks_finished", {"number": 9, "url": url, "state": "open"})
@@ -840,7 +840,7 @@ def test_a_switch_applies_the_first_head_rule_to_a_branch_without_a_previous_rep
 
 def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_session(world: WatchWorld) -> None:
     world.pushed_pull_request()
-    world.github.close_pull_request(7, merged=True)
+    world.github.close_pull_request(REPO, 7, merged=True)
 
     result = world.run("agent", "watch", CODEX_THREAD_ID="thread-1")
 
@@ -855,7 +855,7 @@ def test_installed_cli_reports_a_merge_and_queues_it_to_the_starting_codex_sessi
 def test_codex_wake_up_receives_personal_provider_environment_defaults(world: WatchWorld) -> None:
     """The fake fails only when the default from personal settings reaches the `codex queue` process."""
     world.pushed_pull_request()
-    world.github.close_pull_request(7, merged=True)
+    world.github.close_pull_request(REPO, 7, merged=True)
     settings = Path(world.world.env["AGENT_FLOW_USER_CONFIG"])
     settings.write_text('[adapters.codex.env]\nFAKE_CODEX_FAIL = "1"\n')
 
@@ -895,7 +895,7 @@ def test_installed_cli_applies_the_first_head_rule_on_the_default_branch(
 
 def test_codex_is_not_called_without_a_codex_session(world: WatchWorld) -> None:
     world.pushed_pull_request()
-    world.github.close_pull_request(7, merged=False)
+    world.github.close_pull_request(REPO, 7, merged=False)
 
     result = world.run("agent", "watch")
 
@@ -906,7 +906,7 @@ def test_codex_is_not_called_without_a_codex_session(world: WatchWorld) -> None:
 @pytest.mark.parametrize("failure", ["failing", "missing", "unlaunchable"])
 def test_a_failed_codex_wake_up_is_reported_without_losing_the_summary(world: WatchWorld, failure: str) -> None:
     world.pushed_pull_request()
-    world.github.close_pull_request(7, merged=True)
+    world.github.close_pull_request(REPO, 7, merged=True)
     environment = {"CODEX_THREAD_ID": "thread-1"}
     if failure == "failing":
         environment["FAKE_CODEX_FAIL"] = "1"
@@ -1076,7 +1076,7 @@ def test_stealth_watch_keeps_its_state_outside_the_source_checkout(tmp_path: Pat
     before = world.source_files()
 
     first = world.report(FakeClock())
-    world.github.close_pull_request(7, merged=True)
+    world.github.close_pull_request(REPO, 7, merged=True)
     second = world.report(FakeClock(start="2026-01-01T01:00:00+00:00"))
 
     assert (first["status"], second["status"], second["since"]) == ("checks_finished", "merged", first["finished_at"])
@@ -1220,7 +1220,7 @@ def test_pending_provider_states_wait_for_a_terminal_snapshot_and_two_quiet_minu
 def test_latest_details_can_be_complete_when_aggregate_counts_include_superseded_attempts(world: WatchWorld) -> None:
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests", conclusion="failure")
-    world.github.check_run(REPO, H1, 2, "tests", conclusion="success")
+    world.github.check_run(REPO, H1, 2, "tests", replaces=1, conclusion="success")
     world.github.aggregate(REPO, H1, runs={"FAILURE": 1, "SUCCESS": 1})
 
     report = world.report(FakeClock())
@@ -1238,7 +1238,7 @@ def test_an_unobservable_replacement_does_not_restart_aggregate_settling(world: 
     world.pushed_pull_request()
     world.github.check_run(REPO, H1, 1, "tests", conclusion="success")
     clock = FakeClock()
-    clock.at(1, lambda: world.github.check_run(REPO, H1, 2, "tests", conclusion="success"))
+    clock.at(1, lambda: world.github.check_run(REPO, H1, 2, "tests", replaces=1, conclusion="success"))
 
     report = world.report(clock)
 

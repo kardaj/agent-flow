@@ -5,6 +5,36 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
+
+
+def branch_head(remote, branch):
+    return subprocess.check_output(
+        ["git", "rev-parse", "--verify", f"refs/heads/{unquote(branch)}"], cwd=remote, text=True
+    ).strip()
+
+
+def create_request(repo, remote, args, number):
+    fields = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
+    if os.getenv("TEST_DENY_PR") == repo:
+        sys.exit("HTTP 403: Resource not accessible by personal access token")
+    branch = fields["head"]
+    return {
+        "number": number,
+        "html_url": f"https://github.com/{repo}/pull/{number}",
+        "state": "open",
+        "merged_at": None,
+        "head": {
+            "ref": branch,
+            "sha": os.getenv("TEST_PR_HEAD", branch_head(remote, branch)),
+            "repo": {"full_name": repo},
+        },
+        "base": {"ref": fields["base"]},
+        "updated_at": "2026-01-02T00:00:00Z",
+        "title": fields["title"],
+        "body": fields["body"],
+        "draft": fields.get("draft", "false") == "true",
+    }
 
 
 def main():
@@ -15,35 +45,17 @@ def main():
     requests = root / f"{repo}.prs"
     metadata = root / f"{repo}.json"
 
-    def head(branch):
-        return subprocess.check_output(["git", "rev-parse", f"refs/heads/{branch}"], cwd=remote, text=True).strip()
-
     if "/pulls?" in endpoint:
         if (root / "lookup-failure").exists():
             sys.exit(1)
         if requests.exists():
             print(requests.read_text(), end="")
     elif "/git/ref/heads/" in endpoint:
-        print(json.dumps({"object": {"sha": head(endpoint.split("/git/ref/heads/")[1])}}))
+        print(json.dumps({"object": {"sha": branch_head(remote, endpoint.split("/git/ref/heads/")[1])}}))
     elif endpoint == f"repos/{repo}/pulls" and "POST" in sys.argv:
-        fields = dict(sys.argv[i + 1].split("=", 1) for i, arg in enumerate(sys.argv) if arg == "-f")
         with (root / "attempts").open("a") as log:
             print(repo, file=log)
-        if os.getenv("TEST_DENY_PR") == repo:
-            sys.exit("HTTP 403: Resource not accessible by personal access token")
-        branch = fields["head"]
-        row = {
-            "number": 42,
-            "html_url": f"https://github.com/{repo}/pull/42",
-            "state": "open",
-            "merged_at": None,
-            "head": {"ref": branch, "sha": os.getenv("TEST_PR_HEAD", head(branch)), "repo": {"full_name": repo}},
-            "base": {"ref": fields["base"]},
-            "updated_at": "2026-01-02T00:00:00Z",
-            "title": fields["title"],
-            "body": fields["body"],
-            "draft": fields.get("draft", "false") == "true",
-        }
+        row = create_request(repo, remote, sys.argv, 42)
         requests.parent.mkdir(exist_ok=True)
         with requests.open("a") as stream:
             print(json.dumps(row), file=stream)

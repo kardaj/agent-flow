@@ -61,7 +61,7 @@ Dropping workspace or execution identity could hide the error while silently rev
 
 `documentation.review_context` already iterates members. Trace `references` into `doc_refs.validate_docs` and distinguish aggregate workspace paths from repository paths by their mode. Preserve the member paths from `overlays.member_paths`, layered resolution described in [storage modes](../../docs/storage-modes.md), and the member’s workflow-file exclusions. Keep the existing handling of inspection gaps.
 
-Use the installed CLI in temporary projects with the workspace helpers in `tests/test_workspaces.py` and `StructuredReviewProvider` at the provider boundary. Exercise real configuration resolution, evidence collection and verdict handling without live services.
+Exercise the installed CLI regression in `tests/test_workspaces.py` using temporary projects, shared workspace helpers from `tests/support_workspaces.py` and `StructuredReviewProvider` at the provider boundary. Exercise real configuration resolution, evidence collection and verdict handling without live services.
 
 ## Acceptance Criteria
 

@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 import tomlkit
-from fakes import StructuredReviewProvider, WorkflowWorkspace
+from fakes import LocalProject, StructuredReviewProvider
+from fakes import LocalProject as Workspace
 from prompt_checks import PromptProbe, objects
-from test_monorepo import monorepo
-from test_stealth import Workspace
+from support_architecture_review import SIZES, assessment, enforcement, standard
+from support_monorepo import monorepo
 
 from agent_flow.config import default_config, load_config
 from agent_flow.practice_review import ARCHITECTURE, validate_review_report
@@ -24,55 +25,6 @@ from agent_flow.review_schema import ReportViolations
 from agent_flow.workflow import render_prompt
 
 COMMANDS = [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")]
-SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17}
-
-
-def standard(flavor: str) -> dict[str, Any]:
-    return {"id": f"{flavor}-architecture", "version": {"web-app": 4, "typescript-backend": 3}.get(flavor, 2)}
-
-
-def enforcement(items: list[Any]) -> dict[str, Any]:
-    return {
-        "id": "E1",
-        "tool": "import-linter contract",
-        "rule": "Domain modules must not import adapters or frameworks.",
-        "checklist_items": items,
-        "targets": ["src/package/domain"],
-        "verification_path": "The default test command in CI.",
-    }
-
-
-def assessment(flavor: str = "python-lib", items: int | None = None) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "flavor": flavor,
-        "standard": standard(flavor),
-        "status": "satisfied",
-        "summary": "The domain is framework-free and adapters sit behind capability ports.",
-        "areas": [
-            {
-                "area": "domain",
-                "responsibilities": ["Entry values, policies and errors."],
-                "dependencies": ["Standard library only."],
-                "checklist": [
-                    {"item": str(number), "status": "satisfied", "evidence": f"src/domain: item {number} inspected."}
-                    for number in range(1, (items or SIZES[flavor]) + 1)
-                ],
-                "preserve": ["Domain errors stay transport-free."],
-                "limitations": [],
-            }
-        ],
-        "findings": [],
-        "documentation": [
-            {
-                "path": "ARCHITECTURE.md",
-                "purpose": "Record the layer map and boundary checks.",
-                "changes": ["Add the dependency rule.", "Register ARCHITECTURE.md under canonical_docs."],
-            }
-        ],
-        "enforcement": [enforcement(["1", "12"])],
-        "limitations": [],
-    }
 
 
 def gap(kind: str = "gap") -> dict[str, Any]:
@@ -576,7 +528,7 @@ def composite() -> dict[str, Any]:
     }
 
 
-def monorepo_provider(world: WorkflowWorkspace, tmp_path: Path, *reports: dict[str, Any]) -> StructuredReviewProvider:
+def monorepo_provider(world: LocalProject, tmp_path: Path, *reports: dict[str, Any]) -> StructuredReviewProvider:
     fake = StructuredReviewProvider(tmp_path / "review-provider")
     fake.complete(*reports)
     world.env["PATH"] = f"{fake.directory}{os.pathsep}{world.env['PATH']}"
@@ -896,7 +848,7 @@ def web_monorepo_report(item20: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("disable", ["setting", "flag"])
 def test_monorepo_web_components_apply_the_disabled_recommendation(tmp_path: Path, disable: str) -> None:
-    world = WorkflowWorkspace(tmp_path)
+    world = LocalProject(tmp_path)
     (world.source / "web").mkdir()
     world.run("init", "--mode", "embedded", "--no-agent")
     config = Path(world.json("agent", "paths")["config"])
