@@ -23,7 +23,7 @@ For context on workflow design, see the [product philosophy](docs/philosophy.md)
 
 ## Design Philosophy
 
-- The workflow supports embedded configuration at the repository root and stealth configuration in a personal work repository, selected by Git remote. Embedded files remain derivable from the committed `agent-flow.config`. Stealth must leave no workflow files or setup changes in the source checkout. Portable project and branch configuration and briefs belong in the external work repository. Checkout, local and execution overlays stay machine-local alongside checkout bindings and verification state.
+- The workflow supports embedded configuration at the repository root and stealth configuration in an external work home selected by Git remote. The personal home is the default fallback. Configured organization or repository routes can select a shared home for matching projects. See [storage modes](docs/storage-modes.md) for routing details. Embedded files remain derivable from the committed `agent-flow.config`. Stealth must leave no workflow files or setup changes in the source checkout. Portable project and branch configuration and briefs belong in the external work repository. Checkout, local and execution overlays stay machine-local alongside checkout bindings and verification state.
 
 ## Design Guidelines
 

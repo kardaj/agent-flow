@@ -21,6 +21,7 @@ from fakes import (
     MovingTrunk,
     StructuredReviewProvider,
     complete_workbook_entry,
+    install_operator_codex,
 )
 from prompt_checks import PromptProbe, configuration_sources, objects
 
@@ -488,53 +489,7 @@ def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_git_confi
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
-    codex = bin_dir / "codex"
-    codex.write_text(
-        """#!/bin/sh
-invocation="$*"
-if [ -n "$TEST_OWNER_ARGS" ]; then
-  printf '%s\\n' "$@" > "$TEST_OWNER_ARGS"
-  exit 0
-fi
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--output-last-message" ]; then
-    response="$2"
-    shift
-  fi
-  shift
-done
-cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
-case "$invocation" in
-    *workspace-write*)
-        echo "$invocation" >> "$TEST_OPERATOR_DIRECTORY/resolver-calls"
-        if [ -f "$TEST_OPERATOR_DIRECTORY/fail-resolution" ]; then exit 2; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-tracked" tracked; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-policy" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-policy" policy; fi
-        keep='[]'
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ] || [ -f "$TEST_OPERATOR_DIRECTORY/keep-tracked" ]; then keep='["tracked"]'; fi
-        echo '{"summary":"Combined both branches. Kept the documented policy.","delete":[],"keep":'"$keep"'}' > "$response"
-        exit 0 ;;
-esac
-if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
-  printf 'Error: test provider unavailable\n' >&2
-  exit 2
-fi
-if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
-  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
-fi
-if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
-  printf 'changed during generation\n' > tracked
-  git add tracked
-fi
-if [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
-  printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
-else
-  printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
-fi
-printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
-"""
-    )
-    codex.chmod(0o755)
+    install_operator_codex(bin_dir)
     gh = bin_dir / "gh"
     gh.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("publication_gh.py").read_text())
     gh.chmod(0o755)

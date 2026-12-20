@@ -70,6 +70,7 @@ class Reconciliation:
     head: str
     trunk_tip: str | None = None
     request: PullRequest | None = None
+    on_fetch_remote: bool = False
 
 
 def integration_tip(
@@ -151,7 +152,12 @@ def reconcile(
     checked = f"{remote}/{branch}" + (f" and {base_label}" if base_label else "")
     report(f"{repository.key} {branch}: checked {checked}.")
     return Reconciliation(
-        feature_changed or base_changed, head != (feature or base), head, None if request else base, request
+        feature_changed or base_changed,
+        head != (feature or base),
+        head,
+        None if request else base,
+        request,
+        head == feature,
     )
 
 
@@ -251,7 +257,9 @@ class Publication:
 
     def commit(self, name: str, target: CommitTarget) -> None:
         try:
-            subject = make_commit(target, self.writer, CodexSubjectGenerator(), activity_path=self.activity.path)
+            subject = make_commit(
+                target, self.writer, CodexSubjectGenerator(), activity_path=self.activity.path, report=self.report
+            )
         except (ValueError, RuntimeError, OSError):
             self.report(f"{name}: commit failed. Earlier commits remain local. Check the diagnostic and retry.")
             raise
@@ -328,19 +336,31 @@ class Publication:
     def publish(
         self, targets: dict[str, CommitTarget], results: dict[str, Reconciliation], *, can_push: bool, can_create: bool
     ) -> None:
+        from agent_flow.compliance import outstanding_destinations, publication
+
+        approvals = {
+            name: publication(t.checkout.root, t.checkout.branch, t.remote, self.report)
+            for name, t in targets.items()
+            if results[name].pending
+            or (
+                results[name].on_fetch_remote
+                and outstanding_destinations(t.checkout.root, t.checkout.branch, t.remote, results[name].head)
+            )
+        }
+        self.verify_approvals(approvals)
         remaining = results.copy()
         failures = []
         for name, target in targets.items():
             result = results[name]
             head = result.head
-            if not result.pending:
+            if name not in approvals:
                 self.report(f"{name}: up to date; nothing to publish.")
                 if self.agent_operation:
                     self.retry_pr(target, result, can_push=can_push, can_create=can_create)
                 continue
             self.require_publishable(target, head, can_push)
             try:
-                push_commit(target, self.writer)
+                push_commit(target, self.writer, approvals[name])
             except RemoteAdvanced:
                 self.report(f"{name}: remote advanced during push; checking the branch again.")
                 self.local_step(name, target, remaining)
@@ -366,6 +386,11 @@ class Publication:
                 self.follow_up_pr(target, result, can_create=can_create)
         if failures:
             raise RuntimeError("\n".join(failures))
+
+    @staticmethod
+    def verify_approvals(approvals: dict) -> None:
+        for approval in approvals.values():
+            approval.verify()
 
     def retry_pr(self, target: CommitTarget, result: Reconciliation, *, can_push: bool, can_create: bool) -> None:
         assert target.repository
@@ -447,6 +472,17 @@ class Publication:
             reason = "could not verify the published branch head"
             if self.github.branch_head(name, branch) != result.head:
                 raise ValueError(reason)
+            from agent_flow.compliance import Check
+
+            reason = "PR policy check failed. Resolve the finding and retry publication"
+            check = Check(root, "push", ("github.com/" + name.casefold(),), self.report)
+            check.message(title, body)
+            if check.matches:
+                reason = "Remote branch head changed or could not be verified after PR validation. Retry publication"
+                if self.github.branch_head(name, branch) != result.head:
+                    raise ValueError(reason)
+            reason = "PR policy check failed. Resolve the finding and retry publication"
+            check.verify()
             reason = "GitHub could not confirm PR creation. Check PR write permission and GitHub availability"
             self.create_or_recover_pr(name, branch, trunk, title, body, result.head)
         except (OSError, ValueError, RuntimeError):

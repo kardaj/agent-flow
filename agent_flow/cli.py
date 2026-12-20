@@ -106,8 +106,11 @@ def main() -> None:
         raise SystemExit(1) from exc
 
 
+_HOME_HELP = "Select the work home. With routes, select fallback storage for unmatched projects only."
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
-@click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
+@click.option("--home", type=click.Path(path_type=Path), help=_HOME_HELP)
 @click.option(
     "--config", "config_path", type=click.Path(path_type=Path), help="Explicit external repository configuration."
 )
@@ -225,10 +228,12 @@ def workspace_create(
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     catalog = require_catalog()
-    result = workspaces.create(work_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references, branch)
+    result = workspaces.create(
+        workspace_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references, branch
+    )
     _json(workspaces.creation_result(result, catalog))
 
 
@@ -241,10 +246,10 @@ def workspace_add(workspace_id: str, changed: tuple[str, ...], references: tuple
     from agent_flow import workspaces
     from agent_flow.adapters.git_write import SubprocessGitWriter
     from agent_flow.catalog import require_catalog
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     catalog = require_catalog()
-    result = workspaces.add(work_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references)
+    result = workspaces.add(workspace_home(), catalog, SubprocessGitWriter(), workspace_id, changed, references)
     _json(workspaces.creation_result(result, catalog))
 
 
@@ -255,10 +260,10 @@ def workspace_list(all_records: bool, json_output: bool) -> None:
     """List local workspace clones and their deletion status."""
     from agent_flow import workspaces
     from agent_flow.catalog import require_catalog
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     require_catalog()
-    report = workspaces.list_workspaces(work_home(), workspaces.WorkspaceFiles(), all_records=all_records)
+    report = workspaces.list_workspaces(workspace_home(), workspaces.WorkspaceFiles(), all_records=all_records)
     _print_workspaces(report, json_output=json_output)
 
 
@@ -269,10 +274,10 @@ def workspace_delete(workspace_id: str, force: bool) -> None:
     """Remove local clones and bindings while retaining portable work records."""
     from agent_flow import workspaces
     from agent_flow.catalog import require_catalog
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     require_catalog()
-    _json(workspaces.delete(work_home(), workspaces.WorkspaceFiles(), workspace_id, force=force))
+    _json(workspaces.delete(workspace_home(), workspaces.WorkspaceFiles(), workspace_id, force=force))
 
 
 @workspace_commands.command("gc")
@@ -282,10 +287,10 @@ def workspace_gc(apply: bool, json_output: bool) -> None:
     """Report which finished workspaces can be safely removed."""
     from agent_flow import workspaces
     from agent_flow.catalog import require_catalog
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     report = workspaces.collect(
-        work_home(), require_catalog(), _adapters().github, workspaces.WorkspaceFiles(), apply=apply
+        workspace_home(), require_catalog(), _adapters().github, workspaces.WorkspaceFiles(), apply=apply
     )
     _print_workspaces(report, json_output=json_output)
 
@@ -312,6 +317,28 @@ def _print_workspaces(report: dict, *, json_output: bool) -> None:
 
 agent_workspace_commands.add_command(workspace_create)
 agent_workspace_commands.add_command(workspace_add)
+
+
+@cli.group("policy")
+def policy_commands() -> None:
+    """Inspect opt-in compliance rules or check a proposed change."""
+
+
+@policy_commands.command("explain")
+def policy_explain() -> None:
+    """Explain source and push destination policies without running reviewers."""
+    from agent_flow.compliance import explain
+
+    explain(Path.cwd())
+
+
+@policy_commands.command("check")
+def policy_check() -> None:
+    """Check proposed changes in the checkout or writable workspace members."""
+    from agent_flow.compliance import review
+
+    review(Path.cwd())
+    click.echo("Policy check completed.")
 
 
 @cli.command("commit")
@@ -361,13 +388,13 @@ def _operator_publication(*, publish: bool, force: bool) -> None:
 
 def _commit_changes(*, force: bool, publish: bool) -> None:
     from agent_flow.catalog import load_catalog, require_catalog
-    from agent_flow.storage import OPTIONS, work_home
+    from agent_flow.storage import OPTIONS, workspace_home
     from agent_flow.workspace_records import select_workspace
     from agent_flow.workspaces import locked_workspace
 
     catalog = load_catalog()
     if workspace := select_workspace(Path.cwd(), OPTIONS.get().workspace):
-        with locked_workspace(workspace.id, work_home()) as current:
+        with locked_workspace(workspace.id, workspace_home()) as current:
             _commit_workspace(current, catalog or require_catalog(), force=force, publish=publish)
     else:
         _commit_checkout(Path.cwd(), catalog, force=force, publish=publish)
@@ -961,7 +988,7 @@ agent-flow agent finish 0042-guard-agent-finish-and-recover-merged-briefs
 
 
 @cli.group(epilog=_AGENT_FINISH_HELP)
-@click.option("--home", type=click.Path(path_type=Path), help="Personal work repository.")
+@click.option("--home", type=click.Path(path_type=Path), help=_HOME_HELP)
 @click.option("--config", "config_path", type=click.Path(path_type=Path), help="Explicit external configuration.")
 @click.option("--mode", type=click.Choice(["embedded", "stealth"]), default=None)
 @click.option("--execution", default=None, help="Select an execution owned by this checkout.")
@@ -1096,7 +1123,7 @@ def agent_discover() -> None:
     """Read-only discovery for user-invoked agent-flow skills."""
     from agent_flow.adapters.git import SubprocessGitAdapter
     from agent_flow.catalog import load_catalog
-    from agent_flow.storage import agent_command, explain, work_home
+    from agent_flow.storage import agent_command, explain, workspace_home
     from agent_flow.workspace_records import workspace_records
 
     config = _config()
@@ -1109,7 +1136,7 @@ def agent_discover() -> None:
         extra["catalog"] = {"path": str(catalog.path), "repositories": list(catalog.repositories)}
         extra["workspaces"] = [
             {"id": workspace.id, "has_clones": bool(workspace.directory and workspace.directory.is_dir())}
-            for workspace in workspace_records(work_home())
+            for workspace in workspace_records(workspace_home())
         ]
         if repository:
             extra["repository"] = {
@@ -2205,7 +2232,9 @@ def _workspace_transcript(
         raise OSError(f"review output log failed: {error}") from error
 
 
-def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, resolved_target: Path | None) -> bool:
+def _review_documents(
+    config: ProjectConfig, invocation: AgentCliInvocation, resolved_target: Path | None, approve: Callable[[], None]
+) -> bool:
     from agent_flow import completion_review
     from agent_flow.documentation import review_context
     from agent_flow.storage import check_write_paths, write_json
@@ -2234,6 +2263,7 @@ def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, res
                 _adapters().structured_review,
                 _workspace_transcript,
                 attempt=completion_review.begin(config) if managed and config.paths.execution_id else None,
+                approve=approve,
             )
         )
         return True
@@ -2246,7 +2276,7 @@ def _review_documents(config: ProjectConfig, invocation: AgentCliInvocation, res
         check_write_paths(config.paths, receipt)
         write_json(receipt, {"required": bool(evidence)})
     if evidence or attempt:
-        _combined_review(config, invocation, resolved_target, evidence, receipt, attempt)
+        _combined_review(config, invocation, resolved_target, evidence, receipt, attempt, approve)
         return True
     return False
 
@@ -2299,6 +2329,7 @@ def _combined_review(
     evidence: dict[str, Any],
     receipt: Path,
     attempt: str | None,
+    approve: Callable[[], None],
 ) -> None:
     from tempfile import TemporaryDirectory
 
@@ -2320,6 +2351,7 @@ def _combined_review(
 
     if not evidence:
         primary, meta = run_pass(invocation)
+        approve()
         reviewer = meta.get("session_id")
         if primary["readiness"] == "ready" and attempt:
             completion_review.complete(config, attempt, inputs, primary, reviewer or "", None)
@@ -2354,6 +2386,7 @@ def _combined_review(
                     if log.exists():
                         with invocation.output_path.open("ab") as stream:
                             stream.write(log.read_bytes())
+    approve()
     if before != snapshot():
         raise ValueError("Stale snapshot. Retry implementation and documentation review.")
     assessment = _documentation_assessment(config, evidence, assessment)
@@ -2515,14 +2548,26 @@ def _launch_gate_review(
 
 
 def _launch_implementation(config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None) -> None:
-    if _review_documents(config, invocation, target):
-        return
-    result = _adapters().agent_cli.launch(invocation)
-    if result.returncode:
-        click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
-        raise click.exceptions.Exit(result.returncode)
-    if result.log_error is not None:
-        raise click.ClickException(f"review output log failed: {result.log_error}")
+    from agent_flow.compliance import review_checks
+
+    documents = _review_documents_for_policy(config, target)
+    with review_checks(config.paths.root, documents=documents) as (cancellation, before_launch, approve, view):
+        invocation = replace(invocation, cancellation=cancellation, before_launch=before_launch, review_view=view)
+        if _review_documents(config, invocation, target, approve):
+            return
+        approve()
+        result = _adapters().agent_cli.launch(invocation)
+        if result.returncode:
+            click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
+            raise click.exceptions.Exit(result.returncode)
+        if result.log_error is not None:
+            raise click.ClickException(f"review output log failed: {result.log_error}")
+
+
+def _review_documents_for_policy(config: ProjectConfig, target: Path | None) -> tuple[Path, ...]:
+    current = config.paths.current
+    objective = (config.paths.root / target).resolve() if target else current / "CHANGE.md"
+    return objective, current / "WORKBOOK.md"
 
 
 def _workspace_review_inputs(config: ProjectConfig) -> list[Path]:
@@ -2614,7 +2659,15 @@ def agent_gate_mark_clean(gate_name: str, target: Path, review_agent_id: str, re
     config = _config()
     coordinated = config.workspace and gate_name == GateName.IMPLEMENTATION_REVIEW.value
     with workflow_lock(config, "review", _adapters().acquire_lock) if coordinated else nullcontext():
-        _json({"record": str(mark_gate_clean(config, gate_name, target, review_agent_id, readiness))})
+        verify = None
+        if gate_name == GateName.IMPLEMENTATION_REVIEW.value:
+            from agent_flow.compliance import review
+
+            verify = review(config.paths.root, documents=_review_documents_for_policy(config, target))
+        record = mark_gate_clean(
+            config, gate_name, target, review_agent_id, readiness, before_write=verify or (lambda: None)
+        )
+        _json({"record": str(record)})
 
 
 @agent_gate.command("invalidate")

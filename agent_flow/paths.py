@@ -16,13 +16,13 @@ def discover_root(start: Path | None = None) -> Path:
     """
 
     from agent_flow.adapters.git import SubprocessGitAdapter
-    from agent_flow.storage import work_home
+    from agent_flow.storage import workspace_home
 
     current = (start or Path.cwd()).resolve()
     boundary = None
     nearest = None
     for path in (current, *current.parents):
-        if path.name == "clones" and path.parent.parent == work_home() / "workspaces":
+        if path.name == "clones" and path.parent.parent == workspace_home() / "workspaces":
             boundary = path
             break
         if (path / CONFIG_NAME).exists():

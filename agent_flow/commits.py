@@ -11,6 +11,7 @@ from agent_flow.adapters.commit_subject import SubjectGenerator
 from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter, github_repository
 from agent_flow.adapters.git_write import GitWriter
 from agent_flow.catalog import Catalog, Repository
+from agent_flow.compliance import Check, Inputs, PushChecks, diagnostic, publication
 from agent_flow.storage import normalize_remote
 from agent_flow.workspace_records import Workspace
 from agent_flow.workspaces import require_member_checkout
@@ -70,13 +71,13 @@ def preflight(
         raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
     if not publish:
         return CommitTarget(checkout, None)
-    remote = _publish_remote(checkout, repository)
+    remote = publish_remote(checkout, repository)
     target = CommitTarget(checkout, remote, repository, verify_remote_identity=agent_operation)
     verify_push_destination(target)
     return target
 
 
-def _publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
+def publish_remote(checkout: CheckoutInfo, repository: Repository) -> str:
     branch = checkout.branch
     name = repository.key
     git = SubprocessGitAdapter(checkout.root)
@@ -98,19 +99,24 @@ def verify_push_destination(target: CommitTarget) -> None:
         assert target.remote is not None
         git = SubprocessGitAdapter(target.checkout.root)
         urls = git.push_urls(target.remote)
-        if not urls or any(normalize_remote(url) != f"github.com/{repository.key}" for url in urls):
+        if not urls or any(
+            normalize_remote(url).casefold() != f"github.com/{repository.key.casefold()}" for url in urls
+        ):
             raise ValueError(
                 f"{repository.key}: push destination for {target.remote!r} must match the catalog repository"
             )
-        if github_repository(git.fetch_url(target.remote)) != repository.key:
+        if (github_repository(git.fetch_url(target.remote)) or "").casefold() != repository.key.casefold():
             raise ValueError(
                 f"{repository.key}: fetch destination for {target.remote!r} must match the catalog repository"
             )
 
 
-def push_commit(target: CommitTarget, writer: GitWriter) -> None:
+def push_commit(target: CommitTarget, writer: GitWriter, approval: PushChecks | None = None) -> None:
+    checkout = target.checkout
+    checks = approval or publication(checkout.root, checkout.branch, target.remote)
     verify_push_destination(target)
-    writer.push(target.checkout.root, target.checkout.branch, target.remote)
+    checks.verify()
+    writer.push(checkout.root, checkout.branch, checks.remote or target.remote, checks.guard)
 
 
 def make_commit(
@@ -120,6 +126,7 @@ def make_commit(
     *,
     report_subject: Callable[[str], None] | None = None,
     activity_path: Path | None = None,
+    report: Callable[[str], None] = diagnostic,
 ) -> str | None:
     root = target.checkout.root
     git = SubprocessGitAdapter(root)
@@ -132,13 +139,29 @@ def make_commit(
         diff = git.staged_diff("--binary")
     if not diff:
         return None
-    subject = generator.generate(root, _change_data(git, diff))
+    check = Check(root, "commit", report=report)
+    check.prepare(Inputs(root).staged)
+    if check.matches:
+        check.verify()
+        # A patch can include removed secrets and context outside the checked snapshot.
+        data = check.subject_data()
+    else:
+        data = _change_data(git, diff)
+
+    def generate() -> str:
+        return generator.generate(
+            root, data, before_launch=check.verify, cancellation=check.cancellation if check.matches else None
+        )
+
+    subject = check.alongside(generate)
+    check.message(subject)
     if diff != git.staged_diff("--binary"):
         raise ValueError(f"{root}: staged changes changed during subject generation")
     if original_head != git.ref("HEAD") or git.current_branch() != target.checkout.branch:
         raise ValueError(f"{root}: HEAD changed during subject generation")
     if report_subject is not None:
         report_subject(subject)
+    check.verify()
     writer.commit(root, subject)
     return subject
 

@@ -2,10 +2,10 @@
 id: 0046-fix-stealth-member-validation-in-workspace-reviews
 sequence: 46
 slug: fix-stealth-member-validation-in-workspace-reviews
-status: todo
+status: done
 created_at: 2026-12-17T11:38:36+01:00
 started_at: 2026-12-17T11:47:05+01:00
-finished_at:
+finished_at: 2026-12-18T12:06:14+01:00
 branch: workspace-stealth-bugfix
 project_flavor: python-lib
 contact_surfaces:

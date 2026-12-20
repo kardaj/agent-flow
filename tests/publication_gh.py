@@ -9,6 +9,22 @@ from pathlib import Path
 
 def main():
     root = Path(os.environ["TEST_OPERATOR_DIRECTORY"])
+    if sys.argv[1:3] == ["repo", "view"]:
+        path = root / "visibility"
+        current, *remaining = path.read_text().splitlines()
+        if remaining:
+            path.write_text("\n".join(remaining))
+        print(json.dumps({"visibility": current}))
+        return
+    publication(root)
+
+
+def edit_policy_after_validation(root):
+    if (root / "edit-after-pr-check").exists() and "- Update first" in (root / "policy-prompt").read_text():
+        (root / "primary/instructions.md").write_text("changed after PR validation")
+
+
+def publication(root):
     repo = os.environ["GH_REPO"]
     remote = root / (repo.split("/")[1] + ".git")
     endpoint = sys.argv[-1]
@@ -16,6 +32,7 @@ def main():
     metadata = root / f"{repo}.json"
 
     def head(branch):
+        edit_policy_after_validation(root)
         return subprocess.check_output(["git", "rev-parse", f"refs/heads/{branch}"], cwd=remote, text=True).strip()
 
     if "/pulls?" in endpoint:
