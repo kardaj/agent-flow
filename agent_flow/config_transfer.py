@@ -17,7 +17,6 @@ from agent_flow.storage import (
     read_json,
     registered_config,
     state_home,
-    work_home,
     write_bytes_atomic,
     write_json,
 )
@@ -69,7 +68,9 @@ def transfer_config(action: str, *, force: bool) -> Path:
             target = portable
         existing = target.read_bytes() if target.exists() else None
         checkout_id = digest(str(checkout.root) + "\0" + str(checkout.git_dir))
-        baseline = state_home() / digest(str(work_home())) / directory.name / "config-sync" / f"{checkout_id}.json"
+        baseline = (
+            state_home() / digest(str(directory.parent.parent)) / directory.name / "config-sync" / f"{checkout_id}.json"
+        )
         outside_checkout(checkout.root, baseline)
         if existing != content:
             if existing is not None and not force:

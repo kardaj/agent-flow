@@ -50,14 +50,16 @@ class Saved:
 
     @classmethod
     def load(cls, repo: Repository) -> Saved:
-        home = work_home()
+        from agent_flow.storage import project_home, project_key
+
+        home = project_home({"origin": repo.url}, work_home())
         match = match_project(home, {"origin": repo.url})
-        directory = match[0] if match else home / "projects" / digest(normalize_remote(repo.url))
+        directory = match[0] if match else home / "projects" / digest(project_key(normalize_remote(repo.url)))
         target = registered_config(directory)
         return cls(directory, target, read(directory / "project.json"), read(target))
 
     def paths(self, snapshot: Snapshot) -> ProjectPaths:
-        home = work_home()
+        home = self.directory.parent.parent
         return replace(
             ProjectPaths.from_root(snapshot.root),
             mode="stealth",
@@ -95,7 +97,13 @@ class Candidate:
                     row["status"] = "unchanged"
                     return
                 if self.saved.content is not None:
-                    backup = work_home() / "configure-backups" / identifier / directory.name / "agent-flow.config"
+                    backup = (
+                        directory.parent.parent
+                        / "configure-backups"
+                        / identifier
+                        / directory.name
+                        / "agent-flow.config"
+                    )
                     if read(backup) is not None:
                         raise ValueError("Backup already exists.")
                     write_bytes_atomic(backup, self.saved.content)

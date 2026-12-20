@@ -795,6 +795,7 @@ def installed_prompts(tmp_path: Path, storage: str, flavor: str, *modes: str) ->
 @pytest.mark.parametrize("storage", ["embedded", "stealth"])
 def test_configure_prompt_explains_catalog_home_selection(tmp_path: Path, storage: str) -> None:
     _, (prompt,) = installed_prompts(tmp_path, storage, "python-lib", "configure")
+    assert "With routes, --home changes fallback storage only and the configured catalogs remain combined" in prompt
     assert (
         "Use --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts."
         in prompt
@@ -1047,7 +1048,10 @@ def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) ->
     commands = {tuple(match.split()) for match in re.findall(r"`agent-flow((?: [a-z][a-z-]*)+)", text)}
 
     assert ("agent", "gate", "mark-clean") in commands
-    handed_to_user = {("config", "import"), ("config", "apply")}
+    handoff = "Tell the user why and explain that they can use `agent-flow commit-and-publish`"
+    assert handoff in text
+    assert text.count("`agent-flow commit-and-publish") == text.count(handoff)
+    handed_to_user = {("config", "import"), ("config", "apply"), ("commit-and-publish",)}
     assert ("agent", "finish") in commands
     for command in sorted(commands):
         assert command[0] == "agent" or command in handed_to_user, f"operator command in prompt: {' '.join(command)}"

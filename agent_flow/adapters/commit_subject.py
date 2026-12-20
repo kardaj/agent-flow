@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Protocol
 
+from agent_flow.adapters.agent_cli import ReviewCancellation
 from agent_flow.defaults import COMMIT_SUBJECT
 from agent_flow.user_settings import provider_environment
 
@@ -30,7 +32,9 @@ SCHEMA = {
 
 
 class SubjectGenerator(Protocol):
-    def generate(self, root: Path, change: str) -> str: ...
+    def generate(
+        self, root: Path, change: str, *, before_launch: Callable[[], None], cancellation: ReviewCancellation | None
+    ) -> str: ...
 
 
 def subject_args(schema: Path, response: Path) -> list[str]:
@@ -53,7 +57,9 @@ def subject_args(schema: Path, response: Path) -> list[str]:
 
 
 class CodexSubjectGenerator:
-    def generate(self, root: Path, change: str) -> str:
+    def generate(
+        self, root: Path, change: str, *, before_launch: Callable[[], None], cancellation: ReviewCancellation | None
+    ) -> str:
         prompt = HEADER + change
         environment = provider_environment("codex")
         with TemporaryDirectory(prefix="agent-flow-commit-") as directory:
@@ -61,8 +67,19 @@ class CodexSubjectGenerator:
             response = Path(directory) / "response.json"
             schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
             command = ["codex", *subject_args(schema, response)]
+            if cancellation is not None:
+                # The checked staged payload is the only project input in this directory.
+                command.insert(2, "--skip-git-repo-check")
             for attempt in range(4):
                 response.unlink(missing_ok=True)
+                before_launch()
+                if cancellation is not None:
+                    from agent_flow.adapters.policy_checks import run_provider
+
+                    run_provider(command, Path(directory), prompt, cancellation)
+                    if subject := _read_subject(response):
+                        return subject
+                    continue
                 result = subprocess.run(
                     command,
                     cwd=root,

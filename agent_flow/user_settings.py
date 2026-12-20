@@ -23,7 +23,7 @@ def load_user_settings() -> TOMLDocument:
         raise ValueError(f"cannot read user settings {path}: {exc}") from exc
     if "work_home" in settings:
         value = settings["work_home"]
-        if not isinstance(value, str) or not Path(value).is_absolute():
+        if not isinstance(value, str) or not Path(value).expanduser().is_absolute():
             raise ValueError(f"invalid work_home in {path}")
     adapters = settings.get("adapters", {})
     if not isinstance(adapters, dict):

@@ -193,6 +193,7 @@ class SubprocessStructuredReviewAdapter:
 
     def _run(self, invocation: AgentCliInvocation, sink: _Transcript, env: dict[str, str]) -> StructuredReviewResult:
         events = ReviewEvents(invocation.adapter)
+        invocation = invocation.prepared()
         try:
             with (
                 subprocess.Popen(

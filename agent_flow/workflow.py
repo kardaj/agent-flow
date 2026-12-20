@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1003,7 +1003,13 @@ def _active_brief_hash(config: ProjectConfig) -> str | None:
 
 
 def mark_gate_clean(
-    config: ProjectConfig, gate_name: str, target: Path, review_agent_id: str, readiness: str = "ready"
+    config: ProjectConfig,
+    gate_name: str,
+    target: Path,
+    review_agent_id: str,
+    readiness: str = "ready",
+    *,
+    before_write: Callable[[], None] = lambda: None,
 ) -> Path:
     """Record a clean quality gate for a target file."""
 
@@ -1054,6 +1060,7 @@ def mark_gate_clean(
         record["workspace_files"] = files
         record["active_brief_hash"] = active_brief_hash
     path.parent.mkdir(parents=True, exist_ok=True)
+    before_write()
     write_gate_record(path, record, stealth=config.paths.external)
     return path
 

@@ -111,8 +111,7 @@ def checked(root: Path, data: dict, sources: dict[Key, str] | None = None) -> Pr
 
 def member_paths(workspace: ProjectPaths, checkout: CheckoutInfo, match: tuple[Path, dict, str]) -> ProjectPaths:
     directory, record, remote = match
-    home = workspace.work_home
-    assert home
+    home = directory.parent.parent
     return replace(
         ProjectPaths.from_root(checkout.root),
         mode="stealth",

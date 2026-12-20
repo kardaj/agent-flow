@@ -915,9 +915,19 @@ def test_judgement_scope_and_history(managed):
     assert "distinguish observations from assumptions" in principles
     assert "Prefer the simplest solution that satisfies the whole objective" in principles
     assert "Favor reversible choices under uncertainty" in principles
+    principle = "Minimize elapsed time to safe completion"
+    assert principle in principles and principle not in owner
+    assert "Keep private policy instructions and sensitive match details out of workbooks" in owner
+    assert "Advisory findings and incomplete advisory checks produce visible warnings" in owner
+    assert "Do not remove matched source content solely because of an advisory result" in owner
+    assert "use `agent-flow commit-and-publish` to retain configured compliance checks" in owner
+    assert "tell the operator to include `--force`. This overrides branch protection only" in owner
+    assert "Direct Git pushes bypass those checks" in owner
+    assert "Check which actions already succeeded before retrying a partial publication" in owner
     for mode in ("clarify", "review-brief", "review"):
         prompt = w.run("agent", "prompt", mode).stdout
         assert "prompt judgement" not in prompt and "# Engineering Principles" not in prompt
+        assert principle not in prompt
     assert "# Engineering Principles" not in owner
     ad_hoc = w.run("agent", "implement", "Explain the API").stdout
     assert "Mode: ad hoc implementation" in ad_hoc

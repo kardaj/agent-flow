@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agent_flow.adapters import CODEX_REVIEW_OWNED_CONFIG_KEYS, CODEX_REVIEW_OWNED_FLAGS
-from agent_flow.adapters.agent_cli import reject_review_arguments, resolve_executable
+from agent_flow.adapters.agent_cli import ReviewCancellation, reject_review_arguments, resolve_executable
 from agent_flow.adapters.git import SubprocessGitAdapter, _run_git
 from agent_flow.defaults import SOL
 from agent_flow.models import ProviderSettings
@@ -83,6 +83,8 @@ def resolve(
     conflicts: set[str],
     command_root: Path,
     settings: ProviderSettings,
+    verify_inputs: Callable[[], None],
+    cancellation: ReviewCancellation,
 ) -> str:
     executable = resolve_executable(settings.command, command_root)
     if executable is None:
@@ -113,32 +115,43 @@ def resolve(
                 }
             )
         )
-        result = subprocess.run(
-            [
-                executable,
-                "exec",
-                *settings.args,
-                "--ephemeral",
-                "--sandbox",
-                "workspace-write",
-                "--model",
-                SOL.model,
-                "-c",
-                'model_reasoning_effort="medium"',
-                "--output-schema",
-                str(schema),
-                "--output-last-message",
-                str(response),
-                "-",
-            ],
-            cwd=root,
-            env=provider_environment("codex"),
-            input=prompt,
-            text=True,
-            capture_output=True,
-        )
-        if result.returncode or not response.is_file():
-            raise RuntimeError(f"Codex could not complete reconciliation of {label} (exit {result.returncode})")
+        environment = provider_environment("codex")
+        verify_inputs()
+        with (
+            subprocess.Popen(
+                [
+                    executable,
+                    "exec",
+                    *settings.args,
+                    "--ephemeral",
+                    "--sandbox",
+                    "workspace-write",
+                    "--model",
+                    SOL.model,
+                    "-c",
+                    'model_reasoning_effort="medium"',
+                    "--output-schema",
+                    str(schema),
+                    "--output-last-message",
+                    str(response),
+                    "-",
+                ],
+                cwd=root,
+                env=environment,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ) as process,
+            cancellation.track(process.kill),
+        ):
+            try:
+                process.communicate(prompt)
+            except BaseException:
+                process.kill()
+                raise
+        if process.returncode or not response.is_file():
+            raise RuntimeError(f"Codex could not complete reconciliation of {label} (exit {process.returncode})")
         return resolution_summary(response, conflicts, root)
 
 
@@ -177,15 +190,43 @@ def integrate(
             conflicts = {entry.split("\t", 1)[1] for entry in entries.split("\0") if entry}
             if merge.returncode and not conflicts:
                 raise RuntimeError(f"Merge of {label} failed: {merge.stderr.strip() or merge.stdout.strip()}")
+            from agent_flow.compliance import Check, Inputs
+
             summary = ""
             if feature or conflicts:
-                try:
-                    summary = resolve(work, original, incoming, label, objective, conflicts, root, provider)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    paths = ", ".join(sorted(conflicts)) or "divergent histories"
-                    raise ResolutionFailed(f"{label}: resolver failed ({paths})") from exc
+                before = Check(root, "commit")
+                inputs = Inputs(work)
+                before.prepare(lambda: inputs.resolver_context(objective, label) + inputs.conflict())
+                before.verify()
+
+                def resolve_pending() -> str:
+                    try:
+                        return resolve(
+                            work,
+                            original,
+                            incoming,
+                            label,
+                            objective,
+                            conflicts,
+                            root,
+                            provider,
+                            before.verify,
+                            before.cancellation,
+                        )
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        paths = ", ".join(sorted(conflicts)) or "divergent histories"
+                        raise ResolutionFailed(f"{label}: resolver failed ({paths})") from exc
+
+                summary = before.alongside(resolve_pending)
+                # The resolver intentionally edits working files. Recheck policy and branch
+                # now, then validate the exact staged resolution below.
+                before.verify_context()
                 git(work, "add", "-A")
                 git(work, "-c", "core.whitespace=-trailing-space,-space-before-tab", "diff", "--cached", "--check")
+            check = Check(root, "commit")
+            check.prepare(Inputs(work).staged)
+            check.message(f"Merge {label} into {branch}", summary)
+            check.verify()
             git(work, "commit", "-m", f"Merge {label} into {branch}", *(["-m", summary] if summary else []))
             merged = git(work, "rev-parse", "HEAD")
             if git(work, "show", "-s", "--format=%P", merged) != f"{original} {incoming}":

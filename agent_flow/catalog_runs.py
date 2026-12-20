@@ -138,7 +138,11 @@ class Selection:
         persist = report["operation"] == "configure" and not report["dry_run"]
         # Serialize just selection and the first checkpoint, never the workers.
         catalog = require_catalog().repositories
-        check_home(work_home(), catalog)
+        from agent_flow.storage import Homes
+
+        homes = Homes.load()
+        for home in dict.fromkeys([work_home(), *homes.configured()] if homes.routes else [work_home()]):
+            check_home(home, catalog)
         if persist:
             state = state_home()
             check_home(state, catalog)
@@ -177,22 +181,36 @@ def _remote_identity(remote: str) -> str | None:
         return None
 
 
-def check_home(home: Path, catalog: dict[str, Repository]) -> None:
-    """A work repository may be a checkout itself, but never a catalog source."""
+def check_home(home: Path, catalog: dict[str, Repository], *, compliance: bool = False) -> None:
+    """Allow a work repository, but reject enclosing managed source checkouts."""
+    from agent_flow.storage import Homes, project_records
+
+    home = home.resolve()
+    homes = Homes.load()
     existing = next(p for p in (home, *home.parents) if p.exists())
-    catalog_keys = {"github.com/" + name.casefold() for name in catalog}
+    managed = {"github.com/" + name.casefold() for name in catalog}
+    check_projects = compliance or bool(homes.routes)
+    if check_projects:
+        managed.update(
+            remote.casefold()
+            for store in homes.configured()
+            for _, record in project_records(store)
+            for remote in record["remotes"]
+        )
     # A nested repository hides its enclosing checkout from Git discovery.
     while True:
         git = SubprocessGitAdapter(existing)
         checkout = git.checkout_info()
         if checkout is None:
             return
-        if any(
-            _remote_identity(remote) in catalog_keys
+        if (check_projects and (checkout.root / "agent-flow.config").is_file()) or any(
+            _remote_identity(remote) in managed
             for name, url in checkout.remotes.items()
             for remote in (git.remote_url(name) or url, url)
         ):
-            raise ValueError("Keep the work home and machine-local state outside the catalog source checkout.")
+            raise ValueError(
+                f"Keep the work home and machine-local state outside the managed source checkout: {checkout.root}"
+            )
         if checkout.root.parent == checkout.root:
             return
         existing = checkout.root.parent

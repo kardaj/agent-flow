@@ -9,7 +9,7 @@ import sys
 import threading
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, BinaryIO, Protocol
 
@@ -45,6 +45,17 @@ class ReviewCancellation:
 
 
 @dataclass(frozen=True)
+class ReviewView:
+    checkout: Path
+    redirects: tuple[tuple[Path, Path], ...]
+
+    def redirect(self, text: str) -> str:
+        for original, frozen in self.redirects:
+            text = text.replace(str(original), str(frozen))
+        return text
+
+
+@dataclass(frozen=True)
 class AgentCliInvocation:
     """Invocation for an external agent CLI."""
 
@@ -59,6 +70,22 @@ class AgentCliInvocation:
     on_output: Callable[[bytes], None] | None = None
     timeout_seconds: float | None = None
     cancellation: ReviewCancellation | None = None
+    before_launch: Callable[[], None] | None = None
+    review_view: ReviewView | None = None
+
+    def prepared(self) -> AgentCliInvocation:
+        if self.before_launch:
+            self.before_launch()
+        if self.review_view is None or self.cwd is None:
+            return self
+        view = self.review_view
+        return replace(
+            self,
+            command=resolve_executable(self.command, self.cwd) or self.command,
+            cwd=view.checkout,
+            prompt=view.redirect(self.prompt),
+            args=[view.redirect(arg) for arg in self.args],
+        )
 
     def command_line(self) -> list[str]:
         """Build the command line shared by real adapters and fakes."""
@@ -122,6 +149,7 @@ class SubprocessAgentCliAdapter:
         if invocation.output_path is not None:
             return _run_logged_agent_cli(invocation, self._log_opener, environment)
         try:
+            invocation = invocation.prepared()
             return self._runner(invocation.command_line(), invocation.stdin_text(), invocation.cwd, environment)
         except FileNotFoundError as exc:
             raise AgentCliCommandNotFoundError(invocation.command) from exc
@@ -145,6 +173,7 @@ def _run_logged_agent_cli(invocation: AgentCliInvocation, log_opener: LogOpener,
     log = log_opener(invocation.output_path)
     log_error: str | None = None
     try:
+        invocation = invocation.prepared()
         with subprocess.Popen(
             invocation.command_line(),
             cwd=invocation.cwd,
