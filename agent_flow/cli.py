@@ -18,14 +18,13 @@ from typing import Any, BinaryIO
 import click
 
 from agent_flow import design_review as design
-from agent_flow import scoped_config
+from agent_flow import plans, scoped_config
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
     AgentCliAdapter,
     AgentCliCommandNotFoundError,
     AgentCliInvocation,
-    AgentCliResult,
     SubprocessAgentCliAdapter,
     _open_review_log,
     resolve_executable,
@@ -748,7 +747,12 @@ def new_command(slug: str) -> None:
     click.echo(str(path))
 
 
-@cli.command()
+@cli.group()
+def document() -> None:
+    """Generate and maintain repository documentation."""
+
+
+@document.command()
 @click.argument("request", required=False)
 @click.option("--resume", is_flag=True, help="Continue the last interrupted behavior run with its original request.")
 def behaviors(request: str | None, resume: bool) -> None:
@@ -774,7 +778,9 @@ def behaviors(request: str | None, resume: bool) -> None:
             progress=click.echo,
         )
     except (OSError, ValueError, RuntimeError) as exc:
-        raise click.ClickException(f"{exc}. Use agent-flow behaviors --resume to continue an interrupted run.") from exc
+        raise click.ClickException(
+            f"{exc}. Use agent-flow document behaviors --resume to continue an interrupted run."
+        ) from exc
     record = run["record"]
     if record:
         click.echo(f"Review record: {record['record_path']}")
@@ -786,6 +792,33 @@ def behaviors(request: str | None, resume: bool) -> None:
             click.echo(f"{issue['id']}: {issue['fix']}")
         raise click.ClickException(f"Behavior run incomplete: {run['state']}")
     click.echo("Behavior reference ready: docs/behaviors.md")
+
+
+cli.add_command(behaviors)
+
+
+@document.command("plans")
+@click.argument("request", required=False)
+def document_plans(request: str | None) -> None:
+    """Maintain deployment and architecture migration plans and retire completed work."""
+    config = _config()
+    if config.workspace:
+        raise click.ClickException("plans is repository-scoped. Enter a member checkout.")
+    _prepare_launch_workspace(config, "plans")
+    plan = launch_plan(config, provider="codex")
+    if not _confirm_agent_launch(plan, "plans", config.paths.root):
+        return
+    try:
+        plans.run_plans(
+            config.paths,
+            _document_author(config, plan, "plans", ""),
+            _adapters().structured_review,
+            request,
+            click.echo,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo("Plan index ready: docs/plans.md")
 
 
 @cli.command()
@@ -1489,7 +1522,7 @@ def agent_review() -> None:
 @click.option("--agent", "review_agent", type=click.Choice(["codex", "claude"]), default=None)
 @click.option("-o", "--output", type=click.Path(path_type=Path), default=None)
 def agent_review_brief(target: Path, review_agent: str | None, output: Path | None) -> None:
-    """Review a Change Brief with the configured canned prompt."""
+    """Review a Change Brief for correctness and feasibility. Record the combined ready ID separately."""
 
     _run_review(GateName.BRIEF_REVIEW.value, target, review_agent, output)
 
@@ -1505,6 +1538,12 @@ def agent_review_implementation(target: Path | None, review_agent: str | None, o
 
 
 def _behavior_author(config: ProjectConfig, plan: dict[str, Any], objective: str) -> AgentCliInvocation:
+    return _document_author(
+        config, plan, "behaviors", render_prompt(config, "behaviors", objective=objective, managed_author=True)
+    )
+
+
+def _document_author(config: ProjectConfig, plan: dict[str, Any], mode: str, prompt: str) -> AgentCliInvocation:
     args = list(plan["args"])
     if plan["mode"] != "exec":
         args.insert(0, "exec")
@@ -1518,8 +1557,8 @@ def _behavior_author(config: ProjectConfig, plan: dict[str, Any], objective: str
         command=plan["command"],
         args=args,
         cwd=config.paths.root,
-        prompt=render_prompt(config, "behaviors", objective=objective, managed_author=True),
-        mode="behaviors",
+        prompt=prompt,
+        mode=mode,
         prompt_via_stdin=True,
     )
 
@@ -2153,6 +2192,8 @@ def _workspace_log_header(
 def _workspace_transcript(
     output: Path | None, members: list[dict[str, Any]], assignments: list[str]
 ) -> Iterator[Callable[[str, bytes], None]]:
+    import sys
+
     if output is None:
         yield lambda name, chunk: None
         return
@@ -2184,6 +2225,9 @@ def _workspace_transcript(
             stream.close()
         except OSError as exc:
             error = error or exc
+        if error is not None and sys.exception() is not None:
+            # Keep the original exception (and provider status) authoritative.
+            click.echo(f"Error: review output log failed: {error}", err=True)
     if error is not None:
         raise OSError(f"review output log failed: {error}") from error
 
@@ -2430,6 +2474,10 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
 def _launch_gate_review(
     config: ProjectConfig, gate_name: str, target: Path | None, review_agent: str | None, output: Path | None
 ) -> None:
+    from subprocess import CalledProcessError
+
+    from agent_flow import brief_review
+
     if gate_name == GateName.BRIEF_REVIEW.value and target is None:
         raise click.UsageError("--target is required for brief-review")
     try:
@@ -2443,14 +2491,7 @@ def _launch_gate_review(
             from agent_flow.workspace_context import implementation_review_config
 
             config = implementation_review_config(config, review_agent)
-        plan = gate_review_plan(
-            config,
-            gate_name,
-            review_agent,
-            objective=resolved_target.read_text()
-            if resolved_target and gate_name == GateName.BRIEF_REVIEW.value
-            else "",
-        )
+        plan = gate_review_plan(config, gate_name, review_agent, target=resolved_target)
         prompt = str(plan["prompt"])
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -2481,39 +2522,52 @@ def _launch_gate_review(
     if output_path is not None:
         click.echo(f"Review output log: {output_path}", err=True)
     try:
-        result = _checked_review(config, invocation, resolved_target)
-        if result is None:
+        if gate_name == GateName.BRIEF_REVIEW.value:
+            assert resolved_target
+            path = brief_review.record_path(config, resolved_target)
+            _review_output_path(output_path, [config.paths.config, *([path] if path else [])], config=config)
+            brief_review.run(
+                config,
+                resolved_target,
+                invocation,
+                path,
+                _adapters().structured_review,
+                _workspace_transcript,
+                lambda: _existing_valid_config(review_agent=review_agent),
+                click.echo,
+            )
             return
+        _launch_implementation(config, invocation, resolved_target)
+    except click.exceptions.Exit:
+        raise
+    except CalledProcessError as exc:
+        click.echo(f"Error: configured reviewer exited with status {exc.returncode}", err=True)
+        raise click.exceptions.Exit(exc.returncode) from exc
     except (AgentCliCommandNotFoundError, OSError, ValueError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
-    if result.returncode:
-        click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
-        raise click.exceptions.Exit(result.returncode)
-    if result.log_error is not None:
-        raise click.ClickException(f"review output log failed: {result.log_error}")
+
+
+def _launch_implementation(config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None) -> None:
+    from agent_flow.compliance import review_checks
+
+    documents = _review_documents_for_policy(config, target)
+    with review_checks(config.paths.root, documents=documents) as (cancellation, before_launch, approve, view):
+        invocation = replace(invocation, cancellation=cancellation, before_launch=before_launch, review_view=view)
+        if _review_documents(config, invocation, target, approve):
+            return
+        approve()
+        result = _adapters().agent_cli.launch(invocation)
+        if result.returncode:
+            click.echo(f"Error: configured reviewer exited with status {result.returncode}", err=True)
+            raise click.exceptions.Exit(result.returncode)
+        if result.log_error is not None:
+            raise click.ClickException(f"review output log failed: {result.log_error}")
 
 
 def _review_documents_for_policy(config: ProjectConfig, target: Path | None) -> tuple[Path, ...]:
     current = config.paths.current
     objective = (config.paths.root / target).resolve() if target else current / "CHANGE.md"
     return objective, current / "WORKBOOK.md"
-
-
-def _checked_review(
-    config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None
-) -> AgentCliResult | None:
-    from agent_flow.compliance import review_checks
-
-    if invocation.mode != GateName.IMPLEMENTATION_REVIEW.value:
-        return _adapters().agent_cli.launch(invocation)
-
-    documents = _review_documents_for_policy(config, target)
-    with review_checks(config.paths.root, documents=documents) as (cancellation, before_launch, approve, view):
-        invocation = replace(invocation, cancellation=cancellation, before_launch=before_launch, review_view=view)
-        if _review_documents(config, invocation, target, approve):
-            return None
-        approve()
-        return _adapters().agent_cli.launch(invocation)
 
 
 def _workspace_review_inputs(config: ProjectConfig) -> list[Path]:

@@ -25,6 +25,7 @@ def launch_project(root: Path, *, automatic: bool = False, available: bool = Tru
     config.write_text(
         '[project]\nname = "Example"\nflavor = "python-lib"\n\n'
         f"[workflow]\nstart_launches_agent = {str(automatic).lower()}\n\n"
+        '[review.claude]\nmodel="test-claude"\n'
         f"[adapters.codex]\ncommand = {json.dumps(str(provider))}\n"
     )
     return Path("agent-flow"), config.read_bytes()
@@ -37,7 +38,9 @@ def test_implement_offers_one_time_launch_when_automatic_launch_is_disabled(
     local_cli, original_config = launch_project(tmp_path)
     project = Project.discover(tmp_path)
     brief = project.new_change("example").path
-    mark_gate_clean(project.config, "brief-review", brief, "reviewer")
+    from fakes import review_brief
+
+    mark_gate_clean(project.config, "brief-review", brief, review_brief(tmp_path, brief, agent="claude"))
 
     result = subprocess.run(
         [str(local_cli), "implement", brief.stem], cwd=tmp_path, input=answer, capture_output=True, text=True
@@ -174,13 +177,12 @@ def test_implement_confirmation_uses_the_selected_provider(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("mode", ["configure", "init-config"])
-def test_configuration_prompts_explain_the_one_time_implementation_launch(tmp_path: Path, mode: str) -> None:
+def test_configuration_prompts_expose_launch_settings(tmp_path: Path, mode: str) -> None:
     local_cli, _ = launch_project(tmp_path)
 
     result = subprocess.run([str(local_cli), "agent", "prompt", mode], cwd=tmp_path, capture_output=True, text=True)
 
     assert result.returncode == 0, result.stderr
-    assert "explicit `implement` command offers a one-time launch confirmation" in result.stdout
     assert "[adapters.codex.env]" in result.stdout
     assert "CODEX_HOME" in result.stdout
     assert "[adapters.claude.env]" in result.stdout

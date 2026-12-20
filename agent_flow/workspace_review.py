@@ -225,6 +225,7 @@ def _prompt(
         "prompts/workspace-review.md.j2",
         {
             "assignment": assignment,
+            "managed_delivery": target == config.paths.current / "CHANGE.md",
             "target": target,
             "agent_cli": agent_command(config.paths),
             "workspace": {

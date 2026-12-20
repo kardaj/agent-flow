@@ -14,14 +14,10 @@ Writing the brief:
 - Under each Behavioral Test Scenario whose outcome needs visual inspection, add `Visual moments:` with bullets of the form ``- `slug`: what to check``. Use unique lowercase letter/digit slugs separated by single hyphens. The capture instruction is "{{ visual_moments_instruction }}".
 {% endif %}
 
-Material ambiguity is the user's to resolve:
-
-- A choice is material when it would change behavior, scope, tests, contact surfaces, assumptions, risk, compatibility, operational behavior, copy, layout, or accessibility.
-- Before writing a material choice into the brief, whether it comes from the request or from a `needs clarification` or `conflicted` review, ask understanding-level questions about what the brief should mean, each with a recommended answer. Plain-language approval is enough. Never turn material ambiguity or reviewer findings into accepted assumptions without that approval, unless the user explicitly delegated a low-risk assumption that conflicts with neither canonical docs, reviewer findings, nor their stated intent.
-- Fix non-material issues directly: mechanical drafting, formatting, validation errors, and readability fixes the brief already settles, such as moving internal mechanics out of contact surfaces into `High-Level Implementation Notes` or expanding dense DBML or API shapes.
-- Keep open questions separate from accepted assumptions and risks.
+{% include "partials/material-ambiguity.md.j2" +%}
 
 {% set review_voice = false %}
+{% include "partials/delivery-evidence.md.j2" %}
 {% include "partials/brief-deployments.md.j2" %}
 
 Enabled contact surfaces:
@@ -40,7 +36,7 @@ Clarification loop:
 1. Read the user request, the pointed-at brief when present, configured canonical docs, relevant code, and nearby tests. Use `{{ agent_cli }} status` for workflow state and `{{ agent_cli }} paths` for paths.
 2. Ask the material questions, then update the same brief after answers or approval.
 3. Run `{{ agent_cli }} validate brief <path>` and fix what it reports.
-4. Run the brief quality gate with `{{ agent_cli }} review brief --target <brief> -o <log>`. It launches the configured independent read-only reviewer with the canned review-brief prompt (`{{ agent_cli }} prompt review-brief`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Wait for the reviewer result. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the gate. When the user points clarification at an existing brief, run the independent brief reviewer even if `{{ agent_cli }} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`.
+4. Run `{{ agent_cli }} review brief --target <brief> -o <log>` once per round with the configured provider unless overridden by `--agent codex|claude`. Use `-o/--output` for the transcript. Wait for the reviewer result and act on its findings and single readiness verdict. The CLI manages independent review. Use its result directly. Self-review, a lower-tier reviewer, or hand-written review instructions do not satisfy the gate. When the user points clarification at an existing brief, run the independent brief review even if `{{ agent_cli }} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`.
 5. On `needs clarification` or `conflicted`, resolve findings under the materiality rule above and review again.
 6. On `ready`, record the gate with `{{ agent_cli }} gate mark-clean --gate brief-review --target <brief> --review-agent-id <review-agent-id> --readiness ready` and confirm `{{ agent_cli }} gate status --gate brief-review --target <brief>` reports `QUALITY_GATE_FRESH`. Saved review output alone does not record the gate. Only then say `Clarification Complete`.
 7. If the configured reviewer cannot run, report a blocker instead of claiming `Clarification Complete`.

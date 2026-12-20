@@ -27,7 +27,7 @@ from agent_flow.review_schema import (
     object_schema,
     validate_report_schema,
 )
-from agent_flow.templates import render_template
+from agent_flow.templates import Renderer, render_template
 
 OUTCOMES = ("satisfied", "needs work", "incomplete")
 
@@ -152,14 +152,14 @@ def _check_shared_sources(kind: PracticeKind, report: dict[str, Any], config: Pr
                 )
 
 
-def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
+def render_prompt(kind: PracticeKind, config: ProjectConfig, *, render: Renderer = render_template) -> str:
     flavors = list(
         dict.fromkeys(
             component.flavor for component in config.components.values() if component.flavor in kind.standards
         )
     )
     recommendations = recommendation_context(kind, config, flavors)
-    return render_template(
+    return render(
         f"prompts/monorepo-{kind.command}.md.j2",
         {
             "root": str(config.paths.root),
@@ -177,7 +177,7 @@ def render_prompt(kind: PracticeKind, config: ProjectConfig) -> str:
                 {
                     **kind.standards[flavor],
                     "flavor": flavor,
-                    "checklist": render_template(f"standards/{kind.standards[flavor]['id']}.md.j2", recommendations),
+                    "checklist": render(f"standards/{kind.standards[flavor]['id']}.md.j2", recommendations),
                 }
                 for flavor in flavors
             ],

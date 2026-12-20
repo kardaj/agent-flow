@@ -122,8 +122,13 @@ def structured_output_args(adapter: str, schema: dict[str, Any], directory: Path
     return ["--json-schema", json.dumps(schema)]
 
 
+TimerFactory = Callable[[float, Callable[[], None]], threading.Timer]
+
+
 @contextmanager
-def _deadline(process: subprocess.Popen[bytes], invocation: AgentCliInvocation) -> Iterator[None]:
+def _deadline(
+    process: subprocess.Popen[bytes], invocation: AgentCliInvocation, timer_factory: TimerFactory
+) -> Iterator[None]:
     """Keep the deadline active while the caller drains pipes and reaps the child."""
     seconds = invocation.timeout_seconds
     if seconds is None:
@@ -145,7 +150,7 @@ def _deadline(process: subprocess.Popen[bytes], invocation: AgentCliInvocation) 
         expired.set()
         stop()
 
-    timer = threading.Timer(seconds, expire)
+    timer = timer_factory(seconds, expire)
     timer.start()
     try:
         if invocation.cancellation:
@@ -166,8 +171,11 @@ def _deadline(process: subprocess.Popen[bytes], invocation: AgentCliInvocation) 
 class SubprocessStructuredReviewAdapter:
     """Drain both streams without exposing exploration output by default."""
 
-    def __init__(self, log_opener: TranscriptOpener | None = None) -> None:
+    def __init__(
+        self, log_opener: TranscriptOpener | None = None, *, timer_factory: TimerFactory = threading.Timer
+    ) -> None:
         self._log_opener = log_opener or _open_review_log
+        self._timer_factory = timer_factory
 
     def review(
         self,
@@ -205,7 +213,7 @@ class SubprocessStructuredReviewAdapter:
                     stderr=subprocess.PIPE,
                     start_new_session=invocation.timeout_seconds is not None and os.name == "posix",
                 ) as process,
-                _deadline(process, invocation),
+                _deadline(process, invocation, self._timer_factory),
             ):
                 assert process.stdout is not None and process.stderr is not None
 

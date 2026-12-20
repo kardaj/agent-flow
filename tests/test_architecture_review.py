@@ -14,22 +14,17 @@ from typing import Any
 import pytest
 import tomlkit
 from fakes import StructuredReviewProvider, WorkflowWorkspace
+from prompt_checks import PromptProbe, objects
 from test_monorepo import monorepo
 from test_stealth import Workspace
 
 from agent_flow.config import default_config, load_config
 from agent_flow.practice_review import ARCHITECTURE, validate_review_report
 from agent_flow.review_schema import ReportViolations
+from agent_flow.workflow import render_prompt
 
 COMMANDS = [("architecture-review",), ("agent", "architecture-review"), ("agent", "review", "architecture")]
 SIZES = {"python-lib": 16, "python-backend": 21, "swift-app": 19, "web-app": 20, "typescript-backend": 17}
-OVERLAYS = {
-    "python-lib": ("## Python Library Overlay", "16. **Keep the public API stable at the package boundary.**"),
-    "python-backend": ("## Python Backend Overlay", "21. **Enforce layer contracts mechanically.**"),
-    "swift-app": ("## Swift App Overlay", "19. **Keep debug fixtures passive.**"),
-    "web-app": ("## Web App Overlay", "20. **Drive behavior tests and screenshots from the same journeys.**"),
-    "typescript-backend": ("## TypeScript Backend Overlay", "17. **Enforce layer contracts mechanically.**"),
-}
 
 
 def standard(flavor: str) -> dict[str, Any]:
@@ -145,10 +140,7 @@ def test_architecture_review_should_assess_each_flavor_read_only_without_initial
     assert args[args.index("--sandbox") + 1] == "read-only"
     prompt = provider.prompt.read_text()
     assert f"{flavor}-architecture v{standard(flavor)['version']}" in prompt
-    assert f"Apply all {SIZES[flavor]} numbered checklist items" in prompt
-    assert "## Hexagonal Core" in prompt and OVERLAYS[flavor][0] in prompt
-    assert "lowest practical side-effect boundary" in prompt
-    assert "a port fake hides production adapter decisions" in prompt
+    assert f"`{SIZES[flavor]}`" in prompt
     report = json.loads(result.stdout)
     assert report["standard"] == standard(flavor)
     assert report["enforcement"] == [enforcement(["1", "12"])]
@@ -185,21 +177,9 @@ def test_architecture_prompt_should_compose_the_shared_core_with_only_its_flavor
     assert result.returncode == 0, result.stderr
     assert snapshot(repository) == before
     prompt = result.stdout
-    assert f"Repository: `{repository}`" in prompt
-    assert f"checklist items `1` through `{SIZES[flavor]}` exactly once" in prompt
-    assert prompt.count("## Hexagonal Core") == 1
-    assert "2. **Treat the application layer as a required role, not a required folder.**" in prompt
-    assert "without a `Port` suffix" in prompt
-    assert "12. **Run the boundary rules automatically.**" in prompt
-    assert "## Shared Server World" not in prompt
-    assert "fake-server" not in prompt
-    assert "shared in-memory" not in prompt
-    if flavor == "web-app":
-        assert "over the same port fakes the behavior tests use" in prompt
-    heading, last_item = OVERLAYS[flavor]
-    assert heading in prompt and last_item in prompt
-    assert all(other[0] not in prompt for key, other in OVERLAYS.items() if key != flavor)
-    assert "Do not edit files, initialize agent-flow, change configuration, refactor code" in prompt
+    assert f"`{repository}`" in prompt
+    assert f"`{SIZES[flavor]}`" in prompt
+    assert f"{flavor}-architecture v{standard(flavor)['version']}" in prompt
     assert "testing-review" not in prompt and "-testing" not in prompt
 
 
@@ -217,29 +197,8 @@ def test_architecture_prompt_should_render_in_stealth_mode_without_changing_any_
 
     assert result.returncode == 0, result.stderr
     assert snapshot(world.base) == before
-    assert f"Repository: `{world.source}`" in result.stdout
+    assert f"`{world.source}`" in result.stdout
     assert f"{flavor}-architecture v{standard(flavor)['version']}" in result.stdout
-    assert OVERLAYS[flavor][0] in result.stdout and OVERLAYS[flavor][1] in result.stdout
-    assert result.stdout.count("## Hexagonal Core") == 1
-
-
-def test_architecture_standards_should_carry_the_approved_flavor_rules(repository: Path) -> None:
-    def prompt(flavor: str) -> str:
-        return invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor).stdout
-
-    swift = prompt("swift-app")
-    assert "Keep Combine out of the domain and application." in swift
-    assert "preferring Observation (`@Observable`)" in swift
-    assert "explicit, cancellable timer owned by one adapter or use case and driven by an injected clock" in swift
-    assert "bounded migration backlog" in swift
-    backend = prompt("python-backend")
-    assert "When ORM models also serve as the domain, record that as a repository decision" in backend
-    assert "Run side effects after commit." in backend
-    typescript = prompt("typescript-backend")
-    assert "Platform binding or environment objects never enter domain or application code." in typescript
-    assert "Node, Bun, Deno, or a Workers-style platform" in typescript
-    assert "Let presenters alone write output." in prompt("python-lib")
-    assert "Put user-navigable state in the URL." in prompt("web-app")
 
 
 def test_architecture_review_alias_uses_the_configured_flavor(
@@ -448,11 +407,9 @@ def test_prompt_should_recommend_registering_an_unregistered_architecture_docume
     assert result.returncode == 0, result.stderr
     prompt = provider.prompt.read_text()
     if registered:
-        assert "Registered canonical documents:\n   - `docs/ARCHITECTURE.md`" in prompt
-        assert "Do not recommend registering a document that is already listed." in prompt
+        assert "  - `docs/ARCHITECTURE.md`" in prompt
     else:
-        assert "No canonical documents are registered" in prompt
-        assert "recommends registering it with the `architecture` label" in prompt
+        assert "  - `docs/ARCHITECTURE.md`" not in prompt
     assert snapshot(repository) == before
 
 
@@ -639,10 +596,8 @@ def test_monorepo_should_return_a_composite_report_with_scoped_enforcement(
     result = world.run(*command, cwd=world.source / "cli")
 
     prompt = fake.prompt.read_text()
-    assert "whole monorepo" in prompt
     assert "typescript-backend-architecture version 3 (typescript-backend)" in prompt
-    assert "Checks that span components belong to `shared`." in prompt
-    assert '"server": ["server-TESTING.md"]' in prompt
+    assert any(row.get("server") == ["server-TESTING.md"] for row in objects(prompt))
     assert "-testing version" not in prompt
     if command[0] == "agent":
         delivered = json.loads(result.stdout)
@@ -766,17 +721,28 @@ def test_monorepo_prompt_should_list_registered_documents_per_scope(tmp_path: Pa
 
     prompt = world.run("agent", "prompt", "architecture-review").stdout
 
-    assert '"shared": ["SHARED.md"]' in prompt
-    assert '"sdk": ["sdk-TESTING.md"]' in prompt and '"cli": []' in prompt
-    assert "recommends registering it with that scope's `architecture` label" in prompt
-    assert "cli-TESTING.md" not in prompt.split("Registered canonical documents per scope")[1]
+    assert any(
+        row.get("shared") == ["SHARED.md"] and row.get("sdk") == ["sdk-TESTING.md"] and row.get("cli") == []
+        for row in objects(prompt)
+    )
     assert config.read_bytes() == before
 
 
 # The web-app design review recommendation (item 20) and its configuration and per-invocation switch.
 
-ENABLED = "recommends agent-flow's design review loop"
-DISABLED = "the design review recommendation, is disabled for this repository"
+ENABLED = "`[components.<id>.design_review]`"
+
+
+def disabled_recommendation():
+    from agent_flow.templates import render_template
+
+    return render_template(
+        "partials/design-review-recommendation.md.j2",
+        {
+            "design_review_items": [{"flavor": "web-app", "item": "20", "source": "standard:web-app-architecture@4"}],
+            "design_review_enabled": False,
+        },
+    ).strip()
 
 
 def without_design_review(report: dict[str, Any]) -> dict[str, Any]:
@@ -789,18 +755,33 @@ def without_design_review(report: dict[str, Any]) -> dict[str, Any]:
 def test_web_app_prompt_should_recommend_design_review_unless_disabled(repository: Path) -> None:
     enabled = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app")
     assert enabled.returncode == 0, enabled.stderr
-    assert "web-app-architecture v4" in enabled.stdout and ENABLED in enabled.stdout
-    assert "same port fakes those tests use" in enabled.stdout and DISABLED not in enabled.stdout
+    assert "web-app-architecture v4" in enabled.stdout and enabled.stdout.count(ENABLED) == 1
+    assert disabled_recommendation() not in enabled.stdout
 
     flagged = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", "web-app", "--no-design-review")
-    assert DISABLED in flagged.stdout and ENABLED not in flagged.stdout
+    assert flagged.stdout.count(disabled_recommendation()) == 1 and ENABLED not in flagged.stdout
 
     (repository / "agent-flow.config").write_text(
         '[project]\nname = "ui"\nflavor = "web-app"\n\n[architecture_review]\ndesign_review = false\n'
     )
     configured = invoke(repository, "agent", "prompt", "architecture-review")
     assert configured.returncode == 0, configured.stderr
-    assert DISABLED in configured.stdout
+    assert configured.stdout.count(disabled_recommendation()) == 1 and ENABLED not in configured.stdout
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_architecture_binds_one_design_policy_to_the_web_standard(tmp_path, enabled):
+    config = replace(default_config(tmp_path, flavor="web-app"), architecture_design_review=enabled)
+    resource = "partials/design-review-recommendation.md.j2"
+    probe = PromptProbe(resource)
+    prompt = render_prompt(config, "architecture-review", render=probe)
+    # Both branches use the same resource. Disabled mode emits a notice in place of advice.
+    probe.assert_blocks(prompt, resource)
+    inputs = probe.contexts["prompts/architecture-review.md.j2"]
+    assert inputs["design_review_enabled"] is enabled
+    assert inputs["design_review_items"] == [
+        {"flavor": "web-app", "item": "20", "source": "standard:web-app-architecture@4"}
+    ]
 
 
 @pytest.mark.parametrize("flavor", ["python-lib", "python-backend", "swift-app", "typescript-backend"])
@@ -808,10 +789,9 @@ def test_other_flavors_render_without_the_design_review_recommendation(repositor
     default = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor)
     flagged = invoke(repository, "agent", "prompt", "architecture-review", "--flavor", flavor, "--no-design-review")
     assert default.stdout == flagged.stdout
-    assert "Design review recommendation" not in default.stdout
+    assert ENABLED not in default.stdout
     testing = invoke(repository, "agent", "prompt", "testing-review", "--flavor", "web-app", "--no-design-review")
     assert testing.returncode != 0 and "only for the architecture-review prompt" in testing.stderr
-    assert "Design review" not in invoke(repository, "agent", "prompt", "testing-review", "--flavor", "web-app").stdout
 
 
 @pytest.mark.parametrize(
@@ -870,7 +850,7 @@ def test_disabled_design_review_accepts_a_not_applicable_item(
     provider.complete(without_design_review(assessment("web-app")))
     result = invoke(repository, "architecture-review", "--flavor", "web-app", "--no-design-review")
     assert result.returncode == 0, result.stderr
-    assert DISABLED in provider.prompt.read_text()
+    assert provider.prompt.read_text().count(disabled_recommendation()) == 1
 
     provider.complete(assessment("web-app"))
     enabled = invoke(repository, "architecture-review", "--flavor", "web-app")
@@ -932,8 +912,9 @@ def test_monorepo_web_components_apply_the_disabled_recommendation(tmp_path: Pat
     fake = monorepo_provider(world, tmp_path, broken, broken)
 
     enabled_prompt = world.run("agent", "prompt", "architecture-review").stdout
-    assert (ENABLED in enabled_prompt) == (disable == "flag")
-    assert DISABLED in world.run("agent", "prompt", "architecture-review", *flag).stdout
+    assert enabled_prompt.count(ENABLED) == int(disable == "flag")
+    disabled = world.run("agent", "prompt", "architecture-review", *flag).stdout
+    assert disabled.count(disabled_recommendation()) == 1 and ENABLED not in disabled
     rejected = world.run("agent", "architecture-review", *flag, ok=False)
     assert "design review recommendation is disabled" in rejected.stderr
 

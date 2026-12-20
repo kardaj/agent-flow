@@ -7,8 +7,11 @@ from pathlib import Path
 import pytest
 import tomlkit
 from fakes import WorkflowWorkspace
+from prompt_checks import PromptProbe, listed_surfaces
 
 from agent_flow.brief import read_brief, write_brief
+from agent_flow.config import load_config
+from agent_flow.workflow import render_prompt
 
 
 def monorepo(tmp_path: Path, mode: str, *, documents: bool = False) -> tuple[WorkflowWorkspace, Path]:
@@ -101,10 +104,7 @@ def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
         single_brief = Path(world.run("new", "single-app-ui").stdout.strip())
         assert "## Copy\n" in single_brief.read_text()
         assert "## Design And Layout\n" in single_brief.read_text()
-        assert (
-            "write the full UI contract in `Copy` and `Design And Layout`"
-            in world.run("agent", "prompt", "clarify").stdout
-        )
+        assert "`Design And Layout`" in world.run("agent", "prompt", "clarify").stdout
     else:
         data["surfaces"] = {"enabled": ["ui", "accessibility"]}
     original_surfaces = data.get("surfaces")
@@ -115,8 +115,7 @@ def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
     assert tomlkit.parse(config.read_text()).get("surfaces") == original_surfaces
     for name in ("clarify", "review-brief"):
         prompt = world.run("agent", "prompt", name).stdout
-        assert "copy, layout and user flows under the affected component in `Component Changes`" in prompt
-        assert "write the full UI contract in `Copy` and `Design And Layout`" not in prompt
+        assert "`Component Changes`" in prompt
     path = Path(world.run("new", "component-app-ui").stdout.strip())
     assert path.is_relative_to(storage_root)
     brief = read_brief(path)
@@ -153,12 +152,12 @@ def test_monorepo_should_render_scoped_authorities_and_flavor_guidance(tmp_path:
         for document in ("SHARED.md", "sdk-TESTING.md", "server-TESTING.md", "cli-TESTING.md"):
             assert document in prompt
         if name not in {"alignment-review", "review-docs"}:
-            assert "Swift package public API" in prompt
-            assert "TypeScript backend" in prompt
-            assert "Python CLI commands" in prompt
+            from agent_flow.templates import render_template
+
+            for flavor in ("swift-lib", "typescript-backend", "python-cli"):
+                assert render_template("partials/flavor-focus.md.j2", {"focus_flavor": flavor}).strip() in prompt
             assert "Component Changes" in prompt
         assert "flavor: `python-lib`" not in prompt
-        assert "do not assign exclusive file ownership" in prompt
     assert world.json("agent", "validate", "config", "--intended", str(Path(world.json("agent", "paths")["config"])))[
         "ok"
     ]
@@ -183,9 +182,7 @@ def test_monorepo_should_reject_invalid_components_before_workflow_mutation(
 
 def test_monorepo_should_combine_defaults_but_preserve_explicit_surface_preferences(tmp_path: Path) -> None:
     world, config = monorepo(tmp_path, "embedded")
-    prompt = world.run("agent", "prompt", "clarify").stdout
-    section = prompt.split("Enabled contact surfaces:", 1)[1].split("Critical Contact Surfaces", 1)[0]
-    assert [line.split("`")[1] for line in section.splitlines() if line.startswith("- `")] == [
+    expected = [
         "public_api",
         "packaging",
         "configuration",
@@ -197,15 +194,19 @@ def test_monorepo_should_combine_defaults_but_preserve_explicit_surface_preferen
         "auth",
     ]
     data = tomlkit.parse(config.read_text())
+
+    def check_selection(expected_ids):
+        probe = PromptProbe()
+        render_prompt(load_config(world.source), "clarify", render=probe)
+        selected = probe.contexts["prompts/clarify.md.j2"]["surfaces"]
+        assert [row["id"] for row in selected] == expected_ids
+        assert listed_surfaces(world.run("agent", "prompt", "clarify").stdout) == expected_ids
+
+    check_selection(expected)
     data["surfaces"] = {"enabled": ["observability", "public_api"]}
     config.write_text(tomlkit.dumps(data))
     before = config.read_bytes()
-    prompt = world.run("agent", "prompt", "clarify").stdout
-    section = prompt.split("Enabled contact surfaces:", 1)[1].split("Critical Contact Surfaces", 1)[0]
-    assert [line.split("`")[1] for line in section.splitlines() if line.startswith("- `")] == [
-        "observability",
-        "public_api",
-    ]
+    check_selection(["observability", "public_api"])
     assert config.read_bytes() == before
 
 
@@ -289,21 +290,15 @@ def test_monorepo_should_reject_unusable_scoped_authorities(tmp_path: Path, faul
     assert not Path(world.env["FAKE_PROVIDER_LOG"]).exists()
 
 
-@pytest.mark.parametrize(
-    "flavor,focus",
-    [
-        ("swift-lib", "Swift package public API"),
-        ("typescript-backend", "TypeScript backend"),
-        ("python-cli", "Python CLI commands"),
-    ],
-)
-def test_single_project_should_accept_new_flavors_without_component_workflow(
-    tmp_path: Path, flavor: str, focus: str
-) -> None:
+@pytest.mark.parametrize("flavor", ["swift-lib", "typescript-backend", "python-cli"])
+def test_single_project_should_accept_new_flavors_without_component_workflow(tmp_path: Path, flavor: str) -> None:
     world = WorkflowWorkspace(tmp_path)
     world.run("init", "--no-agent", "--flavor", flavor)
     assert "components" not in world.json("agent", "discover")
-    assert focus in world.run("agent", "prompt", "implement").stdout
+    from agent_flow.templates import render_template
+
+    focus = render_template("partials/flavor-focus.md.j2", {"focus_flavor": flavor}).strip()
+    assert focus and focus in world.run("agent", "prompt", "implement").stdout
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])

@@ -4,24 +4,4 @@ A Python library or command-line tool is a hexagonal core with explicit public w
 
 {% include "standards/partials/architecture-core.md.j2" %}
 
-## Python Library Overlay
-
-13. **Separate inbound and outbound adapters.** Inbound adapters parse requests and present outcomes; outbound adapters reach the outside world. Neither imports the other, and both depend only on the application and domain.
-
-14. **Let presenters alone write output.** Use cases return outcomes; presenters alone write user-facing output to terminal streams, files, or logs meant for users.
-
-15. **Grant capabilities per use case.** Each use case receives only the operations it needs. A new external operation is a capability decision rather than an extension of a generic executor.
-
-16. **Keep the public API stable at the package boundary.** The public package API is declared explicitly, exposes domain values and outcomes rather than adapter types, and changes only through deliberate, documented compatibility decisions.
-
-## Repository Guide
-
-The repository's architecture document binds this standard to local structure and records only:
-
-- The layer map and dependency rule with actual package paths.
-- The composition root and how tests compose.
-- The port inventory, the naming convention, and where fakes live.
-- The declared public API and its compatibility policy.
-- Recorded decisions and approved exceptions, each with its reason.
-- The mechanical boundary checks and the verification path that runs them.
-- The migration backlog.
+{% include "standards/partials/python-lib-architecture-overlay.md.j2" %}

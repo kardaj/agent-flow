@@ -6,33 +6,4 @@ A TypeScript backend is a hexagonal core behind thin inbound handlers: HTTP rout
 
 {% include "standards/partials/shared-server-world.md.j2" %}
 
-## TypeScript Backend Overlay
-
-13. **Keep inbound handlers thin.** HTTP routes, queue and cron consumers, and scripts only parse input, authenticate, call one use case, and translate its result and domain errors to their transport.
-
-{% if shared_server_world %}
-14. **Reach platform resources only through ports.** Databases, key-value stores, object storage, queues, and secrets are reached through ports implemented by adapters. Platform binding or environment objects never enter domain or application code. When a compatible web component shares this repository, compose the real server over controlled infrastructure in a dedicated testing module and expose a product-event world builder for both server tests and web journeys. Production composition never imports those testing modules.
-{% else %}
-14. **Reach platform resources only through ports.** Databases, key-value stores, object storage, queues, and secrets are reached through ports implemented by adapters. Platform binding or environment objects never enter domain or application code.
-{% endif %}
-
-15. **Make each inbound call one unit of work.** The handler or use case owns the transaction, and side effects such as enqueueing, email, and audit records happen after commit or through an outbox.
-
-16. **Keep request and response schemas at the inbound boundary.** Validation schemas for requests and responses live with inbound handlers; the core receives and returns domain values and plain read models.
-
-17. **Enforce layer contracts mechanically.** Layer import rules and framework or SDK import bans run in the normal verification path through the repository's lint or module-boundary tooling, such as an import-restriction rule or a dependency-graph check.
-
-## Repository Guide
-
-The repository's architecture document binds this standard to local structure and records only:
-
-- The layer map and dependency rule with actual paths.
-- Each process's composition root, such as the request entry point and each consumer.
-{% if shared_server_world %}
-- The reusable in-memory server composition, world builder, and web transport bridge where applicable, including their isolation, cleanup, and production-bundle exclusion checks.
-{% endif %}
-- The port inventory, the naming convention, and where fakes live.
-- Recorded decisions and approved exceptions, each with its reason.
-- Unit-of-work ownership and the side-effect mechanism.
-- The mechanical boundary checks and the verification path that runs them.
-- The migration backlog.
+{% include "standards/partials/typescript-backend-architecture-overlay.md.j2" %}

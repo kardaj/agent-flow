@@ -6,43 +6,4 @@ A web application is a hexagonal core presented through MVVM: views render view-
 
 {% include "standards/partials/shared-server-world.md.j2" %}
 
-## Web App Overlay
-
-13. **Point dependencies inward.** Dependencies flow from views to view models to ports and the model. Views never import adapters, and the model never imports views, view models, or framework code.
-
-14. **Keep view models testable without rendering.** View models, whether classes or hooks, expose state and commands that tests can drive without rendering a component tree. Views only bind state and forward user intent.
-
-15. **Put user-navigable state in the URL.** State a user can navigate to, share, reload, or move through with back and forward, such as selection, filters, tabs, and pagination, lives in the URL rather than only in memory.
-
-16. **Model loading, empty, and error states.** Every asynchronous view model exposes distinct loading, empty, and error states, and views render each one deliberately.
-
-17. **Let the latest request win.** Superseded requests are cancelled or ignored, so an older response never overwrites state from a newer one.
-
-18. **Confine UI primitives to the design system.** Only the design-system layer imports UI primitive libraries; features compose design-system components.
-
-{% if shared_server_world %}
-19. **Keep I/O in adapters.** HTTP calls, storage, browser APIs such as location, history, timers, clipboard, and media, and vendor SDKs are reached only through adapters behind ports. For a compatible first-party server in this repository, prefer its shared in-memory composition and world builder behind the production web adapter. That composition satisfies core item 9 for web backend ports; it does not require separate web fakes that duplicate server rules.
-{% else %}
-19. **Keep I/O in adapters.** HTTP calls, storage, browser APIs such as location, history, timers, clipboard, and media, and vendor SDKs are reached only through adapters behind ports.
-{% endif %}
-
-{% if shared_server_world %}
-20. **Drive behavior tests and screenshots from the same journeys.** User journeys that do not depend on a test runner drive both behavior tests and deterministic screenshot capture over the same controlled world, across the declared theme and viewport variants, and a configured design review judges the captured screens. Prefer the shared in-memory server and world builder under the conditions above; otherwise reuse the same web-port fakes. Capture against a live backend, or fixtures that bypass the chosen controlled composition, does not satisfy this item.
-{% else %}
-20. **Drive behavior tests and screenshots from the same journeys.** User journeys that do not depend on a test runner drive both behavior tests and deterministic screenshot capture over the same port fakes the behavior tests use, across the declared theme and viewport variants, and a configured design review judges the captured screens. Capture against a live backend, or fixtures that bypass the port fakes, does not satisfy this item.
-{% endif %}
-
-## Repository Guide
-
-The repository's architecture document binds this standard to local structure and records only:
-
-- The layer map and dependency rule with actual paths, including the design-system boundary.
-- The composition root and how tests and previews compose.
-{% if shared_server_world %}
-- The shared in-memory server and world-builder entry points where applicable, and how web tests and captures reach them through the production client without production imports of testing modules.
-{% endif %}
-- The port inventory, the naming convention, and where fakes live.
-- Where user journeys live and how they drive behavior tests and screenshot capture.
-- Recorded decisions and approved exceptions, each with its reason.
-- The mechanical boundary checks, such as import-restriction rules, and the verification path that runs them.
-- The migration backlog.
+{% include "standards/partials/web-app-architecture-overlay.md.j2" %}

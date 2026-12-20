@@ -372,9 +372,15 @@ def test_a_file_added_during_review_fails_and_both_lenses_saw_one_inventory(lens
     taste = (lenses.provider.directory / "prompt-taste").read_text()
     alignment = (lenses.provider.directory / "prompt-alignment").read_text()
     inventory = [
-        prompt[prompt.index("## Inputs") : prompt.index("Read the context files")] for prompt in (taste, alignment)
+        [
+            line
+            for line in prompt.splitlines()
+            if line.startswith(("  - `", "- `")) and line.endswith((".png`", ".webp`", ".json`"))
+        ]
+        for prompt in (taste, alignment)
     ]
-    assert inventory[0] == inventory[1] and f"`{added}`" not in inventory[0]
+    assert inventory[0] and inventory[0] == inventory[1]
+    assert all(f"`{added}`" not in prompt for prompt in (taste, alignment))
 
 
 @pytest.mark.parametrize("target", ["wide-light/home.png", "capture.json"])
@@ -432,7 +438,7 @@ def test_prompt_renders_the_selected_lens(tmp_path: Path, mode: str) -> None:
     alignment = lenses.run("agent", "prompt", "design-review", "--lens", "alignment").stdout
 
     assert default == taste and "Lens: `taste`" in taste
-    assert "Lens: `alignment`" in alignment and "## Alignment rubric" in alignment
+    assert "Lens: `alignment`" in alignment
     assert "`docs/SYSTEM.md`" in alignment and f"`{FIGMA}`" in alignment and "`docs/SYSTEM.md`" not in taste
     assert lenses.captures() == []
     rejected = lenses.run("agent", "prompt", "implement", "--lens", "taste", ok=False)

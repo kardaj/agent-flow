@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from prompt_checks import assert_review_role, document_labels, objects
 
 from agent_flow.adapters import PROVIDERS
 from agent_flow.config import validate_config
@@ -113,6 +114,19 @@ def invoke(root: Path, *args: str, cwd: Path | None = None, **env: str) -> subpr
         text=True,
         check=False,
     )
+
+
+def brief_provider(root: Path, provider: str = "codex"):
+    from fakes import StructuredReviewProvider
+
+    pair = StructuredReviewProvider(root / "brief-tools")
+    pair.brief_pair(provider=provider)
+    pair.await_lenses("general", "feasibility")
+    config = root / "agent-flow.config"
+    config.write_text(
+        config.read_text().replace(str(root / "provider tools" / provider), str(pair.directory / provider))
+    )
+    return pair
 
 
 def review_command(gate: str, legacy: bool = False) -> list[str]:
@@ -226,20 +240,25 @@ def test_primary_authority_preserves_architecture_prompt(review_project: Path, c
     before = prompt("architecture-review")
     assert all(f"sdk/{letter}.md" in before for letter in "abc")
     for mode in ("alignment-review", "review"):
-        assert '"role": "reference", "label": "architecture"' in prompt(mode)
+        assert any(
+            row.get("path") == "sdk/c.md" and row.get("role") == "reference" and row.get("label") == "architecture"
+            for row in objects(prompt(mode))
+        )
     register_sdk_behavior(root / "agent-flow.config", component)
     assert prompt("architecture-review") == before
     for mode in ("alignment-review", "review"):
         changed = prompt(mode)
-        assert '"role": "reference", "label": "behavior"' in changed
-        assert '"role": "reference", "label": "architecture"' not in changed
+        labels = {
+            row["label"] for row in objects(changed) if row.get("path") == "sdk/c.md" and row.get("role") == "reference"
+        }
+        assert labels == {"behavior"}
     # Role-only context remains discoverable in the map without registering
     # another canonical source in the standalone assessment.
     (root / "sdk/context.md").touch()
     add_documentation_rules(root, '"sdk/context.md"={role="guide"}')
     assert prompt("architecture-review") == before
     testing = prompt("testing-review")
-    assert "Prioritize testing standards" in testing and '"label": "testing"' in testing
+    assert "testing" in document_labels(testing)
     entries = json.loads(invoke(root, "agent", "docs", "map").stdout)["entries"]
     assert all("labels" not in entry for entry in entries)
     assert [entry["label"] for entry in entries] == ["architecture", "testing", "behavior", None]
@@ -288,21 +307,24 @@ flavor="python-lib"
 """,
         )
     objective = "Remove the old field in routing"
+    pair = brief_provider(root)
     target = make_target(root)
     target.write_text(objective)
     clarify = invoke(root, "agent", "clarify", "--ad-hoc", objective)
     assert clarify.returncode == 0, clarify.stderr
     review = invoke(root, "agent", "review", "brief", "--target", str(target))
     assert review.returncode == 0, review.stderr
-    for prompt in [clarify.stdout, (root / "provider-prompt").read_text()]:
-        assert "Distinguish an intentional contract revision from an accidental contradiction" in prompt
-        assert "surface unresolved decisions" in prompt
+    for prompt in [
+        clarify.stdout,
+        *((pair.directory / f"prompt-{role}").read_text() for role in ("general", "feasibility")),
+    ]:
         assert "routing/migration.md" in prompt
         assert "other/migration.md" not in prompt
         assert "shared.md" in prompt
-        assert '"scope": "component:routing"' in prompt
+        selected = [row for row in objects(prompt) if row.get("scope") == "component:routing"]
+        assert selected
         if legacy:
-            assert '"role": null, "label": null' in prompt
+            assert any(row["role"] is None and row["label"] is None for row in selected)
 
 
 def test_documentation_discovers_unmapped_examples_and_groups_only_configuration_repairs(review_project: Path) -> None:
@@ -415,7 +437,7 @@ def test_documentation_label_grants_authority_only_after_configuration(review_pr
     def canonical_section():
         result = invoke(root, "agent", "prompt", "review")
         assert result.returncode == 0, result.stderr
-        return result.stdout.split("Configured canonical documents:")[1].split("- Before returning")[0]
+        return "\n".join(line for line in result.stdout.splitlines() if line.startswith(("- `", "  - `")))
 
     assert "docs/policy.md" not in canonical_section()
     alignment = invoke(root, "agent", "alignment-review")
@@ -586,7 +608,8 @@ flavor="python-lib"
     (root / "shared/truck.py").write_text("projection = 2")
     prompt = invoke(root, "agent", "prompt", "review")
     assert prompt.returncode == 0, prompt.stderr
-    assert '"label": "behavior"' in prompt.stdout and '"label": "design"' not in prompt.stdout
+    labels = document_labels(prompt.stdout)
+    assert "behavior" in labels and "design" not in labels
     result = invoke(root, "agent", "docs", "map", "--changed", "shared/truck.py")
     entries = json.loads(result.stdout)["entries"]
     assert {row["path"] for row in entries} == {"contract.md", "plans/architecture.md", "plans/vehicle.md"}
@@ -825,21 +848,12 @@ def test_documentation_missing_executable_reports_launch_failure(review_project:
     assert not (root / "provider-launched").exists()
 
 
-def assert_documentation_rubric(prompt: str) -> None:
-    for passage in (
-        "observable behavior in present language",
-        "intent and transition conditions",
-        "Labels designate standing authority within scope",
-        "An unlabeled standard provides context",
-        "Check shipped slices against their canonical home",
-        "missing external evidence for retirement conditions",
-        "Keep outstanding transition conditions in the plan",
-        "Compare consumer adoption evidence with the retirement threshold",
-        "name what is missing and leave retirement open",
-        "Check for moved or renamed guidance",
-        "missing-file targets, missing-guidance questions and stale content",
-    ):
-        assert passage in prompt
+def assert_alignment_delivery(root, prompt):
+    served = invoke(root, "agent", "prompt", "alignment-review")
+    assert served.returncode == 0, served.stderr
+    assert (
+        prompt == served.stdout.rstrip() + "\n\n## agent-flow review invocation context\n\nReview: alignment-review\n"
+    )
 
 
 def test_documentation_rollout_reports_only_the_missing_delivered_rule(review_project: Path) -> None:
@@ -865,7 +879,6 @@ def test_documentation_rollout_reports_only_the_missing_delivered_rule(review_pr
     result = invoke(root, "agent", "documentation-review")
     assert result.returncode == 0, result.stderr
     prompt = (root / "provider-prompt").read_text()
-    assert_documentation_rubric(prompt)
     assert "rollout.md" in prompt and "api.md" in prompt
     report = json.loads(result.stdout)
     assert report["status"] == "needs work" and report["findings"] == [gap]
@@ -922,7 +935,6 @@ flavor="python-lib"
     assert "replacement" in missing["next_action"]
     assert findings["uncategorized"]["location"] == "routing/install.md"
     prompt = (root / "provider-prompt").read_text()
-    assert "Check for moved or renamed guidance" in prompt
     assert "routing/setup.md" in prompt and "routing/install.md" in prompt
 
 
@@ -1431,12 +1443,13 @@ def test_documentation_change_pass_uses_code_and_incoming_link_evidence(
         assert provider.calls.read_text().splitlines() == ["launch", "launch"]
         assert "## Documentation" in result.stdout
         prompt = (provider.directory / "documentation-prompt").read_text()
-        assert_documentation_rubric(prompt)
+        assert_review_role(prompt, "documentation")
         assert "example.py" in prompt
         assert "old-target.md" not in prompt
         provider.complete({"summary": "Complete", "findings": [], "uninspected": [], "limitations": []})
         standalone = invoke(root, "agent", "documentation-review")
         assert standalone.returncode == 0 and "old-target.md" in standalone.stdout
+        assert_review_role(provider.prompt.read_text(), "documentation")
         if change == "guide.md":
             assert "guide.md#before" in prompt and "missing heading" in prompt
 
@@ -1693,17 +1706,11 @@ def test_alignment_review_covers_repository_without_active_change(
     else:
         assert args[-2] == "--json-schema"
         assert json.loads(args[-1])["properties"]["status"]["enum"] == ["aligned", "needs work", "blocked"]
-    authority = invoke(root, "agent", "prompt", "alignment-review")
-    assert authority.returncode == 0, authority.stderr
     prompt = (root / "provider-prompt").read_text()
-    assert prompt.startswith(authority.stdout.rstrip())
+    assert_alignment_delivery(root, prompt)
     assert "docs/policy.md" in prompt and "docs/unavailable.md" in prompt
     assert "Review: alignment-review" in prompt
     assert "Gate:" not in prompt
-    assert "Documentation reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
-    assert "Repository-alignment reviewer: model `gpt-6.2-sol`, reasoning effort `high`" in prompt
-    assert "Do not edit files" in prompt
-    assert "Always launch one dedicated read-only documentation coherence sub-agent" in prompt
     assert not (root / "changes" / "current" / "CHANGE.md").exists()
     assert not list((root / "changes" / "current" / "gates").glob("*.json"))
 
@@ -1759,7 +1766,7 @@ def test_alignment_review_uses_default_provider_and_package_prompt(review_projec
     result = invoke(root, "alignment-review")
     assert result.returncode == 0, result.stderr
     assert "provider=claude" in result.stderr
-    assert (root / "provider-prompt").read_text().startswith("You are reviewing the whole repository")
+    assert_alignment_delivery(root, (root / "provider-prompt").read_text())
 
 
 @pytest.mark.parametrize("provider", ["codex", "claude"])
@@ -1921,8 +1928,6 @@ def test_alignment_allows_empty_evidence_when_independent_review_is_unavailable(
     assert received["documentation_coherence"]["comparisons"] == []
     assert received["documentation_coherence"]["reviewer"] is None
     assert all(not entry["evidence"] for entry in received["coverage"])
-    prompt = (root / "provider-prompt").read_text()
-    assert "For an incomplete pass, leave unproduced evidence or comparisons empty and explain the limitation" in prompt
 
 
 @pytest.mark.parametrize("gap", ["comparisons", "blank-comparison", "checklist-items", "document-evidence"])
@@ -2123,14 +2128,8 @@ def test_alignment_applies_test_checklist_to_unchanged_tests(review_project: Pat
     result = invoke(root, "agent", "alignment-review")
     assert result.returncode == 0, result.stderr
     prompt = (root / "provider-prompt").read_text()
-    assert "Checklist file: `docs/test-checklist.md`" in prompt
-    assert "including unchanged tests" in prompt
-    if section is None:
-        assert "Apply the entire checklist file" in prompt
-        assert "Checklist section:" not in prompt
-    else:
-        assert "Checklist section: `Behavior`" in prompt
-        assert "Apply only the configured section and its nested content" in prompt
+    assert "`docs/test-checklist.md`" in prompt
+    assert ("`Behavior`" in prompt) == bool(section)
 
 
 def test_alignment_rejects_missing_checklist_before_opening_log(review_project: Path) -> None:
@@ -2179,11 +2178,6 @@ def test_documentation_coherence_prompt_serves_an_isolated_complete_doc_contract
     prompt = result.stdout
     for path in ("docs/policy.md", "docs/unavailable.md", "docs/workflow.md"):
         assert f"`{path}`" in prompt
-    assert "Read every listed document." in prompt
-    assert (
-        "Do not use implementation, tests, Git diffs, Change Briefs, or unconfigured documents to settle documentation meaning"
-        in prompt
-    )
     assert not (root / "provider-launched").exists()
 
 
@@ -2199,7 +2193,7 @@ def test_documentation_coherence_contract_ignores_retired_templates(review_proje
     assert "docs/policy.md" in served.stdout
     assert invoke(root, "alignment-review").returncode == 0
     parent_prompt = (root / "provider-prompt").read_text()
-    assert "canned contract from `agent-flow agent prompt review-docs`" in parent_prompt
+    assert served.stdout.rstrip() in parent_prompt
 
 
 @pytest.mark.parametrize(
@@ -2229,9 +2223,14 @@ def test_implementation_review_uses_explicit_objective_without_replacing_current
     root = review_project
     project = Project.discover(root)
     brief = project.new_change("unrelated-managed-change").path
-    marked = invoke(root, "agent", "gate", "mark-clean", "--target", str(brief), "--review-agent-id", "brief-reviewer")
+    brief_provider(root)
+    review = invoke(root, "agent", "review", "brief", "--target", str(brief), "--agent", "codex")
+    assert review.returncode == 0, review.stderr
+    approval = review.stdout.split("Review agent ID: ")[1].splitlines()[0]
+    marked = invoke(root, "agent", "gate", "mark-clean", "--target", str(brief), "--review-agent-id", approval)
     assert marked.returncode == 0, marked.stderr
     project.implement(brief.stem)
+    configure_review(root)
     current = project.config.paths.current
     before = {path: path.read_bytes() for path in current.rglob("*") if path.is_file()}
     target = root / "Ad hoc objective.md"
@@ -2242,11 +2241,7 @@ def test_implementation_review_uses_explicit_objective_without_replacing_current
     assert result.returncode == 0, result.stderr
     prompt = (root / "provider-prompt").read_text()
     assert "Target: Ad hoc objective.md" in prompt
-    assert (
-        "An explicit `Target` in the review invocation is the contract, even when a current Change Brief exists"
-        in prompt
-    )
-    assert "Without an explicit target, use the current Change Brief" in prompt
+    assert "Gate: implementation-review" in prompt
     assert {path: path.read_bytes() for path in current.rglob("*") if path.is_file()} == before
     assert target.read_text() == "# Objective\n\nFix the separate frobnicator.\n"
 
@@ -2263,11 +2258,28 @@ def test_review_entrypoints_preserve_prompt_workspace_output_and_gate_state(
     nested.mkdir()
     output = nested / "new logs" / "review transcript.log"
     command = review_command(gate, legacy)
+    if gate == "brief":
+        pair = brief_provider(root, provider)
     result = invoke(
         root, *command, "--target", str(target), "--agent", provider, "-o", "new logs/review transcript.log", cwd=nested
     )
 
     assert result.returncode == 0, result.stderr
+    if gate == "brief":
+        assert pair.cwd.read_text().strip() == str(root.resolve())
+        assert result.stdout.count("## Readiness") == 1
+        for role in ("general", "feasibility"):
+            assert f"Checked {role}" in result.stdout and f"Checked {role}" in output.read_text()
+            prompt = (pair.directory / f"prompt-{role}").read_text()
+            assert "Target: target brief.md" in prompt
+            assert "Gate: brief-review" in prompt
+            general = invoke(root, "agent", "prompt", "review-brief").stdout.rstrip()
+            assert general and (general in prompt) == (role == "general")
+            args = (pair.directory / f"args-{role}").read_text().splitlines()
+            assert ("read-only" if provider == "codex" else "plan") in args
+        assert "provider diagnostic" in output.read_text()
+        assert not list((root / "changes/current/gates").glob("*.json"))
+        return
     assert output.read_text() == result.stdout
     for text in (
         "session-id: review-123",
@@ -2662,7 +2674,6 @@ def test_config_help_and_rendered_owner_prompts_expose_review_controls(review_pr
         prompt = invoke(root, "agent", "prompt", name).stdout
         assert "--agent codex|claude" in prompt
         assert "-o/--output" in prompt
-        assert "Wait for the reviewer result" in prompt
 
 
 @pytest.mark.parametrize(
@@ -2739,6 +2750,8 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     root = review_project
     configure_review(root, review={"provider": "claude"})
     target = make_target(root)
+    if gate == "brief":
+        pair = brief_provider(root)
     before = (root / "agent-flow.config").read_bytes()
     log = root / "override.log"
     log.write_text("old transcript")
@@ -2746,7 +2759,8 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
     result = invoke(root, *command, "--target", str(target), "--agent", "codex", "-o", str(log))
     assert result.returncode == 0, result.stderr
     assert "provider=codex" in result.stderr
-    assert (root / "provider-args").read_text().splitlines() == [
+    args = (pair.args if gate == "brief" else root / "provider-args").read_text().splitlines()
+    assert args[:8] == [
         "exec",
         "--ephemeral",
         "--sandbox",
@@ -2756,7 +2770,10 @@ def test_explicit_codex_overrides_claude_default_without_claude_model(
         "-c",
         'model_reasoning_effort="xhigh"',
     ]
-    assert log.read_text() == result.stdout
+    if gate == "brief":
+        assert "Checked feasibility" in log.read_text() and "Checked general" in result.stdout
+    else:
+        assert log.read_text() == result.stdout
     assert (root / "agent-flow.config").read_bytes() == before
     saved_log = log.read_bytes()
     # The default still selects Claude, requires its own model, and preserves the prior log.

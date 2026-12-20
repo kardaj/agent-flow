@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 from fakes import FakeCapture, StructuredReviewProvider, WorkflowWorkspace
+from prompt_checks import document_labels
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.config import ConfigError, config_from_data
@@ -373,8 +374,8 @@ def test_prompt_renders_rubric_documents_variants_and_inventory_without_capture(
     before = design.source_files()
     empty = design.run("agent", "prompt", "design-review").stdout
     assert design.captures() == []
-    assert "Cross-variant comparison" in empty and "`docs/DESIGN.md`" in empty
-    assert '"label": "design"' in empty and '"label": "behavior"' in empty
+    assert "`docs/DESIGN.md`" in empty
+    assert {"design", "behavior"} <= document_labels(empty)
     assert "outside.md" not in empty
     assert "`wide-light`: theme `light`, viewport `wide` at 1280x720 pixels, 0 images" in empty
 
@@ -383,7 +384,7 @@ def test_prompt_renders_rubric_documents_variants_and_inventory_without_capture(
     assert len(design.captures()) == 1
     assert "`narrow-dark/nested/detail.webp`" in rendered and "`JOURNEYS.md`" in rendered
     [call] = design.captures()
-    assert f"Screenshots directory: `{call['screenshots']}`" in rendered
+    assert f"`{call['screenshots']}`" in rendered
     assert design.source_files() == before
     for flag in ("--agent", "-o", "--verbose", "--no-capture"):
         assert design.run("agent", "prompt", "design-review", flag, ok=False).returncode != 0
@@ -695,7 +696,7 @@ def test_stealth_screenshots_live_in_machine_local_state(tmp_path: Path) -> None
     assert directory.is_relative_to(design.world.state) and not directory.is_relative_to(design.source)
     assert all(Path(row["directory"]).parent == directory for row in call["variants"])
     assert report["capture"]["directory"] == str(directory)
-    assert f"Screenshots directory: `{directory}`" in design.provider.prompt.read_text()
+    assert f"`{directory}`" in design.provider.prompt.read_text()
     screenshots = report["reviews"]["taste"]["screenshots"]
     assert screenshots and all(entry["status"] == "reviewed" for entry in screenshots)
     assert {str(path.relative_to(design.source)) for path in design.source.rglob("*") if path.is_file()} == before
@@ -716,7 +717,7 @@ def test_implementation_prompt_has_no_design_review_step(tmp_path: Path, mode: s
 
     prompt = design.run("agent", "implement", str(brief)).stdout
 
-    assert "## Completion Rule" in prompt
+    assert "review implementation --target" in prompt
     assert "Design Review" not in prompt and "design-review" not in prompt
 
 
@@ -791,7 +792,7 @@ def test_claude_reviewer_uses_its_selection_and_is_granted_external_screenshots(
     assert args[args.index("--model") + 1] == "test-claude"
     assert args[args.index("--permission-mode") + 1] == "plan"
     assert (directory in granted) == (mode == "stealth")
-    assert f"Screenshots directory: `{directory}`" in design.provider.prompt.read_text()
+    assert f"`{directory}`" in design.provider.prompt.read_text()
 
 
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
@@ -800,13 +801,12 @@ def test_architecture_prompt_applies_the_design_review_switch_in_both_storage_mo
     before = design.source_files()
     enabled = design.run("agent", "prompt", "architecture-review", "--flavor", "web-app").stdout
     assert "web-app-architecture v4" in enabled
-    assert "item 20 recommends agent-flow's design review loop" in enabled
+    assert "`[components.<id>.design_review]`" in enabled
 
     design.config.write_text(design.config.read_text() + "\n[architecture_review]\ndesign_review = false\n")
     disabled = design.run("agent", "prompt", "architecture-review", "--flavor", "web-app").stdout
 
-    assert "item 20, the design review recommendation, is disabled" in disabled
-    assert "recommends agent-flow's design review loop" not in disabled
+    assert "`[components.<id>.design_review]`" not in disabled and "`not applicable`" in disabled
     assert design.source_files() == before
 
 
@@ -825,7 +825,7 @@ def test_config_help_and_configure_prompt_document_both_tables(tmp_path: Path, m
     assert "--no-design-review" in tables["architecture_review"]["use"]
 
     prompt = design.run("agent", "prompt", "configure").stdout
-    assert "root `[design_review]` table" in prompt
+    assert "`[design_review]`" in prompt
     assert "`[architecture_review] design_review = false`" in prompt
     assert "AGENT_FLOW_CODEX_DESIGN_REVIEW" in prompt
 

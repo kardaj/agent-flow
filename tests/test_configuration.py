@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from prompt_checks import configuration_sources, listed_surfaces
 
 
 def agent(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -18,12 +19,7 @@ def test_configure_should_tailor_a_missing_config_for_a_swift_repository(tmp_pat
     (tmp_path / "ExampleApp.swift").write_text("import SwiftUI\n")
     prompt = agent(tmp_path, "prompt", "configure").stdout
 
-    assert "Configuration source: missing" in prompt
-    assert "Flavor source: default" in prompt
-    assert "Surface source: default" in prompt
-    assert "do not change `[project].flavor`" not in prompt
-    assert "Copy its exact valid values" not in prompt
-    assert "existing workflow prompts" in prompt
+    assert configuration_sources(prompt) == ["missing", "default", "default"]
     assert "visual_moments.instruction" in prompt
     assert "testing-review --flavor python-lib" not in prompt
 
@@ -46,12 +42,9 @@ def test_configure_should_distinguish_saved_surface_preferences_from_defaults(
 
     prompt = agent(tmp_path, "prompt", "configure").stdout
 
-    assert "Configuration source: saved" in prompt
-    assert "Flavor source: explicit" in prompt
-    assert f"Surface source: {'explicit' if explicit_surfaces else 'default'}" in prompt
-    assert ("Copy its exact valid values" in prompt) is explicit_surfaces
+    assert configuration_sources(prompt) == ["saved", "explicit", "explicit" if explicit_surfaces else "default"]
     if explicit_surfaces:
-        assert prompt.index("- `accessibility`:") < prompt.index("- `ui`:")
+        assert listed_surfaces(prompt) == ["accessibility", "ui"]
     assert (tmp_path / "agent-flow.config").read_text() == text
 
 
@@ -60,10 +53,7 @@ def test_initial_configuration_should_treat_bootstrap_values_as_suggestions(tmp_
 
     prompt = agent(tmp_path, "prompt", "init-config").stdout
 
-    assert "Configuration source: bootstrap" in prompt
-    assert "Flavor source: bootstrap" in prompt
-    assert "Surface source: bootstrap" in prompt
-    assert "Copy its exact valid values" not in prompt
+    assert configuration_sources(prompt) == ["bootstrap"] * 3
     assert "--intended <path> --initial" in prompt
 
 
@@ -87,7 +77,7 @@ def test_configure_should_allow_initial_flavor_selection_when_saved_config_omits
     intended.write_text('[project]\nname = "Example"\nflavor = "swift-app"\n')
 
     prompt = agent(tmp_path, "prompt", "configure").stdout
-    assert "Flavor source: default" in prompt
+    assert configuration_sources(prompt)[1] == "default"
     assert json.loads(agent(tmp_path, "validate", "config", "--intended", str(intended)).stdout)["ok"]
 
 
@@ -106,5 +96,5 @@ def test_repair_should_keep_a_saved_flavor_protected_when_an_unrelated_setting_i
     assert [error["code"] for error in rejected["errors"]] == ["project_flavor_change"]
     assert [warning["code"] for warning in rejected["warnings"]] == ["config_current_invalid"]
     assert approved["ok"] is True
-    assert "Flavor source: explicit" in prompt
+    assert configuration_sources(prompt)[1] == "explicit"
     assert (tmp_path / "agent-flow.config").read_text() == saved

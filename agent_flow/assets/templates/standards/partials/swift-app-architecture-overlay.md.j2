@@ -1,0 +1,28 @@
+## Swift App Overlay
+
+Existing `ObservableObject` view models are reported as a bounded migration backlog with optional suggestions, not as blocking failures.
+
+13. **Make view models the single owner of screen state.** View models are `@MainActor` and fully initialized before a view uses them. Each one owns its screen's state; views do not hold competing copies, and there are no snapshot feedback loops where a view writes derived state back into its source.
+
+14. **Separate first load from refresh, and discard stale results.** First load is distinct from refresh, and a refresh never clears values already shown. Results from superseded or cancelled async work are discarded rather than overwriting newer state.
+
+15. **Keep Combine out of the domain and application.** Ports expose `async` functions and `AsyncSequence` streams, with one owner per multicast stream. Observable state lives only in UI view models, preferring Observation (`@Observable`) where the deployment target allows. Combine stays inside adapters that wrap a Combine-publishing API.
+
+16. **Use `MainActor` for UI only.** Domain, application, and adapter code are not main-actor isolated unless they wrap a main-thread-only platform API, and that isolation does not leak into the core.
+
+17. **Wait on events instead of polling.** No code polls for internal readiness or state changes with sleep-and-check loops; it waits on events, async streams, or observation. Scheduled remote refresh is allowed only as an explicit, cancellable timer owned by one adapter or use case and driven by an injected clock.
+
+18. **Document UIKit bridges.** Each UIKit or AppKit bridge states why SwiftUI cannot yet serve the need and the condition for removing it.
+
+19. **Keep debug fixtures passive.** Debug and preview fixtures supply state through the same composition seams as production; they do not navigate, trigger flows, or bypass view models.
+
+## Repository Guide
+
+The repository's architecture document binds this standard to local structure and records only:
+
+- The layer map and dependency rule with actual module, target, or folder paths.
+- Each process's composition root and how previews, tests, and debug builds compose.
+- The port inventory, the naming convention, and where fakes live.
+- Recorded decisions and approved exceptions, each with its reason, including UIKit bridges and their removal conditions.
+- The mechanical boundary checks and the verification path that runs them.
+- The migration backlog, such as remaining `ObservableObject` view models.

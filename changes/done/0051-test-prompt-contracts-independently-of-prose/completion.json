@@ -1,0 +1,28 @@
+{
+  "attempt": "a6cb3dc4215b4a748c40d8bddfd62299",
+  "delivery": [
+    {
+      "branch": "testing-prompts",
+      "head": "27718262c235ac082e900ed4bd0dbc6072c3aae7",
+      "pr": 25,
+      "repository": "kardaj/agent-flow"
+    }
+  ],
+  "documentation": {
+    "repair": null,
+    "session_id": "01a29050-21da-7003-a70a-a3a6a309dcac"
+  },
+  "documentation_required": true,
+  "inputs": {
+    "artifacts": {},
+    "checkout": "/Users/hassene/Projects/kardaj/agent1/agent-flow",
+    "execution": "",
+    "fingerprint": "d10397f6e31e8d8d9b52a821a0d4395273f8d8bebee126df37a3fc3e4f885d8c",
+    "revision": "cf97cbf6308879150248b5d83534b75f0e1619961a305dd814822547c281e3ad",
+    "target": "/Users/hassene/Projects/kardaj/agent1/agent-flow/changes/current/CHANGE.md",
+    "workbook": "607792bca7b3141d632eb0adabce609685fe0d8304e9ed84246c8d72d1fac018"
+  },
+  "readiness": "ready",
+  "reviewer": "01a29050-21da-7611-af60-f319952a9367",
+  "workbook": "approved"
+}

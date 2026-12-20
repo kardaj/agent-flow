@@ -11,12 +11,15 @@ from typing import Any
 import pytest
 import tomlkit
 from fakes import StructuredReviewProvider, WorkflowWorkspace
+from prompt_checks import PromptProbe
 from test_monorepo import monorepo
 from test_testing_review import assessment as standalone_assessment
 
-from agent_flow.config import default_config, load_config
+from agent_flow.config import config_from_data, default_config, load_config
 from agent_flow.practice_review import TESTING, validate_review_report
 from agent_flow.review_schema import ReportViolations
+from agent_flow.templates import render_template
+from agent_flow.workflow import render_prompt
 
 
 def area(name: str, document: str) -> dict[str, Any]:
@@ -153,10 +156,6 @@ def test_testing_review_should_assess_the_whole_monorepo_and_preserve_source_sta
     before = {str(path): path.read_bytes() for path in world.source.rglob("*") if path.is_file()}
     result = world.run(*command, cwd=world.source / "cli")
     prompt = fake.prompt.read_text()
-    assert "whole monorepo" in prompt
-    assert "according to tested behavior" in prompt
-    assert "the outcome its assertions can distinguish" in prompt
-    assert "Consider introducing or extending a fake" in prompt
     for identifier in ("sdk", "server", "cli"):
         assert f"{identifier}-TESTING.md" in prompt
     assert "python-lib-testing" not in prompt
@@ -188,6 +187,7 @@ def test_testing_review_should_reject_single_flavor_overrides_before_provider_la
     [
         (("web-app", "typescript-backend", "python-cli"), "python-lib", True, "testing-review", "embedded"),
         (("typescript-backend", "web-app"), "python-lib", True, "architecture-review", "stealth"),
+        (("web-app", "typescript-backend", "web-app"), "python-lib", True, "architecture-review", "embedded"),
         (("web-app",), "typescript-backend", False, "architecture-review", "embedded"),
         (("typescript-backend",), "web-app", False, "testing-review", "stealth"),
         (("web-app", "python-backend"), "python-lib", False, "testing-review", "stealth"),
@@ -198,6 +198,7 @@ def test_testing_review_should_reject_single_flavor_overrides_before_provider_la
     ids=[
         "web-server-cli",
         "reversed-pair",
+        "two-web-components-share-one-standard",
         "web-only",
         "server-only",
         "python-server",
@@ -223,26 +224,23 @@ def test_practice_prompts_should_select_shared_server_guidance_from_declared_com
 
     prompt = world.run("agent", "prompt", review).stdout
 
-    assert ("## Shared Server World" in prompt) is shared_server
-    if shared_server:
-        assert "one reusable in-memory fake-server composition" in prompt
-        assert "Every client, including the server's own tests" in prompt
-        assert "Server contract tests exercise the real request handlers" in prompt
-        assert "CLI tests invoke the real CLI entry point and production client" in prompt
-        assert "Share builder code, never mutable worlds" in prompt
-        assert "they do not establish that every web component uses every server" in prompt
-        if review == "architecture-review":
-            assert "That composition satisfies core item 9 for web backend ports" in prompt
-            assert "same controlled world those tests use" in prompt
-    else:
-        assert "fake-server" not in prompt
-        assert "shared server" not in prompt.lower()
-        assert "shared in-memory" not in prompt
-        if "web-app" in flavors or (not flavors and root_flavor == "web-app"):
-            if review == "architecture-review":
-                assert "same port fakes those tests use" in prompt
-            else:
-                assert "create them through shared fake-adapter seed helpers" in prompt
+    # Each distinct web/server standard includes the resource once. Its internal
+    # guard emits the body only when both kinds of component are present.
+    resource = "standards/partials/shared-server-world.md.j2"
+    recipients = set(flavors or (root_flavor,)) & {"web-app", "typescript-backend"}
+    probe = PromptProbe(resource)
+    marked = render_prompt(config_from_data(world.source, data), review, render=probe)
+    marker = f"<<{resource}>>"
+    assert marked.count(marker) == len(recipients)
+    kind = review.removesuffix("-review")
+    if flavors:
+        rows = probe.contexts[f"prompts/monorepo-{review}.md.j2"]["standards"]
+        counts = {row["flavor"]: row["checklist"].count(marker) for row in rows}
+        assert {key: n for key, n in counts.items() if n} == dict.fromkeys(recipients, 1)
+    for flavor in recipients:
+        assert probe.contexts[f"standards/{flavor}-{kind}.md.j2"]["shared_server_world"] is shared_server
+    block = render_template(resource, {"shared_server_world": True}).strip()
+    assert block and prompt.count(block) == (len(recipients) if shared_server else 0)
     assert {str(path): path.read_bytes() for path in world.base.rglob("*") if path.is_file()} == before
 
 
@@ -272,7 +270,7 @@ def test_testing_review_should_limit_shared_package_sources_to_referencing_compo
     result = world.run("agent", "testing-review", ok=linked)
     if linked:
         assert '"schema_version": 2' in result.stdout
-        assert "only when that component references the shared area" in fake.prompt.read_text()
+        assert source in fake.prompt.read_text()
     else:
         assert "not in scope for shared area" in result.stderr
         assert len(fake.calls.read_text().splitlines()) == 2
@@ -537,7 +535,6 @@ def test_alignment_should_cover_component_only_authorities_and_checklists(tmp_pa
     assert result["status"] == "aligned"
     prompt = fake.prompt.read_text()
     assert "Code/test checklist workers" in prompt
-    assert "scoped area entries establish all component checklist coverage" in prompt
     assert "cli-TESTING.md" in prompt
 
 

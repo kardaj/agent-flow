@@ -11,6 +11,7 @@ from click.testing import CliRunner
 from fakes import FakeClock, FakeGitHub, StructuredReviewProvider, WorkflowWorkspace, complete_workbook_entry
 
 from agent_flow.cli import CliAdapters, cli
+from agent_flow.templates import render_template
 
 
 @pytest.fixture
@@ -190,6 +191,45 @@ def evidence(w):
         "None",
         "None",
     )
+
+
+def test_future_pilot_remains_pending_through_local_review(managed):
+    w = managed
+    evidence(w)
+    pending = "Operator must run the pilot after deployment. Wider rollout waits for a successful comparison."
+    workbook_entry(w, "review", "Pilot handoff", "Independent local checks", "No local gaps", pending)
+    w.provider.complete({"readiness": "ready", "report": pending, "workbook": "approved", "delivery": []})
+    result = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert pending in result.stdout and "## Readiness\nready" in result.stdout
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+    )
+    assert w.json("agent", "gate", "status", "--gate", "implementation-review")["state"] == "QUALITY_GATE_FRESH"
+    w.run(
+        "agent",
+        "workbook",
+        "append",
+        "--kind",
+        "verification",
+        "--title",
+        "Deployment",
+        "--body",
+        "Operator deployed. Pilot pending.",
+    )
+    assert pending in w.book.read_text() and "Pilot passed" not in w.book.read_text()
+    result_text = "Pilot passed. The operator compared all rows of test-dataset and found zero differences. Wider rollout may proceed."
+    w.run("agent", "workbook", "append", "--kind", "verification", "--title", "Pilot", "--body", result_text)
+    book = w.book.read_text()
+    assert book.index(pending) < book.index("Pilot pending") < book.index(result_text)
+    assert w.json("agent", "workbook", "validate")["ok"]
 
 
 def record_triage(w, result, disposition):
@@ -375,7 +415,6 @@ def test_combined_documentation_prompt_and_signoff(managed):
     prompt = (w.provider.directory / "documentation-prompt").read_text()
     for field in ("findings", "location", "problem", "evidence", "correction"):
         assert f"`{field}`" in prompt
-    assert "For complete inspection return `ready` with an empty array" in prompt
     state = Path(w.json("agent", "paths")["gates"]).parent
     receipt = json.loads((state / "completion.json").read_text())
     assert receipt["readiness"] == "ready"
@@ -874,64 +913,26 @@ def test_judgement_scope_and_history(managed):
     w = managed
     original = w.book.read_bytes()
     owner = w.run("agent", "implement", "0001").stdout
-    for instruction in (
-        "Only when implementing the active managed brief",
-        "confirmed in-scope findings",
-        "Handle routine choices yourself",
-        "Reuse an applicable decision unless new evidence changes the tradeoff",
-        "Ask the operator directly about unsettled product behavior",
-        "Only if several engineering choices meet the approved contract and you would otherwise interrupt the operator",
-        "prompt judgement",
-        "internal retry delay",
-        "possible duplicate effects cannot",
-        "fresh read-only child",
-        "Give it the question, constraints, relevant evidence and paths to the active brief and workbook",
-        "Continue independent work while waiting",
-        "contradictory requirements, scope changes or explicit approvals",
-        "If guidance or delegation is unavailable, the call fails",
-        "inconclusive, unsupported or exceeds authority",
-        "escalate to the operator with the reason, alternatives and your recommendation",
-        "Keep the affected choice pending",
-        "Record every consultation before acting, including failed attempts",
-        "workbook append --kind judgement --title <topic> --body <record>",
-        "Include the question and alternatives.",
-        "For every successful consultation identify the Judgement Agent by its child name or task label",
-        "include any host or provider identifier supplied, and record the decision and rationale",
-        "For failed or unresolved calls record any available identity, the outcome and the escalation.",
-        "If writing fails, disclose it, retain the record and retry after recovery.",
-        "Do not finish with missing evidence.",
-        "Append linked resolutions and replacements without erasing history.",
-        "Apply a supported in-scope recommendation without waiting for confirmation and verify it.",
-        "Judgement never replaces independent review or authorizes publication.",
-        "Include every judgement and outcome, even superseded ones, in the completion report.",
-    ):
-        assert instruction in owner
+    assert "prompt judgement" in owner
+    assert "workbook append --kind judgement --title <topic> --body <record>" in owner
     child = w.run("agent", "prompt", "judgement").stdout
-    role, principles = child.split("# Engineering Principles")
-    assert "Do not edit, delegate, approve work, publish or change gates" in role
-    assert "Read the approved brief, earlier judgements in the workbook" in role
-    assert "Compare alternatives against the same constraints" in role
-    assert "explain what the operator must resolve" in role
-    assert "distinguish observations from assumptions" in principles
-    assert "Prefer the simplest solution that satisfies the whole objective" in principles
-    assert "Favor reversible choices under uncertainty" in principles
-    principle = "Minimize elapsed time to safe completion"
-    assert principle in principles and principle not in owner
-    assert "Keep private policy instructions and sensitive match details out of workbooks" in owner
-    assert "Advisory findings and incomplete advisory checks produce visible warnings" in owner
-    assert "Do not remove matched source content solely because of an advisory result" in owner
-    assert "use `agent-flow commit-and-publish` to retain configured compliance checks" in owner
-    assert "tell the operator to include `--force`. This overrides branch protection only" in owner
-    assert "Direct Git pushes bypass those checks" in owner
-    assert "Check which actions already succeeded before retrying a partial publication" in owner
+    assert child.count("# Engineering Principles") == 1
+    duties = render_template("partials/judgement-role.md.j2", {}).strip()
+    assert duties and child.count(duties) == 1 and duties not in owner
+    principles = render_template("partials/engineering-principles.md.j2", {}).strip()
+    assert principles and child.split("# Engineering Principles")[1].strip() == principles
+    assert principles not in owner
+    compliance = render_template("partials/compliance-completion.md.j2", {}).strip()
+    assert compliance and owner.count(compliance) == 1
+    assert "`agent-flow commit-and-publish`" in owner
+    assert "`--force`" in owner
     for mode in ("clarify", "review-brief", "review"):
         prompt = w.run("agent", "prompt", mode).stdout
         assert "prompt judgement" not in prompt and "# Engineering Principles" not in prompt
-        assert principle not in prompt
+        assert principles not in prompt
     assert "# Engineering Principles" not in owner
     ad_hoc = w.run("agent", "implement", "Explain the API").stdout
     assert "Mode: ad hoc implementation" in ad_hoc
-    assert "Never consult a Judgement Agent or write to the managed workbook for an ad hoc objective" in ad_hoc
     assert "# Engineering Principles" not in ad_hoc
     assert w.book.read_bytes() == original
 
