@@ -2,10 +2,10 @@
 id: 0051-test-prompt-contracts-independently-of-prose
 sequence: 51
 slug: test-prompt-contracts-independently-of-prose
-status: todo
+status: done
 created_at: 2026-12-18T22:16:16+01:00
 started_at: 2026-12-19T08:35:04+01:00
-finished_at:
+finished_at: 2026-12-19T23:07:42+01:00
 branch: testing-prompts
 project_flavor: python-lib
 contact_surfaces:
