@@ -71,6 +71,8 @@ class CodexSubjectGenerator:
                 # The checked staged payload is the only project input in this directory.
                 command.insert(2, "--skip-git-repo-check")
             for attempt in range(4):
+                if attempt == 1:
+                    prompt += "\nThe previous response was invalid. Return a JSON object with one nonempty subject line of at most 72 characters.\n"
                 response.unlink(missing_ok=True)
                 before_launch()
                 if cancellation is not None:
@@ -99,8 +101,6 @@ class CodexSubjectGenerator:
                     raise RuntimeError(f"Codex failed (exit {result.returncode}){detail}")
                 if subject := _read_subject(response):
                     return subject
-                if attempt == 0:
-                    prompt += "\nThe previous response was invalid. Return a JSON object with one nonempty subject line of at most 72 characters.\n"
         raise RuntimeError(
             "Codex returned no valid commit subject after 4 attempts; expected one nonempty line of at most 72 characters"
         )

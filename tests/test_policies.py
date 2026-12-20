@@ -220,6 +220,20 @@ exec "$TEST_REAL_GIT" "$@"
     assert git(repo, "show", ":tracked").startswith("Example.Net")
 
 
+@pytest.mark.parametrize("protected", [False, True])
+def test_invalid_subject_recovery_guides_retry(home, repo, monkeypatch, protected):
+    if protected:
+        policy(home, settings='events=["commit"]')
+    (repo / "tracked").write_text("safe update")
+    monkeypatch.setenv("TEST_INVALID_FIRST_SUBJECT", "1")
+    monkeypatch.setenv("TEST_SUBJECT_RESPONSE", '{"subject":"Update library"}')
+    flow(repo, "commit")
+    assert (home.parent / "test-attempts").read_text().splitlines() == ["attempt"] * 2
+    retry = (home.parent / "test-prompt").read_text()
+    assert "previous response was invalid" in retry and "safe update" in retry
+    assert git(repo, "log", "-1", "--format=%s") == "Update library"
+
+
 def test_new_policy_blocks_subject_retry(home, repo, monkeypatch):
     before = git(repo, "rev-parse", "HEAD")
     (repo / "tracked").write_text("Example.Net")

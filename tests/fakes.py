@@ -387,7 +387,9 @@ if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
   printf 'changed during generation\n' > tracked
   git add tracked
 fi
-if [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
+if [ -n "$TEST_INVALID_FIRST_SUBJECT" ] && [ ! -f "$TEST_OPERATOR_DIRECTORY/test-attempts" ]; then
+  printf '{}\n' > "$response"
+elif [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
   printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
 else
   printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
