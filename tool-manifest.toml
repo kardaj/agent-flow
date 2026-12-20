@@ -24,7 +24,7 @@ justification = "operator-only entry point; agents must use the agent group with
 
 [[rules.rules]]
 effect = "deny"
-command = ["agent-flow", ["catch-up", "close", "commit", "commit-and-publish", "config", "diff-review", "home", "init", "remote-alias", "workspace", "--home", "--config", "--mode", "--execution", "--workspace"]]
+command = ["agent-flow", ["catch-up", "close", "commit", "commit-and-publish", "config", "diff-review", "home", "init", "policy", "remote-alias", "workspace", "--home", "--config", "--mode", "--execution", "--workspace"]]
 justification = "operator-only entry point; agents must use the agent group with options after agent"
 
 [[skills]]

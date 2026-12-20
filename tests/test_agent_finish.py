@@ -922,9 +922,17 @@ def test_judgement_scope_and_history(managed):
     assert child.count("# Engineering Principles") == 1
     duties = render_template("partials/judgement-role.md.j2", {}).strip()
     assert duties and child.count(duties) == 1 and duties not in owner
+    principles = render_template("partials/engineering-principles.md.j2", {}).strip()
+    assert principles and child.split("# Engineering Principles")[1].strip() == principles
+    assert principles not in owner
+    compliance = render_template("partials/compliance-completion.md.j2", {}).strip()
+    assert compliance and owner.count(compliance) == 1
+    assert "`agent-flow commit-and-publish`" in owner
+    assert "`--force`" in owner
     for mode in ("clarify", "review-brief", "review"):
         prompt = w.run("agent", "prompt", mode).stdout
         assert "prompt judgement" not in prompt and "# Engineering Principles" not in prompt
+        assert principles not in prompt
     assert "# Engineering Principles" not in owner
     ad_hoc = w.run("agent", "implement", "Explain the API").stdout
     assert "Mode: ad hoc implementation" in ad_hoc

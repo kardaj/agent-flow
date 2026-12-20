@@ -45,7 +45,9 @@ from support_workspaces import (
     workspace_with_guides,
     write_catalog,
 )
+from support_workspaces import guide_provider as guide_provider_fixture
 from support_workspaces import operator as operator_fixture
+from support_workspaces import ready_workspace_provider as ready_workspace_provider_fixture
 from support_workspaces import repo as repo_fixture
 from support_workspaces import workspace_root as workspace_root_fixture
 
@@ -56,6 +58,8 @@ from agent_flow.workflow import render_prompt
 operator = operator_fixture
 repo = repo_fixture
 workspace_root = workspace_root_fixture
+ready_workspace_provider = ready_workspace_provider_fixture
+guide_provider = guide_provider_fixture
 
 
 def test_reference_overlay_and_promotion_require_compatible_catalog_trunk(workspace_root: Path):
@@ -1233,29 +1237,6 @@ def test_workspace_recovers_single_approval_before_activation_and_resume(workspa
     assert active.read_bytes() == queued.read_bytes() == original
     assert book.read_bytes() == before
     assert member.read_text() == "pending work"
-
-
-@pytest.fixture
-def ready_workspace_provider(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
-    provider = StructuredReviewProvider(workspace_root.parent / "test-workspace-provider")
-    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-    return provider
-
-
-@pytest.fixture
-def guide_provider(ready_workspace_provider: StructuredReviewProvider) -> StructuredReviewProvider:
-    provider = ready_workspace_provider
-    members = ("library", "api", "infra")
-    provider.complete(dict(WORKSPACE_READY, **inspection("integration", "acceptance", "workbook and artifacts")))
-    docs = []
-    for member in members:
-        page = f"{member}/guide.md (repository)"
-        docs.extend([f"documentation:{member}", page])
-        provider.complete_lens(
-            f"member-{member}", dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", page))
-        )
-    provider.complete_documentation(evidence=inspection(*docs))
-    return provider
 
 
 @pytest.mark.parametrize("stealth_api", [False, True], ids=["embedded", "mixed"])

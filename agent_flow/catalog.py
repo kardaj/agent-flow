@@ -22,6 +22,7 @@ class Repository:
     depends_on: tuple[str, ...]
     deploys: tuple[str, ...]
     agent_commit: bool
+    tags: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -63,6 +64,7 @@ class Catalog:
     def match(self, git: SubprocessGitAdapter, checkout: CheckoutInfo) -> Repository | None:
         names = ["origin"] if "origin" in checkout.remotes else list(checkout.remotes)
         matches = {}
+        by_identity = {key.casefold(): repo for key, repo in self.repositories.items()}
         for name in names:
             url = git.remote_url(name)
             if url is None:
@@ -72,20 +74,31 @@ class Catalog:
             except ValueError:
                 continue
             if identity.startswith("github.com/"):
-                key = identity.removeprefix("github.com/")
-                if key in self.repositories:
-                    matches[key] = self.repositories[key]
+                key = identity.removeprefix("github.com/").casefold()
+                if key in by_identity:
+                    matches[key] = by_identity[key]
         if len(matches) > 1:
             raise ValueError(f"{self.path}: multiple catalog repositories match this checkout")
         return next(iter(matches.values()), None)
 
 
+def _catalog_source(path: Path) -> Path:
+    if path.is_symlink() and not path.is_file():
+        raise ValueError(f"Broken repository catalog link: {path}")
+    return path
+
+
 def catalog_path() -> Path:
     if override := os.environ.get("AGENT_FLOW_REPOS_CONFIG"):
-        return Path(override).expanduser().resolve()
-    portable = work_home() / "config/repos.toml"
+        return _catalog_source(Path(override).expanduser()).resolve()
+    from agent_flow.storage import Homes
+
+    homes = Homes.load()
+    portable = (homes.personal if homes.routes else work_home()) / "config/repos.toml"
     legacy = Path.home() / ".config/agent-flow/repos.toml"
-    return legacy if not portable.exists() and legacy.is_file() else portable
+    if _catalog_source(portable).exists():
+        return portable
+    return legacy if _catalog_source(legacy).is_file() else portable
 
 
 def require_catalog() -> Catalog:
@@ -94,18 +107,50 @@ def require_catalog() -> Catalog:
     return catalog
 
 
-def load_catalog(*, required: bool = False) -> Catalog | None:
+def load_catalog(*, required: bool = False, policy_lookup: bool = False) -> Catalog | None:
+    from agent_flow.storage import Homes
+
     path = catalog_path()
-    try:
-        with path.open("rb") as stream:
-            data = tomllib.load(stream)
-    except FileNotFoundError:
+    homes = Homes.load()
+    sources = [path]
+    if homes.routes and not os.environ.get("AGENT_FLOW_REPOS_CONFIG"):
+        # Policy inspection checks availability for the selected identities itself.
+        # Catalog-wide operations still require the complete configured set.
+        if not policy_lookup:
+            homes.require_available()
+        sources.extend(home / "config/repos.toml" for home in homes.configured()[1:])
+    combined: dict = {"schema_version": 1, "orgs": {}, "repos": {}}
+    found = False
+    for source in sources:
+        try:
+            data = tomllib.loads(_catalog_source(source).read_text())
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"cannot read repository catalog {source}: {exc}") from exc
+        found = True
+        if len(sources) == 1:
+            return _parse_catalog(path, data)
+        _merge_catalog(source, data, combined)
+    if not found:
         if required:
             raise ValueError(f"repository catalog is missing: {path}")
         return None
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"cannot read repository catalog {path}: {exc}") from exc
-    return _parse_catalog(path, data)
+    return _parse_catalog(path, combined)
+
+
+def _merge_catalog(path: Path, data: dict, combined: dict) -> None:
+    _table(path, "", data, {"schema_version", "orgs", "repos"})
+    if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        raise _error(path, "schema_version", "expected integer 1")
+    for group in ("orgs", "repos"):
+        for key, value in _table(path, group, data.get(group, {})).items():
+            if group == "repos" and isinstance(value, dict):
+                for relation in ("depends_on", "deploys"):
+                    if relation in value:
+                        value[relation] = [ref.casefold() for ref in _strings(path, relation, value[relation])]
+            if combined[group].setdefault(key.casefold(), value) != value:
+                raise _error(path, key, "conflicting catalog declarations")
 
 
 def _error(path: Path, key: str, message: str) -> ValueError:
@@ -163,14 +208,18 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             _strings(path, f"{name}.protected", org.get("protected", [])),
         )
     repositories = {}
+    identities: set[str] = set()
     for key, value in _table(path, "repos", data.get("repos", {})).items():
         name = f"repos.{key}"
+        if key.casefold() in identities:
+            raise _error(path, name, "ambiguous catalog repository")
+        identities.add(key.casefold())
         parts = key.split("/")
         if len(parts) != 2 or not all(NAME.fullmatch(part) for part in parts):
             raise _error(path, name, "expected a GitHub owner/name")
         if parts[0] not in defaults:
             raise _error(path, name, f"missing orgs.{parts[0]}")
-        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys", "agent_commit"})
+        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys", "agent_commit", "tags"})
         agent_commit = repo.get("agent_commit", True)
         if not isinstance(agent_commit, bool):
             raise _error(path, f"{name}.agent_commit", "expected a boolean")
@@ -182,6 +231,7 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             _strings(path, f"{name}.depends_on", repo.get("depends_on", [])),
             _strings(path, f"{name}.deploys", repo.get("deploys", [])),
             agent_commit,
+            _strings(path, f"{name}.tags", repo.get("tags", [])),
         )
     catalog = Catalog(path, repositories)
     _validate_edges(catalog)

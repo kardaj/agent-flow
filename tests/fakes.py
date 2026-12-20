@@ -27,6 +27,14 @@ from agent_flow.templates import package_template_bytes
 from agent_flow.trunk import CatalogGit
 
 
+class ExpiredPolicyProcess(subprocess.Popen):
+    """Expire the provider deadline while the real child is waiting for its prompt."""
+
+    def communicate(self, input=None, timeout=None):
+        assert self.args[0] == "codex" and input and timeout == 300
+        return super().communicate(timeout=0)
+
+
 class MovingTrunk(CatalogGit):
     """Use disposable Git data until the clone or replacement becomes visible."""
 
@@ -251,6 +259,152 @@ class FakeCapture:
         return replace(result, log_error=self.log_error) if self.log_error else result
 
 
+def edit_after_policy_scan(directory: Path) -> None:
+    """Let the policy stub signal a concurrent edit before the next Git inspection."""
+    import shutil
+
+    git = directory / "bin/git"
+    executable = shutil.which("git")
+    assert executable
+    os.mkfifo(directory / "edit-ready")
+    git.write_text(
+        """#!/bin/sh
+root="$TEST_OPERATOR_DIRECTORY"
+if [ "$PWD" != "$root/library" ] && [ "$*" = "--no-replace-objects ls-files --others --exclude-standard -z" ]; then
+    touch "$root/scanned"
+elif [ "$PWD" = "$root/library" ] && [ -f "$root/scanned" ] && mkdir "$root/resume" 2>/dev/null; then
+    read changed < "$root/edit-ready"
+fi
+"""
+        + f'exec {shlex.quote(executable)} "$@"\n'
+    )
+    git.chmod(0o755)
+
+
+def install_operator_codex(bin_dir: Path) -> None:
+    """Install a provider whose files and pipe handshakes belong to one temporary operator."""
+    codex = bin_dir / "codex"
+    codex.write_text(
+        """#!/bin/sh
+invocation="$*"
+if [ -n "$TEST_OWNER_ARGS" ]; then
+  printf '%s\\n' "$@" > "$TEST_OWNER_ARGS"
+  exit 0
+fi
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output-last-message" ]; then
+    response="$2"
+    shift
+  fi
+  shift
+done
+case "$invocation" in
+  *agent-flow-policy-*)
+    cat > "$TEST_OPERATOR_DIRECTORY/policy-prompt"
+    echo check >> "$TEST_OPERATOR_DIRECTORY/policy-attempts"
+    echo "$invocation" > "$TEST_OPERATOR_DIRECTORY/policy-args"
+    if [ -p "$TEST_OPERATOR_DIRECTORY/second-start" ] && grep -q test-pending-policy "$TEST_OPERATOR_DIRECTORY/policy-prompt"; then
+        echo ready > "$TEST_OPERATOR_DIRECTORY/second-start"
+        read release < "$TEST_OPERATOR_DIRECTORY/second-release"
+    fi
+    if [ -p "$TEST_OPERATOR_DIRECTORY/edit-ready" ]; then
+        echo Example.Net > "$TEST_OPERATOR_DIRECTORY/library/tracked"
+        echo edited > "$TEST_OPERATOR_DIRECTORY/edit-ready"
+    fi
+
+    if [ -n "$TEST_POLICY_EXIT" ]; then exit "$TEST_POLICY_EXIT"; fi
+    if [ -p "$TEST_OPERATOR_DIRECTORY/review-start" ]; then
+        read started < "$TEST_OPERATOR_DIRECTORY/review-start"
+        echo validated > "$TEST_OPERATOR_DIRECTORY/policy-end"
+    fi
+    if [ -f "$TEST_OPERATOR_DIRECTORY/advance-during-pr" ] && grep -q -- '- Update first' "$TEST_OPERATOR_DIRECTORY/policy-prompt"; then
+        git -C "$TEST_OPERATOR_DIRECTORY/seed-library" push origin HEAD:feature || exit 1
+    fi
+    if [ -p "$TEST_OPERATOR_DIRECTORY/wait-subject" ]; then
+        read started < "$TEST_OPERATOR_DIRECTORY/wait-subject"
+        if [ -p "$TEST_OPERATOR_DIRECTORY/policy-start" ]; then
+            echo ready > "$TEST_OPERATOR_DIRECTORY/policy-start"
+            read release < "$TEST_OPERATOR_DIRECTORY/wait-release"
+        fi
+    fi
+    if [ -f "$TEST_OPERATOR_DIRECTORY/block-marker" ] && grep -Fq -f "$TEST_OPERATOR_DIRECTORY/block-marker" "$TEST_OPERATOR_DIRECTORY/policy-prompt"; then
+        echo '{"decision":"block","detail":"private"}' > "$response"
+    elif [ -f "$TEST_OPERATOR_DIRECTORY/policy-response" ]; then
+        cat "$TEST_OPERATOR_DIRECTORY/policy-response" > "$response"
+    else
+        echo '{"decision":"pass","detail":"complete"}' > "$response"
+    fi
+    exit 0 ;;
+esac
+cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
+if [ -f "$TEST_OPERATOR_DIRECTORY/subject-rule" ]; then
+    mv "$TEST_OPERATOR_DIRECTORY/subject-rule" "$TEST_OPERATOR_DIRECTORY/primary/config/policies.toml" || exit 1
+fi
+if [ -f "$TEST_OPERATOR_DIRECTORY/read-working-file" ]; then
+    cat tracked > "$TEST_OPERATOR_DIRECTORY/subject-observed" 2>/dev/null || true
+    echo "$invocation" > "$TEST_OPERATOR_DIRECTORY/subject-args"
+fi
+if [ -f "$TEST_OPERATOR_DIRECTORY/edit-after-launch" ]; then
+    echo Example.Net > "$TEST_OPERATOR_DIRECTORY/library/tracked"
+    cat tracked >> "$TEST_OPERATOR_DIRECTORY/reviewer-observed"
+    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    exit 0
+fi
+if [ -p "$TEST_OPERATOR_DIRECTORY/edit-ready" ]; then
+    cat tracked >> "$TEST_OPERATOR_DIRECTORY/reviewer-observed"
+    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    exit 0
+fi
+if [ -p "$TEST_OPERATOR_DIRECTORY/review-start" ]; then
+    echo reviewing > "$TEST_OPERATOR_DIRECTORY/review-start"
+    read done < "$TEST_OPERATOR_DIRECTORY/policy-end"
+    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    exit 0
+fi
+if [ -p "$TEST_OPERATOR_DIRECTORY/wait-subject" ]; then
+    echo "$$" > "$TEST_OPERATOR_DIRECTORY/subject-pid"
+    echo ready > "$TEST_OPERATOR_DIRECTORY/wait-subject"
+    read release < "$TEST_OPERATOR_DIRECTORY/wait-release"
+fi
+case "$invocation" in
+    *workspace-write*)
+        echo "$invocation" >> "$TEST_OPERATOR_DIRECTORY/resolver-calls"
+        if [ -f context.md ]; then
+            cat context.md "$TEST_OPERATOR_DIRECTORY/test-prompt" > "$TEST_OPERATOR_DIRECTORY/resolver-observed"
+        fi
+
+        if [ -f "$TEST_OPERATOR_DIRECTORY/fail-resolution" ]; then exit 2; fi
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-tracked" tracked; fi
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-policy" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-policy" policy; fi
+        keep='[]'
+        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ] || [ -f "$TEST_OPERATOR_DIRECTORY/keep-tracked" ]; then keep='["tracked"]'; fi
+        echo '{"summary":"Combined both branches. Kept the documented policy.","delete":[],"keep":'"$keep"'}' > "$response"
+        exit 0 ;;
+esac
+if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
+  printf 'Error: test provider unavailable\n' >&2
+  exit 2
+fi
+if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
+  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
+fi
+if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
+  printf 'changed during generation\n' > tracked
+  git add tracked
+fi
+if [ -n "$TEST_INVALID_FIRST_SUBJECT" ] && [ ! -f "$TEST_OPERATOR_DIRECTORY/test-attempts" ]; then
+  printf '{}\n' > "$response"
+elif [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
+  printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
+else
+  printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
+fi
+printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
+"""
+    )
+    codex.chmod(0o755)
+
+
 class StructuredReviewProvider:
     """Replay native provider events and record actual CLI arguments outside the project.
 
@@ -283,6 +437,7 @@ class StructuredReviewProvider:
             executable = directory / provider
             executable.write_text(
                 "#!/bin/sh\n"
+                'case "$*" in *agent-flow-policy-*) exec "$TEST_OPERATOR_DIRECTORY/bin/codex" "$@" ;; esac\n'
                 f"activity={shlex.quote(str(directory / 'activity'))}\n"
                 f"echo {provider} >> {shlex.quote(str(directory / 'providers'))}\n"
                 'echo "start $$" >> "$activity"\n'
@@ -299,6 +454,14 @@ class StructuredReviewProvider:
                 "lens=$(sed -n 's/^Lens: `\\([a-z0-9]*\\)`$/\\1/p' \"$tmp\" | head -n 1)\n"
                 f"dir={shlex.quote(str(directory))}\n"
                 'assignment=$(sed -n "1s/^Workspace assignment: //p" "$tmp" | tr " " "-")\n'
+                'if [ -f "$dir/edit-document" ] && { [ "$assignment" = member-library ] || [ -z "$assignment" ]; }; then\n'
+                '  assigned=$(sed -n -e "s/^Read \\(.*\\) as the controlling objective.*/\\1/p" -e "s/^Target: //p" "$tmp" | head -1)\n'
+                '  if [ -n "$assigned" ]; then\n'
+                '    echo Example.Net >> "$(cat "$dir/edit-document")"\n'
+                '    if [ -f "$dir/read-workbook" ]; then assigned="$(dirname "$assigned")/WORKBOOK.md"; fi\n'
+                '    cat "$assigned" > "$dir/observed-document"\n'
+                "  fi\n"
+                "fi\n"
                 'if [ -n "$assignment" ]; then lens="$assignment"; fi\n'
                 'has_role() { case "$(cat "$tmp")" in *"$1"*) return 0 ;; *) return 1 ;; esac; }\n'
                 f'if grep -q "^Gate: brief-review" "$tmp"; then lens=general; has_role {feasibility} && lens=feasibility; fi\n'

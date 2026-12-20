@@ -212,11 +212,11 @@ class Snapshot:
 
 
 def _base_commit(
-    git: SubprocessGitAdapter, checkout: CheckoutInfo | None, requested: str | None
+    git: SubprocessGitAdapter, checkout: CheckoutInfo | None, requested: str | None, *, policy_lookup: bool = False
 ) -> tuple[str | None, str | None]:
     ref = requested
     if checkout and not ref:
-        catalog = load_catalog()
+        catalog = load_catalog(policy_lookup=policy_lookup)
         repo = catalog.match(git, checkout) if catalog else None
         if repo:
             ref = f"origin/{repo.trunk}"

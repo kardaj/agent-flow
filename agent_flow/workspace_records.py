@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.catalog import NAME, valid_branch
-from agent_flow.storage import digest, read_json, state_home, work_home
+from agent_flow.storage import digest, read_json, state_home, workspace_home
 from agent_flow.user_settings import load_user_settings, user_settings
 
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -156,7 +156,7 @@ def workspace_records(home: Path) -> list[Workspace]:
 
 
 def select_workspace(directory: Path, workspace_id: str | None = None) -> Workspace | None:
-    home = work_home()
+    home = workspace_home()
     if workspace_id is not None:
         workspace = workspace_record(workspace_id, home)
         if workspace.directory is None or not workspace.directory.is_dir():

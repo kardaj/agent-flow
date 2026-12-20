@@ -936,7 +936,10 @@ def test_default_prompts_reference_only_existing_cli_commands(tmp_path: Path) ->
     commands = {tuple(match.split()) for match in re.findall(r"`agent-flow((?: [a-z][a-z-]*)+)", text)}
 
     assert ("agent", "gate", "mark-clean") in commands
-    handed_to_user = {("config", "import"), ("config", "apply")}
+    handoff = "Tell the user why and explain that they can use `agent-flow commit-and-publish`"
+    assert handoff in text
+    assert text.count("`agent-flow commit-and-publish") == text.count(handoff)
+    handed_to_user = {("config", "import"), ("config", "apply"), ("commit-and-publish",)}
     assert ("agent", "finish") in commands
     for command in sorted(commands):
         assert command[0] == "agent" or command in handed_to_user, f"operator command in prompt: {' '.join(command)}"

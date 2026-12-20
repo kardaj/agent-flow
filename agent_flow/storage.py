@@ -62,6 +62,13 @@ def normalize_remote(value: str) -> str:
     return f"{host}/{path}"
 
 
+def project_key(identity: str) -> str:
+    """Compare GitHub paths without changing other hosts' case semantics."""
+    host, separator, path = identity.partition("/")
+    host = host.lower()
+    return host + separator + (path.casefold() if host == "github.com" else path)
+
+
 def work_home() -> Path:
     if OPTIONS.get().home is not None:
         return OPTIONS.get().home.expanduser().resolve()  # type: ignore[union-attr]
@@ -69,8 +76,93 @@ def work_home() -> Path:
         return Path(value).expanduser().resolve()
     value = load_user_settings().get("work_home")
     if value is not None:
-        return Path(value).resolve()
+        return Path(value).expanduser().resolve()
     return (Path.home() / ".local/share/agent-flow/work").resolve()
+
+
+@dataclass(frozen=True)
+class Homes:
+    personal: Path
+    routes: dict[str, Path]
+
+    @classmethod
+    def load(cls) -> "Homes":
+        settings = load_user_settings()
+        personal = Path(settings.get("work_home", "~/.local/share/agent-flow/work")).expanduser().resolve()
+        scopes = settings.get("scopes", {})
+        if not isinstance(scopes, dict):
+            raise ValueError("Expected scopes table in user settings")
+        routes = {}
+        for key, entry in scopes.items():
+            if not isinstance(entry, dict) or set(entry) != {"work_home"} or not isinstance(entry["work_home"], str):
+                raise ValueError(f"Expected scopes.{key}.work_home")
+            path = Path(entry["work_home"]).expanduser()
+            if (
+                not path.is_absolute()
+                or not re.fullmatch(r"[^/\s]+/[^/\s]+(?:/[^/\s]+)?", key)
+                or project_key(key) in routes
+            ):
+                raise ValueError(f"Invalid or ambiguous work home route: {key}")
+            routes[project_key(key)] = path.resolve()
+        return cls(personal, routes)
+
+    def configured(self) -> list[Path]:
+        return list(dict.fromkeys([self.personal, *self.routes.values()]))
+
+    def route(self, identity: str) -> Path | None:
+        key = project_key(identity)
+        return self.routes.get(key) or self.routes.get("/".join(key.split("/")[:2]))
+
+    def require_available(self) -> None:
+        for path in self.configured():
+            if not path.is_dir():
+                raise ValueError(f"Configured work home unavailable: {path}")
+
+
+def workspace_home() -> Path:
+    """Keep workspace coordination in the personal home when project routing is active."""
+    homes = Homes.load()
+    return homes.personal if homes.routes else work_home()
+
+
+def _has_portable_records(home: Path, identity: str) -> bool:
+    directory = home / "config/projects" / digest(identity)
+    config = directory / "agent-flow.config"
+    branches = directory / "overlays/branch"
+    if config.exists() or config.is_symlink() or branches.is_symlink():
+        return True
+    try:
+        return any(path.suffix == ".json" for path in branches.iterdir())
+    except FileNotFoundError:
+        return False
+
+
+def project_home(remotes: dict[str, str], fallback: Path) -> Path:
+    homes = Homes.load()
+    if not homes.routes:
+        return fallback
+    homes.require_available()
+    identities = set()
+    for url in [remotes["origin"]] if "origin" in remotes else remotes.values():
+        try:
+            identities.add(normalize_remote(url))
+        except ValueError:
+            continue
+    identities.update({project_key(i) for i in identities})
+    choices = {homes.route(i) or fallback for i in identities}
+    if len(choices) > 1:
+        raise ValueError("Ambiguous home routes. Configure origin to select a project.")
+    selected = next(iter(choices), fallback)
+    for previous in homes.configured():
+        if previous == selected:
+            continue
+        if any(
+            identities.intersection(map(project_key, record["remotes"])) for _, record in project_records(previous)
+        ) or any(_has_portable_records(previous, identity) for identity in identities):
+            raise ValueError(
+                f"Existing project records in {previous} would be stranded or duplicated. Move project records and portable configuration manually to {selected} before retrying."
+            )
+    return selected
 
 
 def state_home() -> Path:
@@ -112,17 +204,43 @@ def initialize_home(path: Path) -> Path:
     return path
 
 
+def _registration_paths(home: Path) -> list[Path]:
+    projects = home / "projects"
+    try:
+        try:
+            folders = sorted(projects.iterdir())
+        except FileNotFoundError:
+            if projects.is_symlink():
+                raise
+            return []
+        paths = []
+        for folder in folders:
+            path = folder / "project.json"
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                if folder.is_symlink() and not folder.exists():
+                    raise
+                continue
+            except NotADirectoryError:
+                continue
+            paths.append(path)
+        return paths
+    except OSError as exc:
+        raise ValueError(f"Cannot inspect project registrations under {projects}. Restore access and retry.") from exc
+
+
 def project_records(home: Path) -> list[tuple[Path, dict]]:
     records = []
     seen: set[str] = set()
-    for path in sorted((home / "projects").glob("*/project.json")):
+    for path in _registration_paths(home):
         record = json.loads(path.read_text())
         if record.get("schema_version") != 1 or record.get("id") != path.parent.name:
             raise ValueError(f"invalid project registration: {path}")
         remotes = record.get("remotes")
         if not isinstance(remotes, list) or not remotes or any(not isinstance(x, str) for x in remotes):
             raise ValueError(f"invalid project remotes: {path}")
-        for remote in remotes:
+        for remote in {project_key(r) for r in remotes}:
             if remote in seen:
                 raise ValueError(f"ambiguous registered remote: {remote}")
             seen.add(remote)
@@ -131,6 +249,7 @@ def project_records(home: Path) -> list[tuple[Path, dict]]:
 
 
 def match_project(home: Path, remotes: dict[str, str]) -> tuple[Path, dict, str] | None:
+    home = project_home(remotes, home)
     records = project_records(home)
     candidates = {"origin": remotes["origin"]} if "origin" in remotes else remotes
     matches = {}
@@ -140,7 +259,7 @@ def match_project(home: Path, remotes: dict[str, str]) -> tuple[Path, dict, str]
         except ValueError:
             continue
         for directory, record in records:
-            if identity in record["remotes"]:
+            if project_key(identity) in map(project_key, record["remotes"]):
                 matches[record["id"]] = (directory, record, identity)
     if len(matches) > 1:
         raise ValueError("multiple configured remotes match; configure origin to select a project")
@@ -218,6 +337,23 @@ def workflow_lock(config: ProjectConfig, purpose: str, acquire: LockOpener = loc
         yield
 
 
+def routed_checkout(checkout: CheckoutInfo) -> CheckoutInfo:
+    if not Homes.load().routes:
+        return checkout
+    git = SubprocessGitAdapter(checkout.root)
+    urls = {name: git.remote_url(name) or url for name, url in checkout.remotes.items()}
+    for name, url in urls.items():
+        try:
+            effective = normalize_remote(checkout.remotes[name])
+        except ValueError:
+            continue
+        if effective != normalize_remote(url) and project_home({name: url}, work_home()) != project_home(
+            {name: checkout.remotes[name]}, work_home()
+        ):
+            raise ValueError("Ambiguous stored and effective work home routes")
+    return replace(checkout, remotes=urls)
+
+
 def select_project_config(
     root: Path, embedded: Path, options: StorageOptions, *, require_identity: bool = False
 ) -> tuple[Path, CheckoutInfo | None, tuple[Path, dict, str] | None]:
@@ -227,6 +363,8 @@ def select_project_config(
     if explicit is None and options.mode != "stealth" and (embedded.exists() or options.mode == "embedded"):
         return embedded, None, None
     checkout = SubprocessGitAdapter(root).checkout_info()
+    if checkout:
+        checkout = routed_checkout(checkout)
     matched = match_project(work_home(), checkout.remotes) if checkout else None
     if explicit is not None:
         return explicit, checkout, matched
@@ -257,13 +395,16 @@ def resolve_paths(root: Path) -> ProjectPaths:
     root = checkout.root
     if matched:
         directory, record, remote = matched
+        home = directory.parent.parent
     else:
         # Explicit external config still uses remote identity for briefs and executions.
         if "origin" not in checkout.remotes:
             raise ValueError("an explicit external config requires an origin remote or registered project")
+        home = project_home(checkout.remotes, home)
         remote = normalize_remote(checkout.remotes["origin"])
-        record = {"id": digest(remote)}
+        record = {"id": digest(project_key(remote))}
         directory = home / "projects" / record["id"]
+    _check_routed_home(home)
     state = state_home() / digest(str(home)) / record["id"]
     outside_checkout(root, home, state, directory, config_path)
     outside_checkout(
@@ -354,7 +495,7 @@ def _workspace_paths(workspace: Workspace) -> ProjectPaths:
         branch=workspace.branch,
         checkout_id=checkout_id,
         execution_id=execution_id,
-        work_home=work_home(),
+        work_home=workspace_home(),
         project_store=store,
         local_state=state,
         binding=binding,
@@ -381,10 +522,21 @@ def _execution_directory(
     return current
 
 
+def _check_routed_home(home: Path) -> None:
+    if Homes.load().routes:
+        from agent_flow.catalog import load_catalog
+        from agent_flow.catalog_runs import check_home
+
+        catalog = load_catalog()
+        check_home(home, catalog.repositories if catalog else {})
+
+
 @contextmanager
 def project_registration(checkout: CheckoutInfo) -> Iterator[Path]:
     """Serialize portable configuration changes and publish new registrations last."""
-    home = work_home()
+    checkout = routed_checkout(checkout)
+    home = project_home(checkout.remotes, work_home())
+    _check_routed_home(home)
     outside_checkout(checkout.root, home, state_home(), state_home() / "registry.lock", home / "projects")
     with local_lock(state_home() / "registry.lock"):
         urls = checkout.remotes
@@ -395,7 +547,7 @@ def project_registration(checkout: CheckoutInfo) -> Iterator[Path]:
             if "origin" not in urls and len(urls) != 1:
                 raise ValueError("registration requires origin or exactly one remote")
             remote = normalize_remote(urls.get("origin") or next(iter(urls.values())))
-            directory = home / "projects" / digest(remote)
+            directory = home / "projects" / digest(project_key(remote))
         portable = portable_config(directory)
         outside_checkout(
             checkout.root,
@@ -445,10 +597,12 @@ def add_remote_alias(paths: ProjectPaths, remote: str) -> str:
     if paths.mode != "stealth" or paths.project_store is None or paths.work_home is None:
         raise ValueError("remote aliases require a registered stealth project")
     identity = normalize_remote(remote)
+    if project_home({"origin": remote}, work_home()) != paths.work_home:
+        raise ValueError("A remote alias cannot cross configured project homes")
     check_write_paths(paths, state_home() / "registry.lock", paths.project_store / "project.json")
     with local_lock(state_home() / "registry.lock"):
         for directory, record in project_records(paths.work_home):
-            if identity in record["remotes"] and directory != paths.project_store:
+            if project_key(identity) in map(project_key, record["remotes"]) and directory != paths.project_store:
                 raise ValueError("remote already belongs to another project")
         path = paths.project_store / "project.json"
         record = read_json(path)

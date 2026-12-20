@@ -343,7 +343,7 @@ def describe(group: click.Group, configure: click.Command, audit: click.Command)
     ):
         command.epilog = f"Example: agent-flow agent {example}\n\nJSON for this invocation: {keys}"
         if command in (configure, audit):
-            command.epilog += "\n\nUse --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts."
+            command.epilog += "\n\nWithout routes, the selection is per invocation. Use --home . to select the current directory for this command. Omit --home to use the configured default. No marker is required. Keep work homes outside catalog source checkouts. With routes, --home changes fallback storage only and the configured catalogs remain combined unless AGENT_FLOW_REPOS_CONFIG replaces them."
         if command is configure:
             command.epilog += (
                 f"\n\nExample: agent-flow agent configure --all --repo example/api --dry-run\n\nJSON for --all: {bulk}"

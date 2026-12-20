@@ -13,6 +13,7 @@ import pytest
 from fakes import (
     StructuredReviewProvider,
     complete_workbook_entry,
+    install_operator_codex,
 )
 from prompt_checks import objects
 
@@ -52,53 +53,7 @@ def operator(tmp_path: Path, tmp_path_factory, monkeypatch: pytest.MonkeyPatch, 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
-    codex = bin_dir / "codex"
-    codex.write_text(
-        """#!/bin/sh
-invocation="$*"
-if [ -n "$TEST_OWNER_ARGS" ]; then
-  printf '%s\\n' "$@" > "$TEST_OWNER_ARGS"
-  exit 0
-fi
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--output-last-message" ]; then
-    response="$2"
-    shift
-  fi
-  shift
-done
-cat > "$TEST_OPERATOR_DIRECTORY/test-prompt"
-case "$invocation" in
-    *workspace-write*)
-        echo "$invocation" >> "$TEST_OPERATOR_DIRECTORY/resolver-calls"
-        if [ -f "$TEST_OPERATOR_DIRECTORY/fail-resolution" ]; then exit 2; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-tracked" tracked; fi
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-policy" ]; then cp "$TEST_OPERATOR_DIRECTORY/resolve-policy" policy; fi
-        keep='[]'
-        if [ -f "$TEST_OPERATOR_DIRECTORY/resolve-tracked" ] || [ -f "$TEST_OPERATOR_DIRECTORY/keep-tracked" ]; then keep='["tracked"]'; fi
-        echo '{"summary":"Combined both branches. Kept the documented policy.","delete":[],"keep":'"$keep"'}' > "$response"
-        exit 0 ;;
-esac
-if [ "${TEST_SUBJECT_FAILURE:-}" = "${PWD##*/}" ]; then
-  printf 'Error: test provider unavailable\n' >&2
-  exit 2
-fi
-if [ -n "${TEST_CHANGE_PUSH_URL:-}" ]; then
-  git config remote.origin.pushurl "$TEST_CHANGE_PUSH_URL"
-fi
-if [ -n "${TEST_MUTATE_STAGE:-}" ]; then
-  printf 'changed during generation\n' > tracked
-  git add tracked
-fi
-if [ -n "${TEST_SUBJECT_RESPONSE+x}" ]; then
-  printf '%s\n' "$TEST_SUBJECT_RESPONSE" > "$response"
-else
-  printf '{"subject":"Update %s"}\n' "${PWD##*/}" > "$response"
-fi
-printf 'attempt\n' >> "$TEST_OPERATOR_DIRECTORY/test-attempts"
-"""
-    )
-    codex.chmod(0o755)
+    install_operator_codex(bin_dir)
     gh = bin_dir / "gh"
     gh.write_text(f"#!{sys.executable}\n" + Path(__file__).with_name("publication_gh.py").read_text())
     gh.chmod(0o755)
@@ -324,6 +279,29 @@ def implementation_gate(root: Path, target: Path) -> dict:
 def documentation_evidence(provider: StructuredReviewProvider) -> dict:
     prompt = (provider.directory / "documentation-prompt").read_text()
     return next(row["map"] for row in objects(prompt) if "target" in row and "map" in row)
+
+
+@pytest.fixture
+def ready_workspace_provider(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> StructuredReviewProvider:
+    provider = StructuredReviewProvider(workspace_root.parent / "test-workspace-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    return provider
+
+
+@pytest.fixture
+def guide_provider(ready_workspace_provider: StructuredReviewProvider) -> StructuredReviewProvider:
+    provider = ready_workspace_provider
+    members = ("library", "api", "infra")
+    provider.complete(dict(WORKSPACE_READY, **inspection("integration", "acceptance", "workbook and artifacts")))
+    docs = []
+    for member in members:
+        page = f"{member}/guide.md (repository)"
+        docs.extend([f"documentation:{member}", page])
+        provider.complete_lens(
+            f"member-{member}", dict(WORKSPACE_READY, **inspection("implementation", "tests", "contracts", page))
+        )
+    provider.complete_documentation(evidence=inspection(*docs))
+    return provider
 
 
 def workspace_with_guides(workspace_root: Path, *, stealth_api: bool) -> Path:

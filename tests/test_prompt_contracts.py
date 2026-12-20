@@ -17,11 +17,18 @@ RECIPIENTS = {
         "workspace-conversation",
     ],
     "review-brief": ["testable-boundaries", "brief-deployments", "contact-surface-contract"],
-    "implement": ["testable-boundaries", "workspace-conversation", "judgement-consultation", "external-feedback"],
+    "implement": [
+        "testable-boundaries",
+        "workspace-conversation",
+        "judgement-consultation",
+        "compliance-completion",
+        "external-feedback",
+    ],
+    "configure": ["setup-reference"],
     "review": ["testable-boundaries", "review-scope", "completion-review", "review-output"],
     "alignment-review": ["alignment-children"],
     "review-docs": [],
-    "judgement": ["judgement-role"],
+    "judgement": ["judgement-role", "engineering-principles"],
 }
 
 

@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-17T11:43:02+01:00",
+  "review_agent_id": "01a28396-d0d6-7f40-a5b2-b8c99cae400d",
+  "schema_version": 2,
+  "target": "changes/briefs/0046-fix-stealth-member-validation-in-workspace-reviews.md",
+  "target_hash": "670959dcf2e59bb3bbda3d5b3ef321e3d1613da59bbbd1eedcf740c7b4175645"
+}

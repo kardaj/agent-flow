@@ -466,6 +466,7 @@ def run(
     present_log: Callable[[Path | None, list[Row], list[str]], AbstractContextManager[WriteTranscript]],
     *,
     attempt: str | None = None,
+    approve: Callable[[], None] = lambda: None,
 ) -> str:
     changed = {f"member {m['name']}": m for m in members if m["role"] == "changed"}
     assignments = [*changed, *(["Documentation"] if evidence else []), "Coordinator"]
@@ -473,7 +474,7 @@ def run(
     with present_log(invocation.output_path, members, assignments) as write:
         try:
             inputs = completion_review.snapshot(config, before[0]) if attempt else {}
-            cancellation = ReviewCancellation()
+            cancellation = invocation.cancellation or ReviewCancellation()
             invocation = replace(invocation, timeout_seconds=_assignment_timeout(), cancellation=cancellation)
             jobs = _prepare_jobs(config, invocation, target, changed, evidence)
             with _assignment_pool(cancellation) as pool:
@@ -513,4 +514,5 @@ def run(
         finally:
             for message in diagnostics:
                 write("Diagnostics", (message + "\n").encode())
+    approve()
     return _verdict(config, reports, diagnostics, receipt, target, before, attempt, inputs)
