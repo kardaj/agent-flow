@@ -18,6 +18,45 @@ from fakes import (
 from prompt_checks import objects
 
 
+def enable_transport(root: Path, names: tuple[str, ...], monkeypatch) -> None:
+    for name in names:
+        git(root, "config", "--global", "--unset-all", f"url.{root / (name + '.git')}.insteadOf")
+    local_transport(root, monkeypatch)
+
+
+def commit_file(root, name, contents):
+    (root / name).write_text(contents)
+    git(root, "add", name)
+    git(root, "commit", "-m", f"Update {name}")
+    return git(root, "rev-parse", "HEAD")
+
+
+def review_implementation(feature, *, ad_hoc=False, provider=None):
+    current = Path(json.loads(flow(feature, "agent", "paths").stdout)["current"])
+    current.mkdir(parents=True, exist_ok=True)
+    contract = current / ("objective.md" if ad_hoc else "CHANGE.md")
+    if (feature / ".git").is_dir():
+        (feature / ".git/info/exclude").write_text("changes/current/\n")
+    contract.write_text("Publish reviewed work")
+    if provider:
+        with pytest.MonkeyPatch.context() as environment:
+            environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+            flow(feature, "agent", "review", "implementation", "--target", str(contract))
+    flow(
+        feature,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(contract),
+        "--review-agent-id",
+        "test-review-session" if provider else "test-reviewer",
+    )
+    return contract
+
+
 def register_member(root: Path, name: str) -> Path:
     member = root / name
     git(member, "remote", "set-url", "origin", f"https://github.com/example/{name}.git")

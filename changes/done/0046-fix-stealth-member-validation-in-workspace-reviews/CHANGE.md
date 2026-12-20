@@ -31,7 +31,7 @@ An affected stealth member must contribute its documentation evidence just like 
 
 On revision `5679940`, a disposable three-member review with ready provider responses returned `blocked` only in the mixed case. Direct validation in the stealth checkout passed. The combined report included `documentation validation is repository-scoped; select a member checkout`.
 
-[Workspace selection](../../docs/workspaces.md#clarify-and-implement) permits implementation review across repositories and requires a selected repository for standalone documentation inspection. [Documentation review](../../docs/documentation-map.md) treats incomplete inspection as a blocker. Here the validator mistakes a member carrying workspace identity for the workspace root.
+[Workspace selection](../../../docs/workspaces.md#clarify-and-implement) permits implementation review across repositories and requires a selected repository for standalone documentation inspection. [Documentation review](../../../docs/documentation-map.md) treats incomplete inspection as a blocker. Here the validator mistakes a member carrying workspace identity for the workspace root.
 
 ## Edge Cases
 
@@ -59,7 +59,7 @@ Dropping workspace or execution identity could hide the error while silently rev
 
 ## High-Level Implementation Notes
 
-`documentation.review_context` already iterates members. Trace `references` into `doc_refs.validate_docs` and distinguish aggregate workspace paths from repository paths by their mode. Preserve the member paths from `overlays.member_paths`, layered resolution described in [storage modes](../../docs/storage-modes.md), and the member’s workflow-file exclusions. Keep the existing handling of inspection gaps.
+`documentation.review_context` already iterates members. Trace `references` into `doc_refs.validate_docs` and distinguish aggregate workspace paths from repository paths by their mode. Preserve the member paths from `overlays.member_paths`, layered resolution described in [storage modes](../../../docs/storage-modes.md), and the member’s workflow-file exclusions. Keep the existing handling of inspection gaps.
 
 Exercise the installed CLI regression in `tests/test_workspaces.py` using temporary projects, shared workspace helpers from `tests/support_workspaces.py` and `StructuredReviewProvider` at the provider boundary. Exercise real configuration resolution, evidence collection and verdict handling without live services.
 
@@ -72,4 +72,4 @@ Exercise the installed CLI regression in `tests/test_workspaces.py` using tempor
 ## Review Checklist
 
 - Verify the regression fails for the reported diagnostic before the fix and proves the stealth scan ran afterward.
-- Apply the [testing checklist](../../docs/testing.md#review-checklist) and run the ordered checks in [AGENTS.md](../../AGENTS.md).
+- Apply the [testing checklist](../../../docs/testing.md#review-checklist) and run the ordered checks in [AGENTS.md](../../../AGENTS.md).

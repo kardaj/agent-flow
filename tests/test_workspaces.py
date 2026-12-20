@@ -20,7 +20,7 @@ from fakes import (
     MovingTrunk,
     StructuredReviewProvider,
 )
-from prompt_checks import PromptProbe, configuration_sources, objects
+from prompt_checks import PromptProbe, assert_delivery_guidance, configuration_sources, objects
 from support_workspaces import (
     COORDINATED,
     WORKSPACE_READY,
@@ -1747,6 +1747,8 @@ def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, 
         if member == "library":
             assert not result["eligible"] and "example/api" in str(result["reasons"])
     assert result["eligible"], result
+    for role in ("member-library", "member-api", "coordinator"):
+        assert_delivery_guidance((provider.directory / f"prompt-{role}").read_text(), planning=False)
     member_record = root / "library" / "changes" / "briefs" / "0002-member.md"
     member_record.parent.mkdir(parents=True, exist_ok=True)
     member_record.write_text("Separate member workflow")

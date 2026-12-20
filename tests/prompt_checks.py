@@ -21,6 +21,14 @@ def assert_review_role(prompt: str, expected: str) -> None:
         assert block and prompt.count(block) == int(role == expected), resource
 
 
+def assert_delivery_guidance(prompt: str, *, planning: bool) -> None:
+    """Check that the intended delivery phase reaches this recipient."""
+    render = PromptProbe()
+    for mode in ("review-brief", "implement"):
+        block = render("partials/delivery-evidence.md.j2", {"mode": mode, "managed_delivery": True}).strip()
+        assert block and prompt.count(block) == int((mode == "review-brief") == planning), mode
+
+
 def configuration_sources(prompt: str) -> list[str]:
     """Read the three source values in configuration, flavor, surface order."""
     return re.findall(r"(?m)^[^:\n]+: (bootstrap|missing|saved|explicit|default)$", prompt)

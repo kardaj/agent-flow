@@ -8,16 +8,18 @@ from pathlib import Path
 import pytest
 from fakes import StructuredReviewProvider
 from support_workspaces import (
+    commit_file,
     create_workspace,
+    enable_transport,
     fail_api_assignment,
     flow,
     git,
     implementation_gate,
     inspection,
-    local_transport,
     mark_ready,
     public_api_workspace_brief,
     remote_branches,
+    review_implementation,
     workspace_provider,
     write_catalog,
 )
@@ -30,25 +32,12 @@ repo = repo_fixture
 workspace_root = workspace_fixture
 
 
-def enable_transport(root: Path, names: tuple[str, ...], monkeypatch) -> None:
-    for name in names:
-        git(root, "config", "--global", "--unset-all", f"url.{root / (name + '.git')}.insteadOf")
-    local_transport(root, monkeypatch)
-
-
 @pytest.fixture
 def feature(repo, operator, monkeypatch):
     enable_transport(operator.parent, ("library",), monkeypatch)
     write_catalog(operator)
     git(repo, "switch", "-c", "feature")
     return repo
-
-
-def commit_file(root, name, contents):
-    (root / name).write_text(contents)
-    git(root, "add", name)
-    git(root, "commit", "-m", f"Update {name}")
-    return git(root, "rev-parse", "HEAD")
 
 
 def pr(base: str, *, owner="example/library", number=1):
@@ -116,32 +105,6 @@ def test_standalone_agent_publish_never_creates_a_pr(feature, already_published)
     flow(feature, "agent", "commit-and-publish")
     assert remote_branches(feature.parent / "library.git")["feature"] == head
     assert not (feature.parent / "attempts").exists()
-
-
-def review_implementation(feature, *, ad_hoc=False, provider=None):
-    current = Path(json.loads(flow(feature, "agent", "paths").stdout)["current"])
-    current.mkdir(parents=True, exist_ok=True)
-    contract = current / ("objective.md" if ad_hoc else "CHANGE.md")
-    if (feature / ".git").is_dir():
-        (feature / ".git/info/exclude").write_text("changes/current/\n")
-    contract.write_text("Publish reviewed work")
-    if provider:
-        with pytest.MonkeyPatch.context() as environment:
-            environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
-            flow(feature, "agent", "review", "implementation", "--target", str(contract))
-    flow(
-        feature,
-        "agent",
-        "gate",
-        "mark-clean",
-        "--gate",
-        "implementation-review",
-        "--target",
-        str(contract),
-        "--review-agent-id",
-        "test-review-session" if provider else "test-reviewer",
-    )
-    return contract
 
 
 @pytest.mark.parametrize("already_published", [False, True])

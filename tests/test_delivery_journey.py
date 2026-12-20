@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeClock, FakeGitHub, StructuredReviewProvider, complete_workbook_entry, watch_with_clock
-from support_workspaces import flow, git, local_transport, mark_ready, remote_branches, write_catalog
+from support_workspaces import enable_transport, flow, git, mark_ready, remote_branches, write_catalog
 from support_workspaces import operator as operator_fixture
 from support_workspaces import repo as repo_fixture
 
@@ -39,8 +39,7 @@ def test_seed_copies_isolate_checkouts_indexes_and_remotes(operator):
 def prepared_project(repo, operator, monkeypatch):
     root = repo.parent
     remote = root / "library.git"
-    git(root, "config", "--global", "--unset-all", f"url.{remote}.insteadOf")
-    local_transport(root, monkeypatch)
+    enable_transport(root, ("library",), monkeypatch)
     write_catalog(operator)
     git(repo, "switch", "-c", "feature")
     flow(repo, "init", "--no-agent", "--flavor", "python-lib")
