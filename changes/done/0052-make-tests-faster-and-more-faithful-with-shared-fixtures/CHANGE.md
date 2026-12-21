@@ -2,10 +2,10 @@
 id: 0052-make-tests-faster-and-more-faithful-with-shared-fixtures
 sequence: 52
 slug: make-tests-faster-and-more-faithful-with-shared-fixtures
-status: todo
+status: done
 created_at: 2026-12-20T11:04:56+01:00
 started_at: 2026-12-20T11:22:20+01:00
-finished_at:
+finished_at: 2026-12-21T10:27:24+01:00
 branch: refactoring-tests
 project_flavor: python-lib
 contact_surfaces:

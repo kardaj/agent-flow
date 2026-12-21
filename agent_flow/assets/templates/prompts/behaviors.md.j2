@@ -121,9 +121,10 @@ Keep the following section at the end of `docs/behaviors.md`. Refresh it from th
 
 When a rewrite moves or removes a page, inspect incoming references reported by documentation validation, including pointers in Python comments. Identify the replacement page for any repair outside the requested edit scope.
 
-In the repository-root `AGENTS.md`, add this pointer once, or update an existing equivalent pointer. Create the file with just the pointer if absent. Preserve unrelated instructions. If the file is generated, edit its repository-owned source and follow the repository's regeneration instructions. If an explicit edit restriction prevents publishing the pointer, report the missing pointer.
+In the repository-root `AGENTS.md`, include both instructions below. Extend partial guidance in place and keep equivalent wording without duplication. Create the file with just these instructions if absent. Preserve unrelated instructions. If the file is generated, edit its repository-owned source and follow the repository's regeneration instructions. If an explicit edit restriction prevents publication, report the missing guidance.
 
-> When changing `docs/behaviors.md` or any page under `docs/behaviors/`, follow [Maintaining this reference](docs/behaviors.md#maintaining-this-reference).
+- Before investigating or changing business behavior, use the [behavior index](docs/behaviors.md) to read the relevant rules. Check current behavior against the code and tests. Flag discrepancies and use the task requirements to determine intended behavior.
+- When observable behavior changes, update the affected rules in the same change. For any edit to the index or a page under `docs/behaviors/`, follow [Maintaining this reference](docs/behaviors.md#maintaining-this-reference).
 
 Before each initial or follow-up review, check the source coverage map against the draft, especially outcomes that span two features. Verify model edges and branches against actual behavior, including ordering, commit boundaries, and what happens after failure. Run `{{ agent_cli }} validate docs` on the edited checkout, using the same `--base <ref>` as the review if one was requested. Inspect the findings, repair broken references in scope and rerun after repairs. Report blockers outside scope with their source and target. Include the changed pages, source coverage, validation result and verification limits in the author report.
 

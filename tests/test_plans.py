@@ -68,7 +68,10 @@ def test_empty_index_and_storage(project, mode):
     provider.await_lenses("transition", "preservation")
     result = world.run(*COMMAND, "Keep existing runbooks")
     assert "Plan index ready" in result.stdout
-    assert "Keep existing runbooks" in (provider.directory / "prompt-writer").read_text()
+    writer = (provider.directory / "prompt-writer").read_text()
+    assert "Keep existing runbooks" in writer
+    assert "use the [plan index](docs/plans.md) to read the relevant plan" in writer
+    assert "update the plan and index in the same change" in writer
     assert "workspace-write" in (provider.directory / "args-writer").read_text()
     for lens in ("inventory", "architecture", "transition", "preservation"):
         assert "read-only" in (provider.directory / f"args-{lens}").read_text()
