@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-21T09:53:52+01:00",
+  "review_agent_id": "01a297cb-7eef-7212-b5cb-c7a704a205e0",
+  "schema_version": 2,
+  "target": "changes/briefs/0053-review-the-whole-brief-with-parallel-local-reviewers.md",
+  "target_hash": "9dc37bb1379dac1b1cdb86b675637b31a25c8f5899d76b4cd2d5b987e70f15e7"
+}
