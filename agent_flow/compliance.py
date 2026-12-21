@@ -209,17 +209,59 @@ class Check:
                 raise
 
 
+_BATCH_BYTES = 200_000
+_CONTEXT_CHARS = 256
+
+
+@dataclass(frozen=True)
+class _Excerpt(Item):
+    excerpt_start: int = 0
+
+
+def _encoded_size(item: Item) -> int:
+    # Each entry contributes either the array brackets or a comma and space.
+    return len(json.dumps(asdict(item), ensure_ascii=False).encode()) + 2
+
+
+def _tree_parts(item: Item) -> Iterator[tuple[Item, int]]:
+    size = _encoded_size(item)
+    if size <= _BATCH_BYTES:
+        yield item, size
+        return
+
+    text = item.content
+    assert text is not None  # Local inspection rejects unsupported content before batching.
+    start = 0
+    while start < len(text):
+        # Bound the serialized bytes, including JSON escaping, without splitting UTF-8 characters.
+        budget = _BATCH_BYTES - _encoded_size(_Excerpt(item.path, "", excerpt_start=start))
+        low, high = start, min(len(text), start + budget)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if len(json.dumps(text[start:mid], ensure_ascii=False).encode()) - 2 <= budget:
+                low = mid
+            else:
+                high = mid - 1
+        if low <= start + _CONTEXT_CHARS and low < len(text):
+            raise ValueError("File metadata exceeds the policy batch limit")
+        part = _Excerpt(item.path, text[start:low], excerpt_start=start)
+        yield part, _encoded_size(part)
+        if low == len(text):
+            return
+        start = low - _CONTEXT_CHARS
+
+
 def _tree_batches(items: list[Item]) -> Iterator[list[Item]]:
-    """Keep whole files together and avoid one repository-sized provider prompt."""
+    """Preserve whole files where possible and overlap adjacent excerpts for context."""
     batch: list[Item] = []
     size = 0
-    for item in items:
-        length = len(json.dumps(asdict(item), ensure_ascii=False).encode()) + 2
-        if batch and size + length > 200_000:
-            yield batch
-            batch, size = [], 0
-        batch.append(item)
-        size += length
+    for source in items:
+        for item, length in _tree_parts(source):
+            if batch and size + length > _BATCH_BYTES:
+                yield batch
+                batch, size = [], 0
+            batch.append(item)
+            size += length
     if batch:
         yield batch
 

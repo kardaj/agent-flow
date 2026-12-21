@@ -142,6 +142,41 @@ def test_policy_all_batches_whole_files_and_reuses_only_unchanged_batches(home, 
     assert attempts.read_text().splitlines() == ["check"] * 3
 
 
+def test_policy_all_splits_large_files_without_losing_escaped_or_multibyte_text():
+    from dataclasses import asdict
+
+    from agent_flow.adapters.policy_checks import Item
+    from agent_flow.compliance import _tree_batches
+
+    text = ('  "quoted"\t🙂\\\n' * 15000) + "é" * 150000
+    batches = list(_tree_batches([Item("small", "ok"), Item("large", text)]))
+    assert len(batches) > 2
+    restored = ""
+    for batch in batches:
+        payload = json.dumps([asdict(item) for item in batch], ensure_ascii=False)
+        assert len(payload.encode()) <= 200_000
+        for row in json.loads(payload):
+            if row["path"] == "large":
+                start = row["excerpt_start"]
+                assert 0 <= start <= len(restored)
+                assert text.startswith(row["content"], start)
+                restored = restored[:start] + row["content"]
+    assert restored == text
+
+
+def test_policy_all_assesses_last_excerpt_and_reuses_approved_prefix(home, repo):
+    luna_policy(home)
+    (repo / "large").write_text("a" * 320000 + "test-final-marker")
+    (home.parent / "block-marker").write_text("test-final-marker")
+    result = flow(repo, "policy", "check", "--all", ok=False)
+    assert "Blocked" in result.stderr
+    assert len((home.parent / "policy-attempts").read_text().splitlines()) >= 2
+    prompt = (home.parent / "policy-prompt").read_text()
+    assert "excerpt_start" in prompt and "truncation notices" in prompt
+    retry = flow(repo, "policy", "check", "--all", ok=False)
+    assert "reused" in retry.stderr and "Blocked" in retry.stderr
+
+
 @pytest.mark.parametrize("value", ["file?.txt", "[ab].txt", "{a,b}.txt", r"a\*", "a**b", "***"])
 def test_invalid_exemption_is_not_ignored(home, repo, value):
     policy(home, settings=f"exempt_paths=[{json.dumps(value)}]")

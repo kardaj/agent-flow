@@ -47,7 +47,7 @@ Keep rejecting standalone documentation validation at the aggregate workspace ro
 
 ## Non-Goals
 
-No changes to the BPR export, member repositories, configuration formats, provider protocol, gate policy or standalone workspace command support.
+No changes to the reference service export, member repositories, configuration formats, provider protocol, gate policy or standalone workspace command support.
 
 ## Open Questions
 

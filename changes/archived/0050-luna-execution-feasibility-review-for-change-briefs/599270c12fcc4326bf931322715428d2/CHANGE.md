@@ -63,7 +63,7 @@ The operator can distinguish the general and feasibility assessments, their sess
 
 ## Context
 
-The shared deployment guidance already challenges unnecessary releases. The general review covers many other concerns. In request-identity, a reviewer asked for PR checks before local approval allowed publication. In Athena, live pilot evidence depended on deploying an isolated dataset first. The same issue can arise even when a brief has no explicit rollout section.
+The shared deployment guidance already challenges unnecessary releases. The general review covers many other concerns. In one authentication change, a reviewer asked for PR checks before local approval allowed publication. In a data publication change, live pilot evidence depended on deploying an isolated dataset first. The same issue can arise even when a brief has no explicit rollout section.
 
 ## Edge Cases
 
