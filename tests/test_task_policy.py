@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider
-from test_architecture_review import assessment as architecture_assessment
-from test_reviews import alignment_report
-from test_testing_review import assessment
+from support_architecture_review import assessment as architecture_assessment
+from support_reviews import alignment_report
+from support_testing_review import assessment
 
 from agent_flow.defaults import ModelDefaults, codex_task_selection
 

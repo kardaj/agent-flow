@@ -6,51 +6,16 @@ from pathlib import Path
 
 import pytest
 import tomlkit
-from fakes import WorkflowWorkspace
+from fakes import LocalProject
 from prompt_checks import PromptProbe, listed_surfaces
+from support_monorepo import monorepo
 
 from agent_flow.brief import read_brief, write_brief
 from agent_flow.config import load_config
 from agent_flow.workflow import render_prompt
 
 
-def monorepo(tmp_path: Path, mode: str, *, documents: bool = False) -> tuple[WorkflowWorkspace, Path]:
-    world = WorkflowWorkspace(tmp_path)
-    for directory in ("Sources", "Tests", "server", "cli", "protocol"):
-        (world.source / directory).mkdir()
-    for path in ("Sources/SDK.swift", "server/worker.ts", "cli/main.py", "protocol/event.json"):
-        (world.source / path).write_text("original\n")
-    world.checkouts[str(world.source)]["files"] = [
-        "source.txt",
-        "Sources/SDK.swift",
-        "server/worker.ts",
-        "cli/main.py",
-        "protocol/event.json",
-    ]
-    world.save()
-    world.run("init", "--mode", mode, "--no-agent")
-    config = Path(world.json("agent", "paths")["config"])
-    data = tomlkit.parse(config.read_text())
-    if "surfaces" in data:
-        del data["surfaces"]
-    data["components"] = {
-        "sdk": {"path": ".", "flavor": "swift-lib"},
-        "server": {"path": "server", "flavor": "typescript-backend"},
-        "cli": {"path": "cli", "flavor": "python-cli"},
-    }
-    if documents:
-        (world.source / "SHARED.md").write_text("# Shared rules\n\nPreserve compatibility.\n")
-        data["canonical_docs"] = {"architecture": {"paths": ["SHARED.md"]}}
-        for identifier in ("sdk", "server", "cli"):
-            path = f"{identifier}-TESTING.md"
-            (world.source / path).write_text("# Scenarios\n\nVerify public behavior with controlled dependencies.\n")
-            data["components"][identifier]["canonical_docs"] = {"architecture": {"paths": [path]}}
-            data["components"][identifier]["test_review"] = {"checklist_path": path, "checklist_section": "Scenarios"}
-    config.write_text(tomlkit.dumps(data))
-    return world, config
-
-
-def reviewed_public_change(world: WorkflowWorkspace) -> Path:
+def reviewed_public_change(world: LocalProject) -> Path:
     """A brief author selects the public surface this lifecycle scenario changes."""
     path = Path(world.run("new", "cross-package-change").stdout.strip())
     brief = read_brief(path)
@@ -94,7 +59,7 @@ def test_monorepo_should_share_discovery_paths_and_state_when_invoked_from_packa
 def test_monorepo_should_keep_app_ui_contracts_in_component_sections(
     tmp_path: Path, mode: str, root_flavor: str
 ) -> None:
-    world = WorkflowWorkspace(tmp_path)
+    world = LocalProject(tmp_path)
     world.run("init", "--mode", mode, "--no-agent", "--flavor", root_flavor)
     config = Path(world.json("agent", "paths")["config"])
     storage_root = world.source if mode == "embedded" else world.home
@@ -226,6 +191,7 @@ def test_monorepo_should_keep_one_brief_lifecycle_and_validate_component_referen
     assert workbook.read_bytes() == before
     assert world.json("agent", "current", cwd=world.source / "server")["brief_path"] == active["brief_path"]
     target = Path(active["brief_path"])
+    world.commit_baseline()
     world.mark("implementation-review", target)
     assert (
         world.json("agent", "gate", "status", "--gate", "implementation-review", "--target", str(target))["state"]
@@ -292,7 +258,7 @@ def test_monorepo_should_reject_unusable_scoped_authorities(tmp_path: Path, faul
 
 @pytest.mark.parametrize("flavor", ["swift-lib", "typescript-backend", "python-cli"])
 def test_single_project_should_accept_new_flavors_without_component_workflow(tmp_path: Path, flavor: str) -> None:
-    world = WorkflowWorkspace(tmp_path)
+    world = LocalProject(tmp_path)
     world.run("init", "--no-agent", "--flavor", flavor)
     assert "components" not in world.json("agent", "discover")
     from agent_flow.templates import render_template
@@ -308,7 +274,6 @@ def test_monorepo_should_keep_the_repository_workflow_when_a_package_holds_its_o
     world, config = monorepo(tmp_path, mode)
     expected = world.json("agent", "paths")
     package = world.source / "cli"
-    (world.source / ".git").mkdir()  # the fake Git has no on-disk metadata; discovery finds the checkout by it
     (package / "agent-flow.config").write_text('name = "shadow"\nflavor = "python-cli"\n')
 
     assert world.json("agent", "paths", cwd=package) == expected

@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 import tomlkit
-from fakes import StructuredReviewProvider, WorkflowWorkspace
+from fakes import LocalProject, StructuredReviewProvider
 from prompt_checks import PromptProbe
-from test_monorepo import monorepo
-from test_testing_review import assessment as standalone_assessment
+from support_monorepo import monorepo
+from support_testing_review import assessment as standalone_assessment
 
 from agent_flow.config import config_from_data, default_config, load_config
 from agent_flow.practice_review import TESTING, validate_review_report
@@ -106,7 +106,7 @@ def assessment() -> dict[str, Any]:
 
 
 def provider(
-    world: WorkflowWorkspace, tmp_path: Path, report: dict[str, Any], *, returncode: int = 0
+    world: LocalProject, tmp_path: Path, report: dict[str, Any], *, returncode: int = 0
 ) -> StructuredReviewProvider:
     fake = StructuredReviewProvider(tmp_path / "review-provider")
     fake.complete(report, returncode=returncode)
@@ -244,8 +244,11 @@ def test_practice_prompts_should_select_shared_server_guidance_from_declared_com
     assert {str(path): path.read_bytes() for path in world.base.rglob("*") if path.is_file()} == before
 
 
-@pytest.mark.parametrize("mode", ["embedded", "stealth"])
-@pytest.mark.parametrize("kind", ["document", "checklist", "instruction"])
+# Selection is shared after discovery. Keep the checklist in both modes to exercise storage resolution.
+@pytest.mark.parametrize(
+    ("mode", "kind"),
+    [("embedded", "document"), ("embedded", "instruction"), ("embedded", "checklist"), ("stealth", "checklist")],
+)
 @pytest.mark.parametrize("linked", [False, True])
 def test_testing_review_should_limit_shared_package_sources_to_referencing_components(
     tmp_path: Path, mode: str, kind: str, linked: bool
@@ -269,7 +272,7 @@ def test_testing_review_should_limit_shared_package_sources_to_referencing_compo
     fake = provider(world, tmp_path, report)
     result = world.run("agent", "testing-review", ok=linked)
     if linked:
-        assert '"schema_version": 2' in result.stdout
+        assert json.loads(result.stdout)["schema_version"] == 2
         assert source in fake.prompt.read_text()
     else:
         assert "not in scope for shared area" in result.stderr

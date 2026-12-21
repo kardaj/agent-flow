@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import subprocess
 import sys
 import tomllib
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from prompt_checks import assert_review_role, document_labels, objects
+from support_reviews import alignment_report
 
 from agent_flow.adapters import PROVIDERS
 from agent_flow.config import validate_config
@@ -1159,10 +1159,6 @@ def test_combined_review_waits_for_required_pass(
     (root / ".gitignore").write_text("changes/current/")
     (root / "README.md").write_text("# Contract")
     target = make_target(root)
-    hold = provider.directory / f"hold-{delayed}"
-    replied = provider.directory / "replied"
-    os.mkfifo(hold)
-    os.mkfifo(replied)
     receipt = root / "changes/current/documentation-pass.json"
     gate = ("--gate", "implementation-review", "--target", str(target))
 
@@ -1170,7 +1166,7 @@ def test_combined_review_waits_for_required_pass(
         return invoke(root, "agent", "gate", "mark-clean", *gate, "--review-agent-id", "test-review-session")
 
     output = tmp_path / "combined.log"
-    with hold.open("r+b", buffering=0) as release, replied.open("r+b", buffering=0) as signal:
+    with provider.hold_reply(delayed) as (await_reply, release):
         with (
             output.open("w") as log,
             subprocess.Popen(
@@ -1182,15 +1178,14 @@ def test_combined_review_waits_for_required_pass(
             ) as process,
         ):
             try:
-                assert select.select([signal], [], [], 15)[0]
-                assert signal.readline().strip() == other.encode()
+                await_reply(other)
                 assert process.poll() is None
                 assert json.loads(receipt.read_text()) == {"required": True}
                 pending = mark()
                 assert pending.returncode != 0 and "Missing or stale combined verdict" in pending.stderr
                 assert "## Readiness" not in output.read_text()
             finally:
-                release.write(f"{outcome}\n".encode())
+                release(outcome)
             _, stderr = process.communicate(timeout=15)
     if outcome == "timeout":
         assert len(provider.calls.read_text().splitlines()) == 2
@@ -1464,40 +1459,6 @@ def test_documentation_provider_must_deliver_valid_output(review_project: Path, 
     assert result.returncode != 0
     assert json.loads(result.stdout)["error"]["code"] == "documentation_review_failed"
     assert invoke(review_project, "documentation-review").returncode != 0
-
-
-def alignment_report() -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "status": "blocked",
-        "summary": "One configured document is missing.",
-        "findings": [],
-        "coverage": [
-            {
-                "document": "docs/policy.md",
-                "status": "reviewed",
-                "areas": ["CLI"],
-                "evidence": "Inspected CLI errors.",
-                "limitations": [],
-            },
-            {
-                "document": "docs/unavailable.md",
-                "status": "unavailable",
-                "areas": [],
-                "evidence": "Missing file.",
-                "limitations": ["Missing document."],
-            },
-        ],
-        "documentation_coherence": {
-            "reviewer": "docs-reviewer",
-            "status": "incomplete",
-            "documents": ["docs/policy.md", "docs/unavailable.md"],
-            "comparisons": ["CLI rules"],
-            "limitations": ["Missing document."],
-        },
-        "test_checklist": {"path": None, "section": None, "areas": [], "limitations": []},
-        "limitations": ["Tests were not run."],
-    }
 
 
 def complete_alignment_report(status: str = "aligned") -> dict[str, object]:

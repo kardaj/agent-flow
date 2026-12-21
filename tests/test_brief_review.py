@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
-from prompt_checks import assert_review_role
+from prompt_checks import assert_delivery_guidance, assert_review_role
 
 
 @pytest.fixture
@@ -37,13 +37,8 @@ def approval(w):
 @pytest.mark.parametrize(("held", "other"), [("general", "feasibility"), ("feasibility", "general")])
 def test_one_answer_cannot_authorize_the_gate(pair, held, other):
     w = pair
-    hold = w.provider.directory / f"hold-{held}"
-    replied = w.provider.directory / "replied"
-    os.mkfifo(hold)
-    os.mkfifo(replied)
     with (
-        hold.open("r+b", buffering=0) as release,
-        replied.open("r+b", buffering=0) as signal,
+        w.provider.hold_reply(held) as (await_reply, release),
         subprocess.Popen(
             ["agent-flow", *w.review],
             cwd=w.source,
@@ -54,21 +49,36 @@ def test_one_answer_cannot_authorize_the_gate(pair, held, other):
         ) as process,
     ):
         try:
-            assert select.select([signal], [], [], 15)[0]
-            assert signal.readline().strip() == other.encode()
+            await_reply(other)
             status = w.json("agent", "validate", "brief-review", "0001")
             assert status["record"]["readiness"] == "pending"
             w.run(*w.gate, f"test-{other}-session-1", ok=False)
         finally:
-            release.write(b"finish\n")
+            release()
         output, errors = process.communicate(timeout=20)
     assert process.returncode == 0, errors
     assert output.count("Review agent ID: ") == 1
 
 
-def test_feasibility_report_explains_which_action_waits(pair):
+def rollout_plan(brief: str, decision: str) -> str:
+    heading = "## Desired Behavior\n"
+    assert brief.count(heading) == 1
+    return brief.replace(heading, f"{heading}\n## Rollout\n\n{decision}\n")
+
+
+def test_clarification_requires_a_revised_plan_and_fresh_paired_approval(pair):
     w = pair
+    owner = w.run("agent", "prompt", "clarify").stdout
+    assert owner.count("review brief --target <brief> -o <log>") == 1
+    assert_delivery_guidance(owner, planning=True)
+    original = w.target.read_text()
+    proposal = (
+        "Require PR checks before publication and a pilot before expansion. "
+        "Wait for producer deployment before testing either sibling or deciding the live consumer contract."
+    )
+    w.target.write_text(rollout_plan(original, proposal))
     finding = "PR checks require publication. Require them before operator handoff. Keep the pilot before expansion."
+    finding += " Test siblings locally now. Only the consumer contract decision needs the deployed producer."
     w.provider.complete_lens("feasibility", {"report": finding, "readiness": "needs clarification"})
     output = w.run(*w.review).stdout
     assert finding in output and output.endswith("## Readiness\nneeds clarification\n")
@@ -76,27 +86,35 @@ def test_feasibility_report_explains_which_action_waits(pair):
     assert_review_role(prompt, "feasibility")
     assert_review_role((w.provider.directory / "prompt-general").read_text(), "general")
     assert "`## Rollout`" in prompt
-    assert "add ## Rollout after Desired Behavior" in w.target.read_text()
-    assert "\n## Rollout\n" not in w.target.read_text()
+    assert "Review agent ID:" not in output
+    assert w.json("agent", "validate", "brief-review", "0001")["state"] == "QUALITY_GATE_REQUIRED"
+
+    # The user agrees to narrow the dependency and keep both later checks.
+    revision = (
+        "Test both siblings locally. Run PR checks after publication and before handoff. "
+        "Only decide the consumer contract after the operator deploys the producer. Pilot before expansion."
+    )
+    w.target.write_text(rollout_plan(original, revision))
+    w.run("agent", "validate", "brief", str(w.target))
+    w.provider.brief_pair()
+    w.run(*w.gate, approval(w))
+    assert w.provider.lens_launches("general") == w.provider.lens_launches("feasibility") == 2
+    assert w.json("agent", "validate", "brief-review", "0001")["state"] == "QUALITY_GATE_FRESH"
+    w.target.write_text(rollout_plan(original, proposal))
+    assert w.json("agent", "validate", "brief-review", "0001")["state"] == "QUALITY_GATE_REQUIRED"
 
 
 def test_delivery_instructions_switch_from_planning_to_implementation(pair):
-    from agent_flow.templates import render_template
-
-    def delivery(mode):
-        return render_template("partials/delivery-evidence.md.j2", {"mode": mode, "managed_delivery": True}).strip()
-
-    planning = delivery("review-brief")
-    execution = delivery("implement")
-    assert planning and execution and planning != execution
+    assert "add ## Rollout after Desired Behavior" in pair.target.read_text()
+    assert "\n## Rollout\n" not in pair.target.read_text()
     pair.run(*pair.gate, approval(pair))
     for role in ("general", "feasibility"):
         prompt = (pair.provider.directory / f"prompt-{role}").read_text()
-        assert planning in prompt and execution not in prompt
+        assert_delivery_guidance(prompt, planning=True)
     pair.run("agent", "implement", "0001")
     for mode in ("implement", "review"):
         prompt = pair.run("agent", "prompt", mode).stdout
-        assert execution in prompt and planning not in prompt
+        assert_delivery_guidance(prompt, planning=False)
 
 
 @pytest.mark.parametrize(

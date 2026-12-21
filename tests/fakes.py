@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, AgentCliResult
 from agent_flow.adapters.capture import CaptureCommandNotFoundError, CaptureOutput, CaptureResult
@@ -480,7 +485,7 @@ class StructuredReviewProvider:
                 '  [ -f "$dir/events-$lens-$count.jsonl" ] && events="$dir/events-$lens-$count.jsonl"\n'
                 '  [ -f "$dir/exit-status-$lens" ] && status_file="$dir/exit-status-$lens"\n'
                 '  : > "$dir/started-$lens"\n'
-                '  if [ -p "$dir/pause-$lens" ]; then echo $$ > "$dir/pause-$lens"; exec sleep 8; fi\n'
+                '  if [ -p "$dir/pause-$lens" ]; then "$dir/descendant" "$dir/pause-$lens" & wait; exit 97; fi\n'
                 '  if [ -f "$dir/stall-$lens" ]; then echo $$ > "$dir/pid-$lens"; exec sleep 6; fi\n'
                 '  if [ -f "$dir/barrier" ] && tr " " "\\n" < "$dir/barrier" | grep -Fxq "$lens"; then\n'
                 '    for other in $(cat "$dir/barrier"); do\n'
@@ -576,6 +581,97 @@ class StructuredReviewProvider:
         else:
             exit_status.write_text(str(returncode))
 
+    def omit_session(self, lens):
+        for events in self.directory.glob(f"events-{lens}-*.jsonl"):
+            lines = events.read_text().splitlines(True)
+            events.write_text("".join(line for line in lines if json.loads(line).get("type") != "thread.started"))
+
+    def stall(self, lens):
+        (self.directory / f"stall-{lens}").touch()
+
+    def assert_reaped(self, lens):
+        with pytest.raises(ProcessLookupError):
+            os.kill(int((self.directory / f"pid-{lens}").read_text()), 0)
+
+    @contextmanager
+    def unavailable(self):
+        # Exclude host providers even on machines that have a real one installed.
+        with pytest.MonkeyPatch.context() as environment:
+            executable = self.directory / "codex"
+            hidden = self.directory / "hidden-codex"
+            cli = self.directory / "agent-flow"
+            cli.symlink_to(shutil.which("agent-flow"))
+            executable.rename(hidden)
+            try:
+                environment.setenv("PATH", str(self.directory) + ":/usr/bin:/bin")
+                yield
+            finally:
+                hidden.rename(executable)
+                cli.unlink()
+
+    @contextmanager
+    def hold_reply(self, role):
+        hold, replied = self.directory / f"hold-{role}", self.directory / "replied"
+        os.mkfifo(hold)
+        os.mkfifo(replied)
+        with hold.open("r+b", buffering=0) as release, replied.open("r+b", buffering=0) as ready:
+
+            def await_reply(other):
+                assert select.select([ready], [], [], 15)[0], other
+                assert ready.readline().strip() == other.encode()
+
+            def release_reply(outcome="finish"):
+                release.write(f"{outcome}\n".encode())
+
+            try:
+                yield await_reply, release_reply
+            finally:
+                hold.unlink()
+                replied.unlink()
+
+    def interrupt_when_running(self, root, command, *roles):
+        """A child in each provider's process group keeps both output pipes open until killed."""
+        child = self.directory / "descendant"
+        child.write_text(
+            f"#!{sys.executable}\n"
+            + """import os, signal, sys
+signal.alarm(60)
+with open(sys.argv[1], "w") as pipe:
+    print(os.getppid(), os.getpid(), file=pipe)
+signal.pause()
+"""
+        )
+        child.chmod(0o755)
+        with ExitStack() as stack:
+            pipes = []
+            for role in roles:
+                pipe = self.directory / f"pause-{role}"
+                os.mkfifo(pipe)
+                stack.callback(pipe.unlink)
+                pipes.append(stack.enter_context(pipe.open("r+b", buffering=0)))
+            groups = []
+            with subprocess.Popen(
+                ["agent-flow", *command], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            ) as process:
+                try:
+                    for pipe in pipes:
+                        assert select.select([pipe], [], [], 20)[0], "provider did not signal readiness"
+                        parent, descendant = map(int, pipe.readline().split())
+                        assert os.getpgid(descendant) == parent
+                        groups.append(parent)
+                    process.send_signal(signal.SIGINT)
+                    stdout, stderr = process.communicate(timeout=20)
+                    for group in groups:
+                        with pytest.raises(ProcessLookupError):
+                            os.killpg(group, 0)
+                    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    for group in groups:
+                        with suppress(ProcessLookupError):
+                            os.killpg(group, signal.SIGKILL)
+
     def peak_concurrency(self) -> int:
         active = set()
         peak = 0
@@ -629,8 +725,8 @@ class StructuredReviewProvider:
         ]
 
 
-class WorkflowWorkspace:
-    """Stateful Git/provider process fake; all workflow code runs in real subprocesses."""
+class LocalProject:
+    """Installed CLI in an isolated local checkout with no network transports."""
 
     def __init__(self, root: Path):
         self.base = root
@@ -639,72 +735,8 @@ class WorkflowWorkspace:
         (self.source / "source.txt").write_text("original\n")
         self.home = root / "work"
         self.state = root / "state"
-        self.git_state = root / "git.json"
-        self.checkouts = {}
-        self.add_checkout(self.source)
         binaries = root / "bin"
         binaries.mkdir()
-        git = binaries / "git"
-        git.write_text(
-            f"#!{sys.executable}\n"
-            + """import json, os, pathlib, sys
-state = json.loads(pathlib.Path(os.environ["FAKE_GIT_STATE"]).read_text())
-cwd = pathlib.Path.cwd()
-root = next((p for p in [cwd, *cwd.parents] if str(p) in state), None)
-if root is None:
-    print("fatal: not a git repository", file=sys.stderr)
-    sys.exit(128)
-data = state[str(root)]
-args = sys.argv[1:]
-if " ".join(args) in data.get("fail", {}):
-    print(data["fail"][" ".join(args)], file=sys.stderr)
-    sys.exit(128)
-if args == ["rev-parse", "--show-toplevel"]: print(root)
-elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
-elif args == ["symbolic-ref", "--quiet", "HEAD"]:
-    if not data["branch"]: sys.exit(1)
-    print("refs/heads/" + data["branch"])
-elif args == ["remote"]: print("\\n".join(data["remotes"]))
-elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
-elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
-elif args[:3] == ["--no-replace-objects", "merge-base", "--is-ancestor"]:
-    sys.exit(0 if args[3] in data.get("ancestors", {}).get(args[4], []) else 1)
-elif args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
-    ref = args[4].removesuffix("^{commit}")
-    commit = data.get("refs", {}).get(ref, data["head"] if ref == "HEAD" else None)
-    if not commit: sys.exit(1)
-    print(commit)
-elif args[:2] == ["ls-tree", "-rz"]:
-    import hashlib
-    for path, content in data.get("trees", {}).get(args[2], {}).items():
-        oid = hashlib.sha256(content.encode()).hexdigest()
-        sys.stdout.write("100644 blob " + oid + "\\t" + path + "\\0")
-elif args[:2] == ["cat-file", "blob"]:
-    import hashlib
-    content = next((v for tree in data.get("trees", {}).values() for v in tree.values() if hashlib.sha256(v.encode()).hexdigest() == args[2]), None)
-    if content is None: sys.exit(1)
-    sys.stdout.write(content)
-elif args[:5] == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
-    excluded = args[7].removeprefix(":(top,exclude,literal)") if args[5:7] == ["--", "."] else None
-    only = args[6].removeprefix(":(top,literal)") if args[5:6] == ["--"] and len(args) == 7 else None
-    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded and (only is None or entry[3:] == only)))
-elif args[:2] == ["config", "--get"]:
-    value = data.get("config", {}).get(args[2])
-    if value is None: sys.exit(1)
-    print(value)
-elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
-    sys.stdout.write("".join(path + "\\0" for path in data.get("files", ["source.txt"])))
-elif args[:4] == ["diff","--name-only","--no-renames","-z"] or args == ["ls-files","--others","--exclude-standard","-z"]:
-    untracked = args[0] == "ls-files"
-    sys.stdout.write("".join(entry[3:] + "\\0" for entry in data.get("status",[]) if entry.startswith("?? ") == untracked))
-elif args == ["ls-files", "--stage", "-z"]:
-    sys.stdout.write("".join("160000 " + commit + " 0\\t" + path + "\\0" for path, commit in data.get("gitlinks", {}).items()))
-else:
-    print("Unexpected Git operation: " + repr(args), file=sys.stderr)
-    sys.exit(90)
-"""
-        )
-        git.chmod(0o755)
         for provider in ("codex", "claude"):
             executable = binaries / provider
             executable.write_text(
@@ -728,49 +760,34 @@ elif "--output-schema" in sys.argv and "Gate: brief-review" in sys.stdin.read():
             "AGENT_FLOW_HOME": str(self.home),
             "AGENT_FLOW_STATE_HOME": str(self.state),
             "AGENT_FLOW_USER_CONFIG": str(root / "settings.toml"),
-            "FAKE_GIT_STATE": str(self.git_state),
             "FAKE_PROVIDER_LOG": str(root / "provider.json"),
         }
 
-    def add_checkout(self, path: Path, remote: str = "git@github.com:example/project.git"):
-        path.mkdir(exist_ok=True)
-        (path / "source.txt").write_text("original\n")
-        self.checkouts[str(path)] = {
-            "branch": "main",
-            "git_dir": str(self.base / "gitdirs" / path.name),
-            "head": "a" * 40,
-            "remotes": {"origin": remote},
-        }
-        self.save()
+        self._prepare_git(root, binaries)
 
-    def docs_baseline(self, ref: str, commit: str, tree: dict[str, str], files: Sequence[str]) -> None:
-        self.checkouts[str(self.source)].update(refs={ref: commit}, trees={commit: tree}, files=list(files))
-        self.save()
+    def _prepare_git(self, root, binaries):
+        for key in list(self.env):
+            if key.startswith("GIT_"):
+                del self.env[key]
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
+        subprocess.run(["git", "init", "-q", "--initial-branch=main"], cwd=self.source, env=self.env, check=True)
+        subprocess.run(
+            ["git", "remote", "add", "origin", "https://github.com/example/project.git"],
+            cwd=self.source,
+            env=self.env,
+            check=True,
+        )
 
-    def set_files(self, *paths: str) -> None:
-        self.checkouts[str(self.source)]["files"] = list(paths)
-        self.save()
+    def commit_baseline(self, branch="main"):
+        """Record current contents as a real local comparison point without contacting a remote."""
 
-    def save(self):
-        self.git_state.write_text(json.dumps(self.checkouts))
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.source, env=self.env, check=True, capture_output=True)
 
-    def switch_branch(self, branch: str, *, checkout: Path | None = None, config: dict[str, str] | None = None):
-        """Check out `branch` (empty for a detached HEAD); `config` replaces the checkout's Git config when given."""
-        state = self.checkouts[str(checkout or self.source)]
-        state["branch"] = branch
-        if config is not None:
-            state["config"] = config
-        self.save()
-
-    def set_head(self, head: str, *, checkout: Path | None = None):
-        """Move the checkout's `HEAD` to commit `head`."""
-        self.checkouts[str(checkout or self.source)]["head"] = head
-        self.save()
-
-    def set_remotes(self, remotes: dict[str, str], *, checkout: Path | None = None):
-        """Replace the checkout's configured remotes."""
-        self.checkouts[str(checkout or self.source)]["remotes"] = remotes
-        self.save()
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Baseline")
+        git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
+        git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/{branch}")
 
     def run(self, *args: str, cwd: Path | None = None, ok: bool = True, input_text: str = "y\n"):
         result = subprocess.run(
@@ -856,6 +873,117 @@ print(json.dumps({"type":"turn.completed"}))
         )
 
 
+class WorkflowWorkspace(LocalProject):
+    """Scripted checkout for synthetic histories, inaccessible refs and controllable multi-checkout state."""
+
+    def _prepare_git(self, root, binaries):
+        self.git_state = root / "git.json"
+        self.checkouts = {}
+        self.add_checkout(self.source)
+        self.env["FAKE_GIT_STATE"] = str(self.git_state)
+        git = binaries / "git"
+        git.write_text(
+            f"#!{sys.executable}\n"
+            + """import json, os, pathlib, sys
+state = json.loads(pathlib.Path(os.environ["FAKE_GIT_STATE"]).read_text())
+cwd = pathlib.Path.cwd()
+root = next((p for p in [cwd, *cwd.parents] if str(p) in state), None)
+if root is None:
+    print("fatal: not a git repository", file=sys.stderr)
+    sys.exit(128)
+data = state[str(root)]
+args = sys.argv[1:]
+if " ".join(args) in data.get("fail", {}):
+    print(data["fail"][" ".join(args)], file=sys.stderr)
+    sys.exit(128)
+if args == ["rev-parse", "--show-toplevel"]: print(root)
+elif args == ["rev-parse", "--absolute-git-dir"]: print(data["git_dir"])
+elif args == ["symbolic-ref", "--quiet", "HEAD"]:
+    if not data["branch"]: sys.exit(1)
+    print("refs/heads/" + data["branch"])
+elif args == ["remote"]: print("\\n".join(data["remotes"]))
+elif args[:2] == ["remote", "get-url"]: print(data["remotes"][args[2]])
+elif args == ["rev-parse", "--verify", "HEAD"]: print(data["head"])
+elif args[:3] == ["--no-replace-objects", "merge-base", "--is-ancestor"]:
+    sys.exit(0 if args[3] in data.get("ancestors", {}).get(args[4], []) else 1)
+elif args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
+    ref = args[4].removesuffix("^{commit}")
+    commit = data.get("refs", {}).get(ref, data["head"] if ref == "HEAD" else None)
+    if not commit: sys.exit(1)
+    print(commit)
+elif args[:2] == ["ls-tree", "-rz"]:
+    import hashlib
+    for path, content in data.get("trees", {}).get(args[2], {}).items():
+        oid = hashlib.sha256(content.encode()).hexdigest()
+        sys.stdout.write("100644 blob " + oid + "\\t" + path + "\\0")
+elif args[:2] == ["cat-file", "blob"]:
+    import hashlib
+    content = next((v for tree in data.get("trees", {}).values() for v in tree.values() if hashlib.sha256(v.encode()).hexdigest() == args[2]), None)
+    if content is None: sys.exit(1)
+    sys.stdout.write(content)
+elif args[:5] == ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=normal"]:
+    excluded = args[7].removeprefix(":(top,exclude,literal)") if args[5:7] == ["--", "."] else None
+    only = args[6].removeprefix(":(top,literal)") if args[5:6] == ["--"] and len(args) == 7 else None
+    sys.stdout.write("".join(entry + "\\0" for entry in data.get("status", []) if entry[3:] != excluded and (only is None or entry[3:] == only)))
+elif args[:2] == ["config", "--get"]:
+    value = data.get("config", {}).get(args[2])
+    if value is None: sys.exit(1)
+    print(value)
+elif args == ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]:
+    sys.stdout.write("".join(path + "\\0" for path in data.get("files", ["source.txt"])))
+elif args[:4] == ["diff","--name-only","--no-renames","-z"] or args == ["ls-files","--others","--exclude-standard","-z"]:
+    untracked = args[0] == "ls-files"
+    sys.stdout.write("".join(entry[3:] + "\\0" for entry in data.get("status",[]) if entry.startswith("?? ") == untracked))
+elif args == ["ls-files", "--stage", "-z"]:
+    sys.stdout.write("".join("160000 " + commit + " 0\\t" + path + "\\0" for path, commit in data.get("gitlinks", {}).items()))
+else:
+    print("Unexpected Git operation: " + repr(args), file=sys.stderr)
+    sys.exit(90)
+"""
+        )
+        git.chmod(0o755)
+
+    def add_checkout(self, path: Path, remote: str = "git@github.com:example/project.git"):
+        path.mkdir(exist_ok=True)
+        (path / "source.txt").write_text("original\n")
+        self.checkouts[str(path)] = {
+            "branch": "main",
+            "git_dir": str(self.base / "gitdirs" / path.name),
+            "head": "a" * 40,
+            "remotes": {"origin": remote},
+        }
+        self.save()
+
+    def docs_baseline(self, ref: str, commit: str, tree: dict[str, str], files: Sequence[str]) -> None:
+        self.checkouts[str(self.source)].update(refs={ref: commit}, trees={commit: tree}, files=list(files))
+        self.save()
+
+    def set_files(self, *paths: str) -> None:
+        self.checkouts[str(self.source)]["files"] = list(paths)
+        self.save()
+
+    def save(self):
+        self.git_state.write_text(json.dumps(self.checkouts))
+
+    def switch_branch(self, branch: str, *, checkout: Path | None = None, config: dict[str, str] | None = None):
+        """Check out `branch` (empty for a detached HEAD); `config` replaces the checkout's Git config when given."""
+        state = self.checkouts[str(checkout or self.source)]
+        state["branch"] = branch
+        if config is not None:
+            state["config"] = config
+        self.save()
+
+    def set_head(self, head: str, *, checkout: Path | None = None):
+        """Move the checkout's `HEAD` to commit `head`."""
+        self.checkouts[str(checkout or self.source)]["head"] = head
+        self.save()
+
+    def set_remotes(self, remotes: dict[str, str], *, checkout: Path | None = None):
+        """Replace the checkout's configured remotes."""
+        self.checkouts[str(checkout or self.source)]["remotes"] = remotes
+        self.save()
+
+
 def review_brief(root: Path, target: Path, environment=None, *, agent="codex") -> str:
     """Run the actual gate with two independent provider processes in a disposable project."""
     from tempfile import TemporaryDirectory
@@ -901,14 +1029,10 @@ def not_found():
 def repo(name):
     return repos[name] if name in repos else not_found()
 def check_runs(runs):
-    # GitHub's default filter, latest, keeps only the most recent run of each check name.
     if query.get("filter", "latest") == "all":
         return runs
-    latest = {}
-    for run in runs:
-        if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
-            latest[run["name"]] = run
-    return [run for run in runs if latest[run["name"]] is run]
+    superseded = {run.get("replaces") for run in runs}
+    return [run for run in runs if run["id"] not in superseded]
 def aggregate():
     fields = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
     name, head = fields["owner"] + "/" + fields["name"], fields["commit"]
@@ -935,11 +1059,36 @@ def aggregate():
         "statusContextCountsByState": [{"state": s, "count": c} for s, c in statuses.items()],
     }
     return {"data": {"repository": {"object": {"oid": head, "statusCheckRollup": {"state": overall, "contexts": contexts}}}}}
+def read_ref(name, branch):
+    source = repo(name)
+    if source.get("remote"):
+        from publication_gh import branch_head
+        from subprocess import CalledProcessError
+        try:
+            return {"object": {"sha": branch_head(source["remote"], branch)}}
+        except CalledProcessError:
+            not_found()
+    if unquote(branch) not in source["refs"]:
+        not_found()
+    return {"object": {"sha": source["refs"][unquote(branch)]}}
+def pulls(name):
+    source = repo(name)
+    if "POST" in args:
+        from publication_gh import create_request
+        number = max((pr["number"] for pr in source["pulls"]), default=0) + 1
+        row = create_request(name, source["remote"], args, number)
+        row["head_label"] = name.split("/")[0] + ":" + row["head"]["ref"]
+        source["pulls"].append(row)
+        pathlib.Path(os.environ["FAKE_GITHUB_STATE"]).write_text(json.dumps(state))
+        if failure := os.getenv("TEST_PR_FAILURE"):
+            sys.exit(failure)
+        return row
+    return [pr for pr in source["pulls"] if pr["head_label"] == query["head"]]
 routes = [
     (r"graphql", lambda m: aggregate()),
     (r"repos/([^/]+/[^/]+)", lambda m: {"full_name": m[1], "default_branch": repo(m[1])["default_branch"], **({"parent": {"full_name": repo(m[1])["parent"]}} if repo(m[1]).get("parent") else {})}),
-    (r"repos/([^/]+/[^/]+)/git/ref/heads/(.+)", lambda m: {"object": {"sha": repo(m[1])["refs"][unquote(m[2])]}} if unquote(m[2]) in repo(m[1])["refs"] else not_found()),
-    (r"repos/([^/]+/[^/]+)/pulls", lambda m: [pr for pr in repo(m[1])["pulls"] if pr["head_label"] == query["head"]]),
+    (r"repos/([^/]+/[^/]+)/git/ref/heads/(.+)", lambda m: read_ref(m[1], m[2])),
+    (r"repos/([^/]+/[^/]+)/pulls", lambda m: pulls(m[1])),
     (r"repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs", lambda m: {"check_runs": check_runs(repo(m[1])["check_runs"].get(m[2], []))}),
     (r"repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/status", lambda m: {"statuses": repo(m[1])["statuses"].get(m[2], [])}),
     (r"repos/([^/]+/[^/]+)/issues/(\d+)/comments", lambda m: repo(m[1])["comments"].get(m[2], {}).get("comment", [])),
@@ -1054,6 +1203,7 @@ class FakeGitHub:
         self.state: dict[str, Any] = {"fail": None, "repos": {}}
         gh = directory / "gh"
         gh.write_text(f"#!{sys.executable}\n{GH_SCRIPT}")
+        (directory / "publication_gh.py").write_bytes(Path(__file__).with_name("publication_gh.py").read_bytes())
         gh.chmod(0o755)
         self.save()
 
@@ -1068,10 +1218,17 @@ class FakeGitHub:
         """The fake `gh` also changes the world, so mutations start from the shared file."""
         self.state = json.loads(self.state_path.read_text())
 
-    def repository(self, name: str, *, parent: str | None = None, default_branch: str = "main") -> None:
+    def pull_requests(self, repository: str) -> list[dict]:
+        self.reload()
+        return self.state["repos"][repository]["pulls"]
+
+    def repository(
+        self, name: str, *, parent: str | None = None, default_branch: str = "main", remote: Path | None = None
+    ) -> None:
         self.reload()
         self.state["repos"][name] = {
             "parent": parent,
+            "remote": str(remote) if remote else None,
             "default_branch": default_branch,
             "refs": {},
             "pulls": [],
@@ -1090,10 +1247,15 @@ class FakeGitHub:
     def push(self, repository: str, branch: str, head: str) -> None:
         self.reload()
         self.state["repos"][repository]["refs"][branch] = head
-        for pull in self._all_pulls():
+        for target in (repository, self.state["repos"][repository]["parent"]):
+            if target:
+                self._advance_pulls(target, repository, branch, head)
+        self.save()
+
+    def _advance_pulls(self, target, repository, branch, head):
+        for pull in self.state["repos"][target]["pulls"]:
             if pull["head_label"] == f"{repository.split('/')[0]}:{branch}" and pull["state"] == "open":
                 pull["head"]["sha"] = head
-        self.save()
 
     def open_pull_request(
         self, repository: str, number: int, head_label: str, *, head: str, updated_at: str = "2026-01-01T00:00:00Z"
@@ -1114,13 +1276,14 @@ class FakeGitHub:
         self.save()
         return url
 
-    def close_pull_request(self, number: int, *, merged: bool, merge_commit: str | None = None) -> None:
+    def close_pull_request(
+        self, repository: str, number: int, *, merged: bool, merge_commit: str | None = None
+    ) -> None:
         self.reload()
-        for pull in self._all_pulls():
-            if pull["number"] == number:
-                pull["state"] = "closed"
-                pull["merged_at"] = "2026-01-01T12:00:00Z" if merged else None
-                pull["merge_commit_sha"] = merge_commit
+        pull = self._pull(repository, number)
+        pull["state"] = "closed"
+        pull["merged_at"] = "2026-01-01T12:00:00Z" if merged else None
+        pull["merge_commit_sha"] = merge_commit
         self.save()
 
     def edit_comment(self, repository: str, number: int, url: str, body: str) -> None:
@@ -1144,21 +1307,34 @@ class FakeGitHub:
         }
         self.save()
 
-    def set_pull_request_merge_marker(self, number: int, marker: Any) -> None:
+    def set_pull_request_merge_marker(self, repository: str, number: int, marker: Any) -> None:
         """Return a supplied merge marker without changing the saved pull request state."""
         self.reload()
-        for pull in self._all_pulls():
-            if pull["number"] == number:
-                pull["merged_at"] = marker
+        pull = self._pull(repository, number)
+        pull["merged_at"] = marker
         self.save()
 
-    def check_run(self, repository: str, head: str, run_id: int, name: str, *, conclusion: str | None = None) -> None:
+    def check_run(
+        self,
+        repository: str,
+        head: str,
+        run_id: int,
+        name: str,
+        *,
+        conclusion: str | None = None,
+        replaces: int | None = None,
+    ) -> None:
         self.reload()
         runs = self.state["repos"][repository]["check_runs"].setdefault(head, [])
+        if replaces is None:
+            replaces = next((r.get("replaces") for r in runs if r["id"] == run_id), None)
+        elif not any(r["id"] == replaces and r["name"] == name for r in runs):
+            raise ValueError("Retry must identify a previous run of this check")
         runs[:] = [run for run in runs if run["id"] != run_id]
         runs.append(
             {
                 "id": run_id,
+                "replaces": replaces,
                 "name": name,
                 "status": "completed" if conclusion else "in_progress",
                 "conclusion": conclusion,
@@ -1277,8 +1453,9 @@ class FakeGitHub:
         path = Path(str(self.state_path) + ".calls")
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def _all_pulls(self) -> list[dict[str, Any]]:
-        return [pull for repository in self.state["repos"].values() for pull in repository["pulls"]]
+    def _pull(self, repository, number):
+        [pull] = [row for row in self.state["repos"][repository]["pulls"] if row["number"] == number]
+        return pull
 
 
 class FakeCodex:
@@ -1343,6 +1520,22 @@ class StaggeredTimers:
                         owner.clock.sleep(60)
 
         return Timer(seconds, callback)
+
+
+def watch_with_clock(source: Path, clock: FakeClock, **environment: str) -> dict:
+    """Run the watch command with simulated settling and real adapter reads."""
+    from contextlib import chdir
+
+    from click.testing import CliRunner
+
+    from agent_flow.cli import CliAdapters, cli
+
+    with chdir(source):
+        result = CliRunner().invoke(
+            cli, ["agent", "watch"], obj=CliAdapters(clock=clock), env={**environment, "CODEX_THREAD_ID": ""}
+        )
+    assert result.exit_code == 0, result.stderr + result.stdout
+    return json.loads(result.stdout)
 
 
 class FakeClock:

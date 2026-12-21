@@ -14,9 +14,11 @@ from prompt_checks import document_labels
 
 from agent_flow.gate_records import (
     GateMigrationWarning,
+    GateRecordError,
     LocalGateFiles,
     gate_record_lock,
     migrate_gate_records,
+    normalized_files,
     versioned_record,
 )
 from agent_flow.models import ProjectPaths
@@ -182,8 +184,25 @@ def test_status_and_discover_preserve_gate_record_bytes(tmp_path: Path, mode: st
         {"target": []},
     ],
 )
+def test_invalid_evidence_is_rejected_before_comparison(value):
+    expected = (
+        "record_schema_unsupported" if value in ({"schema_version": 99}, {"schema_version": True}) else "record_invalid"
+    )
+    with pytest.raises(GateRecordError) as error:
+        normalized_files(value)
+    assert error.value.reason == expected
+
+
 @pytest.mark.parametrize("mode", ["embedded", "stealth"])
-def test_malformed_evidence_never_satisfies_a_fresh_gate(tmp_path: Path, value: object, mode: str) -> None:
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ({"schema_version": 99}, "record_schema_unsupported"),
+        ({"workspace_files": {"@head": "a" * 41}}, "record_invalid"),
+        ({"target": []}, "record_invalid"),
+    ],
+)
+def test_malformed_evidence_never_satisfies_a_fresh_gate(tmp_path: Path, value: object, mode: str, reason: str) -> None:
     p = GateProject(tmp_path, mode)
     p.record.parent.mkdir(exist_ok=True)
     if isinstance(value, dict):
@@ -192,7 +211,7 @@ def test_malformed_evidence_never_satisfies_a_fresh_gate(tmp_path: Path, value: 
     p.record.write_bytes(before)
     result = p.gate()
     assert result["state"] == "QUALITY_GATE_REQUIRED"
-    assert result["reason"] in {"record_invalid", "record_schema_unsupported"}
+    assert result["reason"] == reason
     assert str(p.record) in result["detail"]
     sync = p.run("agent", "sync")
     assert "Warning:" in sync.stderr

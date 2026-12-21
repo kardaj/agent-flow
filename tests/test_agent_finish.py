@@ -8,7 +8,14 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from fakes import FakeClock, FakeGitHub, StructuredReviewProvider, WorkflowWorkspace, complete_workbook_entry
+from fakes import (
+    FakeClock,
+    FakeGitHub,
+    StructuredReviewProvider,
+    WorkflowWorkspace,
+    complete_workbook_entry,
+    watch_with_clock,
+)
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.templates import render_template
@@ -32,8 +39,11 @@ def managed(tmp_path, request):
 
 
 @pytest.mark.parametrize("command", [("agent",), ("agent", "finish")])
-def test_finish_help_explains_both_forms_and_output(managed, command):
-    help_text = " ".join(managed.run(*command, "--help").stdout.split())
+def test_finish_help_explains_both_forms_and_output(tmp_path, command):
+    result = subprocess.run(
+        ["agent-flow", *command, "--help"], cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+    help_text = " ".join(result.stdout.split())
     for required in (
         "agent finish --check",
         "agent finish BRIEF",
@@ -239,15 +249,8 @@ def record_triage(w, result, disposition):
 
 
 def settled_watch(w):
-    from contextlib import chdir
-
     w.github.push("example/project", "main", "a" * 40)
-    with chdir(w.source):
-        result = CliRunner().invoke(
-            cli, ["agent", "watch"], obj=CliAdapters(clock=FakeClock()), env={**w.env, "CODEX_THREAD_ID": ""}
-        )
-    assert result.exit_code == 0, result.stderr
-    assert json.loads(result.stdout)["status"] == "checks_finished"
+    assert watch_with_clock(w.source, FakeClock(), **w.env)["status"] == "checks_finished"
 
 
 def test_unbacked_workbook_activity_cannot_prove_merge(managed):
@@ -346,7 +349,7 @@ def test_merged_watch_with_terminal_comment_finishes_without_waiting_for_checks(
     assert assess(w, "--local-only")["eligible"]
     url = w.github.comment(repo, 7, "comment", "alice", "2026-01-01T00:00:00Z", "Missing coverage")
     w.github.check_run(repo, head, 1, "tests")
-    w.github.close_pull_request(7, merged=True)
+    w.github.close_pull_request(repo, 7, merged=True)
     w.env.pop("CODEX_THREAD_ID", None)
     report = w.json("agent", "watch")
     assert report["status"] == "merged" and report["comments"][0]["url"] == url
@@ -525,7 +528,7 @@ def test_merge_cannot_cover_undelivered_edits_present_before_review(managed, sta
     evidence(w)
     repo, head = "example/project", "a" * 40
     w.github.open_pull_request(repo, 7, "example:topic", head=head)
-    w.github.close_pull_request(7, merged=True)
+    w.github.close_pull_request(repo, 7, merged=True)
     (w.source / "source.txt").write_text("Local implementation edit")
     checkout = w.checkouts[str(w.source)]
     if state == "dirty":
@@ -557,7 +560,7 @@ def test_published_checkout_predating_delivery_is_not_ready(managed, pr):
     branch = "topic" if pr else "main"
     if pr:
         w.github.open_pull_request(repo, pr, "example:topic", head=head)
-        w.github.close_pull_request(pr, merged=True)
+        w.github.close_pull_request(repo, pr, merged=True)
     else:
         with w.book.open("a") as stream:
             stream.write(f"\n### now - activity: watch (abcdef123456)\n\n{repo} main: checks_finished, head {head}.\n")
@@ -574,7 +577,7 @@ def test_recovery_after_squash_requires_the_confirmed_merge_commit(managed):
     evidence(w)
     repo, topic, squash, later = "example/project", "b" * 40, "c" * 40, "d" * 40
     w.github.open_pull_request(repo, 7, "example:topic", head=topic)
-    w.github.close_pull_request(7, merged=True, merge_commit=squash)
+    w.github.close_pull_request(repo, 7, merged=True, merge_commit=squash)
     w.github.push(repo, "main", later)
     checkout = w.checkouts[str(w.source)]
     checkout.update(head=later, ancestors={later: [squash]})
@@ -593,7 +596,7 @@ def test_finish_rechecks_feedback_after_initial_provider_read(managed):
     evidence(w)
     repo, head = "example/project", "a" * 40
     w.github.open_pull_request(repo, 7, "example:topic", head=head)
-    w.github.close_pull_request(7, merged=True)
+    w.github.close_pull_request(repo, 7, merged=True)
     review(w, [{"repository": repo, "branch": "topic", "head": head, "pr": 7}])
     assert assess(w)["eligible"]
     before = w.active.read_bytes(), w.book.read_bytes(), w.brief.read_bytes()
@@ -625,7 +628,7 @@ def test_provider_merge_requires_reviewed_comment_dispositions(managed):
     evidence(w)
     repo, head = "example/project", "a" * 40
     w.github.open_pull_request(repo, 7, "example:topic", head=head)
-    w.github.close_pull_request(7, merged=True)
+    w.github.close_pull_request(repo, 7, merged=True)
     delivery = [{"repository": repo, "branch": "topic", "head": head, "pr": 7}]
     review(w, delivery)
     url = w.github.comment(repo, 7, "review_comment", "alice", "2026-01-01T00:00:00Z", "Missing coverage")
@@ -662,7 +665,7 @@ def test_provider_recovers_parent_merge_for_fork_with_matching_head(managed, adv
     w.github.repository(parent)
     w.github.open_pull_request(parent, 11, "example:topic", head=head)
     merge, later = "c" * 40, "d" * 40
-    w.github.close_pull_request(11, merged=True, merge_commit=merge)
+    w.github.close_pull_request(parent, 11, merged=True, merge_commit=merge)
     if advanced:
         w.github.push(repo, "main", head)
         w.github.push(parent, "main", later)
@@ -788,7 +791,7 @@ def test_conflict_and_recovery_with_later_commits(managed, isolated_git_config, 
     w.github.push(repo, "main", later)
     if pr:
         w.github.open_pull_request(repo, pr, "example:feature", head=head)
-        w.github.close_pull_request(pr, merged=True)
+        w.github.close_pull_request(repo, pr, merged=True)
     else:
         w.github.check_run(repo, head, 1, "tests", conclusion="success")
     review(w, [delivery])
@@ -846,13 +849,13 @@ def test_provider_confirmation_is_bound_to_the_reviewed_delivery(managed, pr):
     w.github.check_run(repo, head, 1, "pending")
     if pr:
         w.github.open_pull_request(repo, pr, "example:feature", head=head)
-        w.github.close_pull_request(pr, merged=False)
+        w.github.close_pull_request(repo, pr, merged=False)
         w.github.open_pull_request(repo, 8, "example:feature", head=head)
-        w.github.close_pull_request(8, merged=True)
+        w.github.close_pull_request(repo, 8, merged=True)
     review(w, [{"repository": repo, "branch": branch, "head": head, "pr": pr}])
     assert not assess(w)["eligible"]
     if pr:
-        w.github.close_pull_request(pr, merged=True)
+        w.github.close_pull_request(repo, pr, merged=True)
     else:
         w.github.check_run(repo, head, 1, "pending", conclusion="success")
         record_triage(w, timed_finish(w, "--check"), "The pending check finished successfully")

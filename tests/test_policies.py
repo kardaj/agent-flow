@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import test_workspaces as support
-from test_workspaces import flow, git, write_catalog
+import support_workspaces as support
+from support_workspaces import commit_file, enable_transport, flow, git, review_implementation, write_catalog
 
 operator = support.operator
 repo = support.repo
@@ -505,8 +505,6 @@ def test_review_local_refusal_before_any_implementation_provider(repo, home):
 
 @pytest.fixture
 def feature(repo, home, operator, monkeypatch):
-    from test_catch_up import enable_transport
-
     enable_transport(home.parent, ("library",), monkeypatch)
     write_catalog(operator)
     git(repo, "switch", "-c", "feature")
@@ -516,8 +514,6 @@ def feature(repo, home, operator, monkeypatch):
 @pytest.mark.parametrize("listed", [False, True])
 def test_protected_push_pins_approved_commit_at_writer_handoff(repo, home, operator, monkeypatch, listed):
     if listed:
-        from test_catch_up import enable_transport
-
         enable_transport(home.parent, ("library",), monkeypatch)
         write_catalog(operator)
     git(repo, "switch", "-c", "feature")
@@ -540,8 +536,6 @@ exec "$TEST_REAL_GIT" "$@"
 
 
 def test_pr_refusal_after_push_and_safe_retry(feature, home):
-    from test_catch_up import commit_file, review_implementation
-
     policy(home, settings='events=["push"]', checks='forbidden_literals=["- Update first"]')
     head = commit_file(feature, "first", "one")
     review_implementation(feature)
@@ -558,8 +552,6 @@ def test_pr_refusal_after_push_and_safe_retry(feature, home):
 
 @pytest.mark.parametrize("conflict", [True, False])
 def test_catch_up_checks_conflict_before_resolver_and_merge_before_commit(feature, home, conflict):
-    from test_catch_up import commit_file
-
     seed = home.parent / "seed-library"
     commit_file(seed, "tracked", "Example.Net" if conflict else "safe")
     git(seed, "push")
@@ -647,8 +639,6 @@ def test_fallback_home_overrides_do_not_change_route(repo, home, monkeypatch):
 
 
 def test_pr_head_advanced_by_another_publisher_during_validation(feature, home):
-    from test_catch_up import commit_file, review_implementation
-
     luna_policy(home, 'events=["push"]')
     commit_file(feature, "first", "one")
     git(feature, "push", "origin", "feature")
@@ -680,8 +670,6 @@ def test_exact_route_overrides_organization_and_rejects_checkout_alias(repo, hom
 
 
 def test_visibility_change_during_push_prevents_remote_write(repo, home, monkeypatch):
-    from test_catch_up import enable_transport
-
     enable_transport(home.parent, ("library",), monkeypatch)
     policy(home, selector='visibility=["public"]', settings='events=["push"]')
     (home.parent / "visibility").write_text("PRIVATE\nPUBLIC")
@@ -971,8 +959,6 @@ def test_dangling_catalog_never_selects_legacy_or_partial_view(home, repo, monke
 
 @pytest.mark.parametrize("entry", [(), ("agent",)], ids=["operator", "agent"])
 def test_protected_single_push_redacts_hook_failure(feature, home, entry):
-    from test_catch_up import commit_file, review_implementation
-
     remote = home.parent / "library.git"
     policy(home, settings='events=["push"]')
     head = commit_file(feature, "tracked", "safe update")
@@ -994,8 +980,6 @@ def test_protected_single_push_redacts_hook_failure(feature, home, entry):
 
 @pytest.mark.parametrize(("same_tip", "advanced"), [(False, False), (True, False), (True, True)])
 def test_partial_push_progress_and_retry(feature, home, same_tip, advanced):
-    from test_catch_up import commit_file, review_implementation
-
     first = home.parent / "library.git"
     second = home.parent / "other.git"
     third = home.parent / "api.git"
@@ -1064,8 +1048,6 @@ def test_interrupted_retry_reuses_only_completed_policy(feature, home, with_acti
     import select
     import signal
 
-    from test_catch_up import review_implementation
-
     luna_policy(home, settings='events=["commit"]')
     (home / "second.md").write_text("test-pending-policy")
     with (home / "config/policies.toml").open("a") as rules:
@@ -1133,8 +1115,6 @@ def test_unreadable_registry_cannot_hide_registration(repo, home):
 def test_resolver_rechecks_at_launch(feature, home, monkeypatch):
     import shutil
 
-    from test_catch_up import commit_file
-
     seed = home.parent / "seed-library"
     commit_file(seed, "tracked", "remote")
     git(seed, "push")
@@ -1175,8 +1155,6 @@ def test_filename_only_blocks_before_providers(home, repo):
 
 @pytest.mark.parametrize("required", [True, False])
 def test_private_markers_in_mixed_enforcement(feature, home, required):
-    from test_catch_up import review_implementation
-
     (feature / "tracked").write_text("test-private-content")
     review_implementation(feature)
     (home / "instructions.md").write_text("test-private-instruction")
@@ -1504,8 +1482,6 @@ def test_temporary_storage_cannot_add_policy_sources(home, repo, monkeypatch, ov
 
 
 def test_catalog_tag_and_github_visibility_are_independent(repo, home, operator, monkeypatch):
-    from test_catch_up import enable_transport
-
     enable_transport(home.parent, ("library",), monkeypatch)
     rules = policy(home, selector='tags=["intended-public"]')
     with rules.open("a") as stream:
@@ -1542,8 +1518,6 @@ def test_home_relative_route_expands_before_registration(repo, home, monkeypatch
 
 
 def test_conflict_policy_blocks_resolver_before_merge(feature, home):
-    from test_catch_up import commit_file
-
     root = home.parent
     seed = root / "seed-library"
     commit_file(seed, "tracked", "remote")
@@ -1614,8 +1588,6 @@ def test_local_file_url_policy_selection(repo, home, matched, as_uri):
 @pytest.mark.parametrize("source", ["objective", "unchanged"])
 @pytest.mark.parametrize("semantic", [False, True])
 def test_conflict_checks_cover_resolver_context(feature, home, source, semantic):
-    from test_catch_up import commit_file
-
     current = feature / "changes/current"
     current.mkdir(parents=True)
     (feature / ".git/info/exclude").write_text("changes/current/\n")
@@ -1652,8 +1624,6 @@ def test_conflict_checks_cover_resolver_context(feature, home, source, semantic)
 
 @pytest.mark.parametrize("effect", ["commit", "merge", "gate"])
 def test_visibility_change_after_approval_blocks_effect(feature, home, effect):
-    from test_catch_up import commit_file
-
     root = home.parent
     if effect == "gate":
         current = feature / "changes/current"
@@ -1690,8 +1660,6 @@ def test_visibility_change_after_approval_blocks_effect(feature, home, effect):
 
 
 def test_pr_policy_edit_during_final_head_check(feature, home):
-    from test_catch_up import commit_file, review_implementation
-
     head = commit_file(feature, "first", "one")
     review_implementation(feature)
     luna_policy(home, settings='events=["push"]')

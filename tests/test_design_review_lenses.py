@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_component_design_review import WEB, monorepo
-from test_design_review import CONFIG, DOCS, VARIANTS, DesignWorld, design_report, finding, images
+from support_component_design_review import WEB, monorepo
+from support_design_review import CONFIG, DOCS, VARIANTS, DesignWorld, design_report, finding, images
 
 from agent_flow.config import ConfigError, config_from_data
 from agent_flow.design_review import Inventory, Lens, document_links, validate_report

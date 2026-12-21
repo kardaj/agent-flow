@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from test_workspaces import create_origin, git, write_catalog
-from test_workspaces import operator as operator_fixture
+from support_workspaces import create_origin, git, write_catalog
+from support_workspaces import operator as operator_fixture
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.storage import digest, state_home, work_home
@@ -116,7 +116,7 @@ def test_failed_clone_after_resolution_skips_agent_and_continues(catalog, monkey
 
 
 def test_catalog_clone_uses_pinned_nested_submodules_and_isolates_failure(catalog):
-    from test_workspaces import nested_dependency
+    from support_workspaces import nested_dependency
 
     create_origin(catalog, "infra")
     pinned = nested_dependency(catalog)
@@ -469,7 +469,7 @@ def test_interrupted_publication_retry(catalog, monkeypatch):
 
 
 def test_bulk_uses_develop_and_leaves_dirty_feature_untouched(catalog, monkeypatch):
-    from test_workspaces import add_member_contracts, create_workspace, draft_workspace_brief, flow, mark_ready
+    from support_workspaces import add_member_contracts, create_workspace, draft_workspace_brief, flow, mark_ready
 
     clones = catalog / "clones"
     monkeypatch.setenv("AGENT_FLOW_WORKSPACE_ROOT", str(clones))
@@ -567,7 +567,7 @@ def test_preserve_workflow_and_registration_on_competing_change(catalog, monkeyp
 
 
 def test_catalog_provider_selection_for_preview_apply_and_retry(catalog, monkeypatch):
-    from test_workspaces import flow
+    from support_workspaces import flow
 
     claude = catalog / "bin/claude"
     claude.write_text("""#!/bin/sh
@@ -606,7 +606,7 @@ cat "$TEST_OPERATOR_DIRECTORY/claude-response"
 
 
 def test_provider_output_redaction_and_help(catalog):
-    from test_workspaces import flow
+    from support_workspaces import flow
 
     for args in (("agent", "--help"), ("agent", "configure", "--help"), ("agent", "config", "audit", "--help")):
         page = " ".join(flow(catalog, *args).stdout.split())
@@ -670,7 +670,7 @@ def test_catalog_home_rejects_catalog_remote_even_with_marker(catalog):
 
 
 def test_initialized_git_home_nested_inside_catalog_source_is_rejected(catalog):
-    from test_workspaces import flow
+    from support_workspaces import flow
 
     source = catalog / "seed-api"
     git(source, "remote", "set-url", "origin", "ssh://git@github.com/example/api.git")
@@ -890,7 +890,7 @@ def test_multi_group_authority_uses_content_not_group_names(catalog):
 def test_stealth_bootstrap_surfaces_remain_defaults_until_explicitly_saved(catalog):
     import tomllib
 
-    from test_workspaces import flow
+    from support_workspaces import flow
 
     from agent_flow.config import initial_config_text
 
