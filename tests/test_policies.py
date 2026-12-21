@@ -770,6 +770,7 @@ def prepare_managed_review(home, repo):
     luna_policy(home)
     provider = StructuredReviewProvider(home.parent / "structured")
     provider.complete({"readiness": "ready", "report": "All clear", "workbook": "approved", "delivery": []})
+    provider.complete_documentation(workbook="approved", delivery=[])
 
 
 @pytest.mark.parametrize("effect", ["review", "gate"])
@@ -1094,7 +1095,7 @@ def test_review_drift_after_launch_hides_changed_checkout(home, repo):
     (home.parent / "edit-after-launch").touch()
     result = flow(repo, "agent", "review", "implementation", "--target", "changes/current/CHANGE.md", ok=False)
     assert (repo / "tracked").read_text().strip() == "Example.Net"
-    assert (home.parent / "reviewer-observed").read_text() == "safe"
+    assert (home.parent / "reviewer-observed").read_text() == "safe" * 3
     assert "changed" in result.stderr
 
 

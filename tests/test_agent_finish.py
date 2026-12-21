@@ -319,14 +319,17 @@ def test_unavailable_delivery_provider_preserves_binding_and_revision(managed):
     assert w.json("agent", "current")["id"] == w.brief.stem
 
 
-@pytest.mark.parametrize("field", ["attempt", "delivery", "documentation"])
+@pytest.mark.parametrize("field", ["attempt", "delivery", "documentation", "assignments"])
 def test_incomplete_receipt_blocks_assessment_and_closure(managed, field):
     w = managed
     evidence(w)
     review(w)
     path = w.active.parent / "completion.json"
     receipt = json.loads(path.read_text())
-    del receipt[field]
+    if field == "assignments":
+        del receipt[field]["Architecture"]
+    else:
+        del receipt[field]
     path.write_text(json.dumps(receipt))
     before = (w.active.read_bytes(), w.brief.read_bytes(), w.book.read_bytes(), path.read_bytes())
     for opts in ((), ("--local-only",)):
@@ -412,10 +415,11 @@ def prepare_documentation_review(w):
 def test_combined_documentation_prompt_and_signoff(managed):
     w = managed
     prepare_documentation_review(w)
-    w.provider.complete_documentation()
+    w.provider.complete_documentation(workbook="approved", delivery=[])
     result = w.run("agent", "review", "implementation", "--target", str(w.active))
     assert result.stdout.strip().endswith("## Readiness\nready")
     prompt = (w.provider.directory / "documentation-prompt").read_text()
+    assert "Do not wait for another assessment or its receipt" in prompt
     for field in ("findings", "location", "problem", "evidence", "correction"):
         assert f"`{field}`" in prompt
     state = Path(w.json("agent", "paths")["gates"]).parent
@@ -431,8 +435,15 @@ def test_combined_documentation_prompt_and_signoff(managed):
 def test_documentation_repair_failure_preserves_pending_attempt(managed, failure):
     w = managed
     prepare_documentation_review(w)
-    w.provider.complete_documentation(readiness="needs work")
-    response = {"inspection": "complete", "readiness": "ready", "report": "Checked", "findings": []}
+    w.provider.complete_documentation(readiness="needs work", workbook="approved", delivery=[])
+    response = {
+        "inspection": "complete",
+        "readiness": "ready",
+        "report": "Checked",
+        "findings": [],
+        "workbook": "approved",
+        "delivery": [],
+    }
     if failure == "invalid":
         response["readiness"] = "needs work"
     if failure == "stale":
@@ -466,7 +477,7 @@ def test_documentation_repair_failure_preserves_pending_attempt(managed, failure
 def test_archive_retains_combined_evidence_after_late_failure_and_retry(managed):
     w = managed
     prepare_documentation_review(w)
-    w.provider.complete_documentation()
+    w.provider.complete_documentation(workbook="approved", delivery=[])
     reviewed = w.run("agent", "review", "implementation", "--target", str(w.active))
     assert "## Documentation" in reviewed.stdout
     w.run(
@@ -981,3 +992,216 @@ def test_review_does_not_ignore_feedback_or_workbook_edits(managed):
         assert not assess(w, "--local-only")["eligible"]
     w.book.write_text(original)
     assert assess(w, "--local-only")["eligible"]
+
+
+def configure_cli_checklist(w):
+    project = Path(w.json("agent", "paths")["config"])
+    with project.open("a") as out:
+        out.write('\n[test_review]\nchecklist_path="source.txt"\nchecklist_section="CLI tests"\n')
+    (w.source / "source.txt").write_text("# CLI tests\nCheck failure exits.")
+
+
+@pytest.mark.parametrize("managed", ["embedded", "stealth"], indirect=True)
+@pytest.mark.parametrize("custom", [True, False])
+def test_parallel_roles(managed, custom):
+    w = managed
+    roles = ("Correctness", "Architecture", "Verification")
+    configure_cli_checklist(w)
+    if custom:
+        w.env["AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW"] = "gpt-6-luna:high:fast"
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    w.checkouts[str(w.source)]["status"] = [
+        "?? .agent-flow/local",
+        "?? changes/current/state",
+        "?? changes/briefs/.gates/gate",
+        "?? candidate",
+    ]
+    w.set_files("source.txt")
+    w.provider.await_lenses(*roles)
+    obligation = "checklist:checkout/source.txt (repository) #CLI tests"
+    proof = {
+        "obligation": obligation,
+        "status": "verified",
+        "citations": [{"path": "source.txt", "line": 1}],
+        "evidence": "Checked nonzero CLI exit status",
+    }
+    response = {"readiness": "ready", "report": "Checked", "workbook": "approved", "delivery": []}
+    response["coverage"] = [proof]
+    w.provider.complete(response)
+    w.provider.complete_lens(
+        "Verification" if custom else "Architecture",
+        dict(response, readiness="needs work", report="Missing failure-path test"),
+    )
+    result = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert "Missing failure-path test" in result.stdout
+    assert result.stdout.strip().endswith("## Readiness\nneeds work")
+    for role in roles:
+        args = (w.provider.directory / f"args-{role}").read_text()
+        assert "gpt-6-luna" in args and ("fast" if custom else "xhigh") in args
+        prompt = (w.provider.directory / f"prompt-{role}").read_text()
+        assert "source.txt" in prompt and "CLI tests" in prompt
+        inventory = json.loads(prompt.split("Local inventory: ")[1].splitlines()[0])
+        expected = (
+            ["candidate"]
+            if w.active.is_relative_to(w.source)
+            else ["changes/current/state", "changes/briefs/.gates/gate", "candidate"]
+        )
+        assert inventory["untracked"] == expected
+        assert w.provider.lens_launches(role) == 1
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+    w.provider.complete(response)
+    w.provider.complete_lens("Architecture", dict(response, coverage=[]))
+    missing = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert f"Missing evidence for {obligation}" in missing.stdout
+    assert missing.stdout.strip().endswith("## Readiness\nblocked")
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+    w.provider.complete(response)
+    ready = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert ready.stdout.strip().endswith("## Readiness\nready")
+
+
+@pytest.mark.parametrize("conflict", ["workbook", "delivery"])
+@pytest.mark.parametrize("role", ["Architecture", "Verification"])
+def test_role_disagreement(managed, conflict, role):
+    w = managed
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    response = {"readiness": "ready", "report": "Checked", "workbook": "approved", "delivery": []}
+    w.provider.complete(response)
+    other = dict(response)
+    other[conflict] = (
+        "incomplete"
+        if conflict == "workbook"
+        else [{"repository": "example/project", "head": "a" * 40, "branch": "feature", "pr": 3}]
+    )
+    if role == "Verification":
+        prepare_documentation_review(w)
+        w.provider.complete_documentation(workbook=other["workbook"], delivery=other["delivery"])
+    else:
+        w.provider.complete_lens(role, other)
+    result = w.run("agent", "review", "implementation", "--target", str(w.active))
+    assert "conflicts with Correctness" in result.stdout
+    assert json.dumps(other[conflict], sort_keys=True) in result.stdout
+    assert result.stdout.strip().endswith("## Readiness\nblocked")
+    assert json.loads((w.active.parent / "completion.json").read_text())["readiness"] == "pending"
+    w.run(
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(w.active),
+        "--review-agent-id",
+        "test-review-session",
+        ok=False,
+    )
+
+
+def configure_claude_review(w, options):
+    (w.source / "agent-flow.config").write_text(
+        '[project]\nflavor="python-lib"\n[review.claude]\nmodel="test-model"\n[adapters.claude]\nargs='
+        + json.dumps(options)
+        + "\n"
+    )
+
+
+@pytest.mark.parametrize("options", [["--continue"], ["--resume=another"], []])
+def test_managed_claude_sessions(managed, options):
+    w = managed
+    configure_claude_review(w, options)
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    w.provider.complete(
+        {"readiness": "ready", "report": "Verified", "workbook": "approved", "delivery": []}, provider="claude"
+    )
+    log = w.base / "launch.log"
+    log.write_text("unchanged")
+    result = w.run(
+        "agent",
+        "review",
+        "implementation",
+        "--agent",
+        "claude",
+        "--target",
+        str(w.active),
+        "-o",
+        str(log),
+        ok=not options,
+    )
+    if options:
+        assert "conflicts with the review invocation" in result.stderr
+        assert not w.provider.calls.exists() and log.read_text() == "unchanged"
+    else:
+        for role in ("Correctness", "Architecture", "Verification"):
+            assert "test-model" in (w.provider.directory / f"args-{role}").read_text()
+
+
+def test_partial_role_failure(managed):
+    w = managed
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    ready = {"readiness": "ready", "report": "Checked", "workbook": "approved", "delivery": []}
+    w.provider.complete(ready)
+    w.provider.complete_lens("Architecture", dict(ready, readiness="needs work", report="Duplicate history read"))
+    w.provider.complete_lens("Verification", ready, returncode=7)
+    result = w.run("agent", "review", "implementation", "--target", str(w.active), ok=False)
+    assert "Architecture" in result.stderr and "Duplicate history read" in result.stderr
+    assert "Verification" in result.stderr and "Review agent ID:" not in result.stdout
+    assert json.loads((w.active.parent / "completion.json").read_text())["readiness"] == "pending"
+
+
+def test_managed_role_timeout(managed, monkeypatch):
+    import threading
+
+    from agent_flow.adapters.structured_review import SubprocessStructuredReviewAdapter
+
+    w = managed
+    evidence(w)
+    review(w)
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    w.provider.stall("Architecture")
+    intervals = []
+
+    def short_timer(seconds, callback):
+        intervals.append(seconds)
+        return threading.Timer(2, callback)
+
+    adapter = SubprocessStructuredReviewAdapter(timer_factory=short_timer)
+    monkeypatch.chdir(w.source)
+    result = CliRunner().invoke(
+        cli,
+        ["agent", "review", "implementation", "--target", str(w.active)],
+        env=w.env,
+        obj=CliAdapters(structured_review=adapter),
+    )
+    assert result.exit_code and "Architecture" in result.output and "provider timed out" in result.output, result.output
+    assert intervals == [3600] * 3
+    w.provider.assert_reaped("Architecture")
+    assert "Review agent ID:" not in result.output
+    assert json.loads((w.active.parent / "completion.json").read_text())["readiness"] == "pending"
+    assert (
+        w.json("agent", "gate", "status", "--gate", "implementation-review", "--target", str(w.active))["state"]
+        == "QUALITY_GATE_REQUIRED"
+    )
+    assert not assess(w, "--local-only")["eligible"]

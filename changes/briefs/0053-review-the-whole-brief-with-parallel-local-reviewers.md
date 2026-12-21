@@ -4,9 +4,9 @@ sequence: 53
 slug: review-the-whole-brief-with-parallel-local-reviewers
 status: todo
 created_at: 2026-12-21T09:07:03+01:00
-started_at:
+started_at: 2026-12-21T10:04:50+01:00
 finished_at:
-branch:
+branch: multi-facetted-review
 project_flavor: python-lib
 contact_surfaces:
   - public_api

@@ -62,7 +62,7 @@ def prepared_project(repo, operator, monkeypatch):
 def approve(repo, book, delivery):
     provider = StructuredReviewProvider(repo.parent / f"review-{len(delivery)}-{book.stat().st_size}")
     provider.complete({"readiness": "ready", "report": "Verified", "workbook": "approved", "delivery": delivery})
-    provider.complete_documentation()
+    provider.complete_documentation(workbook="approved", delivery=delivery)
     target = book.with_name("CHANGE.md")
     with pytest.MonkeyPatch.context() as environment:
         environment.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])

@@ -287,6 +287,13 @@ def workspace_provider(
     provider.complete(dict(COORDINATED, report=report, readiness=readiness, **(completion or {})))
     for member in ("library", "api"):
         provider.complete_lens(f"member-{member}", dict(WORKSPACE_READY, report=report, readiness=readiness))
+        if completion:
+            provider.complete_lens(f"member-{member}-Architecture", WORKSPACE_READY)
+            pages = [p for p in docs if p == f"documentation:{member}" or p.startswith(member + "/")]
+            result = dict(WORKSPACE_READY)
+            if pages:
+                result.update(inspection("implementation", "tests", "contracts", *pages), findings=[])
+            provider.complete_lens(f"member-{member}-Verification", result)
     provider.complete_documentation(evidence=inspection(*docs))
 
 

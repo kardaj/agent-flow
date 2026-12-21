@@ -395,39 +395,63 @@ def inspect_map(config: ProjectConfig, changed: str | None) -> Row:
     return {"entries": rows, "limitations": limitations}
 
 
-def affected(
-    config: ProjectConfig,
-    base: str | None = None,
-    *,
-    unconfigured_member: bool = False,
-    retain_changes: bool = False,
-    workflow_path: Callable[[str], bool] | None = None,
-) -> Row:
-    rows = inventory(config)
+def _comparison_paths(
+    config: ProjectConfig, base: str | None, scope: Row | None, limitations: list[str]
+) -> list[str] | None:
+    if scope is not None:
+        if "head" not in scope:
+            return None
+        return sorted({name for group in ("committed", "staged", "unstaged", "untracked") for name in scope[group]})
     git = SubprocessGitAdapter(config.paths.root)
     checkout = git.checkout_info()
     if not checkout:
-        return {}
+        return None
     from agent_flow.doc_refs import _base_commit
 
-    limitations = []
     try:
         _, commit = _base_commit(git, checkout, base)
     except ValueError as exc:
         limitations.append(str(exc))
         commit = git.ref("HEAD")
-    changes = git.changed_paths(commit) if commit else sorted(files(config.paths.root))
+    return git.changed_paths(commit) if commit else sorted(files(config.paths.root))
+
+
+def affected(
+    config: ProjectConfig,
+    base: str | None = None,
+    *,
+    scope: Row | None = None,
+    unconfigured_member: bool = False,
+    retain_changes: bool = False,
+    workflow_path: Callable[[str], bool] | None = None,
+) -> Row:
+    missing_baseline = scope is not None and not scope["base"]
+    base = (scope["base"] or "HEAD") if scope is not None else base
+    limitations: list[str] = []
+    changes = _comparison_paths(config, base, scope, limitations)
+    if changes is None:
+        return {}
+    rows = inventory(config)
     if workflow_path:
         rows = [row for row in rows if not workflow_path(row["path"])]
         changes = [p for p in changes if not workflow_path(p)]
     elif not unconfigured_member:
         changes = [p for p in changes if not p.startswith(("changes/current/", "changes/briefs/.gates/"))]
-    if not changes and not limitations:
+    fallback = [row for row in rows if row["status"] == "mapped"] if missing_baseline else []
+    if not changes and not limitations and not fallback:
         return {}
     refs: Row = (
         {"limitations": limitations.copy(), "findings": []} if limitations else references(config, base, workflow_path)
     )
     candidates = select(config, rows, changes)
+    if fallback:
+        limitations.append("No reliable baseline. Inspect mapped guidance against the brief and local history.")
+        selected = {(r["path"], r["scope"]) for r in candidates}
+        candidates.extend(
+            dict(row, selection_reasons=["Baseline unavailable"])
+            for row in fallback
+            if (row["path"], row["scope"]) not in selected
+        )
     if unconfigured_member:
         limitations.append("Member has no documentation configuration")
         candidates.extend(
@@ -436,9 +460,11 @@ def affected(
             if row["path"] not in changes
         )
     paths = {r["path"] for r in rows}
-    for path in changes:
-        if path not in paths and Path(path).suffix.lower() in DOC_TYPES:
-            candidates.append({"path": path, "status": "removed", "selection_reasons": ["deleted or renamed"]})
+    candidates.extend(
+        {"path": path, "status": "removed", "selection_reasons": ["deleted or renamed"]}
+        for path in changes
+        if path not in paths and Path(path).suffix.lower() in DOC_TYPES
+    )
     refs["findings"] = [
         f for f in refs["findings"] if f["introduced"] or f["source"] in changes or f["target"].split("#")[0] in changes
     ]

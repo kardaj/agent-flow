@@ -16,7 +16,7 @@ from typing import Any
 
 from jinja2 import TemplateError
 
-from agent_flow import completion_review
+from agent_flow import completion_review, review_scope
 from agent_flow import documentation as docs
 from agent_flow.adapters.agent_cli import AgentCliCommandNotFoundError, AgentCliInvocation, ReviewCancellation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
@@ -138,6 +138,8 @@ def _coverage(member: MemberContext, objective: str, data: Row, siblings: set[st
             and member.member.role == "changed"
         ):
             level, reason = "full", "standing standard for affected scope"
+        elif data.get("limitations") and (scope, path) in selected:
+            level, reason = "sections", "limited comparison requires direct inspection"
         elif path in changes:
             level, reason = "sections", "all changed passages and affected guidance"
         elif path in objective or row["jobs"]:
@@ -173,16 +175,19 @@ def plan(config: ProjectConfig, target: Path | None) -> tuple[list[Row], Row]:
     assert config.workspace
     objective = target.read_text(errors="replace") if target else ""
     members = template_members(config.workspace)
+    managed = bool(config.paths.execution_id and target == config.paths.current / "CHANGE.md")
     siblings = {m["name"] for m in members if m["role"] == "changed"}
     evidence: Row = {}
     for member, item in zip(config.workspace.members, members, strict=True):
         local = member.config or ProjectConfig(
             name=member.member.name, flavor="", paths=ProjectPaths.from_root(member.root)
         )
+        scope = review_scope.inventory(config, member.root) if managed and item["role"] == "changed" else {}
         data = docs.affected(
             local,
+            scope=scope or None,
             unconfigured_member=member.config is None,
-            workflow_path=member.owns_workflow_path,
+            workflow_path=review_scope.exclusions(config, member.root) if managed else member.owns_workflow_path,
             retain_changes=True,
         )
         rows = _coverage(member, objective, data, siblings) if member.config else []
@@ -194,6 +199,8 @@ def plan(config: ProjectConfig, target: Path | None) -> tuple[list[Row], Row]:
             "limitations": data.get("limitations", []),
         }
         item["coverage"]["components"] = {key: component.path for key, component in local.components.items()}
+        if scope:
+            item["coverage"]["inventory"] = scope
         if docs._implementation_evidence(local, data):
             levels = {(r["scope"], r["path"]): r["coverage"] for r in rows}
             for entry in data["entries"]:
@@ -245,7 +252,7 @@ def snapshot(config: ProjectConfig, target: Path | None) -> tuple[str, str | Non
     fingerprint = _workspace_fingerprint(config)[0]
     # The fingerprint reads live bytes. Check that the parsed guidance we
     # will actually send still represents those inputs, including role-only rows.
-    if config.workspace != load_workspace_config(config.paths).workspace:
+    if config.workspace and config.workspace != load_workspace_config(config.paths).workspace:
         raise ValueError("Stale snapshot. Workspace configuration changed during review.")
     return fingerprint, _hash_workspace_path(target, str(target)) if target else None
 
@@ -273,9 +280,7 @@ def _requirements(name: str, members: list[Row], evidence: Row) -> Requirements:
     member = next(m for m in members if name == f"member {m['name']}")
     required.member_instructions(member)
     required.documents(member["name"], member["coverage"]["documents"])
-    for scope, checklist in member["checklists"].items():
-        section = checklist.checklist_section or "whole file"
-        required.obligations.append(f"checklist:{member['name']}/{checklist.checklist_path} ({scope}) #{section}")
+    required.checklists(member["name"], member["checklists"])
     return required
 
 
@@ -289,7 +294,7 @@ def assess(
     managed: bool = False,
 ) -> Row:
     fields = dict(SCHEMA["properties"])
-    if name == "Documentation":
+    if job.mode == "documentation-review":
         fields.update(docs.IMPLEMENTATION_FIELDS)
     if managed:
         fields.update(completion_review.REVIEW_FIELDS)
@@ -309,7 +314,7 @@ def assess(
         if result.error or result.log_error or result.returncode:
             raise ValueError(result.error or result.log_error or f"provider exited {result.returncode}")
         validate_report_schema(result.report, schema, label=name)
-        if name == "Documentation":
+        if job.mode == "documentation-review":
             docs.validate_implementation_assessment(result.report)
         if (
             not isinstance(result.session_id, str)
@@ -340,6 +345,10 @@ def _collect_assessments(tasks: dict[str, Future[Row]]) -> Row:
         except Exception as exc:
             failures.append(f"{name} failed: {exc}")
     if failures:
+        for name, result in reports.items():
+            assessment = result.get("assessment", result)
+            failures.append(f"{name} completed ({assessment['readiness']}): {assessment['report']}")
+            failures.extend(json.dumps(finding) for finding in assessment.get("findings", []))
         raise ValueError("\n".join(failures))
     return reports
 
@@ -377,7 +386,15 @@ def _verdict(
     elif status == "ready":
         documentation = {"session_id": reports["Documentation"]["reviewer"]} if "Documentation" in reports else None
         if attempt:
-            completion_review.complete(config, attempt, inputs, coordinator, reviewer, documentation)
+            completion_review.complete(
+                config,
+                attempt,
+                inputs,
+                coordinator,
+                reviewer,
+                documentation,
+                assignments={key: r["reviewer"] for key, r in reports.items() if key != "Documentation"},
+            )
         write_json(
             receipt,
             {
@@ -444,14 +461,111 @@ def _prepare_jobs(
 
 
 @contextmanager
-def _assignment_pool(cancellation: ReviewCancellation) -> Iterator[ThreadPoolExecutor]:
-    with ThreadPoolExecutor(max_workers=2) as pool:
+def _assignment_pool(cancellation: ReviewCancellation, workers: int = 2) -> Iterator[ThreadPoolExecutor]:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
             yield pool
         except KeyboardInterrupt:
             pool.shutdown(wait=False, cancel_futures=True)
             cancellation.cancel()
             raise
+
+
+def _with_documents(
+    job: AgentCliInvocation, required: Requirements, members: list[Row], pages: Row, target: Path | None
+) -> AgentCliInvocation:
+    extra = _requirements("Documentation", members, pages)
+    required.obligations = list(dict.fromkeys(required.obligations + extra.obligations))
+    required.specifications = list(dict.fromkeys(required.specifications + extra.specifications))
+    prompt = (
+        job.prompt
+        + "\n"
+        + render_template(
+            "prompts/documentation-review.md.j2",
+            {"standalone": False, "evidence": json.dumps({"target": str(target), "map": pages})},
+        )
+    )
+    return replace(job, mode="documentation-review", prompt=prompt)
+
+
+def _managed_jobs(
+    config: ProjectConfig, invocation: AgentCliInvocation, target: Path | None, changed: dict[str, Row], evidence: Row
+) -> tuple[dict[str, AgentCliInvocation], dict[str, Requirements]]:
+    jobs: dict[str, AgentCliInvocation] = {}
+    requirements: dict[str, Requirements] = {}
+    # Reference documentation stays read-only and is assigned once.
+    roots = {str(m["path"]) for m in changed.values()}
+    for index, (member_name, member) in enumerate(changed.items()):
+        pages = {
+            root: data
+            for root, data in evidence.items()
+            if root == str(member["path"]) or (index == 0 and root not in roots)
+        }
+        for role in review_scope.ROLES:
+            name = review_scope.assignment(member_name, role)
+            required = _requirements(member_name, [member], {})
+            local = dict(member, coverage={k: v for k, v in member["coverage"].items() if k != "inventory"})
+            prompt = _prompt(config, target, [local], name) + review_scope.guidance(
+                role, member["coverage"]["inventory"]
+            )
+            job = replace(invocation, prompt=prompt)
+            if role == "Verification" and pages:
+                job = _with_documents(job, required, [member], pages, target)
+            jobs[name] = job
+            requirements[name] = required
+    return jobs, requirements
+
+
+def _combined_documents(reports: Row, jobs: dict[str, AgentCliInvocation]) -> Row:
+    docs_by_member = {key: reports[key] for key, job in jobs.items() if job.mode == "documentation-review"}
+    return {
+        "reviewer": next(iter(docs_by_member.values()))["reviewer"],
+        "report": "\n".join(f"{key}: {r['report']}" for key, r in docs_by_member.items()),
+        "findings": [finding for r in docs_by_member.values() for finding in r["findings"]],
+        "readiness": "ready" if all(r["readiness"] == "ready" for r in docs_by_member.values()) else "needs work",
+    }
+
+
+def _job_names(changed: dict[str, Row], managed: bool, evidence: Row) -> list[str]:
+    if managed:
+        return [review_scope.assignment(member, role) for member in changed for role in review_scope.ROLES] + [
+            "Coordinator"
+        ]
+    return [*changed, *(["Documentation"] if evidence else []), "Coordinator"]
+
+
+def _stale(config: ProjectConfig, target: Path | None, before: tuple[str, str | None], changed: dict[str, Row]) -> bool:
+    return before != snapshot(config, target) or any(
+        not review_scope.unchanged(config, Path(m["path"]), m["coverage"]["inventory"])
+        for m in changed.values()
+        if "inventory" in m["coverage"]
+    )
+
+
+def _coordinate(
+    config: ProjectConfig,
+    invocation: AgentCliInvocation,
+    target: Path | None,
+    members: list[Row],
+    reports: Row,
+    evidence: Row,
+    managed: bool,
+    adapter: StructuredReviewAdapter,
+    write: WriteTranscript,
+    diagnostics: list[str],
+) -> None:
+    refs = [m for m in members if m["role"] == "reference"]
+    reference_only = managed and not reports and bool(evidence)
+    if not reference_only:
+        _check_docs(config, evidence, reports, diagnostics)
+    job = replace(invocation, prompt=_prompt(config, target, refs, "coordinator", reports, managed=managed))
+    required = _requirements("Coordinator", members, evidence)
+    if reference_only:
+        job = _with_documents(job, required, refs, evidence, target)
+    reports["Coordinator"] = assess(adapter, write, "Coordinator", job, required, managed=managed)
+    if reference_only:
+        reports["Documentation"] = reports["Coordinator"]
+        _check_docs(config, evidence, reports, diagnostics)
 
 
 def run(
@@ -469,37 +583,33 @@ def run(
     approve: Callable[[], None] = lambda: None,
 ) -> str:
     changed = {f"member {m['name']}": m for m in members if m["role"] == "changed"}
-    assignments = [*changed, *(["Documentation"] if evidence else []), "Coordinator"]
+
+    assignments = _job_names(changed, bool(attempt), evidence)
     diagnostics: list[str] = []
     with present_log(invocation.output_path, members, assignments) as write:
         try:
             inputs = completion_review.snapshot(config, before[0]) if attempt else {}
             cancellation = invocation.cancellation or ReviewCancellation()
             invocation = replace(invocation, timeout_seconds=_assignment_timeout(), cancellation=cancellation)
-            jobs = _prepare_jobs(config, invocation, target, changed, evidence)
+            if attempt:
+                jobs, requirements = _managed_jobs(config, invocation, target, changed, evidence)
+            else:
+                jobs = _prepare_jobs(config, invocation, target, changed, evidence)
+                requirements = {name: _requirements(name, members, evidence) for name in jobs}
             with _assignment_pool(cancellation) as pool:
                 tasks = {
-                    name: pool.submit(assess, adapter, write, name, job, _requirements(name, members, evidence))
+                    name: pool.submit(assess, adapter, write, name, job, requirements[name])
                     for name, job in jobs.items()
                 }
                 reports = _collect_assessments(tasks)
-            _check_docs(config, evidence, reports, diagnostics)
-            if before != snapshot(config, target):
+            if attempt and evidence and jobs:
+                reports["Documentation"] = _combined_documents(reports, jobs)
+            if _stale(config, target, before, changed):
                 raise ValueError("Stale snapshot. Retry workspace review.")
-            refs = [m for m in members if m["role"] == "reference"]
-            coordinator = assess(
-                adapter,
-                write,
-                "Coordinator",
-                replace(
-                    invocation,
-                    prompt=_prompt(config, target, refs, "coordinator", reports, managed=attempt is not None),
-                ),
-                _requirements("Coordinator", members, evidence),
-                managed=attempt is not None,
+            _coordinate(
+                config, invocation, target, members, reports, evidence, bool(attempt), adapter, write, diagnostics
             )
-            reports["Coordinator"] = coordinator
-            if before != snapshot(config, target):
+            if _stale(config, target, before, changed):
                 raise ValueError("Stale snapshot. Retry workspace review.")
         except KeyboardInterrupt:
             diagnostics.append("Workspace review interrupted. No approval issued.")
@@ -515,4 +625,8 @@ def run(
             for message in diagnostics:
                 write("Diagnostics", (message + "\n").encode())
     approve()
-    return _verdict(config, reports, diagnostics, receipt, target, before, attempt, inputs)
+    summary = _verdict(config, reports, diagnostics, receipt, target, before, attempt, inputs)
+    if attempt:
+        scopes = [f"{name}: {json.dumps(m['coverage']['inventory'])}" for name, m in changed.items()]
+        summary = "\n".join([*scopes, *(f"{key}: {reports[key]['readiness']}" for key in jobs), summary])
+    return summary
