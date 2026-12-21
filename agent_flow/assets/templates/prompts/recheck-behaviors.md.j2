@@ -5,6 +5,9 @@ Independent read-only Sol follow-up. User scope: {{ request | tojson }}. Follow 
 {{ assignment | tojson }}
 
 {% include "partials/behavior-audit-severity.md.j2" %}
+{% if lens == "recheckmigration" %}
+{% include "partials/document-purpose.md.j2" +%}
+{% endif %}
 
 For a pending item whose material concern is already addressed and only an optional improvement remains, use status advisory. Cite where the reader gets the correct answer and explain why the remaining suggestion is optional. Do not duplicate it in advisories.
 
