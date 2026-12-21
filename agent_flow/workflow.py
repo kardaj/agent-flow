@@ -59,7 +59,6 @@ from agent_flow.gate_records import (
     write_gate_record,
 )
 from agent_flow.models import (
-    CURRENT_DIR,
     GateName,
     GateState,
     ProjectConfig,
@@ -315,8 +314,19 @@ def _check_documentation_pass(
             "Missing or stale coordinated implementation and documentation review. Retry workspace review."
         )
     if not evidence.get("required"):
+        from agent_flow import completion_review
         from agent_flow.documentation import review_context
 
+        if (
+            target.resolve() == (config.paths.current / "CHANGE.md").resolve()
+            and completion_review.receipt_path(config).is_file()
+        ):
+            approved = completion_review.read_receipt(config)
+            if approved["reviewer"] != review_agent_id or approved["inputs"] != completion_review.snapshot(
+                config, fingerprint, review_agent_id
+            ):
+                raise ValueError("Missing or stale managed implementation approval. Retry implementation review.")
+            return
         if review_context(config):
             raise ValueError("Missing documentation pass. Retry implementation review.")
     else:
@@ -352,6 +362,7 @@ def render_prompt(
     configure_selection: tuple[str, str | None] | None = None,
     managed_author: bool = False,
     feasibility: bool = False,
+    verification: bool = False,
     render: Renderer = render_template,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
@@ -394,6 +405,8 @@ def render_prompt(
         return render_design_review_prompt(select_scope(config, None))
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
+    context["verification"] = verification
+    context["ad_hoc"] = ad_hoc
     context["managed_delivery"] = not ad_hoc and (config.paths.current / "CHANGE.md").is_file()
     scope, member = configure_selection or ("local", None)
     context.update(
@@ -642,6 +655,9 @@ def _activate_embedded_change(config: ProjectConfig, brief_or_id: str) -> dict[s
             "agent_launch": launch_plan(config, current_brief),
         }
         current_gate.parent.mkdir(parents=True, exist_ok=True)
+        from agent_flow import review_scope
+
+        review_scope.activate(config)
         queued_gate.replace(current_gate)
     except Exception:
         current_brief.unlink(missing_ok=True)
@@ -911,23 +927,21 @@ def _workspace_fingerprint(config: ProjectConfig) -> tuple[str, dict[str, str]]:
 
         hashes["@configuration"] = fingerprint(config.effective_data)
         extra = ()
-    hashes.update(_checkout_hashes(root, extra))
+    from agent_flow import review_scope
+
+    hashes.update(review_scope.fingerprint(config, root))
+    hashes.update(_checkout_hashes(root, extra, review_scope.exclusions(config, root)))
     return _aggregate_hash(hashes), hashes
 
 
-def _checkout_hashes(root: Path, extra: tuple[Path, ...] = (), *, excluded: Path | None = None) -> dict[str, str]:
+def _checkout_hashes(root: Path, extra: tuple[Path, ...], excluded: Callable[[str], bool]) -> dict[str, str]:
     git = SubprocessGitAdapter(root)
     gitlinks = git.workspace_gitlinks()
     files = set(git.workspace_files()) | gitlinks.keys() | {str(path) for path in extra}
     hashes = {}
     for relative in sorted(files):
         path = root / relative
-        if (
-            relative.startswith(f"{CURRENT_DIR.as_posix()}/")
-            or relative.startswith("changes/briefs/.gates/")
-            or relative.startswith(".agent-flow/")
-            or (excluded is not None and path.is_relative_to(excluded))
-        ):
+        if excluded(relative):
             continue
         digest = (
             _hash_gitlink(root, relative, gitlinks[relative])
@@ -963,8 +977,12 @@ def _multi_repository_fingerprint(config: ProjectConfig) -> tuple[str, dict[str,
             (render_prompt(config, "implement") + render_prompt(config, "review")).encode()
         ).hexdigest(),
     }
+    from agent_flow import review_scope
+
     for item in context.members:
         name, root = item.member.name, item.root
+        if item.member.role == "changed":
+            hashes.update(review_scope.fingerprint(config, root, name))
         git = SubprocessGitAdapter(root)
         checkout = git.checkout_info()
         if checkout is None or checkout.root != root:
@@ -983,7 +1001,7 @@ def _multi_repository_fingerprint(config: ProjectConfig) -> tuple[str, dict[str,
         hashes.update(
             {
                 f"{name}/{path}": value
-                for path, value in _checkout_hashes(root, extra, excluded=item.workflow_directory).items()
+                for path, value in _checkout_hashes(root, extra, review_scope.exclusions(config, root)).items()
             }
         )
     return _aggregate_hash(hashes), hashes
@@ -1489,7 +1507,8 @@ def _review_plan(
     coordinated = prompt_mode == "review-brief" or (
         config.workspace and prompt_mode in {"review", "documentation-review"}
     )
-    if coordinated and provider == "claude":
+    managed_review = prompt_mode == "review" and not ad_hoc and (config.paths.current / "CHANGE.md").is_file()
+    if (coordinated or managed_review) and provider == "claude":
         reject_review_arguments(
             extra_args,
             provider,

@@ -249,6 +249,30 @@ class SubprocessGitAdapter:
         ).stdout
         return findings, bool(ignored)
 
+    def review_base(self, head: str, tip: str) -> str | None:
+        _validate_object_id(head, "HEAD")
+        _validate_object_id(tip, "target")
+        result = self._run(["merge-base", head, tip])
+        if result.returncode == 1:
+            return None
+        commit = result.stdout.strip()
+        _validate_object_id(commit, "merge base")
+        return commit
+
+    def review_paths(self, base: str | None) -> dict[str, list[str]]:
+        def paths(*args: str) -> list[str]:
+            if args[0] == "ls-files":
+                return list(self._workspace_entries([*args, "-z"]))
+            return list(self._workspace_entries([*args[:3], "-z", *args[3:], "--"]))
+
+        diff = ("diff", "--name-only", "--no-renames")
+        return {
+            "committed": paths(*diff, base, "HEAD") if base else [],
+            "staged": paths(*diff, "--cached"),
+            "unstaged": paths(*diff),
+            "untracked": paths("ls-files", "--others", "--exclude-standard"),
+        }
+
     def changed_paths(self, base: str) -> list[str]:
         tracked = self._workspace_entries(["diff", "--name-only", "--no-renames", "-z", base, "--"])
         new = self._workspace_entries(["ls-files", "--others", "--exclude-standard", "-z"])

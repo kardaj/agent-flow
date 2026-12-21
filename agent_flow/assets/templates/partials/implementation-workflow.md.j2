@@ -4,12 +4,18 @@
 
 {% include "partials/testable-boundaries.md.j2" %}
 
+{% if managed_delivery %}
+{% include "partials/design-principles.md.j2" +%}
+
+During implementation and when fixing findings, reconsider the underlying representation before adding another state, flag, retry or compensating action.
+
+{% endif %}
 When changing an integration, inspect existing controls and extend them as part of the change. Exercise the real path from external input to observable outcome, including relevant writes and recovery. If a defect reveals a new external condition, model it first, reproduce the defect with a failing regression test, then fix production code. Record which scenarios run locally and what any live check established.
 
 1. Read the objective, relevant code, tests, and canonical docs before editing. Check discrepancies against adopted rules, supported guarantees and the objective. Distinguish an inaccurate description from an implementation defect or an intentional contract change.
 2. Make the smallest scoped change that follows repository conventions. Avoid broad refactors the objective does not require, preserve unrelated working-tree changes, and state any assumption that affects behavior.
 3. Add or update tests when behavior changes or canonical docs imply coverage, and run the project-required verification for what you touched.
-4. Record managed work with `{{ agent_cli }} workbook append --kind <kind> --title <title>`. In the `implementation` entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable.
+4. Record managed work with `{{ agent_cli }} workbook append --kind <kind> --title <title>`. In the `implementation` entry, account for every Behavioral Test Scenario as covered directly, covered by an executed test of the same code path, or not applicable with a reason. Unfinished work cannot be marked not applicable. For pending CI, PR feedback, deployment or live verification, record the responsible owner, evidence-producing action and decision that must wait. Keep the handoff open until the results and dispositions are recorded.
 5. Apply the completion rule, then report what changed, what was verified, and any remaining risk or follow-up.
 
 For a local-only request, leave the commit to the operator. For the normal implementation loop, follow External Feedback after local review.
@@ -44,7 +50,7 @@ Choose one review target, `<path>`, and use it for implementation, review, and g
 
 Check `{{ agent_cli }} gate status --gate implementation-review --target <path>`; while the gate is not fresh:
 
-1. Run `{{ agent_cli }} review implementation --target <path> -o <log>`. {% if config.workspace %}{% include "partials/workspace-assignments.md.j2" %}{% else %}It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. When documentation is affected the command also launches an independent documentation reviewer. Use the combined readiness and printed review agent ID.{% endif %} Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
+1. Run `{{ agent_cli }} review implementation --target <path> -o <log>`. {% if config.workspace %}{% include "partials/workspace-assignments.md.j2" %}{% else %}It launches the configured independent read-only reviewer with the canned implementation review prompt (`{{ agent_cli }} prompt review`) and its configured model and reasoning effort; `--agent codex|claude` overrides the provider and `-o/--output` saves the complete output. Managed work runs independent correctness, architecture and verification reviews of the entire brief. Verification includes documentation assessment when required. Ad hoc work retains a conditional documentation reviewer. Use the combined readiness and printed review agent ID.{% endif %} Wait for the reviewer result. Self-review, a lower-tier reviewer, or an ad hoc diff summary does not satisfy the gate.
 2. If the review is ready and there are no findings to resolve, continue to step 3. Otherwise summarize the iteration, review-agent id, readiness, actionable findings or `No findings` and material scope notes in a `review` workbook entry. Resolve findings as above, then append a `review-resolution` workbook entry mapping each finding to its disposition, action, changed files, and verification evidence. Review again only when files changed, until the reviewer reports `ready`. Substantive workbook changes count.
 3. For managed work with a ready review and approved workbook, you may use `{{ agent_cli }} workbook append --kind review --title "Ready sign-off"` to record the exact acknowledgement as the last substantive workbook entry. The receipt and matching gate establish sign-off even if you omit this summary. Do not append a resolution for a clean review. Any later substantive change requires renewed review before sign-off.
 4. On `ready`, record the gate with `{{ agent_cli }} gate mark-clean --gate implementation-review --target <path> --review-agent-id <id>` and confirm `{{ agent_cli }} gate status --gate implementation-review --target <path>` reports it fresh. Saved review output alone does not record the gate.

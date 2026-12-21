@@ -1,0 +1,5 @@
+Identify what must remain true and which facts are authoritative. Derive values where practical. Prefer representations and constraints that rule out invalid combinations and minimize independently mutable state. Keep history that cannot be reconstructed, including evidence needed for audit, ordering or recovery.
+
+Use the domain's operation identity to make retries of the same intent safe while preserving distinct intentional actions. Never infer permission to replay an uncertain write. For one logical database mutation (such as a POST or PUT), prefer one transaction for related writes when supported. A rollback cannot undo a remote call. Account for uncertain external outcomes and recovery even after commit.
+
+Compare failure cases, coordination and recovery costs under the same required guarantees. Preserve product, compatibility and performance constraints and any necessary coordination. Keep straightforward changes lightweight.
