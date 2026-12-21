@@ -1,6 +1,6 @@
 # Behavior documentation workflow
 
-`agent-flow document behaviors [request]` runs Sol through Codex exec. The author consolidates current behavior in `<project>/docs/behaviors.md` and `<project>/docs/behaviors/`, retires superseded guides, links mixed documents to the new sections and repairs incoming references. Use the optional request to narrow scope or restrict edits. For an agent managing its own loop, `agent-flow agent behaviors [request]` prints the manual workflow.
+`agent-flow document behaviors [request]` runs Sol through Codex exec. The author consolidates current behavior in `<project>/docs/behaviors/README.md` and `<project>/docs/behaviors/`, retires superseded guides, links mixed documents to the new sections and repairs incoming references. Use the optional request to narrow scope or restrict edits. For an agent managing its own loop, `agent-flow agent behaviors [request]` prints the manual workflow.
 
 ## Current workflow
 

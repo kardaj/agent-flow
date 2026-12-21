@@ -1,12 +1,14 @@
-# Deployment and architecture plans
+# Deployment and architecture transitions
 
-Run `agent-flow document plans [request]` from a configured repository. The optional request can restrict scope. `agent-flow document behaviors` independently maintains [current behavior](behavior-workflow.md). Neither command requires the other. The generated documentation must work for contributors without agent-flow.
+Run `agent-flow document transitions [request]` from a configured repository. The optional request can restrict scope. `agent-flow document behaviors` independently maintains [current behavior](behavior-workflow.md). Neither command requires the other. The generated documentation must work for contributors without agent-flow.
 
-## What belongs in a plan
+The command replaces `agent-flow document plans`. On the first run, it migrates the former `docs/plans.md` or `docs/transitions.md` index and its transition plans under `docs/plans/` to `docs/transitions/README.md` and `docs/transitions/`. It updates links and contributor guidance, preserving existing decisions and unrelated planning documents. The documentation map still uses the `plan` role for individual transition plans. Prior review records remain in their original location.
+
+## What belongs in a transition plan
 
 Create a plan when independently delivered changes need coordination across intermediate states. A deployment plan might require an old reader to tolerate a new schema before a writer starts populating it. An architecture plan might keep a temporary adapter until several callers move to a new interface. Routine scripts, isolated refactors, unscoped design preferences and recurring procedures stay in their usual homes.
 
-Keep `docs/plans.md` even with no active plans. It links directly to each plan in `docs/plans/`, shows the current phase and next gate, and explains how contributors maintain and retire plans. Existing contributor instructions should direct readers to the index before investigating or changing a transition and require updates to the plan and index as part of the change.
+Keep `docs/transitions/README.md` even with no active plans. It links directly to each plan in `docs/transitions/`, shows the current phase and next gate, and explains how contributors maintain and retire plans. Root `AGENTS.md` links to the README and its “Maintaining transitions” section. It directs readers to the index before investigating or changing a transition and requires updates to the plan and index as part of the change.
 
 An accepted decision to remove an adapter after consumers migrate can be active while the adapter still exists. Check the original decision, current callers and any superseding changes. A proposal alone does not establish a commitment. Investigators record the evidence for coordination, outstanding actions and documentation gaps separately. An active classification with no commitment or no remaining action is downgraded to uncertain for review.
 
@@ -30,7 +32,7 @@ Update the plan at each transition. Update permanent documentation in the same c
 6. Sol can dispute numbered findings with specific evidence. A fresh read-only Luna session checks each dispute against the checkout. An upheld or uncertain ruling goes back to Sol with evidence and remains blocking. Missing, duplicate or unrecognized rulings stop the run. A dismissal still requires blind confirmation. Validation failures cannot be disputed.
 7. Sol gets up to three repair turns. Both reviewers see the shared findings during focused rechecks. They apply the same rollback standard as the author. Document known stop conditions and identify the operator decision where no verified procedure exists. Fresh blind confirmation receives no earlier verdicts. Unresolved findings stop the command with a nonzero exit. Inspect the printed record and working tree before rerunning. Each invocation starts a new discovery.
 
-Records live under `changes/current/plan-reviews/` in embedded projects or beside the checkout binding in stealth mode. A ready result describes documentation quality. It does not certify deployment or authorize a cutover.
+Records live under `changes/current/transition-reviews/` in embedded projects or beside the checkout binding in stealth mode. A ready result describes documentation quality. It does not certify deployment or authorize a cutover.
 
 ## Checking convergence
 

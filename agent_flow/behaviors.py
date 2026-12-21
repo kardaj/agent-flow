@@ -36,7 +36,7 @@ def reviewer_prompts(*, render: Renderer = render_template) -> dict[str, str]:
     }
 
 
-INDEX = "docs/behaviors.md"
+INDEX = "docs/behaviors/README.md"
 MODEL_SCHEMA = array_schema(
     object_schema(domain=TEXT, kind=TEXT, rule=TEXT, scenario=TEXT, change=TEXT, evidence=TEXT, home=TEXT)
 )
@@ -65,12 +65,12 @@ def record_directory(paths: ProjectPaths) -> Path:
 
 def _read_draft(root: Path) -> dict[str, str]:
     index = root / INDEX
-    topics = root / "docs/behaviors"
+    topics = index.parent
     for path in (index, topics):
         if not path.resolve().is_relative_to(root):
             raise ValueError(f"behavior reference path is outside the checkout: {path}")
     documents = {}
-    for path in [index, *sorted(topics.rglob("*.md"))]:
+    for path in [index, *sorted(p for p in topics.rglob("*.md") if p != index)]:
         if not path.resolve().is_relative_to(root) or (path.exists() and not path.is_file()):
             raise ValueError(f"invalid behavior reference file: {path}")
         documents[path.relative_to(root).as_posix()] = path.read_bytes().decode("utf-8")
@@ -105,7 +105,7 @@ def _reference_check(paths: ProjectPaths, base: str | None) -> dict[str, Any]:
     result = validate_docs(paths, base)
     for finding in result["findings"]:
         source = finding["source"]
-        if not finding["introduced"] and source != INDEX and not source.startswith("docs/behaviors/"):
+        if not finding["introduced"] and not source.startswith("docs/behaviors/"):
             finding["blocking"] = False
     result["ok"] = not any(row["blocking"] for row in result["findings"])
     return result

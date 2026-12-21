@@ -18,7 +18,7 @@ from typing import Any, BinaryIO
 import click
 
 from agent_flow import design_review as design
-from agent_flow import plans, scoped_config
+from agent_flow import scoped_config, transitions
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
@@ -791,34 +791,34 @@ def behaviors(request: str | None, resume: bool) -> None:
         for issue in record.get("report", {}).get("findings", []):
             click.echo(f"{issue['id']}: {issue['fix']}")
         raise click.ClickException(f"Behavior run incomplete: {run['state']}")
-    click.echo("Behavior reference ready: docs/behaviors.md")
+    click.echo("Behavior reference ready: docs/behaviors/README.md")
 
 
 cli.add_command(behaviors)
 
 
-@document.command("plans")
+@document.command("transitions")
 @click.argument("request", required=False)
-def document_plans(request: str | None) -> None:
-    """Maintain deployment and architecture migration plans and retire completed work."""
+def document_transitions(request: str | None) -> None:
+    """Document active deployment and architecture transitions and retire completed work."""
     config = _config()
     if config.workspace:
-        raise click.ClickException("plans is repository-scoped. Enter a member checkout.")
-    _prepare_launch_workspace(config, "plans")
+        raise click.ClickException("transitions is repository-scoped. Enter a member checkout.")
+    _prepare_launch_workspace(config, "transitions")
     plan = launch_plan(config, provider="codex")
-    if not _confirm_agent_launch(plan, "plans", config.paths.root):
+    if not _confirm_agent_launch(plan, "transitions", config.paths.root):
         return
     try:
-        plans.run_plans(
+        transitions.run_transitions(
             config.paths,
-            _document_author(config, plan, "plans", ""),
+            _document_author(config, plan, "transitions", ""),
             _adapters().structured_review,
             request,
             click.echo,
         )
     except (OSError, ValueError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
-    click.echo("Plan index ready: docs/plans.md")
+    click.echo("Transition index ready: docs/transitions/README.md")
 
 
 @cli.command()

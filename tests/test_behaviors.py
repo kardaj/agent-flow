@@ -13,7 +13,7 @@ from fakes import LocalProject, StructuredReviewProvider
 from agent_flow.templates import render_template
 
 REVIEW = ("agent", "review", "behaviors")
-INDEX = "docs/behaviors.md"
+INDEX = "docs/behaviors/README.md"
 TOPIC = "docs/behaviors/workflow.md"
 ARCHIVE = {"search": "Checked guides and contributor instructions", "sections": []}
 FACTS = {"checks": "Replayed the worker restart against jobs.py", "findings": [], "advisories": []}
@@ -170,13 +170,13 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     world.run("init", "--mode", mode, "--no-agent")
     result = world.run("agent", "behaviors", "Explain checkpoints")
     assert "Explain checkpoints" in result.stdout
-    assert "`docs/behaviors.md`" in result.stdout
+    assert "`docs/behaviors/README.md`" in result.stdout
     assert "model `gpt-6.2-sol`, reasoning effort `high`" in result.stdout
-    assert "use the [behavior index](docs/behaviors.md) to read the relevant rules" in result.stdout
+    assert "use the [behavior index](docs/behaviors/README.md) to read the relevant rules" in result.stdout
     assert "update the affected rules in the same change" in result.stdout
     assert "Remove only registrations for pages you retire" in result.stdout
     assert ("configure --scope branch --remove" in result.stdout) == (mode == "stealth")
-    assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
+    assert "[Maintaining this reference](docs/behaviors/README.md#maintaining-this-reference)" in result.stdout
     assert " validate docs`" in result.stdout
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
     assert not provider.calls.exists()
@@ -502,7 +502,7 @@ def test_author_can_start_first_reference_without_registered_sources(author_proj
         world.run("agent", "prompt", "behaviors").stdout,
     ):
         assert "\n[]\n" in prompt
-        assert "`docs/behaviors.md`" in prompt
+        assert "`docs/behaviors/README.md`" in prompt
 
 
 @pytest.mark.parametrize("legacy", [False, True])
