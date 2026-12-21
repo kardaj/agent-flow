@@ -120,6 +120,30 @@ def _documentation_matches(config: ProjectConfig, receipt: dict[str, Any]) -> bo
     )
 
 
+def _check_assignments(config: ProjectConfig, receipt: dict[str, Any]) -> None:
+    from agent_flow import review_scope
+
+    primary = "Correctness"
+    expected = set(review_scope.ROLES)
+    if config.workspace:
+        primary = "Coordinator"
+        expected = {
+            review_scope.assignment(f"member {m.member.name}", role)
+            for m in config.workspace.members
+            if m.member.role == "changed"
+            for role in review_scope.ROLES
+        }
+        expected.add(primary)
+    ids = receipt.get("assignments")
+    if (
+        not isinstance(ids, dict)
+        or set(ids) != expected
+        or ids[primary] != receipt.get("reviewer")
+        or any(not isinstance(value, str) or not value.strip() for value in ids.values())
+    ):
+        raise ValueError("Incomplete implementation receipt assignments. Repeat independent review")
+
+
 def read_receipt(config: ProjectConfig) -> dict[str, Any]:
     """Validate persisted evidence before assessment or acknowledgement."""
     from agent_flow.review_schema import validate_report_schema
@@ -130,6 +154,7 @@ def read_receipt(config: ProjectConfig) -> dict[str, Any]:
     attempt = receipt.get("attempt")
     if not isinstance(attempt, str) or not re.fullmatch("[0-9a-f]{32}", attempt):
         raise ValueError("Invalid receipt attempt. Repeat independent review")
+    _check_assignments(config, receipt)
     if not _documentation_matches(config, receipt):
         raise ValueError("Invalid documentation evidence in receipt. Repeat independent review")
     schema = object_schema(reviewer=TEXT, **REVIEW_FIELDS)
@@ -140,6 +165,10 @@ def read_receipt(config: ProjectConfig) -> dict[str, Any]:
 
 
 def begin(config: ProjectConfig) -> str:
+    from agent_flow.workflow import invalidate_gate
+
+    if not config.workspace and (config.paths.gate_dir / "implementation-review.json").exists():
+        invalidate_gate(config, "implementation-review", "Managed implementation review restarted.")
     path = receipt_path(config)
     check_write_paths(config.paths, path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +185,8 @@ def complete(
     primary: dict[str, Any],
     reviewer: str,
     documentation: dict[str, Any] | None,
+    *,
+    assignments: dict[str, str],
 ) -> None:
     path = receipt_path(config)
     with gate_record_lock(path):
@@ -169,6 +200,7 @@ def complete(
             path,
             {
                 "attempt": attempt,
+                "assignments": assignments,
                 "reviewer": reviewer,
                 "documentation": documentation,
                 "documentation_required": documentation is not None,

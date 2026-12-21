@@ -292,7 +292,10 @@ if [ -n "$TEST_OWNER_ARGS" ]; then
   exit 0
 fi
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--output-last-message" ]; then
+  if [ "$1" = "--output-schema" ]; then
+    schema="$2"
+    shift
+  elif [ "$1" = "--output-last-message" ]; then
     response="$2"
     shift
   fi
@@ -347,18 +350,32 @@ fi
 if [ -f "$TEST_OPERATOR_DIRECTORY/edit-after-launch" ]; then
     echo Example.Net > "$TEST_OPERATOR_DIRECTORY/library/tracked"
     cat tracked >> "$TEST_OPERATOR_DIRECTORY/reviewer-observed"
-    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    if grep -q '"findings"' "$schema"; then
+        cat "$TEST_OPERATOR_DIRECTORY/structured/documentation.jsonl"
+    else
+        cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    fi
     exit 0
 fi
 if [ -p "$TEST_OPERATOR_DIRECTORY/edit-ready" ]; then
     cat tracked >> "$TEST_OPERATOR_DIRECTORY/reviewer-observed"
-    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    if grep -q '"findings"' "$schema"; then
+        cat "$TEST_OPERATOR_DIRECTORY/structured/documentation.jsonl"
+    else
+        cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    fi
     exit 0
 fi
 if [ -p "$TEST_OPERATOR_DIRECTORY/review-start" ]; then
-    echo reviewing > "$TEST_OPERATOR_DIRECTORY/review-start"
-    read done < "$TEST_OPERATOR_DIRECTORY/policy-end"
-    cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    if mkdir "$TEST_OPERATOR_DIRECTORY/first-review" 2>/dev/null; then
+        echo reviewing > "$TEST_OPERATOR_DIRECTORY/review-start"
+        read done < "$TEST_OPERATOR_DIRECTORY/policy-end"
+    fi
+    if grep -q '"findings"' "$schema"; then
+        cat "$TEST_OPERATOR_DIRECTORY/structured/documentation.jsonl"
+    else
+        cat "$TEST_OPERATOR_DIRECTORY/structured/events.jsonl"
+    fi
     exit 0
 fi
 if [ -p "$TEST_OPERATOR_DIRECTORY/wait-subject" ]; then
@@ -463,6 +480,7 @@ class StructuredReviewProvider:
                 "  fi\n"
                 "fi\n"
                 'if [ -n "$assignment" ]; then lens="$assignment"; fi\n'
+                'if [ -z "$lens" ]; then lens=$(sed -n "s/^Managed review role: //p" "$tmp" | head -1); fi\n'
                 'has_role() { case "$(cat "$tmp")" in *"$1"*) return 0 ;; *) return 1 ;; esac; }\n'
                 f'if grep -q "^Gate: brief-review" "$tmp"; then lens=general; has_role {feasibility} && lens=feasibility; fi\n'
                 'if grep -q "^## Author handoff$" "$tmp"; then lens=${lens:-author}; pwd > "$dir/cwd-$lens"; fi\n'
@@ -563,7 +581,7 @@ class StructuredReviewProvider:
         """Serve `reports` to the next launches of one design review lens, repeating the last one; a `returncode`
         makes that lens exit with it. Launch `n` reports session `test-<lens>-session-<n>`."""
 
-        for stale in self.directory.glob(f"events-{lens}-*.jsonl"):
+        for stale in self.directory.glob(f"events-{lens}-[0-9]*.jsonl"):
             stale.unlink()
         first = self.lens_launches(lens) + 1
         for launch, report in enumerate(reports, start=first):
@@ -908,9 +926,11 @@ elif args[:3] == ["--no-replace-objects", "merge-base", "--is-ancestor"]:
     sys.exit(0 if args[3] in data.get("ancestors", {}).get(args[4], []) else 1)
 elif args[:4] == ["rev-parse", "--verify", "--quiet", "--end-of-options"]:
     ref = args[4].removesuffix("^{commit}")
-    commit = data.get("refs", {}).get(ref, data["head"] if ref == "HEAD" else None)
+    commit = data.get("refs", {}).get(ref, data["head"] if ref in ("HEAD",data["head"]) else None)
     if not commit: sys.exit(1)
     print(commit)
+elif args[:1] == ["merge-base"]:
+    print(data.get("base",args[2]))
 elif args[:2] == ["ls-tree", "-rz"]:
     import hashlib
     for path, content in data.get("trees", {}).get(args[2], {}).items():

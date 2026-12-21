@@ -86,7 +86,7 @@ For each iteration, compare the same starting revision and run count. Keep known
 
 ### Scope and authorship
 
-The author checks applicable registered behavior sources before editing, including legacy registrations. A missing or unreadable source within scope blocks authoring. The author moves in-scope service rules from registered guides into the behavior reference. Retain required paths with section links and preserve procedures and wire specifications. See [behavior source selection](documentation-map.md#reviews).
+The author checks applicable registered behavior sources before editing, including legacy registrations. A missing or unreadable source within scope blocks authoring. The author moves in-scope service rules from registered guides into the behavior reference. [Retire obsolete registrations](documentation-map.md#retiring-documents) and preserve procedures and wire specifications. See [behavior source selection](documentation-map.md#reviews).
 
 Before drafting, the author models each domain's relationships, lifecycles, rules, decisions, business processes and data flows where relevant. Each model pairs a worked scenario with a change to one input and explains why the outcome differs or stays the same. Use these models to plan the pages. A complex workflow may need an overview and several linked explanations. For large services parallel read-only Sol 6.2 High investigators trace domains and handoffs, then fresh auditors challenge the published explanations against source and tests. The author separately compares the original passages with the migrated rules.
 

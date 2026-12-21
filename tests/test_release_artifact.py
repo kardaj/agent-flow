@@ -94,6 +94,8 @@ def test_installed_wheel_serves_packaged_manifest_and_prompts(tmp_path: Path, in
         assert "agent-flow agent" in run("agent-flow", "agent", "prompt", mode)
     judgement = run("agent-flow", "agent", "prompt", "judgement")
     assert judgement.count("# Engineering Principles") == 1
+    assert judgement.count("one transaction for related writes") == 1
+    assert run("agent-flow", "agent", "prompt", "clarify").count("one transaction for related writes") == 1
     asset = Path(located[0]).parent / "assets/templates/prompts/judgement.md.j2"
     asset.rename(asset.with_suffix(".missing"))
     failed = subprocess.run(

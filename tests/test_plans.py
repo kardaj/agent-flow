@@ -8,6 +8,8 @@ import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
 from prompt_checks import PromptProbe, objects
 
+from agent_flow.models import ProjectPaths
+
 INDEX = "docs/plans.md"
 COMMAND = ("document", "plans")
 PASS = {"checks": "Checked deployment constraints against guide.md", "findings": []}
@@ -28,11 +30,14 @@ ASSESSMENT = {
 )
 def test_each_plan_lens_receives_materiality_rules_once(lens):
     policy = "partials/plan-materiality.md.j2"
-    probe = PromptProbe(policy)
+    purpose = "partials/document-purpose.md.j2"
+    probe = PromptProbe(policy, purpose)
     context = {
         "lens": lens,
         "request": None,
         "registered": [],
+        "paths": ProjectPaths.from_root(Path("/project")),
+        "agent_cli": "agent-flow agent",
         "candidate": CASE,
         "cases": [CASE],
         "inventory": [CASE],
@@ -41,7 +46,7 @@ def test_each_plan_lens_receives_materiality_rules_once(lens):
         "disputes": [],
     }
     prompt = probe("prompts/plans.md.j2", context)
-    probe.assert_blocks(prompt, policy)
+    probe.assert_blocks(prompt, policy, purpose)
 
 
 @pytest.fixture
@@ -72,6 +77,8 @@ def test_empty_index_and_storage(project, mode):
     assert "Keep existing runbooks" in writer
     assert "use the [plan index](docs/plans.md) to read the relevant plan" in writer
     assert "update the plan and index in the same change" in writer
+    assert "Remove only registrations for pages you retire" in writer
+    assert ("configure --scope branch --remove" in writer) == (mode == "stealth")
     assert "workspace-write" in (provider.directory / "args-writer").read_text()
     for lens in ("inventory", "architecture", "transition", "preservation"):
         assert "read-only" in (provider.directory / f"args-{lens}").read_text()
@@ -186,6 +193,30 @@ def test_registered_entry_point_is_visible_before_first_write(project):
     assert provider.lens_launches("writer") == 1
     for lens in ("writer", "transition", "preservation"):
         assert "docs/old-guide.md" in (provider.directory / f"prompt-{lens}").read_text()
+
+
+def test_review_uses_current_registrations_after_writer_retires_a_mapping(project):
+    world, provider = project
+    world.run("init", "--mode", "embedded", "--no-agent")
+    config = world.source / "agent-flow.config"
+    original = config.read_text()
+    guide = "docs/old-guide.md"
+    (world.source / guide).write_text("# Former rollout")
+    config.write_text(original + f'\n[documentation]\n"{guide}" = {{ role = "plan" }}\n')
+    world.set_files(INDEX, guide, "agent-flow.config")
+    (world.source / INDEX).write_text("# Plans\n")
+    provider.complete_lens(
+        "preservation",
+        {
+            "checks": "Checked rollout",
+            "findings": [{"anchors": [], "passage": "rollout", "evidence": "Obsolete", "fix": "Retire mapping"}],
+        },
+        PASS,
+    )
+    provider.change_during_lens("writer", config, original)
+    world.run(*COMMAND)
+    assert guide in (provider.directory / "prompt-writer").read_text()
+    assert guide not in (provider.directory / "prompt-preservation").read_text()
 
 
 def test_repair_followed_by_blind_confirmation(project):

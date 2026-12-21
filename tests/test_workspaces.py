@@ -20,7 +20,7 @@ from fakes import (
     MovingTrunk,
     StructuredReviewProvider,
 )
-from prompt_checks import PromptProbe, assert_delivery_guidance, configuration_sources, objects
+from prompt_checks import PromptProbe, assert_delivery_guidance, assert_design_guidance, configuration_sources, objects
 from support_workspaces import (
     COORDINATED,
     WORKSPACE_READY,
@@ -1702,13 +1702,13 @@ def test_workspace_alignment_requires_disclosure_of_members_without_guidance(
 def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, monkeypatch, github):
     root = Path(create_workspace(workspace_root)["path"])
     flow(root / "library", "--mode", "embedded", "init", "--no-agent")
-    (root / "library" / "changed.md").write_text("# Changed library contract")
-    git(root / "library", "add", ".")
-    git(root / "library", "commit", "-m", "Document the changed library contract")
     brief = draft_workspace_brief(root)
     add_member_contracts(brief)
     mark_ready(root, "brief-review", brief)
     flow(root, "agent", "implement", "0001")
+    (root / "library" / "changed.md").write_text("# Changed library contract")
+    git(root / "library", "add", ".")
+    git(root / "library", "commit", "-m", "Document the changed library contract")
     current = json.loads(flow(root, "agent", "current").stdout)
     target = current["brief_path"]
     book = Path(current["workbook_path"])
@@ -1731,6 +1731,9 @@ def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, 
         )
         reviewed = flow(root, "agent", "review", "implementation", "--target", target)
         assert "## Documentation" in reviewed.stdout
+        for assigned in ("library", "api"):
+            for suffix in ("", "-Architecture", "-Verification"):
+                assert provider.lens_launches(f"member-{assigned}{suffix}") == provider.lens_launches("coordinator")
         flow(
             root,
             "agent",
@@ -1773,13 +1776,22 @@ def test_guarded_workspace_finish_requires_every_changed_member(workspace_root, 
         assert book.is_file() and "status: todo" in brief.read_text()
     receipt.write_bytes(saved)
     assert json.loads(flow(root, "agent", "finish", "--check").stdout)["eligible"]
-    provider.complete_documentation(inspection="incomplete", evidence=inspection())
+    provider.complete_lens("member-library-Verification", dict(WORKSPACE_READY, inspection="incomplete", findings=[]))
     blocked = flow(root, "agent", "review", "implementation", "--target", target)
     assert blocked.stdout.strip().endswith("blocked")
     assert not json.loads(flow(root, "agent", "finish", "--check").stdout)["eligible"]
     flow(root, "agent", "finish", "0001", ok=False)
     assert book.is_file() and "status: todo" in brief.read_text()
-    provider.complete_documentation(evidence=inspection("documentation:library", "library/changed.md (repository)"))
+    provider.complete_lens(
+        "member-library-Verification",
+        dict(
+            WORKSPACE_READY,
+            findings=[],
+            **inspection(
+                "implementation", "tests", "contracts", "documentation:library", "library/changed.md (repository)"
+            ),
+        ),
+    )
     flow(root, "agent", "review", "implementation", "--target", target)
     flow(
         root,
@@ -3044,6 +3056,7 @@ def test_explicit_target_and_consolidated_conflict_override_active_work(
     for role in ("member-api", "member-library", "coordinator"):
         prompt = (provider.directory / f"prompt-{role}").read_text()
         assert str(target) in prompt and str(active) not in prompt
+        assert_design_guidance(prompt)
     coordinator = (provider.directory / "prompt-coordinator").read_text()
     assert coordinator.count(conflict) == 2
     assert result.stdout.count(conflict) == 1 and "Advisory" in result.stdout
@@ -3951,3 +3964,90 @@ def test_invalid_workspace_deadline_prevents_provider_launch(
     assert "AGENT_FLOW_WORKSPACE_REVIEW_TIMEOUT_SECONDS" in result.stderr
     assert not provider.calls.exists()
     assert implementation_gate(root, target)["state"] == "QUALITY_GATE_REQUIRED"
+
+
+def test_managed_workspace_independent_checklists(workspace_root, monkeypatch):
+    root = Path(create_workspace(workspace_root)["path"])
+    flow(root / "library", "--mode", "embedded", "init", "--no-agent")
+    brief = draft_workspace_brief(root)
+    add_member_contracts(brief)
+    mark_ready(root, "brief-review", brief)
+    owner = flow(root, "agent", "implement", "0001").stdout
+    assert_design_guidance(owner, "implement")
+    assert_design_guidance(flow(root, "agent", "prompt", "judgement").stdout, "judgement")
+    assert_design_guidance(flow(root, "agent", "implement", "Explain the API").stdout)
+    member_with_scoped_checklists(root / "library")
+    target = json.loads(flow(root, "agent", "current").stdout)["brief_path"]
+    provider = StructuredReviewProvider(workspace_root.parent / "checklists")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW", "gpt-6-luna:high:fast")
+    pages = ("library/rules.md (repository)", "library/rules.md (component:lib)")
+    keys = ("checklist:library/rules.md (repository) #General", "checklist:library/rules.md (component:lib) #Library")
+    required = ("implementation", "tests", "contracts", *pages, *keys)
+    completion = {"workbook": "approved", "delivery": []}
+    workspace_provider(provider, "documentation:library", *pages, completion=completion)
+    complete = dict(WORKSPACE_READY, **inspection(*required))
+    provider.complete_lens("member-library", complete)
+    provider.complete_lens("member-library-Architecture", dict(WORKSPACE_READY, **inspection(*required[:-1])), complete)
+    provider.complete_lens(
+        "member-library-Verification",
+        dict(WORKSPACE_READY, **inspection(*required, "documentation:library"), findings=[]),
+    )
+    review = ("agent", "review", "implementation", "--target", target)
+    first = flow(root, *review)
+    assert first.stdout.strip().endswith("blocked") and f"Missing evidence for {keys[-1]}" in first.stdout
+    provider.complete_lens(
+        "coordinator", dict(COORDINATED, **completion, readiness="needs work", report="Incompatible member APIs")
+    )
+    second = flow(root, *review)
+    assert "Incompatible member APIs" in second.stdout and second.stdout.strip().endswith("needs work")
+    assert provider.peak_concurrency() <= 2
+    for name in ("member-library", "member-api"):
+        for suffix in ("", "-Architecture", "-Verification"):
+            prompt = (provider.directory / f"prompt-{name}{suffix}").read_text()
+            assert_design_guidance(
+                prompt, {"": "Correctness", "-Architecture": "Architecture", "-Verification": None}[suffix]
+            )
+            assert "fast" in (provider.directory / f"args-{name}{suffix}").read_text()
+    assert_design_guidance((provider.directory / "prompt-coordinator").read_text())
+    assert "fast" in (provider.directory / "args-coordinator").read_text()
+
+
+def test_managed_reference_only_review(workspace_root, monkeypatch):
+    flow(workspace_root.parent, "agent", "workspace", "create", "context", "--reference", "example/library")
+    root = workspace_root / "context"
+    brief = public_api_workspace_brief(root)
+    mark_ready(root, "brief-review", brief)
+    flow(root, "agent", "implement", "0001")
+    target = Path(json.loads(flow(root, "agent", "current").stdout)["brief_path"])
+    (root / "library" / "contract.md").write_text("# Reference contract")
+    provider = StructuredReviewProvider(workspace_root.parent / "reviewer")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    covered = inspection(
+        "integration",
+        "acceptance",
+        "workbook and artifacts",
+        "reference:library",
+        "documentation:library",
+        "library/contract.md (repository)",
+    )
+    provider.complete_lens(
+        "coordinator", dict(COORDINATED, **covered, workbook="approved", delivery=[], findings=[]), returncode=0
+    )
+    reviewed = flow(root, "agent", "review", "implementation", "--target", str(target))
+    assert reviewed.stdout.strip().endswith("## Readiness\nready")
+    assert provider.calls.read_text().splitlines() == ["launch"]
+    assert "contract.md" in (provider.directory / "prompt-coordinator").read_text()
+    flow(
+        root,
+        "agent",
+        "gate",
+        "mark-clean",
+        "--gate",
+        "implementation-review",
+        "--target",
+        str(target),
+        "--review-agent-id",
+        "test-coordinator-session-1",
+    )
+    assert implementation_gate(root, target)["state"] == "QUALITY_GATE_FRESH"

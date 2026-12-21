@@ -21,6 +21,46 @@ def assert_review_role(prompt: str, expected: str) -> None:
         assert block and prompt.count(block) == int(role == expected), resource
 
 
+def assert_design_guidance(prompt: str, role: str | None = None) -> None:
+    shared = PromptProbe()("partials/design-principles.md.j2", {}).strip()
+    assert shared and prompt.count(shared) == int(role is not None)
+    for phrase in (
+        "facts are authoritative",
+        "rule out invalid combinations",
+        "history that cannot be reconstructed",
+        "audit, ordering or recovery",
+        "operation identity",
+        "distinct intentional actions",
+        "replay an uncertain write",
+        "one transaction for related writes",
+        "rollback cannot undo a remote call",
+        "recovery even after commit",
+    ):
+        assert phrase in shared
+    applications = {
+        "clarify": ("required outcome from suggested mechanisms", "Preserve explicit constraints"),
+        "feasibility": ("material risk or unnecessary obligation", "smallest safe contract change"),
+        "implement": ("when fixing findings", "reconsider the underlying representation"),
+        "judgement": (
+            "failure states each alternative eliminates",
+            "independent Judgement Agent for one engineering question",
+        ),
+        "Architecture": (
+            "sources of truth and recovery costs",
+            "concrete consequence and a credible simpler approach",
+            "preference alone advisory",
+        ),
+        "Correctness": (
+            "concurrent, interrupted or reordered",
+            "observable partial results",
+            "plausible failing sequence and the regression test",
+        ),
+    }
+    for recipient, phrases in applications.items():
+        for phrase in phrases:
+            assert prompt.count(phrase) == int(recipient == role), phrase
+
+
 def assert_delivery_guidance(prompt: str, *, planning: bool) -> None:
     """Check that the intended delivery phase reaches this recipient."""
     render = PromptProbe()

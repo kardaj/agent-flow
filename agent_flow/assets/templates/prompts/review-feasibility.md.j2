@@ -2,6 +2,12 @@
 
 {% include "partials/delivery-evidence.md.j2" %}
 
+{% if not ad_hoc %}
+{% include "partials/design-principles.md.j2" +%}
+
+Challenge a prescribed mechanism only for a material risk or unnecessary obligation. Explain the consequence and suggest the smallest safe contract change that preserves explicit constraints. Leave design preferences advisory.
+
+{% endif %}
 Trace each required result back to its first possible source and forward to the decision it protects, across intermediate steps and repositories. Look for indirect cycles, including a requirement for PR results to authorize publication. Challenge implementation waits even if deployment order is necessary. Test siblings together locally when possible. If a consumer decision genuinely requires live producer evidence, wait only on that decision. A live pilot may protect expansion without blocking local verification. Preserve all required checks.
 
 {% set review_voice = true %}
