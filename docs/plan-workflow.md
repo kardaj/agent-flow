@@ -6,7 +6,7 @@ Run `agent-flow document plans [request]` from a configured repository. The opti
 
 Create a plan when independently delivered changes need coordination across intermediate states. A deployment plan might require an old reader to tolerate a new schema before a writer starts populating it. An architecture plan might keep a temporary adapter until several callers move to a new interface. Routine scripts, isolated refactors, unscoped design preferences and recurring procedures stay in their usual homes.
 
-Keep `docs/plans.md` even with no active plans. It links directly to each plan in `docs/plans/`, shows the current phase and next gate, and explains how contributors maintain and retire plans. Existing contributor instructions should point here.
+Keep `docs/plans.md` even with no active plans. It links directly to each plan in `docs/plans/`, shows the current phase and next gate, and explains how contributors maintain and retire plans. Existing contributor instructions should direct readers to the index before investigating or changing a transition and require updates to the plan and index as part of the change.
 
 An accepted decision to remove an adapter after consumers migrate can be active while the adapter still exists. Check the original decision, current callers and any superseding changes. A proposal alone does not establish a commitment. Investigators record the evidence for coordination, outstanding actions and documentation gaps separately. An active classification with no commitment or no remaining action is downgraded to uncertain for review.
 

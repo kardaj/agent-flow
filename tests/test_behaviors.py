@@ -172,6 +172,8 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     assert "Explain checkpoints" in result.stdout
     assert "`docs/behaviors.md`" in result.stdout
     assert "model `gpt-6.2-sol`, reasoning effort `high`" in result.stdout
+    assert "use the [behavior index](docs/behaviors.md) to read the relevant rules" in result.stdout
+    assert "update the affected rules in the same change" in result.stdout
     assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
     assert " validate docs`" in result.stdout
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
