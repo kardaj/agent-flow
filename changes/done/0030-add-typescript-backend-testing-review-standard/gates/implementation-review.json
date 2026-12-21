@@ -1094,7 +1094,7 @@
     "tests/fixtures/gate-records/provenance.json": {
       "sha256": "f3c5d8e6557de0209b5afba381e654982667f147c5614fad96e8a40c7e37b66d"
     },
-    "tests/fixtures/gate-records/qucit-betterleaks.toml": {
+    "tests/fixtures/gate-records/betterleaks.toml": {
       "sha256": "1248442b5ef750cc5431b5f94473022c3f2baf083740f8c1cce47a18c6b923dd"
     },
     "tests/test_alignment_roles.py": {

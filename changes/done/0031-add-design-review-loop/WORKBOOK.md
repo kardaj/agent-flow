@@ -45,7 +45,7 @@ Behavioral Test Scenarios (tests/test_design_review.py unless noted):
 - Implementation prompt loop only for configured ui briefs, embedded and stealth, ordering and stop rules: test_implementation_prompt_includes_the_loop_only_for_configured_ui_briefs.
 - agent prompt design-review without capture: test_prompt_renders_rubric_documents_variants_and_inventory_without_capture.
 - Architecture v2 item 20 enabled/disabled by setting and flag, validation, monorepo, other flavors and testing review unchanged: tests/test_architecture_review.py test_web_app_prompt_should_recommend_design_review_unless_disabled, test_other_flavors_render_without_the_design_review_recommendation, test_disabled_design_review_item_must_be_not_applicable_and_unreferenced, test_disabled_design_review_accepts_a_not_applicable_item, test_monorepo_web_components_apply_the_disabled_recommendation.
-- Rendered-prompt evidence: rendered `agent prompt design-review` in a throwaway embedded project with platform-ui-like config (bun run contact-sheet, web/docs/DESIGN.md and BEHAVIORS.md, default 2x2 matrix, JOURNEYS.md context): lists all four variants with sizes and images, context file, both documents, the generic rubric without timestamp/Figma rules, finding kinds and final contract. Rendered web-app architecture prompt: `web-app-architecture v2`, item 20, checklist 1-20, enabled recommendation; with --no-design-review the only diff is the not-applicable instruction.
+- Rendered-prompt evidence: rendered `agent prompt design-review` in a throwaway embedded project with dashboard-web-like config (bun run contact-sheet, web/docs/DESIGN.md and BEHAVIORS.md, default 2x2 matrix, JOURNEYS.md context): lists all four variants with sizes and images, context file, both documents, the generic rubric without timestamp/Figma rules, finding kinds and final contract. Rendered web-app architecture prompt: `web-app-architecture v2`, item 20, checklist 1-20, enabled recommendation; with --no-design-review the only diff is the not-applicable instruction.
 
 Verification: ruff format --check, ruff check, mypy agent_flow clean; pytest tests 1175 passed, 3 skipped.
 
@@ -59,7 +59,7 @@ Matches the brief's public_api, configuration, observability, external_integrati
 
 #### Tests And Verification
 
-Every Behavioral Test Scenario is mapped to tests above. Local verification (AGENTS.md order): `uv run --active ruff format --check agent_flow tests` clean, `ruff check` clean, `mypy agent_flow` clean, `pytest tests` 1175 passed, 3 skipped. Rendered `agent prompt design-review` (platform-ui-like config) and `web-app` architecture prompts with and without `--no-design-review` reviewed as evidence.
+Every Behavioral Test Scenario is mapped to tests above. Local verification (AGENTS.md order): `uv run --active ruff format --check agent_flow tests` clean, `ruff check` clean, `mypy agent_flow` clean, `pytest tests` 1175 passed, 3 skipped. Rendered `agent prompt design-review` (dashboard-web-like config) and `web-app` architecture prompts with and without `--no-design-review` reviewed as evidence.
 
 #### Surprises And Struggles
 

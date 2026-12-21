@@ -31,11 +31,11 @@ def test_pinned_scanner_removes_original_false_positives_and_keeps_credential_co
     (corpus / "stored-source-fixture.json").write_bytes((FIXTURES / "fingerprints.json").read_bytes())
     (corpus / "legacy.json").write_text(json.dumps(original, indent=2, sort_keys=True) + "\n")
     migrated = versioned_record(original)
-    migrated["workspace_files"].update({"@head": {"git_commit": "fa1995edf303931b9097b5aad76732fb8f9d7038"}})
+    migrated["workspace_files"].update({"@head": {"git_commit": "a" * 40}})
     (corpus / "versioned.json").write_text(json.dumps(migrated, indent=2, sort_keys=True) + "\n")
     # These control values are the same verified non-secret fingerprints, placed
     # in credential contexts. They are not provider credentials or altered hashes.
-    digest = original["workspace_files"]["pipeline_ctl/api.py"]
+    digest = original["workspace_files"]["example_service/api.py"]
     vendor = original["workspace_files"]["infra/newrelic.ini"]
     for name, record in (("legacy-credentials.json", original), ("versioned-credentials.json", migrated)):
         (corpus / name).write_text(
@@ -49,7 +49,7 @@ def test_pinned_scanner_removes_original_false_positives_and_keeps_credential_co
         "dir",
         str(corpus),
         "--config",
-        str(FIXTURES / "qucit-betterleaks.toml"),
+        str(FIXTURES / "betterleaks.toml"),
         "--no-banner",
         "--redact=100",
         "--exit-code",

@@ -33,8 +33,8 @@ Verification evidence for this change:
 - Required Ruff lint: passed.
 - Required mypy check: passed, no issues in 27 source files.
 - Required full pytest suite: 560 passed, 2 skipped (the scheduled opt-in provider flag contract), 33 warnings, 203.89 seconds.
-- The installed Codex app-server `skills/list` discovered both actual skill exports as enabled user-scope SKILL.md files in isolated candidate homes derived from both Qucit and Kardaj provider configs.
-- The installed Claude CLI initialization response registered both actual skill commands with descriptions matching the manifest in isolated candidate homes derived from both Qucit and Kardaj configs. No user/model prompt was sent and MCP servers were disabled for these discovery-only checks.
+- The installed Codex app-server `skills/list` discovered both actual skill exports as enabled user-scope SKILL.md files in isolated candidate homes derived from both the work and personal provider configs.
+- The installed Claude CLI initialization response registered both actual skill commands with descriptions matching the manifest in isolated candidate homes derived from both the work and personal configs. No user/model prompt was sent and MCP servers were disabled for these discovery-only checks.
 - Both exports have `invocation = "user"`; provider policy files were structurally validated. Temporary homes were deleted. Configured home configs were read only and their hashes were unchanged.
 - Discovery evidence: `~/Projects/agent-work/skill-onboarding-2026-10-14/discovery.json`. Proposed removal of the old block from generated instruction files: `~/Projects/agent-work/skill-onboarding-2026-10-14/instructions.diff`. Those generated files remain unchanged pending user approval.
 

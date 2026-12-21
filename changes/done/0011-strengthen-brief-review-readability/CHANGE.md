@@ -117,7 +117,7 @@ Persistence contract guidance should avoid over-nesting simple column facts. A c
 
 Recent completed changes improved brief structure in two steps. `0007-contact-surface-contracts` established `Critical Contact Surfaces` as the durable place for nested implementation contracts. `0009-bluf-readable-briefs` made `Desired Behavior` responsible for the plain-English bottom line and asked reviewers to flag repetition when it obscures implementation clarity.
 
-The `pipeline-ctl` data indexation brief shows the remaining gap. Its narrative `Desired Behavior` is readable in isolation but repeats detailed request fields, response fields, storage-template parsing rules, stream-resolution rules, job metadata, and scheduling behavior that also belongs in contact surfaces. Some contact-surface labels also compress long field lists into inline entries, which technically carries detail but is hard to review and easy to misread.
+The `job-service` data indexation brief shows the remaining gap. Its narrative `Desired Behavior` is readable in isolation but repeats detailed request fields, response fields, storage-template parsing rules, stream-resolution rules, job metadata, and scheduling behavior that also belongs in contact surfaces. Some contact-surface labels also compress long field lists into inline entries, which technically carries detail but is hard to review and easy to misread.
 
 The workflow already uses hash-based gate freshness for the target file. That freshness remains useful for start/implementation gating, but it should not prevent a user-requested clarification pass from asking a stronger reviewer to reassess an already-reviewed brief under newer readability expectations.
 
@@ -200,7 +200,7 @@ None.
 ## Review Checklist
 
 - The clarify loop can revisit and improve an already-reviewed brief on explicit user request.
-- The reviewer can flag the two observed `pipeline-ctl` issues as material findings.
+- The reviewer can flag the two observed `job-service` issues as material findings.
 - The fix path is clear: move duplicated contract detail into contact surfaces and expand multi-field inline lists into nested bullets.
 - Contact-surface precision remains intact; the change improves scanability without making briefs prose-only.
 - Gate freshness remains hash-based and compatible with existing `start` gating.

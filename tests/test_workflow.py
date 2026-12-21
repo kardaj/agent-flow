@@ -67,7 +67,7 @@ VALID_API_BULLET_PAYLOAD = """- notes:
   - JSON request and response bodies are inherited conventions for all endpoints in this surface.
 - POST /data-locations
   - purpose: create a data location for indexed datasets
-  - access: qucit users with data indexation write permission
+  - access: service users with data indexation write permission
   - request:
     - body:
       - name: string
@@ -96,7 +96,7 @@ VALID_API_BULLET_PAYLOAD = """- notes:
       - message: string
 - GET /data-locations
   - purpose: list data locations
-  - access: qucit users with data indexation read permission
+  - access: service users with data indexation read permission
   - query:
     - dataset_category_scope?: DataLocationDatasetCategoryScope
   - responses:
@@ -108,7 +108,7 @@ VALID_API_BULLET_PAYLOAD = """- notes:
     - 400: ErrorResponse
 - PUT /data-locations/{data_location_id}
   - purpose: update a data location
-  - access: qucit users with data indexation write permission
+  - access: service users with data indexation write permission
   - path:
     - data_location_id: string
   - request:

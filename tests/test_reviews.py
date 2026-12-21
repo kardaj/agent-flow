@@ -1217,7 +1217,7 @@ checklist_path="rules.md"
 checklist_section="Test cases"
 """,
     )
-    changed = "scheduler/tartu/test_scheduler.py"
+    changed = "scheduler/northport/test_scheduler.py"
     result = invoke(root, "agent", "docs", "map", "--changed", changed)
     assert result.returncode == 0, result.stderr
     (entry,) = json.loads(result.stdout)["entries"]
@@ -1231,7 +1231,7 @@ checklist_section="Test cases"
 
 def test_map_selects_migrations_module_and_examples_by_change(review_project: Path) -> None:
     root = review_project
-    for folder in ("scheduler", "scheduler/tartu", "scheduler/other"):
+    for folder in ("scheduler", "scheduler/northport", "scheduler/other"):
         (root / folder).mkdir()
         (root / folder / "README.md").write_text("# Constraints")
     for path in ["vehicle.md", "architecture.md", "usage.py", "guide.md", "unmapped.md"]:
@@ -1257,15 +1257,15 @@ flavor="python-lib"
         assert result.returncode == 0, result.stderr
         return {r["path"] for r in json.loads(result.stdout)["entries"]}
 
-    assert selected("scheduler/tartu/test_scheduler.py") == {
+    assert selected("scheduler/northport/test_scheduler.py") == {
         "vehicle.md",
         "architecture.md",
         "scheduler/README.md",
-        "scheduler/tartu/README.md",
+        "scheduler/northport/README.md",
         "usage.py",
         "guide.md",
     }
-    assert "scheduler/tartu/README.md" not in selected("scheduler/other/test_scheduler.py")
+    assert "scheduler/northport/README.md" not in selected("scheduler/other/test_scheduler.py")
     assert "usage.py" in selected("loader.py")
     assert "usage.py" not in selected("pyproject.toml")
     assert "unmapped.md" in selected("unmapped.md")

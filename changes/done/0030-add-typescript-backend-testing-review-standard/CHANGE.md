@@ -41,7 +41,7 @@ A CLI user runs `agent-flow testing-review --flavor typescript-backend`, `agent 
 
 ## Context
 
-The flavor catalog already contains `typescript-backend` for workflow guidance and monorepo components, with python-backend's contact surfaces, but `testing-review` has no standard for it. Each existing standard was added as a self-contained template plus a registry entry: `python-backend`, then `swift-app`, then `web-app`. The `python-backend` standard was distilled from qucit's Flask services. Its principles do not depend on Python, but its wording mentions ORM sessions, `setUp`, and snake_case test names.
+The flavor catalog already contains `typescript-backend` for workflow guidance and monorepo components, with python-backend's contact surfaces, but `testing-review` has no standard for it. Each existing standard was added as a self-contained template plus a registry entry: `python-backend`, then `swift-app`, then `web-app`. The `python-backend` standard was distilled from a set of Flask services. Its principles do not depend on Python, but its wording mentions ORM sessions, `setUp`, and snake_case test names.
 
 ## Edge Cases
 

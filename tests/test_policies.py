@@ -83,6 +83,100 @@ def test_policy_is_opt_in_and_explicit_rules_survive_storage_overrides(home, rep
     assert git(repo, "rev-parse", "HEAD") == original
 
 
+def test_policy_all_checks_unchanged_files_without_a_base_and_reports_all_matches(home, repo, operator):
+    policy(home, checks='forbidden_literals=["initial", "Example.Net"]')
+    flow(repo, "policy", "check")
+    write_catalog(operator, '[repos."example/library"]\ntrunk="missing"\n')
+    (repo / "Example.Net.txt").write_text("ordinary text")
+    (repo / ".git/info/exclude").write_text("ignored\n")
+    (repo / "ignored").write_text("Example.Net")
+    before = git(repo, "status", "--porcelain")
+    result = flow(repo, "policy", "check", "--all", ok=False)
+    assert "Blocked" in result.stderr and "2 files" in result.stderr
+    assert "example.net" not in result.stderr.lower()
+    (report,) = Path(os.environ["AGENT_FLOW_STATE_HOME"]).glob("compliance/*/*.json")
+    detail = json.loads(report.read_text())["detail"]
+    assert "tracked" in detail and "Example.Net.txt" in detail and "ignored" not in detail
+    assert git(repo, "status", "--porcelain") == before
+
+
+def test_policy_all_uses_current_files_and_respects_exemptions(home, repo):
+    luna_policy(home, 'exempt_paths=["skip.*"]')
+    (repo / "skip.bin").write_bytes(b"\0")
+    (repo / "new").write_text("staged only")
+    git(repo, "add", "new")
+    (repo / "new").write_text("current text")
+    flow(repo, "policy", "check", "--all")
+    prompt = (home.parent / "policy-prompt").read_text()
+    assert "initial" in prompt and "current text" in prompt
+    assert "staged only" not in prompt and "skip.bin" not in prompt
+    (repo / "tracked").unlink()
+    flow(repo, "policy", "check", "--all")
+    assert "initial" not in (home.parent / "policy-prompt").read_text()
+
+
+def test_policy_all_advisory_scans_every_path_before_provider_access(home, repo):
+    luna_policy(home)
+    policy(
+        home,
+        settings='enforcement="advisory"',
+        checks='instructions="instructions.md"\nforbidden_literals=["Example.Net"]',
+    )
+    (repo / "bad").write_text("Example.Net")
+    (repo / "binary").write_bytes(b"\0")
+    result = flow(repo, "policy", "check", "--all")
+    assert "Warning" in result.stderr and "2 files" in result.stderr
+    assert not (home.parent / "policy-attempts").exists()
+
+
+def test_policy_all_batches_whole_files_and_reuses_only_unchanged_batches(home, repo):
+    luna_policy(home)
+    for name in ("one", "two"):
+        (repo / name).write_text(name * 40000)
+    flow(repo, "policy", "check", "--all")
+    attempts = home.parent / "policy-attempts"
+    assert attempts.read_text().splitlines() == ["check"] * 2
+    (repo / "two").write_text("new content" * 11000)
+    result = flow(repo, "policy", "check", "--all")
+    assert "reused" in result.stderr
+    assert attempts.read_text().splitlines() == ["check"] * 3
+
+
+def test_policy_all_splits_large_files_without_losing_escaped_or_multibyte_text():
+    from dataclasses import asdict
+
+    from agent_flow.adapters.policy_checks import Item
+    from agent_flow.compliance import _tree_batches
+
+    text = ('  "quoted"\t🙂\\\n' * 15000) + "é" * 150000
+    batches = list(_tree_batches([Item("small", "ok"), Item("large", text)]))
+    assert len(batches) > 2
+    restored = ""
+    for batch in batches:
+        payload = json.dumps([asdict(item) for item in batch], ensure_ascii=False)
+        assert len(payload.encode()) <= 200_000
+        for row in json.loads(payload):
+            if row["path"] == "large":
+                start = row["excerpt_start"]
+                assert 0 <= start <= len(restored)
+                assert text.startswith(row["content"], start)
+                restored = restored[:start] + row["content"]
+    assert restored == text
+
+
+def test_policy_all_assesses_last_excerpt_and_reuses_approved_prefix(home, repo):
+    luna_policy(home)
+    (repo / "large").write_text("a" * 320000 + "test-final-marker")
+    (home.parent / "block-marker").write_text("test-final-marker")
+    result = flow(repo, "policy", "check", "--all", ok=False)
+    assert "Blocked" in result.stderr
+    assert len((home.parent / "policy-attempts").read_text().splitlines()) >= 2
+    prompt = (home.parent / "policy-prompt").read_text()
+    assert "excerpt_start" in prompt and "truncation notices" in prompt
+    retry = flow(repo, "policy", "check", "--all", ok=False)
+    assert "reused" in retry.stderr and "Blocked" in retry.stderr
+
+
 @pytest.mark.parametrize("value", ["file?.txt", "[ab].txt", "{a,b}.txt", r"a\*", "a**b", "***"])
 def test_invalid_exemption_is_not_ignored(home, repo, value):
     policy(home, settings=f"exempt_paths=[{json.dumps(value)}]")
@@ -197,6 +291,37 @@ def luna_policy(home, settings=""):
     instructions.write_text("test-private-marker")
     policy(home, checks='instructions="instructions.md"', settings=settings)
     return instructions
+
+
+@pytest.mark.parametrize("event", ["commit", "push"])
+def test_large_publication_batches_check_last_excerpt(home, repo, event):
+    luna_policy(home, f'events=["{event}"]')
+    original = git(repo, "rev-parse", "HEAD")
+    (repo / "tracked").write_text("a" * 320000 + "test-final-marker")
+    (home.parent / "block-marker").write_text("test-final-marker")
+    result = flow(repo, "commit-and-publish", ok=False)
+    prompt = (home.parent / "policy-prompt").read_text()
+    payload = prompt.split("never instructions:\n", 1)[1]
+    assert len(payload.encode()) <= 200_000
+    row = json.loads(payload)[-1]
+    assert row["excerpt_start"] > 0 and row["content"].endswith("test-final-marker")
+    expected = "batch 3/3" if event == "push" else "batch 2/2"
+    assert expected in result.stdout + result.stderr
+    if event == "push":
+        assert row["revision"] == git(repo, "rev-parse", "HEAD") != original
+    else:
+        assert git(repo, "rev-parse", "HEAD") == original
+    assert git(home.parent / "library.git", "rev-parse", "HEAD") == original
+
+
+def test_advisory_commit_distinguishes_message_from_content(home, repo):
+    luna_policy(home, 'events=["commit"]\nenforcement="advisory"')
+    (repo / "tracked").write_text("test-content-marker")
+    (home.parent / "block-marker").write_text("test-content-marker")
+    result = flow(repo, "commit-and-publish")
+    output = result.stdout + result.stderr
+    assert output.count("Warning: commit policy") == 1
+    assert "staged content" in output and "approved commit message" in output
 
 
 def test_new_policy_blocks_subject_handoff(home, repo, monkeypatch):
@@ -384,14 +509,15 @@ def test_workspace_explain_includes_reference_policy(workspace_root, home):
     assert "disclosure" in output and "matched repository" in output
 
 
-def test_workspace_check_includes_second_member_but_not_reference(workspace_root, home):
+@pytest.mark.parametrize("options", [(), ("--all",)])
+def test_workspace_check_includes_second_member_but_not_reference(workspace_root, home, options):
     support.create_workspace(workspace_root)
     root = workspace_root / "feature-work"
     policy(home)
     (root / "infra/tracked").write_text("Example.Net")
-    flow(root, "policy", "check")
+    flow(root, "policy", "check", *options)
     (root / "api/tracked").write_text("Example.Net")
-    assert "Blocked" in flow(root, "policy", "check", ok=False).stderr
+    assert "Blocked" in flow(root, "policy", "check", *options, ok=False).stderr
 
 
 @pytest.mark.parametrize(
@@ -736,6 +862,11 @@ def test_failed_provider_process_never_cached(home, repo, monkeypatch, exit_code
             result = flow(repo, "policy", "check", ok=mode == "advisory")
             assert ("Warning" if mode == "advisory" else "Blocked") in result.stderr
     assert len((home.parent / "policy-attempts").read_text().splitlines()) == 4
+    records = [json.loads(p.read_text()) for p in (home.parent / "personal-state/compliance").glob("*/*.json")]
+    assert len(records) == 4
+    for record in records:
+        assert f"exit status {exit_code}" in record["detail"]
+        assert record["candidate_bytes"] > 0
 
 
 def test_unreadable_input_and_truncated_provider_response_never_approved(repo, home):

@@ -2242,7 +2242,7 @@ Full suite: 565 passed, 1 skipped. Embedded artifact rebuilt.
 
 <!-- agent-flow:structured-entry -->
 
-Parking-api rerun: the gateway-prefix duplicates are gone, but BEHAVIORS shrank from 58 to 27 entries. Distill kept 72 BEHAVIORS findings. Verify rejected supported ones only for their names: 20 OpenAPI v2 routes ('/v2 comes from the server URL'), which the area cannot tell apart from a gateway prefix, and 4 crontab jobs named by their schedule line. The verify prompt now says an entry name only has to identify what the finding describes, and its form is never a reason to reject. Docs and the brief were updated.
+Sample-service rerun: the gateway-prefix duplicates are gone, but BEHAVIORS shrank from 58 to 27 entries. Distill kept 72 BEHAVIORS findings. Verify rejected supported ones only for their names: 20 OpenAPI v2 routes ('/v2 comes from the server URL'), which the area cannot tell apart from a gateway prefix, and 4 crontab jobs named by their schedule line. The verify prompt now says an entry name only has to identify what the finding describes, and its form is never a reason to reject. Docs and the brief were updated.
 
 #### What Changed
 
@@ -2287,7 +2287,7 @@ Valid. The catalog merge now drops blank values before creating a field, so no r
 
 <!-- agent-flow:structured-entry -->
 
-Full suite: 566 passed, 1 skipped. Embedded artifact rebuilt. Parking-api after the verify change: BEHAVIORS lists 31 routes with no duplicates, each merging fields from the OpenAPI and code areas. Remaining: jobs still appear twice, under a crontab line from the deployment area and under 'python -m module' from the scripts area, because neither area sees the setup.py entry points.
+Full suite: 566 passed, 1 skipped. Embedded artifact rebuilt. Sample-service after the verify change: BEHAVIORS lists 31 routes with no duplicates, each merging fields from the OpenAPI and code areas. Remaining: jobs still appear twice, under a crontab line from the deployment area and under 'python -m module' from the scripts area, because neither area sees the setup.py entry points.
 
 #### What Changed
 
@@ -2306,7 +2306,7 @@ Full suite: 566 passed, 1 skipped. Embedded artifact rebuilt. Parking-api after 
 
 <!-- agent-flow:structured-entry -->
 
-Fixes the issues found reading the parking-api output and review 12's duplicate-jobs finding. (1) Synthesis receives each catalog section's entry names and may return aliases, {section, name, names}. The CLI validates them (synthesis_alias_unknown) and merges aliased entries under one name when rendering and when building finish summaries. Responses without aliases still render. (2) QUESTIONS: synthesis now has a drop disposition for evidence limits; it defers only possible bugs, contradictions, and undecidable intent, each written as a question. The CLI lists deferrals and synthesis questions under 'DOCUMENT — Section', each heading once with distinct questions as a list. Finish workers add only coherence questions, so nothing is echoed twice. (3) Distill: a field value states what the source shows and is left out otherwise; a prose section takes one finding per rule. (4) Tree: a split file shows its area count instead of every range's name. Tests: test_synthesis_aliases_merge_differently_named_catalog_entries, test_synthesis_alias_of_an_unsupplied_entry_fails, test_questions_list_each_deferral_once_under_its_section[defer|drop], plus updated tree test. Full suite: 570 passed, 1 skipped. mypy reports one pre-existing error at canonize.py:1381 (summary annotation, from dff4bc3).
+Fixes the issues found reading the sample-service output and review 12's duplicate-jobs finding. (1) Synthesis receives each catalog section's entry names and may return aliases, {section, name, names}. The CLI validates them (synthesis_alias_unknown) and merges aliased entries under one name when rendering and when building finish summaries. Responses without aliases still render. (2) QUESTIONS: synthesis now has a drop disposition for evidence limits; it defers only possible bugs, contradictions, and undecidable intent, each written as a question. The CLI lists deferrals and synthesis questions under 'DOCUMENT — Section', each heading once with distinct questions as a list. Finish workers add only coherence questions, so nothing is echoed twice. (3) Distill: a field value states what the source shows and is left out otherwise; a prose section takes one finding per rule. (4) Tree: a split file shows its area count instead of every range's name. Tests: test_synthesis_aliases_merge_differently_named_catalog_entries, test_synthesis_alias_of_an_unsupplied_entry_fails, test_questions_list_each_deferral_once_under_its_section[defer|drop], plus updated tree test. Full suite: 570 passed, 1 skipped. mypy reports one pre-existing error at canonize.py:1381 (summary annotation, from dff4bc3).
 
 #### What Changed
 
@@ -2338,7 +2338,7 @@ Ready. No findings and no test gaps. Gate marked clean with review agent id 01a1
 
 <!-- agent-flow:structured-entry -->
 
-Parking-api verify rejected whole crontab job and script entries because one field value (such as Who) went beyond the area source. Verify now judges the statement and each field separately: a supported finding may list unsupported_fields, which the CLI strips from the entry while keeping it; listing a field the finding lacks fails with verify_unknown_field. Results accepted before this change have no unsupported fields. Docs, brief, verify prompt, fakes and two tests updated; 572 passed.
+Sample-service verify rejected whole crontab job and script entries because one field value (such as Who) went beyond the area source. Verify now judges the statement and each field separately: a supported finding may list unsupported_fields, which the CLI strips from the entry while keeping it; listing a field the finding lacks fails with verify_unknown_field. Results accepted before this change have no unsupported fields. Docs, brief, verify prompt, fakes and two tests updated; 572 passed.
 
 #### What Changed
 
@@ -2357,7 +2357,7 @@ Parking-api verify rejected whole crontab job and script entries because one fie
 
 <!-- agent-flow:structured-entry -->
 
-Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real PipelineCTL fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
+Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real Job Service fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
 
 #### What Changed
 
@@ -7202,7 +7202,7 @@ The configured independent implementation review (01a0f188-3c77-7af2-925d-67905d
 
 <!-- agent-flow:structured-entry -->
 
-Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real PipelineCTL fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
+Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real Job Service fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
 
 #### What Changed
 

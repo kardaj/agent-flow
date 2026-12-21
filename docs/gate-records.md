@@ -37,7 +37,7 @@ A missing `schema_version` identifies the legacy representation. Other version v
 ```json
 {
   "workspace_files": {
-    "pipeline_ctl/api.py": "<existing fingerprint>"
+    "example_service/api.py": "<existing fingerprint>"
   }
 }
 ```
@@ -48,7 +48,7 @@ New writes use version 2 and algorithm-labelled entries:
 {
   "schema_version": 2,
   "workspace_files": {
-    "pipeline_ctl/api.py": {"sha256": "<same existing fingerprint>"},
+    "example_service/api.py": {"sha256": "<same existing fingerprint>"},
     "vendor/submodule": {"sha256": "<existing gitlink fingerprint>"},
     "@execution": {"sha256": "<existing execution fingerprint>"},
     "@workflow": {"sha256": "<existing prompt fingerprint>"},
@@ -90,6 +90,6 @@ Registered stealth gates compare effective settings. A changed effective value r
 
 ## Scanner acceptance
 
-Fixture provenance, immutable configuration identity and content hash, scanner version, and expected baseline are maintained in `tests/fixtures/gate-records/provenance.json`. Execution results and sanitized before/after reports belong in the change workbook and its evidence artifacts.
+The [fixture metadata](../tests/fixtures/gate-records/provenance.json) records the scanner version, configuration checksum and expected baseline. The [fixture](../tests/fixtures/gate-records/fingerprints.json) uses anonymized paths and preserves the 20 original fingerprint values. Historical gate records retain their original digests after the scanner configuration was renamed to `betterleaks.toml`. The archived records document earlier reviews and do not certify the edited files.
 
 Run the real scanner acceptance test with `BETTERLEAKS_BIN=/absolute/path/to/betterleaks uv run --active pytest tests/test_gate_scanner.py`; the binary must report exactly 1.8.1. Without that explicit prerequisite the test skips with a reason; a fake scanner cannot satisfy this proof. The test reproduces 18 `generic-api-key` and two `new-relic-user-api-id` findings on legacy evidence, checks zero on converted evidence, and verifies both rules still detect the same non-secret fingerprint values placed in credential contexts elsewhere in gate JSON and ordinary code/config files. It enables no provider validation, exclusions, inline ignores or rule weakening. Scanner installation is not a runtime prerequisite for agent-flow.
