@@ -321,7 +321,7 @@ agent_workspace_commands.add_command(workspace_add)
 
 @cli.group("policy")
 def policy_commands() -> None:
-    """Inspect opt-in compliance rules or check a proposed change."""
+    """Inspect opt-in compliance rules or check changes or entire working trees."""
 
 
 @policy_commands.command("explain")
@@ -333,11 +333,18 @@ def policy_explain() -> None:
 
 
 @policy_commands.command("check")
-def policy_check() -> None:
+@click.option(
+    "--all",
+    "whole_tree",
+    is_flag=True,
+    help="Check all current tracked and non-ignored untracked files, including unchanged files. "
+    "Instruction policies may send these files to the reviewer in batches. Excludes Git history.",
+)
+def policy_check(whole_tree: bool) -> None:
     """Check proposed changes in the checkout or writable workspace members."""
     from agent_flow.compliance import review
 
-    review(Path.cwd())
+    review(Path.cwd(), whole_tree=whole_tree)
     click.echo("Policy check completed.")
 
 

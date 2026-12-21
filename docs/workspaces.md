@@ -148,7 +148,7 @@ Run `agent-flow agent --workspace <id> review implementation --target <path> -o 
 
 A completed review returns one consolidated report, readiness verdict and coordinator ID. A valid but incomplete assessment reaches the coordinator and blocks readiness. If an assignment fails to launch, exits unsuccessfully or returns an invalid response, the command collects diagnostics from the launched assignments and identifies the failed scopes. It skips coordination when a prerequisite fails. A failed review returns no coordinator ID and cannot authorize signoff.
 
-Implementation review screens matching reference members before provider access because the coordinator can inspect their files. Standalone `policy check` and publication skip references.
+Implementation review screens matching reference members before provider access because the coordinator can inspect their files. Standalone `policy check`, `policy check --all` and publication skip references. The `--all` option covers the current files in every writable member, including unchanged files.
 
 For implementation review, configured changed members must agree on the review provider. Use `--agent` to select one provider for the entire run. The selected provider’s command, arguments, model and effort must agree across configured changed members even with an override. Conflicts stop review before launch. Reference members do not select the reviewer. Coordinated Claude reviews reject arguments that resume, fork or select an existing session so each assignment starts independently. With no configured changed members, workspace defaults apply. Codex retains its task-specific model and reasoning policy, including the dedicated documentation pass. See [provider settings](contact-surfaces.md).
 

@@ -167,6 +167,12 @@ class Inputs:
     def review(self) -> list[Item]:
         return self.review_against(self.review_base())
 
+    def working_tree(self) -> list[Item]:
+        """Read current files, independently of any branch, review base or history."""
+        names = set(self.names("ls-files", "--cached", "--others", "--exclude-standard", "-z"))
+        names.difference_update(self.names("ls-files", "--deleted", "-z"))
+        return [self.file(name, None) for name in sorted(names)]
+
     def review_against(self, base: str) -> list[Item]:
         items = self.changes(None, [base]) + self.changes("", ["--cached", base]) + self.staged()
         items += self.changes("HEAD", [base, "HEAD"]) + self.changes(None, [])

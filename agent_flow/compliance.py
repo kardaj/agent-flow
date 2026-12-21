@@ -95,7 +95,7 @@ class Check:
         if match.rule.blocking:
             raise ValueError(message)
 
-    def prepare(self, read: Callable[[], list[Item]], *, immutable: bool = False) -> None:
+    def prepare(self, read: Callable[[], list[Item]], *, immutable: bool = False, whole_tree: bool = False) -> None:
         if not self.matches:
             return
         try:
@@ -106,12 +106,15 @@ class Check:
             return
         if not immutable:
             self.snapshots.append((read, items))
+        if whole_tree:
+            self.report(f"Checking {len(items)} working-tree files. Matching review policies: {len(self.matches)}.")
         for match in self.matches:
-            self.inspect(match, items)
+            self.inspect(match, items, whole_tree=whole_tree)
 
-    def inspect(self, match: Match, items: list[Item], *, local_only: bool = False) -> None:
+    def inspect(self, match: Match, items: list[Item], *, local_only: bool = False, whole_tree: bool = False) -> None:
         rule = match.rule
         covered = []
+        findings = []
         for item in items:
             if (
                 not item.message
@@ -120,22 +123,37 @@ class Check:
             ):
                 continue
             if item.content is None or any(p.search(item.path) or p.search(item.content) for p in rule.patterns):
+                if whole_tree:
+                    reason = "unsupported" if item.content is None else "forbidden"
+                    findings.append(f"{reason}: {json.dumps(item.path, ensure_ascii=False)}")
+                    continue
                 location = f"{item.revision} {item.path or 'message'}".strip()
                 self.finding(match, f"Forbidden or unsupported candidate at {location}", location)
                 return
             if not local_only and rule.instructions:
-                covered.append(asdict(item))
-        if not covered or not rule.instructions:
+                covered.append(item)
+        if findings:
+            count = len(findings)
+            summary = f"{count} file{'s' if count != 1 else ''} flagged by local checks."
+            if rule.instructions:
+                summary += " Skipped provider assessment for this policy."
+            self.finding(match, "\n".join([summary, *findings]), summary)
             return
-        candidate = json.dumps(covered, ensure_ascii=False)
-        key = digest(repr((2, self.checker, self.event, match, self.context, self.destinations, candidate)))
+        if covered:
+            for batch in _tree_batches(covered) if whole_tree else [covered]:
+                self._queue(match, batch, whole_tree=whole_tree)
+
+    def _queue(self, match: Match, items: list[Item], *, whole_tree: bool = False) -> None:
+        candidate = json.dumps([asdict(item) for item in items], ensure_ascii=False)
+        scope = "working-tree-v1" if whole_tree else 2
+        key = digest(repr((scope, self.checker, self.event, match, self.context, self.destinations, candidate)))
         record = self.directory / f"{key}.json"
         if (
             record.is_file()
             and not record.is_symlink()
             and record.read_bytes() == (json.dumps({"approved": key}, indent=2) + "\n").encode()
         ):
-            self.report(f"{self.event}: reused matching content approval for policy {rule.key}")
+            self.report(f"{self.event}: reused matching content approval for policy {match.rule.key}")
         else:
             self.pending.append((match, candidate, record))
 
@@ -189,6 +207,21 @@ class Check:
             except BaseException:
                 self.cancellation.cancel()
                 raise
+
+
+def _tree_batches(items: list[Item]) -> Iterator[list[Item]]:
+    """Keep whole files together and avoid one repository-sized provider prompt."""
+    batch: list[Item] = []
+    size = 0
+    for item in items:
+        length = len(json.dumps(asdict(item), ensure_ascii=False).encode()) + 2
+        if batch and size + length > 200_000:
+            yield batch
+            batch, size = [], 0
+        batch.append(item)
+        size += length
+    if batch:
+        yield batch
 
 
 def roots(root: Path, *, include_references: bool = False) -> list[Path]:
@@ -258,9 +291,9 @@ def _assess_all(checks: list[Check], cancel: ReviewCancellation) -> None:
         raise
 
 
-def review(root: Path, *, documents: tuple[Path, ...] = ()) -> Callable[[], None]:
+def review(root: Path, *, documents: tuple[Path, ...] = (), whole_tree: bool = False) -> Callable[[], None]:
     """Run the checks and return a live-input recheck for deferred gate writes."""
-    with review_checks(root, documents=documents) as (_, _, approve, _):
+    with review_checks(root, documents=documents, whole_tree=whole_tree) as (_, _, approve, _):
         approve()
     return approve
 
@@ -321,20 +354,30 @@ def _absence_guard(root: Path, include_references: bool) -> Callable[[], None]:
     return verify
 
 
+def _prepare_review(checks: list[Check], whole_tree: bool) -> None:
+    if whole_tree and not any(check.matches for check in checks):
+        diagnostic("No applicable review policies.")
+    for check in checks:
+        inputs = Inputs(check.root)
+        check.prepare(inputs.working_tree if whole_tree else inputs.review, whole_tree=whole_tree)
+
+
 @contextmanager
 def review_checks(
     root: Path,
     *,
     documents: tuple[Path, ...] = (),
+    whole_tree: bool = False,
 ) -> Iterator[tuple[ReviewCancellation | None, Callable[[], None] | None, Callable[[], None], ReviewView | None]]:
     if not configured():
+        if whole_tree:
+            diagnostic("No applicable review policies.")
         verify_absence = _absence_guard(root, bool(documents))
         yield None, verify_absence, verify_absence, None
         return
     cancel = ReviewCancellation()
     checks = [Check(path, "review", cancellation=cancel) for path in roots(root, include_references=bool(documents))]
-    for check in checks:
-        check.prepare(Inputs(check.root).review)
+    _prepare_review(checks, whole_tree)
 
     with _review_view(root, checks, documents) as view, ThreadPoolExecutor(max_workers=1) as pool:
         for check in checks:

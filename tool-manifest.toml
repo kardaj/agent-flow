@@ -5,6 +5,15 @@ optional_vars = ["AGENT_FLOW_REPOS_CONFIG", "AGENT_FLOW_WORKSPACE_ROOT"]
 writable_roots = ["${AGENT_FLOW_HOME}", "~/.local/state/agent-flow", "${AGENT_FLOW_WORKSPACE_ROOT}"]
 network_domains = []
 
+[instructions]
+name = "agent-flow"
+
+[[instructions.blocks]]
+title = "Agent-flow work homes"
+body = """
+Do not use agent-flow work homes as scratch space or store anything there outside agent-flow records and managed workspaces.
+"""
+
 [rules]
 name = "agent-flow"
 sandbox_excluded_commands = [

@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 import click
-from harness_manifest import expand_shell_command, from_json, load_manifest, resolve_manifest, to_json
+from harness_manifest import InstructionBlock, expand_shell_command, from_json, load_manifest, resolve_manifest, to_json
 
 from agent_flow.cli import cli
 
@@ -54,7 +54,15 @@ def test_exports_are_project_independent_and_leave_no_files(tmp_path):
         Path("${AGENT_FLOW_WORKSPACE_ROOT}"),
     )
     assert manifest.installs == ()
-    assert manifest.instructions is None
+    assert manifest.instructions is not None
+    assert manifest.instructions.harnesses == ("codex", "claude")
+    assert manifest.instructions.blocks == (
+        InstructionBlock(
+            "Agent-flow work homes",
+            "Do not use agent-flow work homes as scratch space or store anything there outside agent-flow records "
+            "and managed workspaces.\n",
+        ),
+    )
     assert [(skill.name, skill.invocation) for skill in manifest.skills] == [
         ("clarify-brief", "user"),
         ("implement-brief", "user"),
