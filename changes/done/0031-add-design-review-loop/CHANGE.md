@@ -19,7 +19,7 @@ contact_surfaces:
 
 ## Request
 
-Extract the platform-ui design review loop (user journeys, screenshots, design docs, design alignment review) into agent-flow. Agent-flow should have a hook for generating the screenshots, then run the design review from a canned, configurable prompt that can include project docs such as behavior and design documents. The UI variants (dark and light themes, desktop and mobile sizes) should be configurable, and the captured screenshots or contact sheets should cover each of them. The architecture review should recommend this loop for web apps by default, with a switch to disable that recommendation.
+Extract the dashboard-web design review loop (user journeys, screenshots, design docs, design alignment review) into agent-flow. Agent-flow should have a hook for generating the screenshots, then run the design review from a canned, configurable prompt that can include project docs such as behavior and design documents. The UI variants (dark and light themes, desktop and mobile sizes) should be configurable, and the captured screenshots or contact sheets should cover each of them. The architecture review should recommend this loop for web apps by default, with a switch to disable that recommendation.
 
 ## Desired Behavior
 
@@ -140,17 +140,17 @@ A developer who installs or upgrades agent-flow relies on the design review prom
 
 ## Context
 
-platform-ui (`qucit/platform-ui`) runs this loop by hand from `AGENTS.md`:
+The dashboard application runs this loop by hand from `AGENTS.md`:
 
 - Runner-neutral user journeys in `src/user-journeys/` drive both Bun behavior tests and Playwright capture.
 - `bun run contact-sheet` renders every variant (desktop 1440×900 and mobile 390×844, in light and dark) in one browser session and writes contact sheets under `artifacts/contact-sheets/`, with `<capture-output>/JOURNEYS.md`, `JOURNEYS.json` and capture context such as a fixed time, timezone and locale.
-- Two read-only reviewers then run: `<platform-ui>/prompts/design-review.md`, a generic visual rubric, and `<platform-ui>/prompts/design-system-review.md`, a Figma comparison. The agent fixes, regenerates every sheet and repeats until no material findings remain.
+- Two read-only reviewers then run: `<dashboard-web>/prompts/design-review.md`, a generic visual rubric, and `<dashboard-web>/prompts/design-system-review.md`, a Figma comparison. The agent fixes, regenerates every sheet and repeats until no material findings remain.
 
-Most of `<platform-ui>/prompts/design-review.md` is generic: clutter and redundant copy, hierarchy and legibility, alignment and rhythm, header balance, list-item composition, action ordering and continuity, component continuity, state clarity, navigation clarity, screen continuity, coverage of reachable states, and comparison of the same routes and states across widths and themes. Its timestamp and Figma rules are project-specific.
+Most of `<dashboard-web>/prompts/design-review.md` is generic: clutter and redundant copy, hierarchy and legibility, alignment and rhythm, header balance, list-item composition, action ordering and continuity, component continuity, state clarity, navigation clarity, screen continuity, coverage of reachable states, and comparison of the same routes and states across widths and themes. Its timestamp and Figma rules are project-specific.
 
-campsite-platform already registers `<campsite-platform>/web/docs/DESIGN.md` and `<campsite-platform>/web/docs/BEHAVIORS.md` and uses `[visual_moments]`, which asks the implementing agent to capture per-brief screenshots that the implementation reviewer judges. Visual moments verify a change's named states; design review judges the whole captured UI. Agent-flow's canonical-doc alignment review already covers platform-ui's separate alignment prompt.
+campsite-platform already registers `<campsite-platform>/web/docs/DESIGN.md` and `<campsite-platform>/web/docs/BEHAVIORS.md` and uses `[visual_moments]`, which asks the implementing agent to capture per-brief screenshots that the implementation reviewer judges. Visual moments verify a change's named states; design review judges the whole captured UI. Agent-flow's canonical-doc alignment review already covers dashboard-web's separate alignment prompt.
 
-platform-ui's generator writes to a fixed default directory, so adopting this review there needs a small script change to honor the capture environment variables; that change belongs to platform-ui, not this brief.
+dashboard-web's generator writes to a fixed default directory, so adopting this review there needs a small script change to honor the capture environment variables; that change belongs to dashboard-web, not this brief.
 
 Agent-flow's storage contract keeps embedded current-work artifacts under the Git-ignored `changes/current/` and stealth records outside the source checkout, which is why agent-flow owns the screenshots directory.
 
@@ -192,13 +192,13 @@ Agent-flow's storage contract keeps embedded current-work artifacts under the Gi
 - Rendered implementation prompts include the design review loop only when `[design_review]` is configured and the active brief enables `ui`, in embedded and stealth modes. Stealth leaves the source checkout without agent-flow files. When included, the rendered loop places design review before the implementation quality gate, requires `review` and `review-resolution` workbook entries for each iteration, ends at `satisfied` with remaining `pattern` findings reported as backlog, allows proceeding after one retry that stays `incomplete` without material findings only with the limitation recorded and reported, and tells the agent to stop and ask the user, without running the implementation gate, when a remaining finding such as a `guidance conflict` needs a product decision.
 - `agent prompt design-review` renders the canned rubric, the configured docs, the variants and the inventory without running capture.
 - Architecture review for `web-app` renders version 2 with the design review item and its enabled instruction by default. With `design_review = false` or `--no-design-review`, the prompt instructs `not applicable`, and validation rejects reports that mark it otherwise or reference it from findings, documentation or enforcement proposals. The same holds for `web-app` component scopes in a monorepo. Other flavors render unchanged, and testing review is unaffected.
-- Review the rendered design review prompt for a platform-ui-like configuration and the rendered `web-app` architecture prompt as recorded evidence. Deterministic tests prove context and mechanics, not the quality of the provider's judgments.
+- Review the rendered design review prompt for a dashboard-web-like configuration and the rendered `web-app` architecture prompt as recorded evidence. Deterministic tests prove context and mechanics, not the quality of the provider's judgments.
 
 ## Non-Goals
 
 - Journey authoring, a journey runner, a journey-definition prompt, or any screenshot or contact-sheet generation by agent-flow itself.
 - Figma or other design-system tool comparison as a separate reviewer.
-- Changes to platform-ui, campsite-platform or other reviewed repositories.
+- Changes to dashboard-web, campsite-platform or other reviewed repositories.
 - Component-scoped design review configuration, several design reviews per repository, or a new quality gate type.
 - A design review recommendation for `swift-app` or any flavor other than `web-app`.
 - Changes to `[visual_moments]` or to the alignment review.
@@ -232,7 +232,7 @@ None currently; independent brief review may identify further material choices.
 - Resolve the screenshots directory from the resolved workflow paths (the current workflow directory when embedded, machine-local state when stealth) rather than hard-coding `changes/current`.
 - Provider launch, nonzero exits and the single report repair run behave as in the practice reviews.
 - Put the capture subprocess behind a small dedicated interface with a stateful fake modeling success, nonzero exit, missing command, and missing or empty variant output.
-- Port the generic rubric from platform-ui's `<platform-ui>/prompts/design-review.md`, removing timestamp, Figma and repository-specific references; point the reviewer to configured documents for project rules and to the capture context files for fixtures, time, timezone and locale.
+- Port the generic rubric from dashboard-web's `<dashboard-web>/prompts/design-review.md`, removing timestamp, Figma and repository-specific references; point the reviewer to configured documents for project rules and to the capture context files for fixtures, time, timezone and locale.
 - Add item 20 to [standards/web-app-architecture.md.j2](../../../agent_flow/assets/templates/standards/web-app-architecture.md.j2) and bump it to version 2 with twenty items. Phrase it generically: journeys independent of the test runner drive behavior tests and deterministic screenshot capture over the same port fakes the behavior tests use, across the declared variants, reviewed through a configured design review. Render the disabled instruction from the setting or flag, and validate the item's status in both report versions.
 - Add the loop to [partials/implementation-workflow.md.j2](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2): capture and review, append a `review` workbook entry titled as a design review iteration with the reviewer id, status and findings, fix confirmed findings, append a `review-resolution` entry, and repeat until the review is `satisfied` (or still `incomplete` without material findings after one retry, recorded as a limitation), before running the implementation quality gate. A finding that needs a product decision makes the agent stop and ask the user before the gate; limitations are reported, not silently accepted.
 - Add `DESIGN_REVIEW` (`gpt-6.1-sol` at `high`) with its `AGENT_FLOW_CODEX_DESIGN_REVIEW` control to `agent_flow/defaults.py`, and add the operator-only deny rule for the root command in `tool-manifest.toml`.

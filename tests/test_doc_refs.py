@@ -34,7 +34,7 @@ def test_docs_discovers_untracked_incoming_page_and_ignores_excluded_one(tmp_pat
 
 def test_python_comment_points_to_current_behavior_document(tmp_path: Path) -> None:
     w = WorkflowWorkspace(tmp_path)
-    source = "pipeline_ctl/authorization.py"
+    source = "example_service/authorization.py"
     old_page = "docs/authorizations.md"
     new_page = "docs/behaviors/catalog.md"
     comment = "# defer to `docs/authorizations.md` for most authoritative access information\n"

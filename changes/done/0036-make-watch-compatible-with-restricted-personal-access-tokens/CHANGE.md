@@ -17,7 +17,7 @@ contact_surfaces:
 
 ## Request
 
-Make `agent-flow agent watch` usable with restricted personal access tokens, including Qucit's token, which cannot read individual check runs. Use the aggregate-query approach in `~/.dotfiles/bin/dot-qucit-pr-checks` as reference. This is a separate change from completed brief 0035, whose default-branch and first-head behavior must be preserved.
+Make `agent-flow agent watch` usable with personal access tokens that cannot read individual check runs. Use the aggregate-query approach in the existing dotfiles helper as a reference. This is a separate change from completed brief 0035, whose default-branch and first-head behavior must be preserved.
 
 ## Desired Behavior
 
@@ -71,7 +71,7 @@ An agent using a restricted GitHub credential receives check completion and aggr
 
 `GhGitHubAdapter.checks` currently requires REST `/commits/{sha}/check-runs` and combined commit statuses. `Watch._new_head` uses individual identities to notice late checks/reruns and waits for every returned row to finish. The existing report and implementation prompt interpret an empty `checks` list as no CI, so replacing the denied response with an empty list would violate that contract.
 
-The dotfiles helper queries GraphQL `statusCheckRollup` state and context counts without requesting individual context nodes. It validates totals and states and waits for pending work even when failures already exist. It is Qucit/PR-specific and treats zero checks as pending indefinitely; those constraints do not fit agent-flow's existing contract. GitHub exposes the rollup on `Commit`, allowing a query for an exact SHA without a PR: https://docs.github.com/en/graphql/reference/commits#object-statuscheckrollup.
+The dotfiles helper queries GraphQL `statusCheckRollup` state and context counts without requesting individual context nodes. It validates totals and states and waits for pending work even when failures already exist. It is specific to one organization and pull requests and treats zero checks as pending indefinitely; those constraints do not fit agent-flow's existing contract. GitHub exposes the rollup on `Commit`, allowing a query for an exact SHA without a PR: https://docs.github.com/en/graphql/reference/commits#object-statuscheckrollup.
 
 Brief 0035 is now reflected in `docs/external-review.md`: the default branch can report without a PR, and a first watch adopts the existing remote head only if it already holds clean local work. This brief builds on that behavior.
 
@@ -111,14 +111,14 @@ Brief 0035 is now reflected in `docs/external-review.md`: the default branch can
 
 ## Open Questions
 
-None after the three clarification rounds. Live verification of the exact-commit aggregate query with Qucit's routed PAT remains implementation evidence to obtain, not an assumed successful test.
+None after the three clarification rounds. Live verification of the exact-commit aggregate query with the restricted PAT remains implementation evidence to obtain, not an assumed successful test.
 
 ## Accepted Assumptions / Risks
 
 - The user approved all four recommendations on 2026-11-13: aggregate-based completion everywhere with optional details; a versioned report change exposing counts and detail availability; two quiet minutes based on observed aggregate count/state changes with the rerun observation limit; and preservation of settled zero-check behavior and the existing PR/default-branch lifecycle.
 - In the second round on 2026-11-13, the user approved the explicit aggregate fields/types and the dotfiles helper's pending/failed/other-terminal classifications, including cancellation as unsuccessful and command exit zero for settled failed checks.
 - In the third round on 2026-11-13, the user approved preserving latest-only named details even when aggregate counts have a broader scope. Successful complete latest-only retrieval makes details available without count equality; aggregates remain authoritative for waiting.
-- Restricted PAT support is permission-specific, not a claim that every PAT can access every required resource. The implementation must verify the actual Qucit exact-commit query before claiming live compatibility.
+- Restricted PAT support is permission-specific, not a claim that every PAT can access every required resource. The implementation must verify the actual restricted-token exact-commit query before claiming live compatibility.
 - The earlier read-only investigation could not verify live access because the `gh` credential wrapper failed with `Keychain secret could not be stored`. Do not substitute fake coverage for live verification, bypass credential routing, or persist credentials to work around that failure.
 - Version 2 deliberately requires report consumers to account for unavailable individual details. Count-only failures may require an agent/operator to obtain accessible evidence before diagnosing a specific defect; unavailable details are not a successful triage.
 
@@ -137,7 +137,7 @@ None after the three clarification rounds. Live verification of the exact-commit
 - Schema-2 output explicitly distinguishes zero checks, aggregate failures and unavailable/partial details, preserves existing detailed row fields, and agrees with the agent wake-up. Existing local head/cursor records remain readable.
 - Only positively identified optional-detail permission denials degrade; required-data and other provider failures remain nonzero `watch_failed` errors without successful state advancement.
 - Existing lifecycle, comments, timeout and storage behavior remain intact. Documentation and installed prompts describe the new report and its limitations without misclassifying missing detail as no CI or success.
-- Run the repository's required per-change checks in order, stopping at the first failure; obtain and record focused live Qucit verification separately from fake-based regression coverage, or explicitly report an environment blocker without claiming live verification.
+- Run the repository's required per-change checks in order, stopping at the first failure; obtain and record focused live verification with the restricted token separately from fake-based regression coverage, or explicitly report an environment blocker without claiming live verification.
 
 ## Review Checklist
 

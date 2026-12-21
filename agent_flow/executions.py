@@ -125,6 +125,9 @@ def start_execution(config: ProjectConfig, target: str) -> dict:
                 {"checkout_id": paths.checkout_id, "root": str(paths.root), "branch": paths.branch},
             )
             next_paths.gate_dir.mkdir(parents=True, exist_ok=True)
+            from agent_flow import review_scope
+
+            review_scope.activate(active)
             shutil.copyfile(
                 _gate_record_path(config, "brief-review", source), next_paths.gate_dir / "brief-review.json"
             )

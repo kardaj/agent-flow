@@ -26,7 +26,7 @@ agent_flow_cli_version: "0.2.0"
 
 <!-- agent-flow:structured-entry -->
 
-Implemented exact-SHA GraphQL snapshots independently of optional latest-only named detail reads. Schema-2 summaries distinguish aggregate counts, missing details and no CI; persisted head/cursor records remain schema 1. Polling now resets its two-minute quiet period on observed aggregate state/count changes and rechecks aggregate snapshots before the head. Updated the agent feedback prompt and canonical watch documentation. Live read-only verification on qucit/pipeline-ctl commit 56502292b356b5fa7dbefce23352ae8ef8e76e2c succeeded through the new adapter: state SUCCESS, total 2, pending 0, failed 0; individual check-run access returned Resource not accessible by personal access token (HTTP 403), while one status row remained accessible and details_available was false. No credentials were read, overridden or persisted by agent-flow. Required formatting, lint and mypy passed; focused regression verification is running before the full suite.
+Implemented exact-SHA GraphQL snapshots independently of optional latest-only named detail reads. Schema-2 summaries distinguish aggregate counts, missing details and no CI; persisted head/cursor records remain schema 1. Polling now resets its two-minute quiet period on observed aggregate state/count changes and rechecks aggregate snapshots before the head. Updated the agent feedback prompt and canonical watch documentation. Live read-only verification on a specific commit in a private repository succeeded through the new adapter: state SUCCESS, total 2, pending 0, failed 0; individual check-run access returned Resource not accessible by personal access token (HTTP 403), while one status row remained accessible and details_available was false. No credentials were read, overridden or persisted by agent-flow. Required formatting, lint and mypy passed; focused regression verification is running before the full suite.
 
 #### What Changed
 
@@ -38,11 +38,11 @@ Follows brief 0036 and the updated external-review contract while preserving bri
 
 #### Tests And Verification
 
-Initial formatter, lint and type checks passed. Live Qucit verification passed as recorded above; subsequent entries record complete regression and installed-CLI results.
+Initial formatter, lint and type checks passed. Live verification with the restricted token passed as recorded above; subsequent entries record complete regression and installed-CLI results.
 
 #### Surprises And Struggles
 
-Qucit permits aggregate reads and commit statuses while denying individual check runs, so accessible status rows must survive that permission denial.
+The restricted token permits aggregate reads and commit statuses while denying individual check runs, so accessible status rows must survive that permission denial.
 
 #### Workflow Learnings
 
@@ -74,7 +74,7 @@ Behavioral Test Scenario accounting (all numbered in brief order):
 12. Existing comments, merge/close, timeout, branch switches, fork lookup, head/cursor records and wake-up: existing scenario tests passed. Persisted records explicitly remain schema 1, next watches consume them, and restricted-token wake-up payloads match schema-2 stdout.
 13. Installed prompt rendering in disposable embedded and stealth projects: test_implement_prompt_adds_external_feedback_after_the_completion_rule passed with assertions for schema-2 counts, latest-only rows, access limitations and no-CI distinctions.
 
-Live provider verification is complete separately from fake regression coverage: the new GhGitHubAdapter queried exact Qucit commit 56502292b356b5fa7dbefce23352ae8ef8e76e2c and returned total 2 / pending 0 / failed 0 / state SUCCESS, details_available false and one accessible commit-status row. The individual check-run endpoint returned its explicit PAT permission denial. No environment blocker remains.
+Live provider verification is complete separately from fake regression coverage: the new GhGitHubAdapter queried the same commit in the private repository and returned total 2 / pending 0 / failed 0 / state SUCCESS, details_available false and one accessible commit-status row. The individual check-run endpoint returned its explicit PAT permission denial. No environment blocker remains.
 
 #### What Changed
 
@@ -86,7 +86,7 @@ All thirteen Behavioral Test Scenarios are accounted for above against brief 003
 
 #### Tests And Verification
 
-All required per-change steps passed as recorded above: formatting, lint, mypy and 1418 passed/3 skipped tests. Dependency sync was not required. Live exact-commit Qucit verification also passed; the direct installed-CLI check is finalized by the later acceptance entry.
+All required per-change steps passed as recorded above: formatting, lint, mypy and 1418 passed/3 skipped tests. Dependency sync was not required. Live exact-commit verification with the restricted token also passed; the direct installed-CLI check is finalized by the later acceptance entry.
 
 #### Surprises And Struggles
 
@@ -110,7 +110,7 @@ The first supplemental installed-entry-point run failed before reaching GitHub b
 
 <!-- agent-flow:structured-entry -->
 
-Behavioral Test Scenario 1 is now also covered directly by an executed installed agent-flow agent watch subprocess in a disposable canonical-path project, with fake Git/GitHub and the real production clock. The run settled in approximately 121 seconds, emitted exactly one schema-2 checks_finished report for the intended head, total 1/pending 0/failed 1/state FAILURE/details_available false, no invented named rows, and exit code zero. Captured report: /private/tmp/agent-flow-0036-installed-watch-check-2.log. The temporary project was deleted automatically. All brief scenarios are now covered by executed checks, including the full 1418-passing-test suite and live Qucit adapter verification; no scope remains deferred.
+Behavioral Test Scenario 1 is now also covered directly by an executed installed agent-flow agent watch subprocess in a disposable canonical-path project, with fake Git/GitHub and the real production clock. The run settled in approximately 121 seconds, emitted exactly one schema-2 checks_finished report for the intended head, total 1/pending 0/failed 1/state FAILURE/details_available false, no invented named rows, and exit code zero. Captured report: /private/tmp/agent-flow-0036-installed-watch-check-2.log. The temporary project was deleted automatically. All brief scenarios are now covered by executed checks, including the full 1418-passing-test suite and live restricted-token adapter verification; no scope remains deferred.
 
 #### What Changed
 
@@ -122,7 +122,7 @@ Directly satisfies Behavioral Test Scenario 1 in addition to the executed fake-C
 
 #### Tests And Verification
 
-Installed CLI acceptance passed with exit zero and schema-2 checks_finished after approximately 121 seconds, as recorded above. Required full-suite verification remains 1418 passed/3 skipped, with formatting/lint/type checks and live Qucit PAT verification passed.
+Installed CLI acceptance passed with exit zero and schema-2 checks_finished after approximately 121 seconds, as recorded above. Required full-suite verification remains 1418 passed/3 skipped, with formatting/lint/type checks and live verification using a restricted PAT passed.
 
 #### Surprises And Struggles
 

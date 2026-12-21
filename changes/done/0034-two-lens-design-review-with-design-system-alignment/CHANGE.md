@@ -18,7 +18,7 @@ contact_surfaces:
 
 ## Request
 
-Design review should cover two independent judgments from one command: design taste, and alignment with the repository's design system, wherever that design system lives (Figma or anything else its docs link to). platform-ui cannot yet replace its two parallel reviews (`<platform-ui>/prompts/design-review.md` and `<platform-ui>/prompts/design-system-review.md`) with `agent-flow agent design-review`: there is one reviewer, nothing enforces that the design system was inspected, and an unreachable Figma library never affects the status.
+Design review should cover two independent judgments from one command: design taste, and alignment with the repository's design system, wherever that design system lives (Figma or anything else its docs link to). dashboard-web cannot yet replace its two parallel reviews (`<dashboard-web>/prompts/design-review.md` and `<dashboard-web>/prompts/design-system-review.md`) with `agent-flow agent design-review`: there is one reviewer, nothing enforces that the design system was inspected, and an unreachable Figma library never affects the status.
 
 ## Desired Behavior
 
@@ -103,7 +103,7 @@ Existing configurations keep working: their `docs` become shared docs and only t
 
 Brief 0031 added design review with one reviewer, a canned rubric and configured docs as authorities; brief 0033 added component scopes and made the design review a standalone loop that stops at `satisfied`, at a finding needing a product decision, or at an `incomplete` report. Today `docs/design-review.md` says there is no project prompt override and that unreachable external design tools are reported as limitations, which never change status.
 
-platform-ui configures both of its review prompts as `docs`, so the single reviewer receives both instruction sets. That expresses coverage intent but loses independent judgment, does not show which design-system components were compared, and lets an unavailable Figma library leave the report `satisfied`. Its design-system prompt treats Figma as the light-mode visual language and dark mode as a semantic translation, maps palette tokens itself, checks component families and says to claim no alignment when Figma is unavailable; those rules fit the alignment docs bucket.
+dashboard-web configures both of its review prompts as `docs`, so the single reviewer receives both instruction sets. That expresses coverage intent but loses independent judgment, does not show which design-system components were compared, and lets an unavailable Figma library leave the report `satisfied`. Its design-system prompt treats Figma as the light-mode visual language and dark mode as a semantic translation, maps palette tokens itself, checks component families and says to claim no alignment when Figma is unavailable; those rules fit the alignment docs bucket.
 
 Structured reviews already validate reports, collect every violation and allow one repair run. Agent-flow does not prepare evidence other than the screenshot capture, and reviewers run read-only with their provider's own access.
 
@@ -149,7 +149,7 @@ Structured reviews already validate reports, collect every violation and allow o
 - Per-lens provider or model selection, or disabling the taste lens.
 - Project prompt overrides.
 - Running design review in the implementation workflow.
-- Changing platform-ui's configuration, docs or prompts.
+- Changing dashboard-web's configuration, docs or prompts.
 - Keeping a schema-1 report.
 
 ## Open Questions

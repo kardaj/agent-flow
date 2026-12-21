@@ -14,13 +14,21 @@ With no target, brief gate status checks the active Change Brief. Embedded activ
 
 With or without an explicit current target, both checks report `QUALITY_GATE_FRESH` after activation alone and `target_changed` after a body edit.
 
+## Managed implementation scope
+
+The implementation fingerprint includes the resolved comparison base per changed checkout. A new effective base or observed PR destination, including a terminal PR without a usable comparison commit, invalidates approval even if HEAD and the working tree remain unchanged.
+
+At activation each changed repository records its HEAD in execution-local `review-scope.json` beside the gates directory. Until the CLI learns a PR destination during publication, catch-up or watch, this commit anchors the candidate inventory, including direct trunk work. When several PRs match a reused branch, an open PR takes priority. If all are closed, the most recently updated one supplies the observed destination. A known open PR uses the merge base of HEAD and the locally available target tip, including release targets. Observed retargets replace that destination. Older provider updates cannot overwrite a more recent observation. On observed merge or closure keep the last resolved comparison point. When the first observation is terminal, retain the destination and disclose the missing pre-closure base. Use the activation fallback because the current target may already contain the change. PR baseline discovery uses local Git data and previously observed destinations without fetching or querying GitHub. Configured compliance checks may separately query repository visibility, and reviewers retain their usual provider access. Missing history is disclosed and reviewers must block if local evidence cannot establish material coverage.
+
+When a reliable base is available the inventory includes committed paths. It also lists staged and unstaged edits and nonignored untracked paths. Committed, staged and unstaged deletions remain listed in their respective sections so reviewers can inspect the removed content in local history. Renames expose both paths. In stealth checkouts, source paths under `changes/` remain reviewable because workflow state lives externally. Use the brief to investigate relevant earlier work and unchanged dependencies beyond this inventory. Each assignment checks the whole outcome afresh. Three ready assessments per changed member and any workspace coordination must agree on one snapshot. A blocked or incomplete result takes precedence over needs work. Provider failures cannot authorize a gate.
+
 ## Evidence for guarded completion
 
 Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.
 
 Managed implementation review starts a new attempt in `completion.json` beside the active gates directory. Embedded mode keeps it in `changes/current/` and guarded finish copies it to `changes/done/<brief-id>/`. In stealth and workspace modes the receipt stays in machine-local execution state. A failed, interrupted or superseded attempt cannot supply sign-off. The command records a ready independent verdict after checking the final inputs and any [required documentation pass](documentation-map.md#reviews) on the same snapshot. The owner still marks the implementation gate clean with that reviewer ID. Legacy gates remain readable and require a new independent review before guarded completion. The gate command also enforces [applicable review policies](storage-modes.md#opt-into-compliance) before recording sign-off.
 
-The receipt binds the target, active revision, execution, workspace, artifacts and substantive workbook evidence. For an active workspace brief, the coordinator supplies the workbook approval and delivery evidence, and the coordinated verdict records the independent documentation reviewer’s identity when that pass is required. The coordinator ID binds both the completion receipt and the implementation gate. Embedded activation can supply the start time and branch after the queued review. Even an optional workbook needs an implementation entry and independent approval for agent finish. The exact “Ready sign-off” acknowledgement is excluded only as the last substantive entry. See the [external review workflow](external-review.md#workflow) for feedback and triage.
+The receipt binds the target, active revision, execution, workspace, artifacts and substantive workbook evidence. For an active workspace brief, the coordinator supplies the workbook approval and delivery evidence, and the coordinated verdict retains the verification assignments and documentation evidence when that pass is required. The coordinator ID binds both the completion receipt and the implementation gate. Embedded activation can supply the start time and branch after the queued review. Even an optional workbook needs an implementation entry and independent approval for agent finish. The exact “Ready sign-off” acknowledgement is excluded only as the last substantive entry. See the [external review workflow](external-review.md#workflow) for feedback and triage.
 
 ## Representation
 
@@ -29,7 +37,7 @@ A missing `schema_version` identifies the legacy representation. Other version v
 ```json
 {
   "workspace_files": {
-    "pipeline_ctl/api.py": "<existing fingerprint>"
+    "example_service/api.py": "<existing fingerprint>"
   }
 }
 ```
@@ -40,7 +48,7 @@ New writes use version 2 and algorithm-labelled entries:
 {
   "schema_version": 2,
   "workspace_files": {
-    "pipeline_ctl/api.py": {"sha256": "<same existing fingerprint>"},
+    "example_service/api.py": {"sha256": "<same existing fingerprint>"},
     "vendor/submodule": {"sha256": "<existing gitlink fingerprint>"},
     "@execution": {"sha256": "<existing execution fingerprint>"},
     "@workflow": {"sha256": "<existing prompt fingerprint>"},
@@ -82,6 +90,6 @@ Registered stealth gates compare effective settings. A changed effective value r
 
 ## Scanner acceptance
 
-Fixture provenance, immutable configuration identity and content hash, scanner version, and expected baseline are maintained in `tests/fixtures/gate-records/provenance.json`. Execution results and sanitized before/after reports belong in the change workbook and its evidence artifacts.
+The [fixture metadata](../tests/fixtures/gate-records/provenance.json) records the scanner version, configuration checksum and expected baseline. The [fixture](../tests/fixtures/gate-records/fingerprints.json) uses anonymized paths and preserves the 20 original fingerprint values. Historical gate records retain their original digests after the scanner configuration was renamed to `betterleaks.toml`. The archived records document earlier reviews and do not certify the edited files.
 
 Run the real scanner acceptance test with `BETTERLEAKS_BIN=/absolute/path/to/betterleaks uv run --active pytest tests/test_gate_scanner.py`; the binary must report exactly 1.8.1. Without that explicit prerequisite the test skips with a reason; a fake scanner cannot satisfy this proof. The test reproduces 18 `generic-api-key` and two `new-relic-user-api-id` findings on legacy evidence, checks zero on converted evidence, and verifies both rules still detect the same non-secret fingerprint values placed in credential contexts elsewhere in gate JSON and ordinary code/config files. It enables no provider validation, exclusions, inline ignores or rule weakening. Scanner installation is not a runtime prerequisite for agent-flow.

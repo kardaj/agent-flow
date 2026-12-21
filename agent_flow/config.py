@@ -1016,6 +1016,7 @@ def config_help() -> dict[str, Any]:
     return {
         "purpose": "Use durable agent-flow.config changes for workflow policy, reviews, prompt inputs, and project knowledge. Prompts are rendered on demand by agent-flow agent prompt <mode>.",
         "codex_review_policy": {
+            "managed_implementation": "AGENT_FLOW_CODEX_IMPLEMENTATION_REVIEW selects correctness, architecture, verification including documentation, and workspace coordination. Standalone review policies are independent.",
             "ownership": "Package-owned defaults apply immediately; legacy project model/effort values are ignored and removed on sync in embedded and stealth storage. Init writes none.",
             "alignment": {
                 "coordinator": f"{ALIGNMENT_REVIEW.model}:{ALIGNMENT_REVIEW.effort}",

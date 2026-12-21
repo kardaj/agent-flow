@@ -393,7 +393,7 @@ Reproduced missing checklist-only entries. Accepted contributor standing guidanc
 
 #### Changes
 
-agent_flow/documentation.py selects unmapped jobs within scope. tests/test_reviews.py verifies the Tartu checklist, sibling exclusion and clean standalone gate rejection. Added contributor_workflow to AGENTS.md in agent-flow.config and clarified standalone review in docs/documentation-map.md.
+agent_flow/documentation.py selects unmapped jobs within scope. tests/test_reviews.py verifies the Northport checklist, sibling exclusion and clean standalone gate rejection. Added contributor_workflow to AGENTS.md in agent-flow.config and clarified standalone review in docs/documentation-map.md.
 
 #### Verification
 

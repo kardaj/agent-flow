@@ -43,6 +43,8 @@ Specify the selected paths, roles, scopes and configuration values independently
 
 An editorial rewrite should leave deterministic tests green. Reviewers assess whether the advice is sound. A test can prove that a reviewer received guidance, but cannot establish whether a model will follow it.
 
+Managed implementation review scenarios should capture each independent provider prompt and selection. Check cumulative scope against real local histories and use controlled overlap and failures to verify consolidation, gate invalidation and recovery.
+
 ## Review Checklist
 
 Apply each item to every new or edited test scenario.

@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider, WorkflowWorkspace
-from prompt_checks import assert_delivery_guidance, assert_review_role
+from prompt_checks import assert_delivery_guidance, assert_design_guidance, assert_review_role
 
 
 @pytest.fixture
-def pair(tmp_path):
+def pair(tmp_path, request):
     w = WorkflowWorkspace(tmp_path)
-    w.run("init", "--no-agent")
+    w.run("init", "--mode", getattr(request, "param", "embedded"), "--no-agent")
     w.target = Path(w.run("new", "test-review").stdout.strip())
     provider = StructuredReviewProvider(tmp_path / "reviews")
     w.env["PATH"] = str(provider.directory) + os.pathsep + w.env["PATH"]
@@ -26,6 +26,25 @@ def pair(tmp_path):
     w.review = ("agent", "review", "brief", "--target", str(w.target), "-o", str(w.log))
     w.gate = ("agent", "gate", "mark-clean", "--target", str(w.target), "--review-agent-id")
     return w
+
+
+def propose_reservation_flag(target):
+    target.write_text(target.read_text() + "\nPrevent duplicate reservations. Consider a status flag.\n")
+
+
+@pytest.mark.parametrize("pair", ["embedded", "stealth"], indirect=True)
+def test_design_guidance_follows_managed_brief(pair):
+    w = pair
+    propose_reservation_flag(w.target)
+    assert_design_guidance(w.run("agent", "prompt", "clarify").stdout, "clarify")
+    assert_design_guidance(w.run("agent", "clarify", "0001").stdout, "clarify")
+    approval(w)
+    assert_design_guidance((w.provider.directory / "prompt-general").read_text())
+    assert_design_guidance((w.provider.directory / "prompt-feasibility").read_text(), "feasibility")
+    ordinary = w.source / "ordinary.md"
+    ordinary.write_text(w.target.read_text())
+    w.run("agent", "review", "brief", "--target", str(ordinary))
+    assert_design_guidance((w.provider.directory / "prompt-feasibility").read_text())
 
 
 def approval(w):
@@ -188,7 +207,12 @@ def test_changed_inputs_block_approval_and_recording(pair):
 
 
 @pytest.mark.parametrize(
-    ("asset", "role"), [("review-brief.md.j2", "General"), ("review-feasibility.md.j2", "Feasibility")]
+    ("asset", "role"),
+    [
+        ("design-principles.md.j2", "Feasibility"),
+        ("review-brief.md.j2", "General"),
+        ("review-feasibility.md.j2", "Feasibility"),
+    ],
 )
 def test_missing_prompt_revokes_old_pair_before_launch(pair, asset, role):
     w = pair
