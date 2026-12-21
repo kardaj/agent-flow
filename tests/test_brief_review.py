@@ -13,9 +13,9 @@ from prompt_checks import assert_delivery_guidance, assert_design_guidance, asse
 
 
 @pytest.fixture
-def pair(tmp_path):
+def pair(tmp_path, request):
     w = WorkflowWorkspace(tmp_path)
-    w.run("init", "--no-agent")
+    w.run("init", "--mode", getattr(request, "param", "embedded"), "--no-agent")
     w.target = Path(w.run("new", "test-review").stdout.strip())
     provider = StructuredReviewProvider(tmp_path / "reviews")
     w.env["PATH"] = str(provider.directory) + os.pathsep + w.env["PATH"]
@@ -28,9 +28,15 @@ def pair(tmp_path):
     return w
 
 
+def propose_reservation_flag(target):
+    target.write_text(target.read_text() + "\nPrevent duplicate reservations. Consider a status flag.\n")
+
+
+@pytest.mark.parametrize("pair", ["embedded", "stealth"], indirect=True)
 def test_design_guidance_follows_managed_brief(pair):
     w = pair
-    w.target.write_text(w.target.read_text() + "\nPrevent duplicate reservations. Consider a status flag.\n")
+    propose_reservation_flag(w.target)
+    assert_design_guidance(w.run("agent", "prompt", "clarify").stdout, "clarify")
     assert_design_guidance(w.run("agent", "clarify", "0001").stdout, "clarify")
     approval(w)
     assert_design_guidance((w.provider.directory / "prompt-general").read_text())

@@ -880,6 +880,7 @@ def test_provider_confirmation_is_bound_to_the_reviewed_delivery(managed, pr):
     assert (w.json("agent", "finish", "0001") if pr else timed_finish(w, "0001"))["closed"]
 
 
+@pytest.mark.parametrize("managed", ["embedded", "stealth"], indirect=True)
 def test_explicit_ad_hoc_review_excludes_managed_design_guidance(managed):
     w = managed
     target = w.source / "request.md"
@@ -962,6 +963,7 @@ def test_judgement_scope_and_history(managed):
     assert "Mode: ad hoc implementation" in ad_hoc
     assert "# Engineering Principles" not in ad_hoc
     assert_design_guidance(owner, "implement")
+    assert_design_guidance(w.run("agent", "prompt", "implement").stdout, "implement")
     assert_design_guidance(child, "judgement")
     assert_design_guidance(ad_hoc)
     for args in ((), ("Prevent duplicate reservations with a flag",)):
@@ -1057,6 +1059,7 @@ def test_parallel_roles(managed, custom):
         args = (w.provider.directory / f"args-{role}").read_text()
         assert "gpt-6-luna" in args and ("fast" if custom else "xhigh") in args
         prompt = (w.provider.directory / f"prompt-{role}").read_text()
+        assert_design_guidance(prompt, None if role == "Verification" else role)
         assert "source.txt" in prompt and "CLI tests" in prompt
         inventory = json.loads(prompt.split("Local inventory: ")[1].splitlines()[0])
         expected = (
