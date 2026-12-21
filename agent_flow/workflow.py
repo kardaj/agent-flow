@@ -375,6 +375,7 @@ def render_prompt(
             "prompts/behaviors.md.j2",
             {
                 "agent_cli": agent_command(config.paths),
+                "paths": config.paths,
                 "record_directory": record_directory(config.paths),
                 "managed_author": managed_author,
                 "investigator": SOL,

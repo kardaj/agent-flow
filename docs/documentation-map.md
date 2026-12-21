@@ -2,6 +2,14 @@
 
 Run `agent-flow agent docs map` in a configured repository to inspect its inventory. Use `agent-flow agent docs map --changed src/routing/test_routes.py` to see candidates and why each applies. Reviewers use the objective, changed behavior and local evidence to narrow these candidates to relevant passages. Several migrations can constrain one change.
 
+## Retiring documents
+
+Choose the destination by the task readers perform there. For example, a database migration standard explains how to order schema changes and application startup across features. A particular release's cutover gate belongs in its active plan. A lasting limitation on recovering data belongs with the affected feature or recovery procedure. Preserve recurring approvals where operators perform the work. Leave completed rollout details and past test results in Git.
+
+The behavior and plan workflows inspect registered sources before retiring them. Move lasting guidance to a maintained section, verify the replacement and repair incoming links. Delete obsolete pages and their exact registrations together. Keep a redirect only for a documented dependency on the old path. Preserve review jobs, globs, exclusions and unrelated settings.
+
+For embedded projects, update the affected entries in `agent-flow.config`. For layered stealth projects, preview and apply removals in the branch overlay, then [promote the changes](storage-modes.md) after merge. If the registration cannot be retired safely, keep the page and report the blocker. Verify the effective map with `agent-flow agent docs map` and check references with `agent-flow agent validate docs`.
+
 ## Configuration
 
 In `agent-flow.config`, quote paths and globs relative to the source checkout root. The table supplies the scope.

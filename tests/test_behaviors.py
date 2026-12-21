@@ -174,6 +174,8 @@ def test_behavior_author_and_independent_review_loop(setup_review, mode: str) ->
     assert "model `gpt-6.2-sol`, reasoning effort `high`" in result.stdout
     assert "use the [behavior index](docs/behaviors.md) to read the relevant rules" in result.stdout
     assert "update the affected rules in the same change" in result.stdout
+    assert "Remove only registrations for pages you retire" in result.stdout
+    assert ("configure --scope branch --remove" in result.stdout) == (mode == "stealth")
     assert "[Maintaining this reference](docs/behaviors.md#maintaining-this-reference)" in result.stdout
     assert " validate docs`" in result.stdout
     assert world.json(*REVIEW, "--status")["state"] == "unreviewed"
@@ -844,6 +846,9 @@ def test_independent_checks_repair_before_readers(setup_review) -> None:
     assert provider.lens_launches("behavior") == 1
     assert ISSUE["counterexample"] in (provider.directory / "prompt-author").read_text()
     assert legacy["source"] in (provider.directory / "prompt-migration").read_text()
+    purpose = render_template("partials/document-purpose.md.j2", {}).strip()
+    for lens in ("archive", "author", "migration"):
+        assert purpose in (provider.directory / f"prompt-{lens}").read_text()
     assert "read-only" in (provider.directory / "args-factsfirst").read_text()
     assert "jobs.py:restart" in (provider.directory / "prompt-factsfirst").read_text()
     assert ISSUE["counterexample"] not in (provider.directory / "prompt-domain").read_text()
@@ -894,6 +899,10 @@ def test_improving_audits_continue_up_to_five_repairs(setup_review, count) -> No
         assert provider.lens_launches("author") == 6
         world.run("behaviors", "--resume")
     assert provider.lens_launches("recheckmigration") == count
+    assert (
+        render_template("partials/document-purpose.md.j2", {}).strip()
+        in (provider.directory / "prompt-recheckmigration").read_text()
+    )
     assert provider.lens_launches("domain") == 1
 
 
