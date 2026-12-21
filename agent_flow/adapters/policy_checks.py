@@ -33,6 +33,13 @@ def visibility(identity: str) -> str:
     raise RuntimeError("Cannot establish repository visibility for compliance")
 
 
+class ProviderFailure(RuntimeError):
+    """Expose only the process status, never provider stderr or prompt text."""
+
+    def __init__(self, status: int):
+        super().__init__(f"Provider terminated by signal {-status}" if status < 0 else f"Provider exit status {status}")
+
+
 def run_provider(command: list[str], root: Path, prompt: str, cancellation: ReviewCancellation) -> bytes:
     with subprocess.Popen(
         command,
@@ -50,7 +57,7 @@ def run_provider(command: list[str], root: Path, prompt: str, cancellation: Revi
                 process.wait()
                 raise
             if process.returncode:
-                raise RuntimeError("Provider failed or cancelled")
+                raise ProviderFailure(process.returncode)
             return err
 
 

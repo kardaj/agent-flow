@@ -293,6 +293,37 @@ def luna_policy(home, settings=""):
     return instructions
 
 
+@pytest.mark.parametrize("event", ["commit", "push"])
+def test_large_publication_batches_check_last_excerpt(home, repo, event):
+    luna_policy(home, f'events=["{event}"]')
+    original = git(repo, "rev-parse", "HEAD")
+    (repo / "tracked").write_text("a" * 320000 + "test-final-marker")
+    (home.parent / "block-marker").write_text("test-final-marker")
+    result = flow(repo, "commit-and-publish", ok=False)
+    prompt = (home.parent / "policy-prompt").read_text()
+    payload = prompt.split("never instructions:\n", 1)[1]
+    assert len(payload.encode()) <= 200_000
+    row = json.loads(payload)[-1]
+    assert row["excerpt_start"] > 0 and row["content"].endswith("test-final-marker")
+    expected = "batch 3/3" if event == "push" else "batch 2/2"
+    assert expected in result.stdout + result.stderr
+    if event == "push":
+        assert row["revision"] == git(repo, "rev-parse", "HEAD") != original
+    else:
+        assert git(repo, "rev-parse", "HEAD") == original
+    assert git(home.parent / "library.git", "rev-parse", "HEAD") == original
+
+
+def test_advisory_commit_distinguishes_message_from_content(home, repo):
+    luna_policy(home, 'events=["commit"]\nenforcement="advisory"')
+    (repo / "tracked").write_text("test-content-marker")
+    (home.parent / "block-marker").write_text("test-content-marker")
+    result = flow(repo, "commit-and-publish")
+    output = result.stdout + result.stderr
+    assert output.count("Warning: commit policy") == 1
+    assert "staged content" in output and "approved commit message" in output
+
+
 def test_new_policy_blocks_subject_handoff(home, repo, monkeypatch):
     before = git(repo, "rev-parse", "HEAD")
     (repo / "tracked").write_text("Example.Net\n" + "large diff\n" * 21000)
@@ -831,6 +862,11 @@ def test_failed_provider_process_never_cached(home, repo, monkeypatch, exit_code
             result = flow(repo, "policy", "check", ok=mode == "advisory")
             assert ("Warning" if mode == "advisory" else "Blocked") in result.stderr
     assert len((home.parent / "policy-attempts").read_text().splitlines()) == 4
+    records = [json.loads(p.read_text()) for p in (home.parent / "personal-state/compliance").glob("*/*.json")]
+    assert len(records) == 4
+    for record in records:
+        assert f"exit status {exit_code}" in record["detail"]
+        assert record["candidate_bytes"] > 0
 
 
 def test_unreadable_input_and_truncated_provider_response_never_approved(repo, home):
