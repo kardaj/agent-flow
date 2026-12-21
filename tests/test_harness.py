@@ -156,7 +156,6 @@ def test_exported_skills_enter_their_workflow_through_the_agent_group(tmp_path):
         assert decision(policy, ["agent-flow", "agent", mode]) == "allow"
         workflow = run_cli(tmp_path, "agent", "prompt", mode).stdout
         assert all(line not in skill.body for line in workflow.splitlines() if len(line) > 40)
-        assert run_cli(tmp_path, "agent", mode, "--ad-hoc" if mode == "clarify" else "Fix it").stdout.startswith(
-            workflow.rstrip()
-        )
+        args = () if mode == "clarify" else ("Fix it",)
+        assert run_cli(tmp_path, "agent", mode, *args).stdout.startswith(workflow.rstrip())
     assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == initialized

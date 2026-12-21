@@ -4,9 +4,9 @@ sequence: 54
 slug: design-for-simplicity-and-invariants
 status: todo
 created_at: 2026-12-21T18:20:37+01:00
-started_at:
+started_at: 2026-12-21T18:38:40+01:00
 finished_at:
-branch:
+branch: multi-facetted-review
 project_flavor: python-lib
 contact_surfaces:
   - public_api

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fakes import StructuredReviewProvider
+from prompt_checks import assert_design_guidance
 from support_workspaces import (
     WORKSPACE_READY,
     commit_file,
@@ -1001,6 +1002,7 @@ def test_activation_and_pr_inventory(feature, monkeypatch):
         assert before == (events.read_bytes() if events.exists() else b"")
         for role in ("Correctness", "Architecture", "Verification"):
             prompt = (provider.directory / f"prompt-{role}").read_text()
+            assert_design_guidance(prompt, None if role == "Verification" else role)
             row = json.loads(prompt.split("Local inventory: ")[-1].splitlines()[0])
             duties = {
                 "Correctness": ("observable outcomes", "negative paths", "cancellation"),

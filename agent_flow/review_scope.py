@@ -13,6 +13,7 @@ from agent_flow.adapters.github import PullRequest
 from agent_flow.gate_records import gate_record_lock
 from agent_flow.models import CURRENT_DIR, ProjectConfig, ProjectPaths
 from agent_flow.storage import check_write_paths, read_json, write_json
+from agent_flow.templates import render_template
 
 Row = dict[str, Any]
 
@@ -205,10 +206,20 @@ def assignment(member: str, role: str) -> str:
     return member if role == "Correctness" else f"{member} {role}"
 
 
+DESIGN_CHECKS = {
+    "Architecture": "Trace sources of truth and recovery costs across owners. For redundant state or other simplification findings, show a concrete consequence and a credible simpler approach that preserves approved behavior. Keep preference alone advisory.",
+    "Correctness": "Test the invariant against relevant repeated, concurrent, interrupted or reordered operations and observable partial results. Identify a plausible failing sequence and the regression test that would catch it.",
+}
+
+
 def guidance(role: str, scope: Row) -> str:
+    duties = ROLES[role]
+    if role in DESIGN_CHECKS:
+        principles = render_template("partials/design-principles.md.j2", {})
+        duties += f"\n\n{principles}\n\n{DESIGN_CHECKS[role]}"
     return f"""
 Managed review role: {role}
-{ROLES[role]}
+{duties}
 Independently assess the whole active brief against the current repository. The cumulative inventory is a discovery aid. Follow unchanged consumers and dependencies, relevant pre-activation code and requirements without edits. Distinguish unrelated branch work. Recheck earlier findings and dispositions in the workbook without narrowing review to the latest fix. Consult local history for incremental changes. Explain limitations and block if material coverage remains uncertain.
 Local inventory: {json.dumps(scope, sort_keys=True)}
 """

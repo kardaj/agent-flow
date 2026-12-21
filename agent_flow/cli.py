@@ -842,7 +842,7 @@ def _clarify_target(config, brief_or_request: str | None, ad_hoc: bool) -> tuple
     """Resolve a clarification target, creating a durable brief for a new request."""
 
     if ad_hoc:
-        return None, brief_or_request
+        return None, brief_or_request or ""
     if not brief_or_request:
         return None, None
     try:

@@ -16,6 +16,7 @@ from fakes import (
     complete_workbook_entry,
     watch_with_clock,
 )
+from prompt_checks import assert_design_guidance
 
 from agent_flow.cli import CliAdapters, cli
 from agent_flow.templates import render_template
@@ -879,6 +880,18 @@ def test_provider_confirmation_is_bound_to_the_reviewed_delivery(managed, pr):
     assert (w.json("agent", "finish", "0001") if pr else timed_finish(w, "0001"))["closed"]
 
 
+def test_explicit_ad_hoc_review_excludes_managed_design_guidance(managed):
+    w = managed
+    target = w.source / "request.md"
+    target.write_text("Check a separate request.")
+    w.env["PATH"] = str(w.provider.directory) + os.pathsep + w.env["PATH"]
+    w.provider.complete("No findings.\nready")
+    w.run("agent", "review", "implementation", "--target", str(target))
+    prompt = w.provider.prompt.read_text()
+    assert f"Target: {target.name}" in prompt and "Managed review role:" not in prompt
+    assert_design_guidance(prompt)
+
+
 def test_ad_hoc_target_and_open_questions_do_not_authorize_closure(managed):
     w = managed
     evidence(w)
@@ -948,6 +961,11 @@ def test_judgement_scope_and_history(managed):
     ad_hoc = w.run("agent", "implement", "Explain the API").stdout
     assert "Mode: ad hoc implementation" in ad_hoc
     assert "# Engineering Principles" not in ad_hoc
+    assert_design_guidance(owner, "implement")
+    assert_design_guidance(child, "judgement")
+    assert_design_guidance(ad_hoc)
+    for args in ((), ("Prevent duplicate reservations with a flag",)):
+        assert_design_guidance(w.run("agent", "clarify", "--ad-hoc", *args).stdout)
     assert w.book.read_bytes() == original
 
     def record(body, ok=True):

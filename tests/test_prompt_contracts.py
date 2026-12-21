@@ -10,6 +10,7 @@ from agent_flow.workflow import render_prompt
 
 RECIPIENTS = {
     "clarify": [
+        "design-principles",
         "testable-boundaries",
         "material-ambiguity",
         "brief-deployments",
@@ -28,7 +29,7 @@ RECIPIENTS = {
     "review": ["testable-boundaries", "review-scope", "completion-review", "review-output"],
     "alignment-review": ["alignment-children"],
     "review-docs": [],
-    "judgement": ["judgement-role", "engineering-principles"],
+    "judgement": ["design-principles", "judgement-role", "engineering-principles"],
 }
 
 
@@ -61,7 +62,7 @@ def test_practice_review_selects_one_standard_and_its_nested_guidance(tmp_path, 
         assert marked.count(f"<<{path}>>") == int(path == selected)
     core = "standards/partials/architecture-core.md.j2"
     overlays = {f: f"standards/partials/{f}-architecture-overlay.md.j2" for f in FLAVORS}
-    probe = PromptProbe(core, *overlays.values())
+    probe = PromptProbe(core, *overlays.values(), "partials/design-principles.md.j2")
     nested = render_prompt(config, mode, render=probe)
     if kind == "architecture":
         probe.assert_blocks(nested, core, overlays[flavor])

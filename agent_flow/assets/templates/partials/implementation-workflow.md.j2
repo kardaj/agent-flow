@@ -4,6 +4,12 @@
 
 {% include "partials/testable-boundaries.md.j2" %}
 
+{% if managed_delivery %}
+{% include "partials/design-principles.md.j2" +%}
+
+During implementation and when fixing findings, reconsider the underlying representation before adding another state, flag, retry or compensating action.
+
+{% endif %}
 When changing an integration, inspect existing controls and extend them as part of the change. Exercise the real path from external input to observable outcome, including relevant writes and recovery. If a defect reveals a new external condition, model it first, reproduce the defect with a failing regression test, then fix production code. Record which scenarios run locally and what any live check established.
 
 1. Read the objective, relevant code, tests, and canonical docs before editing. Check discrepancies against adopted rules, supported guarantees and the objective. Distinguish an inaccurate description from an implementation defect or an intentional contract change.

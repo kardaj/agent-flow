@@ -405,6 +405,7 @@ def render_prompt(
     _raise_for_config_validation(validate_test_review(config))
     context = _prompt_context(config, mode=mode)
     context["verification"] = verification
+    context["ad_hoc"] = ad_hoc
     context["managed_delivery"] = not ad_hoc and (config.paths.current / "CHANGE.md").is_file()
     scope, member = configure_selection or ("local", None)
     context.update(

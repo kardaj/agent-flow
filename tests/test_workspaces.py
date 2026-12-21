@@ -20,7 +20,7 @@ from fakes import (
     MovingTrunk,
     StructuredReviewProvider,
 )
-from prompt_checks import PromptProbe, assert_delivery_guidance, configuration_sources, objects
+from prompt_checks import PromptProbe, assert_delivery_guidance, assert_design_guidance, configuration_sources, objects
 from support_workspaces import (
     COORDINATED,
     WORKSPACE_READY,
@@ -3056,6 +3056,7 @@ def test_explicit_target_and_consolidated_conflict_override_active_work(
     for role in ("member-api", "member-library", "coordinator"):
         prompt = (provider.directory / f"prompt-{role}").read_text()
         assert str(target) in prompt and str(active) not in prompt
+        assert_design_guidance(prompt)
     coordinator = (provider.directory / "prompt-coordinator").read_text()
     assert coordinator.count(conflict) == 2
     assert result.stdout.count(conflict) == 1 and "Advisory" in result.stdout
@@ -3971,7 +3972,10 @@ def test_managed_workspace_independent_checklists(workspace_root, monkeypatch):
     brief = draft_workspace_brief(root)
     add_member_contracts(brief)
     mark_ready(root, "brief-review", brief)
-    flow(root, "agent", "implement", "0001")
+    owner = flow(root, "agent", "implement", "0001").stdout
+    assert_design_guidance(owner, "implement")
+    assert_design_guidance(flow(root, "agent", "prompt", "judgement").stdout, "judgement")
+    assert_design_guidance(flow(root, "agent", "implement", "Explain the API").stdout)
     member_with_scoped_checklists(root / "library")
     target = json.loads(flow(root, "agent", "current").stdout)["brief_path"]
     provider = StructuredReviewProvider(workspace_root.parent / "checklists")
@@ -4000,7 +4004,12 @@ def test_managed_workspace_independent_checklists(workspace_root, monkeypatch):
     assert provider.peak_concurrency() <= 2
     for name in ("member-library", "member-api"):
         for suffix in ("", "-Architecture", "-Verification"):
+            prompt = (provider.directory / f"prompt-{name}{suffix}").read_text()
+            assert_design_guidance(
+                prompt, {"": "Correctness", "-Architecture": "Architecture", "-Verification": None}[suffix]
+            )
             assert "fast" in (provider.directory / f"args-{name}{suffix}").read_text()
+    assert_design_guidance((provider.directory / "prompt-coordinator").read_text())
     assert "fast" in (provider.directory / "args-coordinator").read_text()
 
 
