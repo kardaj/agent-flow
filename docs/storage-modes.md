@@ -154,10 +154,10 @@ Set personal provider environment defaults in `~/.config/agent-flow/settings.tom
 
 ```toml
 [adapters.codex.env]
-CODEX_HOME = "/Users/hassene/.dotfiles/harness/output/codex/kardaj"
+CODEX_HOME = "/Users/example/.dotfiles/harness/output/codex/personal"
 
 [adapters.claude.env]
-CLAUDE_CONFIG_DIR = "/Users/hassene/.dotfiles/harness/output/claude/kardaj"
+CLAUDE_CONFIG_DIR = "/Users/example/.dotfiles/harness/output/claude/personal"
 ```
 
 These optional tables apply in both embedded and stealth mode to implementation, clarification, configuration, and all review launches. A `work_home` setting is optional. Each provider receives only its own defaults. Already-exported environment variables take precedence, including explicitly empty values. Values must be strings and are passed literally: use absolute home paths, as shell variables and `~` are not expanded. Invalid settings fail before a provider starts. Agent-flow does not change the parent environment or include these values in launch plans. Shell aliases are not evaluated by subprocess launches; configuring the home here avoids relying on an alias to set it. Keep these machine-specific settings out of repository `agent-flow.config`.

@@ -15,7 +15,7 @@ A GitHub PR URL selects publication by default. Add `--dry-run` to save a previe
 To inspect feedback before posting it, run:
 
 ```sh
-agent-flow diff-review https://github.com/qucit/datastore/pull/68 --dry-run
+agent-flow diff-review https://github.com/example/library/pull/42 --dry-run
 ```
 
 Open the printed preview path to see inline findings, thread resolutions, and replies. Preview uses read access and requires no signing key. Keep the output directory's contents together, including the saved review bundles.

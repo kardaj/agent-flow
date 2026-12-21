@@ -3388,7 +3388,7 @@ Parking-api verify rejected whole crontab job and script entries because one fie
 
 <!-- agent-flow:structured-entry -->
 
-Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real PipelineCTL fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
+Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real Job Service fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
 
 #### What Changed
 
@@ -5321,7 +5321,7 @@ exec
 
 <!-- agent-flow:structured-entry -->
 
-Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real PipelineCTL fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
+Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real Job Service fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
 
 #### What Changed
 
@@ -7284,7 +7284,7 @@ Parking-api verify rejected whole crontab job and script entries because one fie
 
 <!-- agent-flow:structured-entry -->
 
-Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real PipelineCTL fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
+Fixed indexed gitlink identity and recursive checkout fingerprinting while preserving ordinary files and root exclusions. Explicit absent and empty states retain indexed identity. Git inspection failures, malformed paths and responses, unmerged gitlinks, symlink gitlink paths and ancestors, and nonempty uninitialized directories fail closed and preserve existing records. All eight reported scenarios are directly covered in tests/test_gate_submodules.py; detailed scenario mapping is in artifacts/submodule-fix-objective.md. A pre-fix CLI regression failed with the reported directory error. Verification: 90 focused tests passed; full suite 540 passed and 1 skipped; final fixture-cleanup run 52 passed; lint, formatting and mypy passed. Real Job Service fingerprints include .devcontainer/base and remain stable without changing the checkout. Generated CLI and installed global tool were refreshed.
 
 #### What Changed
 
@@ -7694,9 +7694,9 @@ exec
  4 files changed, 5 insertions(+), 638 deletions(-)
  delete mode 100644 uv.lock
 commit 360c431bde02eba5198fd3e6956619ff5265ae58
-Author:     Hassène Ben Salem <bensalemhsn@gmail.com>
+Author:     Example Reviewer <reviewer@example.invalid>
 AuthorDate: Tue Oct 13 10:56:49 2026 +0200
-Commit:     Hassène Ben Salem <bensalemhsn@gmail.com>
+Commit:     Example Reviewer <reviewer@example.invalid>
 CommitDate: Tue Oct 13 10:56:49 2026 +0200
 
     Refresh uv dependencies during resolution
@@ -9332,7 +9332,7 @@ changes/current/artifacts/unlocked-dependencies-review-2.log:7691: uv.lock      
 changes/current/artifacts/unlocked-dependencies-review-2.log-7692- 4 files changed, 5 insertions(+), 638 deletions(-)
 changes/current/artifacts/unlocked-dependencies-review-2.log:7693: delete mode 100644 uv.lock
 changes/current/artifacts/unlocked-dependencies-review-2.log-7694-commit 360c431bde02eba5198fd3e6956619ff5265ae58
-changes/current/artifacts/unlocked-dependencies-review-2.log-7695-Author:     Hassène Ben Salem <bensalemhsn@gmail.com>
+changes/current/artifacts/unlocked-dependencies-review-2.log-7695-Author:     Example Reviewer <reviewer@example.invalid>
 --
 changes/current/artifacts/unlocked-dependencies-review-2.log-7708- build/
 changes/current/artifacts/unlocked-dependencies-review-2.log-7709- *.egg-info/
@@ -10183,7 +10183,7 @@ changes/current/artifacts/unlocked-dependencies-review-2.console.log:7693: uv.lo
 changes/current/artifacts/unlocked-dependencies-review-2.console.log-7694- 4 files changed, 5 insertions(+), 638 deletions(-)
 changes/current/artifacts/unlocked-dependencies-review-2.console.log:7695: delete mode 100644 uv.lock
 changes/current/artifacts/unlocked-dependencies-review-2.console.log-7696-commit 360c431bde02eba5198fd3e6956619ff5265ae58
-changes/current/artifacts/unlocked-dependencies-review-2.console.log-7697-Author:     Hassène Ben Salem <bensalemhsn@gmail.com>
+changes/current/artifacts/unlocked-dependencies-review-2.console.log-7697-Author:     Example Reviewer <reviewer@example.invalid>
 --
 changes/current/artifacts/unlocked-dependencies-review-2.console.log-7710- build/
 changes/current/artifacts/unlocked-dependencies-review-2.console.log-7711- *.egg-info/

@@ -3072,7 +3072,7 @@ Success: no issues found in 23 source files
 
  succeeded in 0ms:
 {
-  "checkout": "/Users/hassene/Projects/qucit/pipeline-ctl",
+  "checkout": "/Users/example/Projects/sample/job-service",
   "submodule_included": ".devcontainer/base",
   "repeat_stable": true,
   "fingerprinted_paths": 322
@@ -3549,7 +3549,7 @@ INITIALIZED DIRECTORY: mark-clean exit=1; status=workspace_unfingerprintable; pr
 EMPTY UNINITIALIZED DIRECTORY: mark-clean also fails; previous record preserved
 BROKEN GITLINK SYMLINK: upstream allows a new clean record (does not fail closed)
 GIT FAILURE: mark-clean fails; status requires review; previous record preserved
-LOCAL PATCHED BUNDLE: running the eight supplied CLI scenarios; PipelineCTL base replaced with unittest.TestCase
+LOCAL PATCHED BUNDLE: running the eight supplied CLI scenarios; Job Service base replaced with unittest.TestCase
 test_gate_should_detect_changed_nested_submodule_with_spaces (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_nested_submodule_with_spaces) ... ok
 test_gate_should_detect_changed_parent_gitlink_when_uninitialized (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_parent_gitlink_when_uninitialized) ... ok
 test_gate_should_detect_changed_submodule_head_with_identical_files (disposable_submodule_regressions.WorkflowSubmoduleGateTestCase.test_gate_should_detect_changed_submodule_head_with_identical_files) ... ok
