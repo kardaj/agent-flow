@@ -569,6 +569,70 @@ flavor="python-lib"
         assert local["rules"] == ["routing/guide.md"]
 
 
+def test_review_inventory_file_and_codex_limit(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from agent_flow.adapters.agent_cli import AgentCliInvocation, ReviewView
+    from agent_flow.documentation import review_evidence
+
+    checkout = tmp_path / "source"
+    frozen = tmp_path / "frozen-checkout"
+    job = AgentCliInvocation(
+        "codex",
+        "codex",
+        [],
+        "é" * 1_048_576,
+        "documentation-review",
+        cwd=checkout,
+        inventory_dir=tmp_path,
+        review_view=ReviewView(frozen, ((checkout, frozen),)),
+    )
+    job.check_prompt_size()
+    redirected = replace(job, prompt=job.prompt[: -len(str(checkout))] + str(checkout))
+    with pytest.raises(ValueError, match="documentation-review prompt exceeds Codex input limit"):
+        redirected.check_prompt_size()
+    evidence = {"changes": [f"file-{i}.py" for i in range(12000)], "entries": [{"path": "guide.md"}]}
+    text = review_evidence(job, checkout / "CHANGE.md", evidence)
+    (path,) = tmp_path.glob("documentation-*.json")
+    assert str(path) in text and "incomplete inspection" in text
+    assert json.loads(path.read_text()) == {"target": str(frozen / "CHANGE.md"), "map": evidence}
+
+
+def test_large_repository_documentation_review(tmp_path: Path, isolated_git_config) -> None:
+    from fakes import StructuredReviewProvider
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    provider = StructuredReviewProvider(tmp_path / "tools")
+    provider.complete({"readiness": "ready", "report": "Reviewed"})
+    provider.complete_documentation()
+    configure_documentation_provider(root, provider.directory, '"docs/*.md"={role="guide",label="behavior"}')
+    (root / "docs").mkdir()
+    for i in range(60):
+        (root / f"docs/guide-{i}.md").write_text("# Contract")
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "base"],
+        cwd=root,
+        check=True,
+    )
+    paths = [f"service_implementation_module_{i}.py" for i in range(232)]
+    for path in paths:
+        (root / path).write_text("value = 1")
+    (root / "README.md").write_text("# Changed")
+    result = invoke(root, "agent", "review", "implementation", "--target", str(make_target(root)))
+    assert result.returncode == 0, result.stderr
+    prompt = (provider.directory / "documentation-prompt").read_text()
+    assert len(prompt) < 1_048_576
+    data = next(json.loads(line)["map"] for line in prompt.splitlines() if line.startswith('{"target":'))
+    guides = [row for row in data["entries"] if row["path"].startswith("docs/")]
+    assert len(guides) == 60
+    assert all(len(row["selection_reasons"]) == 1 for row in guides)
+    assert set(paths) <= set(data["changes"])
+    assert prompt.count(paths[-1]) == 1
+
+
 def test_shared_change_selects_documented_migrations_without_leaking_component_labels(
     review_project: Path, isolated_git_config
 ) -> None:

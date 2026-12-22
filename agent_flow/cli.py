@@ -1900,6 +1900,7 @@ def _structured_review(
     prefix: str | None = None,
 ) -> StructuredReviewResult:
     reviewer = adapter or _adapters().structured_review
+    invocation.check_prompt_size()
     result = reviewer.review(invocation, schema, verbose=verbose, append=append, prefix=prefix)
     if result.error:
         raise ReviewRunError(result.error, result.returncode or 1)
@@ -2333,12 +2334,6 @@ def _implementation_pass(
         fields.update(completion_review.REVIEW_FIELDS)
     if required and required.obligations:
         fields["coverage"] = workspace_coverage.SCHEMA["properties"]["coverage"]
-        job = replace(
-            job,
-            prompt=job.prompt
-            + required.repository_instructions()
-            + "\nFor each instruction cite how its rules apply. For each checklist explain application to every edited test scenario, or justify inapplicability.\n",
-        )
     schema = object_schema(**fields)
 
     def validate(value: dict[str, Any]) -> dict[str, Any]:
@@ -2392,6 +2387,35 @@ def _emit_roles(reports: dict[str, Any], write: Callable[[str, bytes], None]) ->
         click.echo(message)
 
 
+def _role_prompt(
+    config: ProjectConfig,
+    invocation: AgentCliInvocation,
+    target: Path | None,
+    evidence: dict[str, Any],
+    scope: dict[str, Any],
+    role: str,
+    required: workspace_coverage.Requirements,
+) -> str:
+    from agent_flow import documentation, review_scope
+
+    prompt = invocation.prompt
+    if role == "Verification" and evidence:
+        prompt = (
+            render_template(
+                "prompts/documentation-review.md.j2",
+                {"standalone": False, "evidence": documentation.review_evidence(invocation, target, evidence)},
+            )
+            + documentation.inspection_guidance(evidence["entries"])
+            + "\n"
+            + render_prompt(config, "review", verification=True, inventory_dir=invocation.inventory_dir)
+        )
+    prompt += review_scope.guidance(role, scope)
+    if required.obligations:
+        prompt += required.repository_instructions()
+        prompt += "\nFor each instruction cite how its rules apply. For each checklist explain application to every edited test scenario, or justify inapplicability.\n"
+    return prompt
+
+
 def _managed_review(
     config: ProjectConfig,
     invocation: AgentCliInvocation,
@@ -2403,7 +2427,7 @@ def _managed_review(
     scope: dict[str, Any],
     before: tuple[str, str | None],
 ) -> None:
-    from agent_flow import completion_review, documentation, review_scope, workspace_review
+    from agent_flow import completion_review, review_scope, workspace_review
     from agent_flow.adapters.agent_cli import ReviewCancellation
     from agent_flow.storage import write_json
 
@@ -2417,30 +2441,26 @@ def _managed_review(
     with _workspace_transcript(invocation.output_path, [], roles) as write:
         write("Scope", (summary + "\n").encode())
 
-        def assess(role: str) -> dict[str, Any]:
+        def prepare(role: str) -> AgentCliInvocation:
             docs = role == "Verification" and bool(evidence)
-            prompt = invocation.prompt
-            if docs:
-                prompt = (
-                    render_template(
-                        "prompts/documentation-review.md.j2",
-                        {"standalone": False, "evidence": json.dumps({"target": str(target), "map": evidence})},
-                    )
-                    + documentation.inspection_guidance(evidence["entries"])
-                    + "\n"
-                    + render_prompt(config, "review", verification=True)
-                )
+            prompt = _role_prompt(config, invocation, target, evidence, scope, role, required)
             job = replace(
                 invocation,
-                prompt=prompt + review_scope.guidance(role, scope),
+                prompt=prompt,
                 timeout_seconds=3600,
                 mode="documentation-review" if docs else invocation.mode,
                 output_path=None,
                 on_output=lambda chunk: write(role, chunk),
                 cancellation=cancellation,
             )
+            job.check_prompt_size()
+            return job
+
+        jobs = {role: prepare(role) for role in roles}
+
+        def assess(role: str) -> dict[str, Any]:
             try:
-                report, meta = _implementation_pass(job, adapter, attempt, required)
+                report, meta = _implementation_pass(jobs[role], adapter, attempt, required)
                 if not meta.get("session_id"):
                     raise ValueError("Missing reviewer identity")
                 return {"assessment": report, "meta": meta}
@@ -2502,7 +2522,7 @@ def _combined_review(
 ) -> None:
     from tempfile import TemporaryDirectory
 
-    from agent_flow.documentation import inspection_guidance
+    from agent_flow.documentation import inspection_guidance, review_evidence
     from agent_flow.pr_review import review_temp_root
     from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
 
@@ -2528,11 +2548,13 @@ def _combined_review(
                 "prompts/documentation-review.md.j2",
                 {
                     "standalone": False,
-                    "evidence": json.dumps({"target": str(target) if target else None, "map": evidence}),
+                    "evidence": review_evidence(invocation, target, evidence),
                 },
             )
             + inspection_guidance(evidence["entries"]),
         )
+        invocation.check_prompt_size()
+        docs.check_prompt_size()
         with ThreadPoolExecutor(max_workers=2) as pool:
             second = pool.submit(run_pass, docs)
             try:
@@ -2617,6 +2639,9 @@ def _prepare_gate_review(
 
 
 def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
+    from tempfile import TemporaryDirectory
+
+    from agent_flow.pr_review import review_temp_root
     from agent_flow.storage import workflow_lock
 
     config = _existing_valid_config(review_agent=review_agent)
@@ -2624,11 +2649,17 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     with workflow_lock(config, "review", _adapters().acquire_lock) if coordinated else nullcontext():
         if coordinated:
             config = _existing_valid_config(review_agent=review_agent)
-        _launch_gate_review(config, gate_name, target, review_agent, output)
+        with TemporaryDirectory(dir=review_temp_root()) as directory:
+            _launch_gate_review(config, gate_name, target, review_agent, output, Path(directory))
 
 
 def _launch_gate_review(
-    config: ProjectConfig, gate_name: str, target: Path | None, review_agent: str | None, output: Path | None
+    config: ProjectConfig,
+    gate_name: str,
+    target: Path | None,
+    review_agent: str | None,
+    output: Path | None,
+    inventory_dir: Path,
 ) -> None:
     from subprocess import CalledProcessError
 
@@ -2647,7 +2678,7 @@ def _launch_gate_review(
             from agent_flow.workspace_context import implementation_review_config
 
             config = implementation_review_config(config, review_agent)
-        plan = gate_review_plan(config, gate_name, review_agent, target=resolved_target)
+        plan = gate_review_plan(config, gate_name, review_agent, target=resolved_target, inventory_dir=inventory_dir)
         prompt = str(plan["prompt"])
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -2666,6 +2697,7 @@ def _launch_gate_review(
         args=list(plan["args"]),
         prompt=prompt,
         mode=gate_name,
+        inventory_dir=inventory_dir,
         prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
         cwd=config.paths.root,
         output_path=output_path,
@@ -2711,6 +2743,7 @@ def _launch_implementation(config: ProjectConfig, invocation: AgentCliInvocation
         invocation = replace(invocation, cancellation=cancellation, before_launch=before_launch, review_view=view)
         if _review_documents(config, invocation, target, approve):
             return
+        invocation.check_prompt_size()
         approve()
         result = _adapters().agent_cli.launch(invocation)
         if result.returncode:

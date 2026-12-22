@@ -305,7 +305,6 @@ def assess(
                 job,
                 output_path=None,
                 on_output=lambda chunk: write(name, chunk),
-                prompt=job.prompt + required.instructions(),
             ),
             schema,
             verbose=False,
@@ -451,7 +450,7 @@ def _prepare_jobs(
                     "prompts/documentation-review.md.j2",
                     {
                         "standalone": False,
-                        "evidence": json.dumps({"target": str(target) if target else None, "map": evidence}),
+                        "evidence": docs.review_evidence(invocation, target, evidence),
                     },
                 ),
             )
@@ -482,7 +481,7 @@ def _with_documents(
         + "\n"
         + render_template(
             "prompts/documentation-review.md.j2",
-            {"standalone": False, "evidence": json.dumps({"target": str(target), "map": pages})},
+            {"standalone": False, "evidence": docs.review_evidence(job, target, pages)},
         )
     )
     return replace(job, mode="documentation-review", prompt=prompt)
@@ -562,10 +561,17 @@ def _coordinate(
     required = _requirements("Coordinator", members, evidence)
     if reference_only:
         job = _with_documents(job, required, refs, evidence, target)
+    job = _prepared_assignment(job, required)
     reports["Coordinator"] = assess(adapter, write, "Coordinator", job, required, managed=managed)
     if reference_only:
         reports["Documentation"] = reports["Coordinator"]
         _check_docs(config, evidence, reports, diagnostics)
+
+
+def _prepared_assignment(job: AgentCliInvocation, required: Requirements) -> AgentCliInvocation:
+    job = replace(job, prompt=job.prompt + required.instructions())
+    job.check_prompt_size()
+    return job
 
 
 def run(
@@ -596,6 +602,7 @@ def run(
             else:
                 jobs = _prepare_jobs(config, invocation, target, changed, evidence)
                 requirements = {name: _requirements(name, members, evidence) for name in jobs}
+            jobs = {name: _prepared_assignment(job, requirements[name]) for name, job in jobs.items()}
             with _assignment_pool(cancellation) as pool:
                 tasks = {
                     name: pool.submit(assess, adapter, write, name, job, requirements[name])
