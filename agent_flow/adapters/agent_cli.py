@@ -72,6 +72,17 @@ class AgentCliInvocation:
     cancellation: ReviewCancellation | None = None
     before_launch: Callable[[], None] | None = None
     review_view: ReviewView | None = None
+    inventory_dir: Path | None = None
+
+    def check_prompt_size(self) -> None:
+        if self.adapter != "codex":
+            return
+        prompt = self.review_view.redirect(self.prompt) if self.review_view and self.cwd else self.prompt
+        limit = 1_048_576
+        if len(prompt) > limit:
+            raise ValueError(
+                f"{self.mode} prompt exceeds Codex input limit ({len(prompt)} characters, maximum {limit})"
+            )
 
     def prepared(self) -> AgentCliInvocation:
         if self.before_launch:

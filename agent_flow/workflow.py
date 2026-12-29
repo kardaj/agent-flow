@@ -277,6 +277,8 @@ def _document_context(config: ProjectConfig, mode: str, context: dict[str, Any],
         from agent_flow.documentation import affected, objective_entries
 
         data = affected(config) if mode == "review" else {}
+        if data and len(data["changes"]) > 1:
+            context["documentation_paths"] = {key: data[key] for key in ("changes", "change_sets")}
         entries = data.get("entries", []) if data else objective_entries(config, objective)
         context["documentation_entries"] = entries
         if data or objective:
@@ -363,6 +365,7 @@ def render_prompt(
     managed_author: bool = False,
     feasibility: bool = False,
     verification: bool = False,
+    inventory_dir: Path | None = None,
     render: Renderer = render_template,
 ) -> str:
     """Render one workflow prompt in memory from package templates.
@@ -429,7 +432,13 @@ def render_prompt(
 
         rows = context["documentation_entries"]
         prompt += inspection_guidance([r for group in rows.values() for r in group] if isinstance(rows, dict) else rows)
-        prompt += "\n" + json.dumps(rows)
+        if mode == "review":
+            from agent_flow.documentation import inventory_text
+
+            payload = dict(context["documentation_paths"], entries=rows) if "documentation_paths" in context else rows
+            prompt += "\n" + inventory_text(payload, inventory_dir, len(rows))
+        else:
+            prompt += "\n" + json.dumps(rows)
     return prompt + _prompt_scope(config, mode, context, render)
 
 
@@ -1416,7 +1425,13 @@ def launch_plan(
 
 
 def gate_review_plan(
-    config: ProjectConfig, gate_name: str, agent: str | None = None, *, objective: str = "", target: Path | None = None
+    config: ProjectConfig,
+    gate_name: str,
+    agent: str | None = None,
+    *,
+    objective: str = "",
+    target: Path | None = None,
+    inventory_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Return the configured isolated reviewer invocation for a quality gate."""
 
@@ -1432,6 +1447,7 @@ def gate_review_plan(
         objective=objective,
         ad_hoc=target is not None and target != config.paths.current / "CHANGE.md",
         render=gate is GateName.IMPLEMENTATION_REVIEW and not config.workspace,
+        inventory_dir=inventory_dir,
     )
     return {**plan, "gate": gate.value}
 
@@ -1473,6 +1489,7 @@ def _review_plan(
     render: bool = True,
     objective: str = "",
     ad_hoc: bool = False,
+    inventory_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Resolve the shared read-only provider invocation and canned review prompt."""
 
@@ -1536,7 +1553,14 @@ def _review_plan(
             else PROVIDERS[provider].review_args(extra_args, model, effort)
         ),
         "model": model,
-        "prompt": render_prompt(config, prompt_mode, review_provider=provider, objective=objective, ad_hoc=ad_hoc)
+        "prompt": render_prompt(
+            config,
+            prompt_mode,
+            review_provider=provider,
+            objective=objective,
+            ad_hoc=ad_hoc,
+            inventory_dir=inventory_dir,
+        )
         if render
         else "",
         "reasoning_effort": effort,
