@@ -62,6 +62,24 @@ ready_workspace_provider = ready_workspace_provider_fixture
 guide_provider = guide_provider_fixture
 
 
+def test_integration_discovery_uses_workspace_siblings_unless_overridden(workspace_root, monkeypatch):
+    root = Path(create_workspace(workspace_root)["path"])
+    register_member(root, "library")
+    provider = StructuredReviewProvider(workspace_root.parent / "library-provider")
+    monkeypatch.setenv("PATH", str(provider.directory) + os.pathsep + os.environ["PATH"])
+    provider.complete({"search": "No evidence", "scenarios": []})
+    command = ("--mode", "stealth", "document", "integration-guidelines")
+    prompt = provider.directory / "prompt-discovery"
+    result = flow(root / "library", *command, ok=False)
+    assert "Expected distinct consumer scenarios" in result.stderr
+    assert str(root / "api") in prompt.read_text()
+    assert str(root / "infra") in prompt.read_text()
+    assert str(root / "library") not in prompt.read_text()
+    flow(root / "library", *command, "--consumer", "../api", ok=False)
+    assert str(root / "api") in prompt.read_text()
+    assert str(root / "infra") not in prompt.read_text()
+
+
 def test_reference_overlay_and_promotion_require_compatible_catalog_trunk(workspace_root: Path):
     first = Path(create_workspace(workspace_root)["path"])
     second = Path(create_workspace(workspace_root, "another")["path"])

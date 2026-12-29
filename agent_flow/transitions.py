@@ -15,7 +15,7 @@ from agent_flow.adapters import codex_review_args
 from agent_flow.adapters.agent_cli import AgentCliInvocation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.defaults import LUNA, SOL
-from agent_flow.doc_refs import Snapshot, registered_document_paths, validate_docs
+from agent_flow.doc_refs import Snapshot, registered_document_paths, validate_topic_index
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
 from agent_flow.storage import agent_command, check_write_paths, local_lock, write_json
@@ -67,25 +67,6 @@ def _turn(
     if not report or any(isinstance(v, str) and not v.strip() for v in report.values()):
         raise ValueError(f"Missing evidence in transition {lens} report")
     return {**report, "session": result.session_id, "usage": result.usage}
-
-
-def _validate(paths: ProjectPaths) -> list[str]:
-    root = paths.root
-    index = root / INDEX
-    if not index.is_file() or not index.read_text().strip():
-        return [f"Missing or empty {INDEX}"]
-    pages = {str(p.relative_to(root)) for p in index.parent.rglob("*.md") if p != index}
-    snapshot = Snapshot(pages | {INDEX}, lambda name: (root / name).read_text(), "")
-    links = {
-        normpath(str(Path(INDEX).parent / ref.target.split("#")[0])).lstrip("/")
-        for ref in snapshot.page(INDEX).references
-        if ref.kind == "explicit"
-    }
-    issues = [f"Link {page} from {INDEX}" for page in sorted(pages) if page not in links]
-    for item in validate_docs(paths)["findings"]:
-        if item["blocking"] and (item["introduced"] or item["source"] in pages | {INDEX}):
-            issues.append(f"{item['source']}:{item['line']} {item['reason']} {item['target']}")
-    return issues
 
 
 def _verified_anchor(root: Path, anchor: dict[str, Any]) -> bool:
@@ -239,7 +220,7 @@ def _adjudicate(
 
 def _check_existing(paths: ProjectPaths, run: dict[str, Any], review: Review) -> dict[str, Any]:
     """Review existing pages before allowing an editing turn."""
-    issues = _validate(paths)
+    issues = validate_topic_index(paths, INDEX)
     gaps = {case["name"]: case["gaps"] for case in run["cases"] if case["gaps"]}
     reports = review({})
     run["initial_review"] = {"validation": issues, "gaps": gaps, "blind": reports}
@@ -340,7 +321,7 @@ def run_transitions(
             progress(draft["summary"])
             if sorted(row["name"] for row in draft["decisions"]) != sorted(names):
                 raise ValueError("Expected a disposition for each transition candidate")
-            current: dict[str, Any] = {"author": draft, "validation": _validate(paths)}
+            current: dict[str, Any] = {"author": draft, "validation": validate_topic_index(paths, INDEX)}
             history.append({"findings": feedback.copy(), "decisions": draft["decisions"]})
             run["rounds"].append(current)
             write_json(record, run)
