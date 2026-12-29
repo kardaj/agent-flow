@@ -492,6 +492,7 @@ class StructuredReviewProvider:
                 f"status_file={shlex.quote(str(self.exit_status))}\n"
                 'if [ "$events" = "$dir/documentation.jsonl" ] && [ "$lens" != doc-repair ]; then status_file="$dir/documentation-status"; fi\n'
                 'if [ -n "$lens" ]; then\n'
+                '  pwd > "$dir/cwd-$lens"\n'
                 '  mv "$tmp" "$dir/prompt-$lens"\n'
                 '  cp "$dir/args.$$" "$dir/args-$lens"\n'
                 '  printf "%s\\n" launch >> "$dir/calls-$lens"\n'

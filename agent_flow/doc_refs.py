@@ -278,6 +278,25 @@ def _effective_text(paths: ProjectPaths) -> str | None:
     return effective
 
 
+def validate_topic_index(paths: ProjectPaths, index_path: str) -> list[str]:
+    root = paths.root
+    index = root / index_path
+    if not index.is_file() or not index.read_text().strip():
+        return [f"Missing or empty {index_path}"]
+    pages = {str(p.relative_to(root)) for p in index.parent.rglob("*.md") if p != index}
+    snapshot = Snapshot(pages | {index_path}, lambda name: (root / name).read_text(), "")
+    links = {
+        posixpath.normpath(str(Path(index_path).parent / ref.target.split("#")[0])).lstrip("/")
+        for ref in snapshot.page(index_path).references
+        if ref.kind == "explicit"
+    }
+    issues = [f"Link {page} from {index_path}" for page in sorted(pages) if page not in links]
+    for item in validate_docs(paths)["findings"]:
+        if item["blocking"] and (item["introduced"] or item["source"] in pages | {index_path}):
+            issues.append(f"{item['source']}:{item['line']} {item['reason']} {item['target']}")
+    return issues
+
+
 def registered_document_paths(paths: ProjectPaths) -> list[str]:
     """Expose the same literal entry points protected by reference validation."""
     text = _effective_text(paths)

@@ -1,4 +1,4 @@
-"""Maintain deployment and architecture plans with independent reviews."""
+"""Maintain deployment and architecture transitions with independent reviews."""
 
 from __future__ import annotations
 
@@ -15,13 +15,13 @@ from agent_flow.adapters import codex_review_args
 from agent_flow.adapters.agent_cli import AgentCliInvocation
 from agent_flow.adapters.structured_review import StructuredReviewAdapter
 from agent_flow.defaults import LUNA, SOL
-from agent_flow.doc_refs import Snapshot, registered_document_paths, validate_docs
+from agent_flow.doc_refs import Snapshot, registered_document_paths, validate_topic_index
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
 from agent_flow.storage import agent_command, check_write_paths, local_lock, write_json
 from agent_flow.templates import render_template
 
-INDEX = "docs/plans.md"
+INDEX = "docs/transitions/README.md"
 LENSES = ("transition", "preservation")
 MAX_REPAIRS = 3
 DISCOVERY = object_schema(search=TEXT, candidates=array_schema(object_schema(name=TEXT, sources=TEXTS, rationale=TEXT)))
@@ -55,37 +55,18 @@ def _turn(
     model = LUNA if lens in (*LENSES, "adjudicate") else SOL
     invocation = replace(
         author,
-        prompt=render_template("prompts/plans.md.j2", {"lens": lens, **context}),
+        prompt=render_template("prompts/transitions.md.j2", {"lens": lens, **context}),
         args=author.args if lens == "writer" else codex_review_args([], model.model, model.effort),
-        mode=f"plans-{lens}",
+        mode=f"transitions-{lens}",
     )
     result = adapter.review(invocation, schema)
     if result.returncode or result.error or result.log_error:
-        raise RuntimeError(f"Plan {lens} failed: {result.error or result.log_error or result.returncode}")
-    validate_report_schema(result.report, schema, label=f"plan {lens}")
+        raise RuntimeError(f"Transition {lens} failed: {result.error or result.log_error or result.returncode}")
+    validate_report_schema(result.report, schema, label=f"transition {lens}")
     report = result.report
     if not report or any(isinstance(v, str) and not v.strip() for v in report.values()):
-        raise ValueError(f"Missing evidence in plan {lens} report")
+        raise ValueError(f"Missing evidence in transition {lens} report")
     return {**report, "session": result.session_id, "usage": result.usage}
-
-
-def _validate(paths: ProjectPaths) -> list[str]:
-    root = paths.root
-    index = root / INDEX
-    if not index.is_file() or not index.read_text().strip():
-        return [f"Missing or empty {INDEX}"]
-    pages = {str(p.relative_to(root)) for p in (root / "docs/plans").rglob("*.md")}
-    snapshot = Snapshot(pages | {INDEX}, lambda name: (root / name).read_text(), "")
-    links = {
-        ref.target.split("#")[0].removeprefix("./") for ref in snapshot.page(INDEX).references if ref.kind == "explicit"
-    }
-    issues = [
-        f"Link {page} from {INDEX}" for page in sorted(pages) if page[5:] not in links and "/" + page not in links
-    ]
-    for item in validate_docs(paths)["findings"]:
-        if item["blocking"] and (item["introduced"] or item["source"] in pages | {INDEX}):
-            issues.append(f"{item['source']}:{item['line']} {item['reason']} {item['target']}")
-    return issues
 
 
 def _verified_anchor(root: Path, anchor: dict[str, Any]) -> bool:
@@ -156,13 +137,13 @@ def _discover(
         for item in report["candidates"]:
             key = " ".join(item["name"].casefold().split())
             if not key or not item["sources"] or not all(path.strip() for path in item["sources"]):
-                raise ValueError("Expected named plan candidates with sources")
+                raise ValueError("Expected named transition candidates with sources")
             if key not in candidates:
                 candidates[key] = {**item, "kinds": [kind]}
                 continue
             existing = candidates[key]
             if kind in existing["kinds"]:
-                raise ValueError("Expected distinct plan candidates within each inventory")
+                raise ValueError("Expected distinct transition candidates within each inventory")
             existing["kinds"].append(kind)
             existing["sources"] = list(dict.fromkeys(existing["sources"] + item["sources"]))
             existing["rationale"] += "\n" + item["rationale"]
@@ -239,7 +220,7 @@ def _adjudicate(
 
 def _check_existing(paths: ProjectPaths, run: dict[str, Any], review: Review) -> dict[str, Any]:
     """Review existing pages before allowing an editing turn."""
-    issues = _validate(paths)
+    issues = validate_topic_index(paths, INDEX)
     gaps = {case["name"]: case["gaps"] for case in run["cases"] if case["gaps"]}
     reports = review({})
     run["initial_review"] = {"validation": issues, "gaps": gaps, "blind": reports}
@@ -276,19 +257,19 @@ def _resolve_disputes(
     return remaining, bool(rulings)
 
 
-def run_plans(
+def run_transitions(
     paths: ProjectPaths,
     author: AgentCliInvocation,
     adapter: StructuredReviewAdapter,
     request: str | None,
     progress: Callable[[str], None],
 ) -> None:
-    directory = (paths.binding.parent if paths.binding is not None else paths.current) / "plan-reviews"
+    directory = (paths.binding.parent if paths.binding is not None else paths.current) / "transition-reviews"
     record = directory / f"{uuid4().hex}.json"
     lock = directory / "run.lock"
     check_write_paths(paths, record, lock)
     with local_lock(lock), ThreadPoolExecutor(max_workers=3) as pool:
-        progress(f"Plan record: {record}")
+        progress(f"Transition record: {record}")
         progress("Discovering deployment and architecture migrations in parallel with Sol")
         inventory = _discover(pool, author, adapter, request)
         run: dict[str, Any] = {
@@ -308,7 +289,7 @@ def run_plans(
         write_json(record, run)
         feedback: dict[str, Any] = {}
         if (paths.root / INDEX).is_file():
-            progress("Checking existing plans before editing")
+            progress("Checking existing transitions before editing")
             feedback = _check_existing(paths, run, review)
             if not feedback:
                 progress("No documentation edits needed")
@@ -319,7 +300,11 @@ def run_plans(
         names = [case["name"] for case in run["cases"]]
         history: list[dict[str, Any]] = []
         for attempt in range(MAX_REPAIRS + 1):
-            progress("Consolidating plans with Sol" if not attempt else f"Repairing plans ({attempt}/{MAX_REPAIRS})")
+            progress(
+                "Consolidating transitions with Sol"
+                if not attempt
+                else f"Repairing transitions ({attempt}/{MAX_REPAIRS})"
+            )
             draft = _turn(
                 author,
                 adapter,
@@ -335,8 +320,8 @@ def run_plans(
             )
             progress(draft["summary"])
             if sorted(row["name"] for row in draft["decisions"]) != sorted(names):
-                raise ValueError("Expected a disposition for each plan candidate")
-            current: dict[str, Any] = {"author": draft, "validation": _validate(paths)}
+                raise ValueError("Expected a disposition for each transition candidate")
+            current: dict[str, Any] = {"author": draft, "validation": validate_topic_index(paths, INDEX)}
             history.append({"findings": feedback.copy(), "decisions": draft["decisions"]})
             run["rounds"].append(current)
             write_json(record, run)
@@ -355,7 +340,7 @@ def run_plans(
                 return
         run["state"] = "incomplete"
         write_json(record, run)
-        raise ValueError(f"Plan repairs exhausted. Inspect {record} for unresolved findings")
+        raise ValueError(f"Transition repairs exhausted. Inspect {record} for unresolved findings")
 
 
 def _review_changes(

@@ -18,7 +18,7 @@ from typing import Any, BinaryIO
 import click
 
 from agent_flow import design_review as design
-from agent_flow import plans, scoped_config, workspace_coverage
+from agent_flow import library_docs, scoped_config, transitions, workspace_coverage
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
@@ -798,34 +798,60 @@ def behaviors(request: str | None, resume: bool) -> None:
         for issue in record.get("report", {}).get("findings", []):
             click.echo(f"{issue['id']}: {issue['fix']}")
         raise click.ClickException(f"Behavior run incomplete: {run['state']}")
-    click.echo("Behavior reference ready: docs/behaviors.md")
+    click.echo("Behavior reference ready: docs/behaviors/README.md")
 
 
 cli.add_command(behaviors)
 
 
-@document.command("plans")
+@document.command("features")
 @click.argument("request", required=False)
-def document_plans(request: str | None) -> None:
-    """Maintain deployment and architecture migration plans and retire completed work."""
+def document_features(request: str | None) -> None:
+    """Maintain the library feature reference for contributors."""
+    _run_document("features", request)
+
+
+@document.command("integration-guidelines")
+@click.argument("request", required=False)
+@click.option(
+    "--consumer",
+    multiple=True,
+    type=click.Path(exists=True, file_okay=False, resolve_path=True, path_type=Path),
+    help="Inspect this checkout read-only instead of automatic workspace siblings. Repeat for multiple consumers.",
+)
+def document_integration_guidelines(request: str | None, consumer: tuple[Path, ...]) -> None:
+    """Discover caller workflows and verify guides with an independent consumer."""
+    _run_document("integration-guidelines", request, consumer)
+
+
+@document.command("transitions")
+@click.argument("request", required=False)
+def document_transitions(request: str | None) -> None:
+    """Document active deployment and architecture transitions and retire completed work."""
+    _run_document("transitions", request)
+
+
+def _run_document(mode: str, request: str | None, consumers: tuple[Path, ...] = ()) -> None:
     config = _config()
     if config.workspace:
-        raise click.ClickException("plans is repository-scoped. Enter a member checkout.")
-    _prepare_launch_workspace(config, "plans")
+        raise click.ClickException(f"{mode} is repository-scoped. Enter a member checkout.")
+    _prepare_launch_workspace(config, mode)
     plan = launch_plan(config, provider="codex")
-    if not _confirm_agent_launch(plan, "plans", config.paths.root):
+    if not _confirm_agent_launch(plan, mode, config.paths.root):
         return
     try:
-        plans.run_plans(
-            config.paths,
-            _document_author(config, plan, "plans", ""),
-            _adapters().structured_review,
-            request,
-            click.echo,
-        )
+        author = _document_author(config, plan, mode, "")
+        adapter = _adapters().structured_review
+        if mode == "transitions":
+            transitions.run_transitions(config.paths, author, adapter, request, click.echo)
+        else:
+            library_docs.run_library_docs(config.paths, author, adapter, request, click.echo, consumers)
     except (OSError, ValueError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
-    click.echo("Plan index ready: docs/plans.md")
+    title = {"transitions": "Transition", "features": "Feature", "integration-guidelines": "Integration guidelines"}[
+        mode
+    ]
+    click.echo(f"{title} index ready: docs/{mode}/README.md")
 
 
 @cli.command()
