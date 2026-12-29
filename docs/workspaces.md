@@ -10,6 +10,7 @@ trunk = "main"
 protected = ["release/*"]
 
 [repos."example/library"]
+disable_operator_publish_protection_on = ["main"]
 
 [repos."example/api"]
 trunk = "develop"
@@ -103,6 +104,8 @@ For protected pushes, the command and any active log identify each destination b
 `agent-flow commit` is an operator command. It commits the staged diff or stages all changes from the root when the index is empty. Codex generates one subject from the staged changes with the Luna model and low effort. The command checks the index and HEAD again after generation. A detached HEAD, empty diff, or failed subject generation prevents a commit.
 
 `agent-flow catch-up` reconciles a clean listed checkout locally. `agent-flow commit-and-publish` commits any selected work first, then performs the same catch-up. A stable branch with unpublished commits can be published from a clean checkout. Both commands permit human operations when `agent_commit = false`. On protected branches, including trunk, pass `--force`. On trunk, only its remote counterpart is integrated. Other protected branches use the same PR destination or catalog trunk selection as feature branches. Publishing uses the configured branch remote or the sole remote and sets the upstream to the same-named branch.
+
+To omit `--force` for `agent-flow commit-and-publish`, list exact, case-sensitive branch names in the repository’s `disable_operator_publish_protection_on` array. The list defaults to empty and can include trunk or individual branches matched by `protected`. The fetch URL and every push URL must identify that repository. The exception leaves agent commands, standalone `commit` and `catch-up` unchanged. Compliance checks, fast-forward requirements and server rules still apply.
 
 If any writable member advances during catch-up, inspect the updated heads before running the publisher again. Each retry checks the remote again. During an active implementation, human retries can publish after inspection and leave the gate stale. Agent publication requires checks and fresh independent review against the active brief, even when an explicit `--target` guides conflict resolution. The protection override applies only to branch selection. Explicit catch-up requires a catalog entry.
 

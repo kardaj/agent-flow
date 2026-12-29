@@ -23,6 +23,7 @@ class Repository:
     deploys: tuple[str, ...]
     agent_commit: bool
     tags: tuple[str, ...] = ()
+    disable_operator_publish_protection_on: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -219,7 +220,20 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             raise _error(path, name, "expected a GitHub owner/name")
         if parts[0] not in defaults:
             raise _error(path, name, f"missing orgs.{parts[0]}")
-        repo = _table(path, name, value, {"trunk", "protected", "depends_on", "deploys", "agent_commit", "tags"})
+        repo = _table(
+            path,
+            name,
+            value,
+            {
+                "trunk",
+                "protected",
+                "depends_on",
+                "deploys",
+                "agent_commit",
+                "tags",
+                "disable_operator_publish_protection_on",
+            },
+        )
         agent_commit = repo.get("agent_commit", True)
         if not isinstance(agent_commit, bool):
             raise _error(path, f"{name}.agent_commit", "expected a boolean")
@@ -232,6 +246,11 @@ def _parse_catalog(path: Path, data: dict) -> Catalog:
             _strings(path, f"{name}.deploys", repo.get("deploys", [])),
             agent_commit,
             _strings(path, f"{name}.tags", repo.get("tags", [])),
+            _strings(
+                path,
+                f"{name}.disable_operator_publish_protection_on",
+                repo.get("disable_operator_publish_protection_on", []),
+            ),
         )
     catalog = Catalog(path, repositories)
     _validate_edges(catalog)

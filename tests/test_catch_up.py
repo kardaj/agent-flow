@@ -719,6 +719,58 @@ def test_fast_forward_invalidates_stealth_gate(feature, entry):
     assert remote_branches(root / "library.git")["feature"] == git(feature, "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize("branch", ["main", "release/1"])
+def test_disable_operator_publish_protection_on(feature, operator, branch):
+    write_catalog(
+        operator,
+        '[repos."example/library"]\nagent_commit = true\ndisable_operator_publish_protection_on = ["main", "release/1"]\n',
+    )
+    git(feature, "switch", "-C", "release/2")
+    assert "protected" in flow(feature, "commit-and-publish", ok=False).stderr
+    git(feature, "switch", "-C", branch)
+    original = git(feature, "rev-parse", "HEAD")
+    (feature / "tracked").write_text("local edits")
+    for args in [("agent", "commit-and-publish"), ("commit",), ("catch-up",)]:
+        assert "protected" in flow(feature, *args, ok=False).stderr
+    assert git(feature, "rev-parse", "HEAD") == original
+    assert not git(feature, "diff", "--cached")
+    assert not (feature.parent / "transport-events").exists()
+    flow(feature, "commit-and-publish")
+    head = git(feature, "rev-parse", "HEAD")
+    assert head != original
+    assert remote_branches(feature.parent / "library.git")[branch] == head
+
+
+def test_disable_operator_publish_protection_on_requires_matching_destination(feature, operator):
+    write_catalog(operator, '[repos."example/library"]\ndisable_operator_publish_protection_on = ["main"]\n')
+    git(feature, "switch", "main")
+    git(feature, "remote", "set-url", "--push", "origin", "ssh://git@github.com/example/other.git")
+    (feature / "tracked").write_text("local edits")
+    original = git(feature, "rev-parse", "HEAD")
+    assert "push destination" in flow(feature, "commit-and-publish", ok=False).stderr
+    assert git(feature, "rev-parse", "HEAD") == original
+    assert not (feature.parent / "transport-events").exists()
+
+
+@pytest.mark.parametrize("race", [False, True])
+def test_disable_operator_publish_protection_on_respects_remote(feature, operator, monkeypatch, race):
+    root = feature.parent
+    write_catalog(operator, '[repos."example/library"]\ndisable_operator_publish_protection_on = ["main"]\n')
+    git(feature, "switch", "main")
+    expected = git(feature, "rev-parse", "HEAD")
+    commit_file(feature, "local-work", "local")
+    if race:
+        expected = commit_file(root / "seed-library", "remote-work", "remote")
+        race_next_push(root, "library", "main", monkeypatch)
+        assert "remote advanced during push" in flow(feature, "commit-and-publish").stdout
+    else:
+        hook = root / "library.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        flow(feature, "commit-and-publish", ok=False)
+    assert remote_branches(root / "library.git")["main"] == expected
+
+
 @pytest.mark.parametrize("command", ["catch-up", "commit-and-publish"])
 @pytest.mark.parametrize("destination", ["trunk", "release-no-pr", "release-pr"])
 def test_operator_catches_up_protected_branches(feature, operator, command, destination):

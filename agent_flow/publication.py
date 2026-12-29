@@ -23,6 +23,7 @@ from agent_flow.adapters.reconciliation import (
 )
 from agent_flow.catalog import Catalog
 from agent_flow.commits import (
+    CommitOperation,
     CommitTarget,
     make_commit,
     preflight,
@@ -176,11 +177,18 @@ def reconcile(
 
 
 def publication_targets(
-    config: ProjectConfig, catalog: Catalog, *, agent_operation: bool, force: bool, report: Callable[[str], None]
+    config: ProjectConfig,
+    catalog: Catalog,
+    *,
+    agent_operation: bool,
+    force: bool,
+    publish: bool,
+    report: Callable[[str], None],
 ) -> dict[str, CommitTarget]:
+    operation: CommitOperation = "commit-and-publish" if publish else "catch-up"
     if config.workspace:
         targets, outcomes = workspace_targets(
-            config.workspace.record, catalog, force=force, publish=True, agent_operation=agent_operation
+            config.workspace.record, catalog, force=force, operation=operation, agent_operation=agent_operation
         )
         for name, steps in outcomes.items():
             for step in steps:
@@ -190,7 +198,7 @@ def publication_targets(
     repo = catalog.match(SubprocessGitAdapter(checkout.root), checkout)
     if repo is None and not agent_operation:
         raise ValueError("catch-up requires a listed repository catalog entry")
-    target = preflight(checkout, repo, force=force, publish=True, agent_operation=agent_operation)
+    target = preflight(checkout, repo, force=force, operation=operation, agent_operation=agent_operation)
     return {repo.key if repo else str(checkout.root): target}
 
 

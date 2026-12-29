@@ -452,7 +452,7 @@ def _commit_checkout(
     writer = SubprocessGitWriter()
     checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
-    target = preflight(checkout, repository, force=force, publish=publish)
+    target = preflight(checkout, repository, force=force, operation="commit-and-publish" if publish else "commit")
     subject = make_commit(
         target,
         writer,
@@ -1098,7 +1098,12 @@ def _publication(target: Path | None, *, publish: bool, agent_operation: bool, f
             force=force,
         )
         targets = publication_targets(
-            config, require_catalog(), agent_operation=agent_operation, force=force, report=operation.report
+            config,
+            require_catalog(),
+            agent_operation=agent_operation,
+            force=force,
+            publish=publish,
+            report=operation.report,
         )
         operation.run(targets, publish=publish)
 
