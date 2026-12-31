@@ -9,7 +9,9 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
+from uuid import uuid4
 
+from agent_flow.adapters.agent_cli import AgentCliInvocation
 from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.doc_refs import DOC_TYPES, _checkout_files, validate_docs
 from agent_flow.models import ComponentConfig, ProjectConfig, ProjectPaths
@@ -277,7 +279,7 @@ def _local_reasons(row: Row, change: str) -> list[str]:
     path = row["path"]
     scope = row["scope"]
     if row["status"] == "unmapped":
-        return [f"{change}: {scope} via {job}" for job in row["jobs"]]
+        return [f"{scope} via {job}" for job in row["jobs"]]
     if row["status"] != "mapped" or (row["role"] == "record" and not row["label"]):
         return []
     if path.startswith("changes/briefs/") and row["role"] == "plan":
@@ -287,29 +289,55 @@ def _local_reasons(row: Row, change: str) -> list[str]:
         return []
     if row["role"] == "usage-example" and packaging_file(change):
         return []
-    return [f"{change}: {scope} guidance via {row['rules'][0]}"]
+    return [f"{scope} guidance via {row['rules'][0]}"]
 
 
-def select(config: ProjectConfig, rows: list[Row], changes: list[str]) -> list[Row]:
+def _matches(config: ProjectConfig, row: Row, changes: list[str]) -> dict[str, list[str]]:
+    path = row["path"]
+    scope = row["scope"]
+    matches: dict[str, list[str]] = {}
+    documented = None
+    for change in changes:
+        if change == path:
+            matches.setdefault("changed document", []).append(change)
+            continue
+        if scope != "repository" and not Path(change).is_relative_to(config.components[scope.split(":", 1)[1]].path):
+            if documented is None:
+                documented = _documented_paths(config.paths.root, row)
+            if change in documented:
+                reason = f"{scope} dependency named in {path} via {row['rules'][0]}"
+                matches.setdefault(reason, []).append(change)
+            continue
+        for reason in _local_reasons(row, change):
+            matches.setdefault(reason, []).append(change)
+    return matches
+
+
+def select(config: ProjectConfig, rows: list[Row], changes: list[str], *, change_sets: Row) -> list[Row]:
     selected = []
+    shared = {tuple(changes): "changes"}
+
+    def describe(document: str, reason: str, paths: list[str]) -> str:
+        if len(paths) == 1:
+            return f"{paths[0]}: {reason}"
+        # A changed document has its own reason. Share the underlying scope even when
+        # each document omits a different path from the same guidance assignment.
+        exception = ""
+        if document in changes:
+            included = set(paths) | {document}
+            paths = [path for path in changes if path in included]
+            exception = " except this document"
+        key = tuple(paths)
+        if key not in shared:
+            name = f"set{len(shared)}"
+            change_sets[name] = paths
+            shared[key] = f"change_sets.{name}"
+        return f"All paths in {shared[key]}{exception}: {reason}"
+
     for row in rows:
         path = row["path"]
-        scope = row["scope"]
-        reasons = []
-        documented = None
-        for change in changes:
-            if change == path:
-                reasons.append(f"{change}: changed document")
-                continue
-            if scope != "repository" and not Path(change).is_relative_to(
-                config.components[scope.split(":", 1)[1]].path
-            ):
-                if documented is None:
-                    documented = _documented_paths(config.paths.root, row)
-                if change in documented:
-                    reasons.append(f"{change}: {scope} dependency named in {path} via {row['rules'][0]}")
-                continue
-            reasons.extend(_local_reasons(row, change))
+        matches = _matches(config, row, changes)
+        reasons = [describe(path, reason, paths) for reason, paths in matches.items()]
         if reasons:
             selected.append(dict(row, selection_reasons=reasons))
     return selected
@@ -380,7 +408,7 @@ def inspect_map(config: ProjectConfig, changed: str | None) -> Row:
     rows = inventory(config, errors)
     if changed is not None:
         validate_source_containment(config.paths.root, changed, "--changed")
-        rows = select(config, rows, [changed])
+        rows = select(config, rows, [changed], change_sets={})
     limitations = [str(error) for error in errors]
     failed = {error.filename for error in errors}
     for row in rows:
@@ -395,39 +423,64 @@ def inspect_map(config: ProjectConfig, changed: str | None) -> Row:
     return {"entries": rows, "limitations": limitations}
 
 
-def affected(
-    config: ProjectConfig,
-    base: str | None = None,
-    *,
-    unconfigured_member: bool = False,
-    retain_changes: bool = False,
-    workflow_path: Callable[[str], bool] | None = None,
-) -> Row:
-    rows = inventory(config)
+def _comparison_paths(
+    config: ProjectConfig, base: str | None, scope: Row | None, limitations: list[str]
+) -> list[str] | None:
+    if scope is not None:
+        if "head" not in scope:
+            return None
+        return sorted({name for group in ("committed", "staged", "unstaged", "untracked") for name in scope[group]})
     git = SubprocessGitAdapter(config.paths.root)
     checkout = git.checkout_info()
     if not checkout:
-        return {}
+        return None
     from agent_flow.doc_refs import _base_commit
 
-    limitations = []
     try:
         _, commit = _base_commit(git, checkout, base)
     except ValueError as exc:
         limitations.append(str(exc))
         commit = git.ref("HEAD")
-    changes = git.changed_paths(commit) if commit else sorted(files(config.paths.root))
+    return git.changed_paths(commit) if commit else sorted(files(config.paths.root))
+
+
+def affected(
+    config: ProjectConfig,
+    base: str | None = None,
+    *,
+    scope: Row | None = None,
+    unconfigured_member: bool = False,
+    retain_changes: bool = False,
+    workflow_path: Callable[[str], bool] | None = None,
+) -> Row:
+    missing_baseline = scope is not None and not scope["base"]
+    base = (scope["base"] or "HEAD") if scope is not None else base
+    limitations: list[str] = []
+    changes = _comparison_paths(config, base, scope, limitations)
+    if changes is None:
+        return {}
+    rows = inventory(config)
     if workflow_path:
         rows = [row for row in rows if not workflow_path(row["path"])]
         changes = [p for p in changes if not workflow_path(p)]
     elif not unconfigured_member:
         changes = [p for p in changes if not p.startswith(("changes/current/", "changes/briefs/.gates/"))]
-    if not changes and not limitations:
+    fallback = [row for row in rows if row["status"] == "mapped"] if missing_baseline else []
+    if not changes and not limitations and not fallback:
         return {}
     refs: Row = (
         {"limitations": limitations.copy(), "findings": []} if limitations else references(config, base, workflow_path)
     )
-    candidates = select(config, rows, changes)
+    change_sets: Row = {}
+    candidates = select(config, rows, changes, change_sets=change_sets)
+    if fallback:
+        limitations.append("No reliable baseline. Inspect mapped guidance against the brief and local history.")
+        selected = {(r["path"], r["scope"]) for r in candidates}
+        candidates.extend(
+            dict(row, selection_reasons=["Baseline unavailable"])
+            for row in fallback
+            if (row["path"], row["scope"]) not in selected
+        )
     if unconfigured_member:
         limitations.append("Member has no documentation configuration")
         candidates.extend(
@@ -436,9 +489,11 @@ def affected(
             if row["path"] not in changes
         )
     paths = {r["path"] for r in rows}
-    for path in changes:
-        if path not in paths and Path(path).suffix.lower() in DOC_TYPES:
-            candidates.append({"path": path, "status": "removed", "selection_reasons": ["deleted or renamed"]})
+    candidates.extend(
+        {"path": path, "status": "removed", "selection_reasons": ["deleted or renamed"]}
+        for path in changes
+        if path not in paths and Path(path).suffix.lower() in DOC_TYPES
+    )
     refs["findings"] = [
         f for f in refs["findings"] if f["introduced"] or f["source"] in changes or f["target"].split("#")[0] in changes
     ]
@@ -450,7 +505,13 @@ def affected(
         and not any(f["blocking"] for f in refs["findings"])
     ):
         return {}
-    return {"changes": changes, "entries": candidates, "references": refs, "limitations": limitations}
+    return {
+        "changes": changes,
+        "change_sets": change_sets,
+        "entries": candidates,
+        "references": refs,
+        "limitations": limitations,
+    }
 
 
 def inspection_gaps(config: ProjectConfig, evidence: Row) -> list[str]:
@@ -492,6 +553,28 @@ def _implementation_evidence(config: ProjectConfig, data: Row) -> Row:
     if any(_document_impact(config.paths.root, entry, changes, modules) for entry in data["entries"]):
         return data
     return {}
+
+
+def inventory_text(payload: Any, directory: Path | None, count: int, job: AgentCliInvocation | None = None) -> str:
+    """Keep previews self-contained. Large launch inventories live through report repair."""
+    text = json.dumps(payload)
+    if directory is None or len(text) <= 128 * 1024:
+        return text
+    path = directory / f"documentation-{uuid4().hex}.json"
+    if job and job.review_view:
+        text = job.review_view.redirect(text)
+    path.write_text(text, encoding="utf-8")
+    return (
+        f"Documentation inventory ({count} entries) in {path}. Read the complete JSON in chunks as needed. "
+        "Resolve selection reasons against changes and change_sets in the same inventory. "
+        "If any required evidence is inaccessible, report incomplete inspection and block readiness."
+    )
+
+
+def review_evidence(job: AgentCliInvocation, target: Path | None, evidence: Row) -> str:
+    maps = [evidence] if "entries" in evidence else evidence.values()
+    payload = {"target": str(target) if target else None, "map": evidence}
+    return inventory_text(payload, job.inventory_dir, sum(len(data["entries"]) for data in maps), job)
 
 
 def inspection_guidance(rows: Iterable[Row]) -> str:

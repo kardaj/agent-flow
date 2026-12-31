@@ -16,6 +16,10 @@ Prompts own workflow sequencing. Use `agent-flow agent status`, `agent-flow agen
 
 ## Preserve independent review
 
+Include the [design principles](engineering-principles.md) once in each relevant managed prompt. Clarification separates outcomes from mechanisms while preserving explicit constraints. Feasibility challenges material obligations. The owner revisits the representation before adding state during implementation or fixes. Judgement compares which failures each design prevents under the same constraints.
+
+Apply design checks in individual Architecture and Correctness assignments for repositories and changed workspace members. Keep them out of General, Verification, coordination, standalone specialist and explicit ad hoc prompts. Design preferences alone cannot block readiness. No additional report or consultation is required.
+
 The owner clarifies or implements, investigates findings, makes appropriate edits and verifies the result. Tell the owner to invoke the configured independent reviewer with the packaged prompt, model and reasoning effort, wait for the verdict and act on the findings. Only the owner records a clean gate after an independent `ready` verdict. Brief and implementation gate reviewers remain read-only. They cannot fix findings, record approval or delegate.
 
 Request one [paired brief review](gate-records.md#brief-review) per clarification round. The CLI controls parallel assessments, deadlines, the combined verdict and approval identity. Never require evidence that can only exist after the gate passes. Follow [rollout planning](contact-surfaces.md#rollout-planning) for later obligations. Keep [independent judgement](harness-integration.md#independent-judgement) separate from signoff.

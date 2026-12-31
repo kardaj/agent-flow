@@ -19,7 +19,7 @@ contact_surfaces:
 
 ## Request
 
-Make workspace implementation review scale to a change like `view-as-user` through scoped document inspection and independent repository reviewers behind a single gate. Deliver both together in agent-flow.
+Make workspace implementation review scale to a change like `account-preview` through scoped document inspection and independent repository reviewers behind a single gate. Deliver both together in agent-flow.
 
 ## Desired Behavior
 
@@ -75,7 +75,7 @@ An operator reading the existing output log can identify each assignment, its sc
 
 ## Context
 
-Workspace reviews currently supply all configured authorities to one implementation reviewer. The conditional documentation pass already selects affected evidence. In `view-as-user`, two implementation members share a workspace with three references. BPR's two specifications total 20,323 lines. Rounds 22–24 reported incomplete mandatory reading. Round 24 also questioned a linked historical plan whose maintenance obligation was uncertain. Existing documentation mappings can identify a behavior reference without specifying how to read it.
+Workspace reviews currently supply all configured authorities to one implementation reviewer. The conditional documentation pass already selects affected evidence. In `account-preview`, two implementation members share a workspace with three references. One reference member's two specifications total 20,323 lines. Rounds 22–24 reported incomplete mandatory reading. Round 24 also questioned a linked historical plan whose maintenance obligation was uncertain. Existing documentation mappings can identify a behavior reference without specifying how to read it.
 
 ## Edge Cases
 

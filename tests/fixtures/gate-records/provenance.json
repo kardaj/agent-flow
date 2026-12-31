@@ -1,12 +1,7 @@
 {
-  "source_repository": "qucit/pipeline-ctl",
-  "source_commit": "fa1995edf303931b9097b5aad76732fb8f9d7038",
-  "source_path": "changes/done/0016-application-inventory-read-access/gates/implementation-review.json",
-  "selection": "20 workspace_files entries identified by sanitized pr-119-betterleaks-triage.json; other workspace entries omitted; all selected values unchanged",
+  "selection": "20 verified non-secret workspace_files fingerprints from an implementation review. Repository identifiers and paths have been anonymized. The selected digest values are unchanged.",
   "scanner": "Betterleaks 1.8.1",
-  "config_repository": "qucit/qucit-actions",
-  "config_commit": "635a1188fd1accbe74e96a7ad6678f1223855f8d",
-  "config_path": ".github/actions/secret-scan/betterleaks.toml",
+  "config_path": "tests/fixtures/gate-records/betterleaks.toml",
   "config_sha256": "a951f678deef4a858143812b5481eafbe2be27c00b038028a30e280b608024b1",
   "darwin_arm64_archive_sha256": "8e80f33b5f2a7426b390347b9fd466033723cb94b6bdffa7572632e2eaec964e",
   "baseline": {

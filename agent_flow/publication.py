@@ -23,6 +23,7 @@ from agent_flow.adapters.reconciliation import (
 )
 from agent_flow.catalog import Catalog
 from agent_flow.commits import (
+    CommitOperation,
     CommitTarget,
     make_commit,
     preflight,
@@ -49,18 +50,25 @@ def activity_step(report: Callable[[str], None], description: str) -> Iterator[N
         raise
 
 
-def open_request(github: GitHubAdapter, repository: str, branch: str) -> PullRequest | None:
+def open_request(
+    github: GitHubAdapter, repository: str, branch: str, closed: Callable[[PullRequest], None] | None = None
+) -> PullRequest | None:
     parent = github.repository(repository).parent
     requests = []
     for candidate in dict.fromkeys(filter(None, [repository, parent])):
         for request in github.pull_requests(candidate, repository.split("/")[0], branch):
-            if request.state != "open":
-                continue
             if not request.head_repository or not request.head_branch:
-                raise ValueError(f"{request.url}: missing PR head identity")
+                if request.state == "open":
+                    raise ValueError(f"{request.url}: missing PR head identity")
+                continue
             if request.head_repository.lower() == repository.lower() and request.head_branch == branch:
                 requests.append(request)
-    return select_pull_request(requests)
+    selected = select_pull_request(requests)
+    if selected and selected.state != "open":
+        if closed:
+            closed(selected)
+        return None
+    return selected
 
 
 @dataclass(frozen=True)
@@ -71,6 +79,7 @@ class Reconciliation:
     trunk_tip: str | None = None
     request: PullRequest | None = None
     on_fetch_remote: bool = False
+    integration_commit: str | None = None
 
 
 def integration_tip(
@@ -81,15 +90,17 @@ def integration_tip(
     branch: str,
     remote: str,
     report: Callable[[str], None],
+    observed: Callable[[PullRequest], None],
 ) -> tuple[str | None, str, PullRequest | None]:
     if branch == trunk:
         return None, "", None
     with activity_step(report, f"{repository}/{branch}: GitHub could not establish the PR destination"):
-        request = open_request(github, repository, branch)
+        request = open_request(github, repository, branch, observed)
         base_repo, base_branch = repository, trunk
         if request:
             if not request.base_branch:
                 raise ValueError(f"{request.url}: missing PR destination branch")
+            observed(request)
             base_repo, base_branch = request.repository, request.base_branch
     base_remote = remote
     if base_repo != repository:
@@ -110,6 +121,7 @@ def reconcile(
     report: Callable[[str], None],
     provider: ProviderSettings,
     progress: Callable[[Reconciliation], None],
+    observed: Callable[[PullRequest], None],
 ) -> Reconciliation:
     repository = target.repository
     remote = target.remote
@@ -144,7 +156,9 @@ def reconcile(
         return bool(outcome)
 
     feature_changed = integrate_tip(feature, f"{remote}/{branch}", is_feature=True)
-    base, base_label, request = integration_tip(root, github, repository.key, repository.trunk, branch, remote, report)
+    base, base_label, request = integration_tip(
+        root, github, repository.key, repository.trunk, branch, remote, report, observed
+    )
     base_changed = integrate_tip(base, base_label, is_feature=False)
     head = git(root, "rev-parse", "HEAD")
     if head == feature:
@@ -158,15 +172,23 @@ def reconcile(
         None if request else base,
         request,
         head == feature,
+        base,
     )
 
 
 def publication_targets(
-    config: ProjectConfig, catalog: Catalog, *, agent_operation: bool, force: bool, report: Callable[[str], None]
+    config: ProjectConfig,
+    catalog: Catalog,
+    *,
+    agent_operation: bool,
+    force: bool,
+    publish: bool,
+    report: Callable[[str], None],
 ) -> dict[str, CommitTarget]:
+    operation: CommitOperation = "commit-and-publish" if publish else "catch-up"
     if config.workspace:
         targets, outcomes = workspace_targets(
-            config.workspace.record, catalog, force=force, publish=True, agent_operation=agent_operation
+            config.workspace.record, catalog, force=force, operation=operation, agent_operation=agent_operation
         )
         for name, steps in outcomes.items():
             for step in steps:
@@ -176,7 +198,7 @@ def publication_targets(
     repo = catalog.match(SubprocessGitAdapter(checkout.root), checkout)
     if repo is None and not agent_operation:
         raise ValueError("catch-up requires a listed repository catalog entry")
-    target = preflight(checkout, repo, force=force, publish=True, agent_operation=agent_operation)
+    target = preflight(checkout, repo, force=force, operation=operation, agent_operation=agent_operation)
     return {repo.key if repo else str(checkout.root): target}
 
 
@@ -203,6 +225,8 @@ class Publication:
         self.echo = echo
         self.warn = warn
         self.writer = SubprocessGitWriter()
+        self.review_targets: dict[str, CommitTarget] = {}
+        self.creation_bases: dict[str, str] = {}
         self.member_providers = (
             {member.root: member.config.adapters.codex for member in config.workspace.members if member.config}
             if config.workspace
@@ -246,7 +270,11 @@ class Publication:
                 self.report,
                 self.member_providers.get(target.checkout.root, self.config.adapters.codex),
                 progress,
+                lambda request: self.remember_target(target, request, None),
             )
+            result = results[name]
+            if result.request:
+                self.remember_target(target, result.request, result.integration_commit)
         except (ValueError, RuntimeError, OSError) as exc:
             self.report(
                 f"{target.checkout.root} {target.checkout.branch}: catch-up failed; completed local steps retained."
@@ -421,10 +449,25 @@ class Publication:
         self.warn(message)
         self.activity(message)
 
+    def remember_target(self, target: CommitTarget, request: PullRequest, tip: str | None) -> None:
+        from agent_flow.review_scope import observe
+
+        same = target.repository and request.repository.lower() == target.repository.key.lower()
+        observe(self.config.paths, target.checkout.root, request, remote=target.remote if same else None, tip=tip)
+
     def report_pr(self, name: str, branch: str, request: PullRequest, head: str, *, created: bool) -> None:
         if request.head != head:
             self.warn_pr(name, branch, f"the PR head {request.head} differs from the verified commit {head}")
             return
+        if name in self.review_targets:
+            target = self.review_targets[name]
+            self.remember_target(
+                target,
+                request,
+                self.creation_bases.get(name)
+                if target.repository and request.base_branch == target.repository.trunk
+                else None,
+            )
         status = "created" if created else "existing"
         self.report(f"{name} {branch}: {status} PR #{request.number} {request.url}")
 
@@ -449,10 +492,11 @@ class Publication:
         repository = target.repository
         assert repository
         name, trunk = repository.key, repository.trunk
+        self.review_targets[name] = target
         root, branch = target.checkout.root, target.checkout.branch
         reason = "could not confirm the open PR on GitHub"
         try:
-            request = open_request(self.github, name, branch)
+            request = open_request(self.github, name, branch, lambda closed: self.remember_target(target, closed, None))
             if request:
                 self.report_pr(name, branch, request, result.head, created=False)
                 return
@@ -484,6 +528,7 @@ class Publication:
             reason = "PR policy check failed. Resolve the finding and retry publication"
             check.verify()
             reason = "GitHub could not confirm PR creation. Check PR write permission and GitHub availability"
+            self.creation_bases[name] = base
             self.create_or_recover_pr(name, branch, trunk, title, body, result.head)
         except (OSError, ValueError, RuntimeError):
             self.warn_pr(name, branch, reason)

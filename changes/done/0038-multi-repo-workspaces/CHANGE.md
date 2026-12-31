@@ -54,21 +54,21 @@ A workspace is one piece of work across several repositories: one Change Brief, 
 ```toml
 schema_version = 1
 
-[orgs.qucit]
+[orgs.example]
 trunk = "develop"
 protected = ["main", "master", "release/*"]
 
 [orgs.kardaj]
 trunk = "main"
 
-[repos."qucit/flask-auth"]
+[repos."example/session-library"]
 
-[repos."qucit/auth-api"]
+[repos."example/identity-service"]
 trunk = "master"
-depends_on = ["qucit/flask-auth"]
+depends_on = ["example/session-library"]
 
-[repos."qucit/qucit-infra"]
-deploys = ["qucit/auth-api"]
+[repos."example/deployment"]
+deploys = ["example/identity-service"]
 ```
 
 - `schema_version`: required integer `1`.

@@ -129,7 +129,7 @@ On an unmigrated repository, show one migration finding and distinguish register
 - Run standalone documentation review on the selected repository without a diff. The human report summarizes coverage, limitations and grouped actions; the agent-facing structured result distinguishes complete with no findings, complete with findings, and incomplete. Failed inspection cannot yield a clean verdict.
 - Before a diff exists, clarification and brief review use the objective, named modules, affected behavior and active migrations to select candidate guidance. A proposal to remove a legacy vehicle field surfaces its consumer compatibility condition. Implementation review refines that context against the actual changed behavior and files.
 
-- A change confined to a Tartu scheduler test selects its implementation README, parent scheduler guidance, and applicable test instructions. A sibling scheduler test omits the Tartu-specific parity contract.
+- A change confined to a Northport scheduler test selects its implementation README, parent scheduler guidance, and applicable test instructions. A sibling scheduler test omits the Northport-specific parity contract.
 - Changing a truck-group projection implicated by two migrations supplies both the architecture slice and the vehicle compatibility inventory. Report the evidence needed to retire compatibility when it cannot be verified in the checkout.
 - A wire-contract change supplies the required draft for product intent and the normative protocol for conformance. Editing one rejected fixture selects that fixture with its expected outcome.
 - A setup guide with an obsolete runtime version yields an actionable freshness finding. The guide retains its current classification.

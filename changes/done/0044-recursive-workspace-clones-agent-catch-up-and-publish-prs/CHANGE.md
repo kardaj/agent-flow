@@ -17,7 +17,7 @@ contact_surfaces:
 
 ## Request
 
-Make fresh workspace clones usable by Qucit devcontainers and let publishing agents track the GitHub PR for each published branch.
+Make fresh workspace clones usable by projects with nested devcontainer dependencies and let publishing agents track the GitHub PR for each published branch.
 
 ## Desired Behavior
 

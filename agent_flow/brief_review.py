@@ -146,7 +146,11 @@ def _collect(
 
 
 def _prompts(
-    config: ProjectConfig, target: Path, invocation: AgentCliInvocation, write: Callable[[str, bytes], None]
+    managed: bool,
+    config: ProjectConfig,
+    target: Path,
+    invocation: AgentCliInvocation,
+    write: Callable[[str, bytes], None],
 ) -> tuple[str, str]:
     objective = target.read_text()
 
@@ -159,6 +163,7 @@ def _prompts(
                     review_provider=invocation.adapter,
                     objective=objective,
                     feasibility=role == "Feasibility",
+                    ad_hoc=not managed,
                 ).rstrip()
                 + invocation.prompt
             )
@@ -211,7 +216,9 @@ def run(
                 + "\nReturn only the structured assessment. Put findings, reasons and necessary clarification questions in report. Supply readiness separately.",
             )
 
-        reports = _collect(job, adapter, write, emit, _prompts(config, target, invocation, write), cancellation)
+        reports = _collect(
+            job, adapter, write, emit, _prompts(path is not None, config, target, invocation, write), cancellation
+        )
         verdict = max((r["readiness"] for r in reports.values()), key=VERDICTS.index)
         if snapshot(reload(), target) != before:
             write("Combined", b"Stale brief review inputs. Repeat review brief.\n")

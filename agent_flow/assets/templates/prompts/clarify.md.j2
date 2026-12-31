@@ -4,6 +4,12 @@ You are clarifying a repository change request into a Change Brief. The goal is 
 
 For integrations, inspect existing test support. Describe external conditions and observable outcomes in Behavioral Test Scenarios. Put material boundary choices in High-Level Implementation Notes. Distinguish initial characterization from repeatable acceptance checks.
 
+{% if not ad_hoc %}
+{% include "partials/design-principles.md.j2" +%}
+
+Ask what must hold for the user. Separate the required outcome from suggested mechanisms. Preserve explicit constraints and leave implementation choices open when the outcome suffices.
+
+{% endif %}
 Writing the brief:
 
 - Keep the brief slug at most 64 characters after normalization, counting hyphens but excluding the sequence prefix and `.md`. Creation and `{{ agent_cli }} validate brief <path>` reject longer slugs; choose a shorter name instead of truncating it.

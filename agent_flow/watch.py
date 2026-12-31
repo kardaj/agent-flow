@@ -369,6 +369,15 @@ class Watch:
                 target.remote_branch,
                 tracking.repositories,
             )
+            if request is not None:
+                from agent_flow.review_scope import observe
+
+                observe(
+                    self.paths,
+                    self.git.root,
+                    request,
+                    remote=target.remote if request.repository.lower() == target.repository.lower() else None,
+                )
             if request is not None and request.state != "open":
                 return self._closed(tracking, started, request, workspace=workspace)
             if request is None:

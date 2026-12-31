@@ -25,7 +25,7 @@ Replace the API Blueprint-based `### api` Critical Contact Surface format with a
 
 Change Brief authors should describe HTTP API contact surfaces with compact Markdown bullets instead of embedded API Blueprint. The new shape should make endpoint behavior, request bodies, response bodies, status codes, reusable payload types, and reusable enums easy to scan in place, so reviewers and implementation agents do not have to jump to a distant `Data Structures` section to understand a route.
 
-This matters because real backend briefs such as PipelineCTL data indexation can contain many endpoints and payload shapes. API Blueprint gives parser coverage, but it pushes reusable data structures into a separate format and location that works against the brief's current readability goals. The practical outcome is a local-first API contract that remains machine-checkable without requiring Drafter, API Elements, Node tooling, or a generated OpenAPI document.
+This matters because real backend briefs such as Job Service data indexation can contain many endpoints and payload shapes. API Blueprint gives parser coverage, but it pushes reusable data structures into a separate format and location that works against the brief's current readability goals. The practical outcome is a local-first API contract that remains machine-checkable without requiring Drafter, API Elements, Node tooling, or a generated OpenAPI document.
 
 The `### persistence` DBML behavior from the structured contact-surface work remains unchanged. Only the `### api` structured payload changes: API Blueprint is no longer accepted, and the CLI validates a purpose-built bullet grammar with a self-contained Python parser.
 
@@ -147,7 +147,7 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
 
 - API semantic validation coverage
   - behavior under test: valid endpoint contracts parse and validate, including root `notes:`, endpoint `purpose` and `access`, `path`, `query`, `request.body`, optional `request.headers`, `responses`, anonymous nested objects, anonymous arrays with `field: []`, reusable response objects, reusable object types, reusable enum types, inline enum unions, scalar arrays, and field modifiers.
-  - fixture/fake boundary: use small direct parser fixtures plus a PipelineCTL-like fixture with `DataLocationResponse`, `DataLocationListResponse`, `ErrorResponse`, `DataLocationDatasetCategoryScope`, and `DataLocationDateTimezone`.
+  - fixture/fake boundary: use small direct parser fixtures plus a Job Service-like fixture with `DataLocationResponse`, `DataLocationListResponse`, `ErrorResponse`, `DataLocationDatasetCategoryScope`, and `DataLocationDateTimezone`.
   - command or gate expectation: `validate_brief` reports `ok: true` for a python-backend fixture containing raw DBML and the new API bullet grammar.
   - material negative cases: API Blueprint headings, fenced API content, unknown endpoint child sections such as `side effects`, invalid response status, response with invalid type syntax, unknown reusable type reference, duplicate reusable type definition, enum definition with unquoted members, field prose outside `notes:`, and repeated standard headers when represented as endpoint-specific contract only if the grammar makes that detectable.
 
@@ -161,7 +161,7 @@ Data structures are inline-first. Anonymous objects use `field:` with typed chil
 
 The structured contact-surface work established parser-checkable payloads for high-risk contract sections. Its API direction used embedded API Blueprint and Drafter-style validation, while persistence used raw DBML. The new follow-up narrows the API format around the actual brief-authoring need: readable, local, compact endpoint contracts that can be validated without external tooling.
 
-PipelineCTL's data indexation brief is the motivating stress case. It contains a useful API contract but places large `Data Structures` definitions after the endpoints, which makes reviewers jump away from the first endpoint that needs a type. The proposed inline-first grammar keeps named types optional and local: authors name only the shapes they intend to reuse.
+Job Service's data indexation brief is the motivating stress case. It contains a useful API contract but places large `Data Structures` definitions after the endpoints, which makes reviewers jump away from the first endpoint that needs a type. The proposed inline-first grammar keeps named types optional and local: authors name only the shapes they intend to reuse.
 
 The repository's durable testing guidance favors workflow tests through throwaway project directories and compact fakes at outside-world boundaries. Because the API grammar has no outside-world parser dependency, most coverage can be ordinary Python unit tests plus focused CLI/workflow integration tests.
 

@@ -19,7 +19,15 @@ import click
 from agent_flow.adapters.agent_cli import ReviewCancellation, ReviewView
 from agent_flow.adapters.git import SubprocessGitAdapter
 from agent_flow.adapters.git_write import PushDestination, PushGuard
-from agent_flow.adapters.policy_checks import Inputs, Item, assess, freeze_documents, review_copy, review_documents
+from agent_flow.adapters.policy_checks import (
+    Inputs,
+    Item,
+    ProviderFailure,
+    assess,
+    freeze_documents,
+    review_copy,
+    review_documents,
+)
 from agent_flow.defaults import LUNA, ModelDefaults
 from agent_flow.policies import (
     Match,
@@ -38,6 +46,14 @@ def diagnostic(message: str) -> None:
     click.echo(message, err=True)
 
 
+@dataclass(frozen=True)
+class Assessment:
+    match: Match
+    candidate: str
+    record: Path
+    label: str
+
+
 @dataclass
 class Check:
     root: Path
@@ -47,7 +63,7 @@ class Check:
     checker: ModelDefaults = field(default=LUNA, kw_only=True)
     matches: tuple[Match, ...] = field(init=False)
     cancellation: ReviewCancellation = field(default_factory=ReviewCancellation)
-    pending: list[tuple[Match, str, Path]] = field(default_factory=list)
+    pending: list[Assessment] = field(default_factory=list)
     guards: list[Callable[[], bool]] = field(default_factory=list)
     snapshots: list[tuple[Callable[[], list[Item]], list[Item]]] = field(default_factory=list)
 
@@ -78,24 +94,43 @@ class Check:
         if any(read() != prior for read, prior in self.snapshots):
             raise ValueError("Compliance candidate changed. Retry.")
 
-    def finding(self, match: Match, detail: str, location: str = "") -> None:
+    def finding(
+        self,
+        match: Match,
+        detail: str,
+        location: str = "",
+        *,
+        label: str = "content",
+        candidate_bytes: int | None = None,
+    ) -> None:
         path = self.directory / f"{uuid4().hex}.json"
-        write_json(path, {"stage": self.event, "policy": match.rule.name, "identity": match.identity, "detail": detail})
-        message = f"{self.event} policy {match.rule.key} failed or incomplete. Inspect {path} and retry."
+        write_json(
+            path,
+            {
+                "stage": self.event,
+                "policy": match.rule.name,
+                "identity": match.identity,
+                "detail": detail,
+                "candidate": label,
+                "candidate_bytes": candidate_bytes,
+            },
+        )
+        summary = f"{self.event} policy {match.rule.key} failed or incomplete ({label})."
+        message = f"{summary} Inspect {path} and retry."
         # Activity can be shared. Only the local diagnostic gets the private record path.
         outcome = "Blocked" if match.rule.blocking else "Warning"
-        if self.report is not diagnostic:
-            self.report(
-                f"{outcome}: {self.event} policy {match.rule.key} failed or incomplete. Check local diagnostics."
-            )
         safe = (
             location if location and all(not p.search(location) for m in self.matches for p in m.rule.patterns) else ""
         )
-        diagnostic(f"{outcome}: {message} {safe}".rstrip())
+        if self.report is diagnostic:
+            diagnostic(f"{outcome}: {message} {safe}".rstrip())
+        else:
+            self.report(f"{outcome}: {summary}")
+            diagnostic(f"Inspect {path} and retry. {safe}".rstrip())
         if match.rule.blocking:
             raise ValueError(message)
 
-    def prepare(self, read: Callable[[], list[Item]], *, immutable: bool = False) -> None:
+    def prepare(self, read: Callable[[], list[Item]], *, immutable: bool = False, whole_tree: bool = False) -> None:
         if not self.matches:
             return
         try:
@@ -106,12 +141,26 @@ class Check:
             return
         if not immutable:
             self.snapshots.append((read, items))
+        if whole_tree:
+            self.report(f"Checking {len(items)} working-tree files. Matching review policies: {len(self.matches)}.")
         for match in self.matches:
-            self.inspect(match, items)
+            self.inspect(match, items, whole_tree=whole_tree)
 
-    def inspect(self, match: Match, items: list[Item], *, local_only: bool = False) -> None:
+    def _label(self, items: list[Item]) -> str:
+        message = items and items[0].message and not items[0].revision
+        if self.event == "commit":
+            if items and items[0].external:
+                return "merge conflict context"
+            return "commit message" if message else "staged content"
+        if self.event == "push":
+            return "pull request text" if message else "outgoing history"
+        return "content"
+
+    def inspect(self, match: Match, items: list[Item], *, local_only: bool = False, whole_tree: bool = False) -> None:
         rule = match.rule
+        label = self._label(items)
         covered = []
+        findings = []
         for item in items:
             if (
                 not item.message
@@ -120,47 +169,68 @@ class Check:
             ):
                 continue
             if item.content is None or any(p.search(item.path) or p.search(item.content) for p in rule.patterns):
+                if whole_tree:
+                    reason = "unsupported" if item.content is None else "forbidden"
+                    findings.append(f"{reason}: {json.dumps(item.path, ensure_ascii=False)}")
+                    continue
                 location = f"{item.revision} {item.path or 'message'}".strip()
-                self.finding(match, f"Forbidden or unsupported candidate at {location}", location)
+                self.finding(match, f"Forbidden or unsupported candidate at {location}", location, label=label)
                 return
             if not local_only and rule.instructions:
-                covered.append(asdict(item))
-        if not covered or not rule.instructions:
+                covered.append(item)
+        if findings:
+            count = len(findings)
+            summary = f"{count} file{'s' if count != 1 else ''} flagged by local checks."
+            if rule.instructions:
+                summary += " Skipped provider assessment for this policy."
+            self.finding(match, "\n".join([summary, *findings]), summary)
             return
-        candidate = json.dumps(covered, ensure_ascii=False)
-        key = digest(repr((2, self.checker, self.event, match, self.context, self.destinations, candidate)))
+        if covered:
+            batches = list(_tree_batches(covered)) if whole_tree or self.event in ("commit", "push") else [covered]
+            for index, batch in enumerate(batches, 1):
+                description = f"{label} batch {index}/{len(batches)}" if len(batches) > 1 else label
+                self._queue(match, batch, description, whole_tree=whole_tree)
+
+    def _queue(self, match: Match, items: list[Item], label: str, *, whole_tree: bool = False) -> None:
+        candidate = json.dumps([asdict(item) for item in items], ensure_ascii=False)
+        scope = "working-tree-v1" if whole_tree else 2
+        key = digest(repr((scope, self.checker, self.event, match, self.context, self.destinations, candidate)))
         record = self.directory / f"{key}.json"
         if (
             record.is_file()
             and not record.is_symlink()
             and record.read_bytes() == (json.dumps({"approved": key}, indent=2) + "\n").encode()
         ):
-            self.report(f"{self.event}: reused matching content approval for policy {rule.key}")
+            kind = "text" if items[0].message and not items[0].revision else "content"
+            self.report(f"{self.event}: reused matching {kind} approval for policy {match.rule.key} ({label})")
         else:
-            self.pending.append((match, candidate, record))
+            self.pending.append(Assessment(match, candidate, record, label))
 
     def authorize_provider(self) -> None:
         """Reserve advisory work for overlap after required assessments pass."""
-        if not any(match.rule.blocking for match, _, _ in self.pending):
+        if not any(job.match.rule.blocking for job in self.pending):
             return
-        advisory = [job for job in self.pending if not job[0].rule.blocking]
-        self.pending = [job for job in self.pending if job[0].rule.blocking]
+        advisory = [job for job in self.pending if not job.match.rule.blocking]
+        self.pending = [job for job in self.pending if job.match.rule.blocking]
         self.finish()
         self.verify()
         self.pending = advisory
 
     def finish(self) -> None:
         while self.pending:
-            match, candidate, record = self.pending.pop(0)
+            job = self.pending.pop(0)
+            match, candidate, record = job.match, job.candidate, job.record
             try:
                 passed, detail = assess(self.event, match.rule.instructions, candidate, self.cancellation, self.checker)
+            except ProviderFailure as exc:
+                passed, detail = False, str(exc)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 passed, detail = False, type(exc).__name__
             if not passed:
-                self.finding(match, detail)
+                self.finding(match, detail, label=job.label, candidate_bytes=len(candidate.encode()))
             else:
                 write_json(record, {"approved": record.stem})
-                self.report(f"{self.event}: policy {match.rule.key} approved candidate")
+                self.report(f"{self.event}: policy {match.rule.key} approved {job.label}")
 
     def message(self, *texts: str) -> None:
         self.prepare(lambda: [Item("", text, message=True) for text in texts])
@@ -189,6 +259,65 @@ class Check:
             except BaseException:
                 self.cancellation.cancel()
                 raise
+
+
+_BATCH_BYTES = 200_000
+_CONTEXT_CHARS = 256
+
+
+@dataclass(frozen=True)
+class _Excerpt(Item):
+    excerpt_start: int = 0
+
+
+def _encoded_size(item: Item) -> int:
+    # Each entry contributes either the array brackets or a comma and space.
+    return len(json.dumps(asdict(item), ensure_ascii=False).encode()) + 2
+
+
+def _tree_parts(item: Item) -> Iterator[tuple[Item, int]]:
+    size = _encoded_size(item)
+    if size <= _BATCH_BYTES:
+        yield item, size
+        return
+
+    text = item.content
+    assert text is not None  # Local inspection rejects unsupported content before batching.
+    start = 0
+    while start < len(text):
+        # Bound the serialized bytes, including JSON escaping, without splitting UTF-8 characters.
+        budget = _BATCH_BYTES - _encoded_size(
+            _Excerpt(item.path, "", item.revision, item.message, item.external, start)
+        )
+        low, high = start, min(len(text), start + budget)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if len(json.dumps(text[start:mid], ensure_ascii=False).encode()) - 2 <= budget:
+                low = mid
+            else:
+                high = mid - 1
+        if low <= start + _CONTEXT_CHARS and low < len(text):
+            raise ValueError("File metadata exceeds the policy batch limit")
+        part = _Excerpt(item.path, text[start:low], item.revision, item.message, item.external, start)
+        yield part, _encoded_size(part)
+        if low == len(text):
+            return
+        start = low - _CONTEXT_CHARS
+
+
+def _tree_batches(items: list[Item]) -> Iterator[list[Item]]:
+    """Preserve whole files where possible and overlap adjacent excerpts for context."""
+    batch: list[Item] = []
+    size = 0
+    for source in items:
+        for item, length in _tree_parts(source):
+            if batch and size + length > _BATCH_BYTES:
+                yield batch
+                batch, size = [], 0
+            batch.append(item)
+            size += length
+    if batch:
+        yield batch
 
 
 def roots(root: Path, *, include_references: bool = False) -> list[Path]:
@@ -258,9 +387,9 @@ def _assess_all(checks: list[Check], cancel: ReviewCancellation) -> None:
         raise
 
 
-def review(root: Path, *, documents: tuple[Path, ...] = ()) -> Callable[[], None]:
+def review(root: Path, *, documents: tuple[Path, ...] = (), whole_tree: bool = False) -> Callable[[], None]:
     """Run the checks and return a live-input recheck for deferred gate writes."""
-    with review_checks(root, documents=documents) as (_, _, approve, _):
+    with review_checks(root, documents=documents, whole_tree=whole_tree) as (_, _, approve, _):
         approve()
     return approve
 
@@ -321,20 +450,30 @@ def _absence_guard(root: Path, include_references: bool) -> Callable[[], None]:
     return verify
 
 
+def _prepare_review(checks: list[Check], whole_tree: bool) -> None:
+    if whole_tree and not any(check.matches for check in checks):
+        diagnostic("No applicable review policies.")
+    for check in checks:
+        inputs = Inputs(check.root)
+        check.prepare(inputs.working_tree if whole_tree else inputs.review, whole_tree=whole_tree)
+
+
 @contextmanager
 def review_checks(
     root: Path,
     *,
     documents: tuple[Path, ...] = (),
+    whole_tree: bool = False,
 ) -> Iterator[tuple[ReviewCancellation | None, Callable[[], None] | None, Callable[[], None], ReviewView | None]]:
     if not configured():
+        if whole_tree:
+            diagnostic("No applicable review policies.")
         verify_absence = _absence_guard(root, bool(documents))
         yield None, verify_absence, verify_absence, None
         return
     cancel = ReviewCancellation()
     checks = [Check(path, "review", cancellation=cancel) for path in roots(root, include_references=bool(documents))]
-    for check in checks:
-        check.prepare(Inputs(check.root).review)
+    _prepare_review(checks, whole_tree)
 
     with _review_view(root, checks, documents) as view, ThreadPoolExecutor(max_workers=1) as pool:
         for check in checks:

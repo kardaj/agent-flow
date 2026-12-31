@@ -1,0 +1,9 @@
+Treat registration as a reason to inspect a source. Retire a superseded page, including a redirect left by an earlier migration, once you have verified its replacement and repaired incoming links, anchors and contributor instructions. Move unique procedures, examples and compatibility constraints to specific maintained sections first. Keep a redirect only for a demonstrated dependency on the old path or anchor, such as a tool or an external consumer. Preserve active review jobs, unrelated rules, globs and exclusions.
+
+Check `{{ agent_cli }} docs map` for exact registrations in repository and component scopes. Remove only registrations for pages you retire. Keep a page if a required mapping change is blocked and report the blocker. Never leave a missing registered file.
+{% if paths.layered %}
+Use the branch overlay for this repository. Preview `{{ agent_cli }} configure --scope branch --remove 'documentation.docs/old.md'`, substituting the actual key and repeating --remove for each retirement. Component keys start with components.<id>.documentation. Check that the diff removes only the intended entries, then apply the same command with `--approve <approval>` from that preview. Do not edit the shared project layer or overlay files directly. Report branch changes for promotion after merge.
+{% else %}
+Edit only the affected entries in `{{ paths.config }}`. Remove retired paths from legacy canonical_docs lists and remove empty groups. Preserve all unrelated settings.
+{% endif %}
+Verify the effective map and run `{{ agent_cli }} validate docs` after deletion. Report each retired path, its destination or evidence of obsolescence, and any remaining compatibility dependency. Keep workflow configuration details out of published guidance.

@@ -18,7 +18,7 @@ from typing import Any, BinaryIO
 import click
 
 from agent_flow import design_review as design
-from agent_flow import plans, scoped_config
+from agent_flow import plans, scoped_config, workspace_coverage
 from agent_flow.activity import ActivityOpener, activity, activity_destination, open_activity, watch_result
 from agent_flow.adapters import PROVIDERS, codex_review_args
 from agent_flow.adapters.agent_cli import (
@@ -321,7 +321,7 @@ agent_workspace_commands.add_command(workspace_add)
 
 @cli.group("policy")
 def policy_commands() -> None:
-    """Inspect opt-in compliance rules or check a proposed change."""
+    """Inspect opt-in compliance rules or check changes or entire working trees."""
 
 
 @policy_commands.command("explain")
@@ -333,11 +333,18 @@ def policy_explain() -> None:
 
 
 @policy_commands.command("check")
-def policy_check() -> None:
+@click.option(
+    "--all",
+    "whole_tree",
+    is_flag=True,
+    help="Check all current tracked and non-ignored untracked files, including unchanged files. "
+    "Instruction policies may send these files to the reviewer in batches. Excludes Git history.",
+)
+def policy_check(whole_tree: bool) -> None:
     """Check proposed changes in the checkout or writable workspace members."""
     from agent_flow.compliance import review
 
-    review(Path.cwd())
+    review(Path.cwd(), whole_tree=whole_tree)
     click.echo("Policy check completed.")
 
 
@@ -445,7 +452,7 @@ def _commit_checkout(
     writer = SubprocessGitWriter()
     checkout = require_checkout(root)
     repository = catalog.match(SubprocessGitAdapter(checkout.root), checkout) if catalog else None
-    target = preflight(checkout, repository, force=force, publish=publish)
+    target = preflight(checkout, repository, force=force, operation="commit-and-publish" if publish else "commit")
     subject = make_commit(
         target,
         writer,
@@ -842,7 +849,7 @@ def _clarify_target(config, brief_or_request: str | None, ad_hoc: bool) -> tuple
     """Resolve a clarification target, creating a durable brief for a new request."""
 
     if ad_hoc:
-        return None, brief_or_request
+        return None, brief_or_request or ""
     if not brief_or_request:
         return None, None
     try:
@@ -1091,7 +1098,12 @@ def _publication(target: Path | None, *, publish: bool, agent_operation: bool, f
             force=force,
         )
         targets = publication_targets(
-            config, require_catalog(), agent_operation=agent_operation, force=force, report=operation.report
+            config,
+            require_catalog(),
+            agent_operation=agent_operation,
+            force=force,
+            publish=publish,
+            report=operation.report,
         )
         operation.run(targets, publish=publish)
 
@@ -1893,6 +1905,7 @@ def _structured_review(
     prefix: str | None = None,
 ) -> StructuredReviewResult:
     reviewer = adapter or _adapters().structured_review
+    invocation.check_prompt_size()
     result = reviewer.review(invocation, schema, verbose=verbose, append=append, prefix=prefix)
     if result.error:
         raise ReviewRunError(result.error, result.returncode or 1)
@@ -2268,15 +2281,32 @@ def _review_documents(
         )
         return True
     attempt = completion_review.begin(config) if managed else None
-    evidence = review_context(config)
+    if attempt:
+        from agent_flow import documentation, review_scope, workspace_review
+
+        before = workspace_review.snapshot(config, resolved_target)
+        scope = review_scope.inventory(config, config.paths.root)
+        evidence = documentation._implementation_evidence(
+            config,
+            documentation.affected(
+                config,
+                scope=scope,
+                workflow_path=review_scope.exclusions(config, config.paths.root),
+            ),
+        )
+    else:
+        evidence = review_context(config)
     if evidence and invocation.output_path:
         protected = [config.paths.root / row["path"] for row in evidence["entries"]]
         _review_output_path(invocation.output_path, protected, config=config)
     if evidence or receipt.exists():
         check_write_paths(config.paths, receipt)
         write_json(receipt, {"required": bool(evidence)})
-    if evidence or attempt:
-        _combined_review(config, invocation, resolved_target, evidence, receipt, attempt, approve)
+    if attempt:
+        _managed_review(config, invocation, resolved_target, evidence, receipt, attempt, approve, scope, before)
+        return True
+    if evidence:
+        _combined_review(config, invocation, resolved_target, evidence, receipt, approve)
         return True
     return False
 
@@ -2294,7 +2324,10 @@ def _pass_assessment(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _implementation_pass(
-    job: AgentCliInvocation, adapter: StructuredReviewAdapter, attempt: str | None
+    job: AgentCliInvocation,
+    adapter: StructuredReviewAdapter,
+    attempt: str | None,
+    required: workspace_coverage.Requirements | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     from agent_flow import completion_review, documentation
     from agent_flow.review_schema import TEXT, enum_schema, object_schema, validate_report_schema
@@ -2302,8 +2335,10 @@ def _implementation_pass(
     fields = {"readiness": enum_schema("ready", "needs work", "blocked"), "report": TEXT}
     if job.mode == "documentation-review":
         fields.update(documentation.IMPLEMENTATION_FIELDS)
-    elif attempt:
+    if attempt:
         fields.update(completion_review.REVIEW_FIELDS)
+    if required and required.obligations:
+        fields["coverage"] = workspace_coverage.SCHEMA["properties"]["coverage"]
     schema = object_schema(**fields)
 
     def validate(value: dict[str, Any]) -> dict[str, Any]:
@@ -2314,6 +2349,8 @@ def _implementation_pass(
         validate_report_schema(value, schema, label=job.mode)
         if job.mode == "documentation-review":
             documentation.validate_implementation_assessment(value)
+        if required and required.obligations and (gaps := required.gaps(value)):
+            value = dict(value, readiness="blocked", report="\n".join([value["report"], *gaps]))
         return _pass_assessment(value)
 
     try:
@@ -2322,19 +2359,175 @@ def _implementation_pass(
         raise ValueError(f"{job.mode} failed, retry combined review: {exc}") from exc
 
 
+def _role_report(role: str, value: dict[str, Any]) -> str:
+    title = "Documentation and Verification" if role == "Verification" and "findings" in value else role
+    lines = [f"## {title}", value["report"]]
+    for key in ("workbook", "delivery", "coverage"):
+        if key in value:
+            lines.append(f"{key}: {json.dumps(value[key], sort_keys=True)}")
+    for finding in value.get("findings", []):
+        lines.append(
+            f"- {finding['location']}: {finding['problem']}\n  Evidence: {finding['evidence']}\n  Correction: {finding['correction']}"
+        )
+    return "\n".join([*lines, value["readiness"]])
+
+
+def _check_completion_agreement(reports: dict[str, Any]) -> None:
+    primary = reports["Correctness"]["assessment"]
+
+    def delivery(row: dict[str, Any]) -> set[str]:
+        return {json.dumps(item, sort_keys=True) for item in row["delivery"]}
+
+    for item in reports.values():
+        row = item["assessment"]
+        if row["workbook"] != primary["workbook"] or delivery(row) != delivery(primary):
+            row["readiness"] = "blocked"
+            row["report"] += "\nWorkbook or delivery evidence conflicts with Correctness. Resolve before sign-off."
+
+
+def _emit_roles(reports: dict[str, Any], write: Callable[[str, bytes], None]) -> None:
+    for role, result in reports.items():
+        message = _role_report(role, result["assessment"])
+        write(role, (message + "\n").encode())
+        click.echo(message)
+
+
+def _role_prompt(
+    config: ProjectConfig,
+    invocation: AgentCliInvocation,
+    target: Path | None,
+    evidence: dict[str, Any],
+    scope: dict[str, Any],
+    role: str,
+    required: workspace_coverage.Requirements,
+) -> str:
+    from agent_flow import documentation, review_scope
+
+    prompt = invocation.prompt
+    if role == "Verification" and evidence:
+        prompt = (
+            render_template(
+                "prompts/documentation-review.md.j2",
+                {"standalone": False, "evidence": documentation.review_evidence(invocation, target, evidence)},
+            )
+            + documentation.inspection_guidance(evidence["entries"])
+            + "\n"
+            + render_prompt(config, "review", verification=True, inventory_dir=invocation.inventory_dir)
+        )
+    prompt += review_scope.guidance(role, scope)
+    if required.obligations:
+        prompt += required.repository_instructions()
+        prompt += "\nFor each instruction cite how its rules apply. For each checklist explain application to every edited test scenario, or justify inapplicability.\n"
+    return prompt
+
+
+def _managed_review(
+    config: ProjectConfig,
+    invocation: AgentCliInvocation,
+    target: Path | None,
+    evidence: dict[str, Any],
+    receipt: Path,
+    attempt: str,
+    approve: Callable[[], None],
+    scope: dict[str, Any],
+    before: tuple[str, str | None],
+) -> None:
+    from agent_flow import completion_review, review_scope, workspace_review
+    from agent_flow.adapters.agent_cli import ReviewCancellation
+    from agent_flow.storage import write_json
+
+    inputs = completion_review.snapshot(config, before[0])
+    adapter = _adapters().structured_review
+    cancellation = invocation.cancellation or ReviewCancellation()
+    required = workspace_coverage.repository_requirements(config)
+    roles = list(review_scope.ROLES)
+    summary = json.dumps(scope, sort_keys=True)
+    click.echo(f"Local inventory: {summary}")
+    with _workspace_transcript(invocation.output_path, [], roles) as write:
+        write("Scope", (summary + "\n").encode())
+
+        def prepare(role: str) -> AgentCliInvocation:
+            docs = role == "Verification" and bool(evidence)
+            prompt = _role_prompt(config, invocation, target, evidence, scope, role, required)
+            job = replace(
+                invocation,
+                prompt=prompt,
+                timeout_seconds=3600,
+                mode="documentation-review" if docs else invocation.mode,
+                output_path=None,
+                on_output=lambda chunk: write(role, chunk),
+                cancellation=cancellation,
+            )
+            job.check_prompt_size()
+            return job
+
+        jobs = {role: prepare(role) for role in roles}
+
+        def assess(role: str) -> dict[str, Any]:
+            try:
+                report, meta = _implementation_pass(jobs[role], adapter, attempt, required)
+                if not meta.get("session_id"):
+                    raise ValueError("Missing reviewer identity")
+                return {"assessment": report, "meta": meta}
+            except ValueError as exc:
+                raise ValueError(f"{role}: {exc}") from exc
+
+        try:
+            with workspace_review._assignment_pool(cancellation, 3) as pool:
+                reports = workspace_review._collect_assessments({role: pool.submit(assess, role) for role in roles})
+            approve()
+            if before != workspace_review.snapshot(config, target) or not review_scope.unchanged(
+                config, config.paths.root, scope
+            ):
+                raise ValueError("Stale snapshot. Retry implementation and documentation review.")
+            if evidence:
+                verification = reports["Verification"]
+                verification["assessment"] = _documentation_assessment(config, evidence, verification["assessment"])
+            _check_completion_agreement(reports)
+            _emit_roles(reports, write)
+        except BaseException as exc:
+            write("Diagnostics", str(exc).encode())
+            raise
+    states = {item["assessment"]["readiness"] for item in reports.values()}
+    status = "blocked" if "blocked" in states else "needs work" if "needs work" in states else "ready"
+    primary = reports["Correctness"]
+    reviewer = primary["meta"]["session_id"]
+    if status == "ready":
+        doc_meta = reports["Verification"]["meta"] if evidence else None
+        if doc_meta:
+            write_json(
+                receipt,
+                {
+                    "required": True,
+                    "fingerprint": before[0],
+                    "target": before[1],
+                    "reviewer": reviewer,
+                    "documentation": doc_meta,
+                },
+            )
+        completion_review.complete(
+            config,
+            attempt,
+            inputs,
+            primary["assessment"],
+            reviewer,
+            doc_meta,
+            assignments={name: item["meta"]["session_id"] for name, item in reports.items()},
+        )
+    click.echo(f"Review agent ID: {reviewer}\n## Readiness\n{status}")
+
+
 def _combined_review(
     config: ProjectConfig,
     invocation: AgentCliInvocation,
     target: Path | None,
     evidence: dict[str, Any],
     receipt: Path,
-    attempt: str | None,
     approve: Callable[[], None],
 ) -> None:
     from tempfile import TemporaryDirectory
 
-    from agent_flow import completion_review
-    from agent_flow.documentation import inspection_guidance
+    from agent_flow.documentation import inspection_guidance, review_evidence
     from agent_flow.pr_review import review_temp_root
     from agent_flow.workflow import _hash_workspace_path, _workspace_fingerprint, documentation_plan
 
@@ -2344,19 +2537,9 @@ def _combined_review(
         return _workspace_fingerprint(config)[0], _hash_workspace_path(target, str(target)) if target else None
 
     before = snapshot()
-    inputs = completion_review.snapshot(config, before[0]) if attempt else {}
 
     def run_pass(job: AgentCliInvocation) -> tuple[dict[str, Any], dict[str, Any]]:
-        return _implementation_pass(job, adapter, attempt)
-
-    if not evidence:
-        primary, meta = run_pass(invocation)
-        approve()
-        reviewer = meta.get("session_id")
-        if primary["readiness"] == "ready" and attempt:
-            completion_review.complete(config, attempt, inputs, primary, reviewer or "", None)
-        click.echo(f"{primary['report']}\nReview agent ID: {reviewer}\n## Readiness\n{primary['readiness']}")
-        return
+        return _implementation_pass(job, adapter, None)
 
     plan = documentation_plan(config, invocation.adapter)
     with TemporaryDirectory(dir=review_temp_root()) as directory:
@@ -2370,11 +2553,13 @@ def _combined_review(
                 "prompts/documentation-review.md.j2",
                 {
                     "standalone": False,
-                    "evidence": json.dumps({"target": str(target) if target else None, "map": evidence}),
+                    "evidence": review_evidence(invocation, target, evidence),
                 },
             )
             + inspection_guidance(evidence["entries"]),
         )
+        invocation.check_prompt_size()
+        docs.check_prompt_size()
         with ThreadPoolExecutor(max_workers=2) as pool:
             second = pool.submit(run_pass, docs)
             try:
@@ -2390,8 +2575,6 @@ def _combined_review(
     if before != snapshot():
         raise ValueError("Stale snapshot. Retry implementation and documentation review.")
     assessment = _documentation_assessment(config, evidence, assessment)
-    if attempt and primary["readiness"] == assessment["readiness"] == "ready":
-        completion_review.complete(config, attempt, inputs, primary, meta.get("session_id") or "", doc_meta)
     _combined_verdict(primary, meta, assessment, doc_meta, before, receipt)
 
 
@@ -2461,6 +2644,9 @@ def _prepare_gate_review(
 
 
 def _run_review(gate_name: str, target: Path | None, review_agent: str | None, output: Path | None) -> None:
+    from tempfile import TemporaryDirectory
+
+    from agent_flow.pr_review import review_temp_root
     from agent_flow.storage import workflow_lock
 
     config = _existing_valid_config(review_agent=review_agent)
@@ -2468,11 +2654,17 @@ def _run_review(gate_name: str, target: Path | None, review_agent: str | None, o
     with workflow_lock(config, "review", _adapters().acquire_lock) if coordinated else nullcontext():
         if coordinated:
             config = _existing_valid_config(review_agent=review_agent)
-        _launch_gate_review(config, gate_name, target, review_agent, output)
+        with TemporaryDirectory(dir=review_temp_root()) as directory:
+            _launch_gate_review(config, gate_name, target, review_agent, output, Path(directory))
 
 
 def _launch_gate_review(
-    config: ProjectConfig, gate_name: str, target: Path | None, review_agent: str | None, output: Path | None
+    config: ProjectConfig,
+    gate_name: str,
+    target: Path | None,
+    review_agent: str | None,
+    output: Path | None,
+    inventory_dir: Path,
 ) -> None:
     from subprocess import CalledProcessError
 
@@ -2491,7 +2683,7 @@ def _launch_gate_review(
             from agent_flow.workspace_context import implementation_review_config
 
             config = implementation_review_config(config, review_agent)
-        plan = gate_review_plan(config, gate_name, review_agent, target=resolved_target)
+        plan = gate_review_plan(config, gate_name, review_agent, target=resolved_target, inventory_dir=inventory_dir)
         prompt = str(plan["prompt"])
     except (OSError, RuntimeError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -2510,6 +2702,7 @@ def _launch_gate_review(
         args=list(plan["args"]),
         prompt=prompt,
         mode=gate_name,
+        inventory_dir=inventory_dir,
         prompt_via_stdin=PROVIDERS[str(plan["adapter"])].prompt_via_stdin,
         cwd=config.paths.root,
         output_path=output_path,
@@ -2555,6 +2748,7 @@ def _launch_implementation(config: ProjectConfig, invocation: AgentCliInvocation
         invocation = replace(invocation, cancellation=cancellation, before_launch=before_launch, review_view=view)
         if _review_documents(config, invocation, target, approve):
             return
+        invocation.check_prompt_size()
         approve()
         result = _adapters().agent_cli.launch(invocation)
         if result.returncode:
@@ -2598,6 +2792,7 @@ def _workspace_review_inputs(config: ProjectConfig) -> list[Path]:
 def _review_inputs(config: ProjectConfig, review_name: str, target: Path | None) -> list[Path]:
     protected = [target] if target is not None else []
     protected.append(config.paths.gate_dir.parent / "completion.json")
+    protected.append(config.paths.gate_dir.parent / "review-scope.json")
     protected.append(config.paths.gate_dir.parent / "documentation-pass.json")
     active_brief = config.paths.current / "CHANGE.md"
     if review_name in {"alignment-review", GateName.IMPLEMENTATION_REVIEW.value} and active_brief.is_file():

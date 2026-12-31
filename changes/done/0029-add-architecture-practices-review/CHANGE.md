@@ -17,7 +17,7 @@ contact_surfaces:
 
 ## Request
 
-Add an architecture counterpart to the testing-practices review. The owner builds applications with hexagonal architecture, and UIs with MVVM on top of a hexagonal core. Setting up and aligning that architecture should be easier, depending on the project flavor. Reference projects are the campsite builder (playground), qucit platform-ui and product-ui (web), PennyBird and Creatine Coach (Swift apps), qucit pipeline-ctl, push-api and auth-api (Python backends), and the kardaj templates repository (Python and Swift CLIs).
+Add an architecture counterpart to the testing-practices review. The owner builds applications with hexagonal architecture, and UIs with MVVM on top of a hexagonal core. Setting up and aligning that architecture should be easier, depending on the project flavor. Reference projects are the campsite builder (playground), dashboard-web and client-web (web), PennyBird and Creatine Coach (Swift apps), job-service, notification-service and identity-service (Python backends), and the kardaj templates repository (Python and Swift CLIs).
 
 ## Desired Behavior
 
@@ -165,12 +165,12 @@ A user requesting an architecture review relies on the configured independent pr
 The reference repositories show the same need. Their architecture is mostly documented but rarely checked automatically:
 
 - The campsite builder has no boundary checks.
-- platform-ui and product-ui have partial ESLint import restrictions.
+- dashboard-web and client-web have partial ESLint import restrictions.
 - PennyBird's static rule scripts are not in CI.
 - The Swift apps rely on a manually started LLM audit.
-- Among the Python backends, only pipeline-ctl has AST layer tests.
+- Among the Python backends, only job-service has AST layer tests.
 
-Documents drift from code in several places: platform-ui and auth-api reference files that no longer exist. The recurring backend violations are:
+Documents drift from code in several places: dashboard-web and identity-service reference files that no longer exist. The recurring backend violations are:
 
 - HTTP exceptions raised inside services;
 - side effects inside DAOs, sometimes before commit;
@@ -213,7 +213,7 @@ The kardaj templates repository already defines the hexagonal Python and Swift C
 ## Non-Goals
 
 - Running or installing boundary checks in reviewed repositories, or editing their documentation. Adoption is a separate owner task.
-- Changes to the kardaj templates repository, qucit shared libraries or CI, or the `kardaj-hq/github-actions` architecture audit workflow. Follow-ups may add swift-app, web-app and python-backend templates whose `<project-root>/ARCHITECTURE.md` and boundary checks satisfy these standards, and may align the CI audit prompt with them.
+- Changes to the kardaj templates repository, shared backend libraries or CI, or the `kardaj-hq/github-actions` architecture audit workflow. Follow-ups may add swift-app, web-app and python-backend templates whose `<project-root>/ARCHITECTURE.md` and boundary checks satisfy these standards, and may align the CI audit prompt with them.
 - Bundled architecture standards for `swift-lib` and `python-cli` in this first version.
 - New `agent-flow.config` settings, or architecture enforcement inside the implementation-review gate beyond the existing canonical-document alignment.
 

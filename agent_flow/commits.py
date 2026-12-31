@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from agent_flow.adapters.commit_subject import SubjectGenerator
 from agent_flow.adapters.git import CheckoutInfo, SubprocessGitAdapter, github_repository
@@ -44,12 +45,15 @@ def require_checkout(directory: Path) -> CheckoutInfo:
     return checkout
 
 
+CommitOperation = Literal["commit", "catch-up", "commit-and-publish"]
+
+
 def preflight(
     checkout: CheckoutInfo,
     repository: Repository | None,
     *,
     force: bool,
-    publish: bool,
+    operation: CommitOperation,
     expected_branch: str | None = None,
     agent_operation: bool = False,
 ) -> CommitTarget:
@@ -66,13 +70,21 @@ def preflight(
         raise ValueError(f"{name}: branch {branch!r} differs from workspace branch {expected_branch!r}")
     if repository is None:
         return CommitTarget(checkout, None)
-    if (rule := repository.protection(branch)) and not force:
-        hint = "" if agent_operation else "; use --force to override"
-        raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
-    if not publish:
+    verify_identity = agent_operation
+    if (rule := repository.protection(branch)) and (agent_operation or not force):
+        if (
+            agent_operation
+            or operation != "commit-and-publish"
+            or branch not in repository.disable_operator_publish_protection_on
+        ):
+            hint = "" if agent_operation else "; use --force to override"
+            raise ValueError(f"{name}: branch {branch!r} is protected by {rule}{hint}")
+        # A repository's exception cannot authorize a different push destination.
+        verify_identity = True
+    if operation == "commit":
         return CommitTarget(checkout, None)
     remote = publish_remote(checkout, repository)
-    target = CommitTarget(checkout, remote, repository, verify_remote_identity=agent_operation)
+    target = CommitTarget(checkout, remote, repository, verify_remote_identity=verify_identity)
     verify_push_destination(target)
     return target
 
@@ -177,7 +189,11 @@ def workspace_commit(
     agent_operation: bool = False,
 ) -> tuple[dict[str, list[PublicationStep]], bool]:
     targets, outcomes = workspace_targets(
-        workspace, catalog, force=force, publish=publish, agent_operation=agent_operation
+        workspace,
+        catalog,
+        force=force,
+        operation="commit-and-publish" if publish else "commit",
+        agent_operation=agent_operation,
     )
     committed, failed = _commit_members(targets, outcomes, writer, generator)
     if publish and failed:
@@ -193,7 +209,7 @@ def workspace_targets(
     catalog: Catalog,
     *,
     force: bool,
-    publish: bool,
+    operation: CommitOperation,
     agent_operation: bool,
 ) -> tuple[dict[str, CommitTarget], dict[str, list[PublicationStep]]]:
     targets: dict[str, CommitTarget] = {}
@@ -215,7 +231,7 @@ def workspace_targets(
             checkout,
             repository,
             force=force,
-            publish=publish,
+            operation=operation,
             expected_branch=workspace.branch,
             agent_operation=agent_operation,
         )

@@ -28,7 +28,7 @@ agent_flow_cli_version: "0.2.0"
 
 #### What Changed
 
-Implemented phase 1 and 2 in agent-flow only. The review gate owns independent local and conditional documentation assignments, a two-worker bound, a coordinator and the receipt for mark-clean. No live view-as-user checkout or provider was used by tests.
+Implemented phase 1 and 2 in agent-flow only. The review gate owns independent local and conditional documentation assignments, a two-worker bound, a coordinator and the receipt for mark-clean. No live account-preview checkout or provider was used by tests.
 
 #### Canonical And Brief Alignment
 

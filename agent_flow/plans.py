@@ -18,7 +18,7 @@ from agent_flow.defaults import LUNA, SOL
 from agent_flow.doc_refs import Snapshot, registered_document_paths, validate_docs
 from agent_flow.models import ProjectPaths
 from agent_flow.review_schema import TEXT, TEXTS, array_schema, enum_schema, object_schema, validate_report_schema
-from agent_flow.storage import check_write_paths, local_lock, write_json
+from agent_flow.storage import agent_command, check_write_paths, local_lock, write_json
 from agent_flow.templates import render_template
 
 INDEX = "docs/plans.md"
@@ -289,7 +289,6 @@ def run_plans(
     check_write_paths(paths, record, lock)
     with local_lock(lock), ThreadPoolExecutor(max_workers=3) as pool:
         progress(f"Plan record: {record}")
-        registered = registered_document_paths(paths)
         progress("Discovering deployment and architecture migrations in parallel with Sol")
         inventory = _discover(pool, author, adapter, request)
         run: dict[str, Any] = {
@@ -303,7 +302,7 @@ def run_plans(
         leads = _investigate(pool, author, adapter, run, record, progress)
 
         def review(prior: dict[str, Any]) -> dict[str, Any]:
-            return _reviews(pool, author, adapter, request, leads, prior, registered)
+            return _reviews(pool, author, adapter, request, leads, prior, registered_document_paths(paths))
 
         run["state"] = "working"
         write_json(record, run)
@@ -330,7 +329,9 @@ def run_plans(
                 cases=run["cases"],
                 feedback=feedback,
                 history=history,
-                registered=registered,
+                registered=registered_document_paths(paths),
+                agent_cli=agent_command(paths),
+                paths=paths,
             )
             progress(draft["summary"])
             if sorted(row["name"] for row in draft["decisions"]) != sorted(names):

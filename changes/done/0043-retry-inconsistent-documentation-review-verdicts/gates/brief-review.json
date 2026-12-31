@@ -1,0 +1,9 @@
+{
+  "gate": "brief-review",
+  "readiness": "ready",
+  "recorded_at": "2026-12-16T18:01:23+01:00",
+  "review_agent_id": "01a27fc8-b87a-7511-8e74-59e3ebce6a50",
+  "schema_version": 2,
+  "target": "changes/briefs/0043-retry-inconsistent-documentation-review-verdicts.md",
+  "target_hash": "2eb3e4b0ad3f578c570acf6aebd68513b762f7aa84599072fe6540a3af4b106e"
+}
