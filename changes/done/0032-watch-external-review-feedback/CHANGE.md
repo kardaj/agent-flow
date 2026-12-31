@@ -163,7 +163,7 @@ A developer who installs agent-flow needs `gh` on `PATH`, authenticated for the 
 - Read the branch, upstream remote and remote URL through the existing read-only Git adapter; parse `owner/name` from HTTPS and SSH GitHub URLs.
 - Store the previous report per branch in a small JSON file under the resolved workflow state: `changes/current/` in embedded mode, which Git ignores and the gate fingerprint excludes, and machine-local state in stealth mode.
 - Add the `External Feedback` section to [partials/implementation-workflow.md.j2](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) after the completion rule, kept to the four steps above.
-- Document the command in `docs/contact-surfaces.md` and `docs/harness-integration.md`, and note the external review phase in `docs/prompt-workflow-philosophy.md`.
+- Document the command in `docs/contact-surfaces.md` and `docs/harness-integration.md`, and note the external review phase in [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md).
 
 ## Acceptance Criteria
 

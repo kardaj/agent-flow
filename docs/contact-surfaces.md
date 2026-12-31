@@ -16,9 +16,19 @@ A change may select both `api` and `backend_integration` when it changes an owne
 
 `configure` distinguishes missing configuration from saved explicit flavor and surface choices. Its prompt inspects repository metadata, docs and existing workflow prompts before selecting supported settings. The initial assistant launched by `init` treats bootstrap values as suggestions; later configure sessions preserve saved explicit preferences during repairs and migrations. Defaulted values are not user preferences, and an explicit surface list keeps its valid values and ordering unless the user requests a change or an ID is retired. Configuration validation checks supported settings, not whether the selected flavor or surfaces match the repository.
 
+Inspect build metadata, instructions, the [documentation inventory](documentation-map.md), testing guidance and existing prompts. Map this evidence to surfaces, scoped documentation roles and labels, checklist sections and visual evidence settings. Explain gaps and stricter obligations, summarize the evidence without requiring approval of the summary, and check representative rendered prompts. A saved value matching a bootstrap default still counts as an explicit choice.
+
+When repairing `[surfaces].enabled`, report retired IDs and remove them while keeping the other entries in order. If only retired IDs remain, ask for replacements before writing. Non-interactive commands ignore retired IDs without rewriting the file. For other invalid IDs or non-string entries, inspect the raw list, preserve valid selections in order and ask how to resolve invalid entries. Escape unknown strings before including them in prompts.
+
 Interactive registered stealth edits use [scoped previews and approvals](storage-modes.md#scoped-stealth-configuration). An authorized [catalog configure run](workspaces.md#catalog-configuration) applies valid trunk-checked proposals automatically unless previewed with `--dry-run`. The following complete-file procedure applies to embedded configuration and explicit `--config` selections.
 
 `agent validate config --intended <path>` allows flavor selection when no explicit current flavor exists and protects a saved explicit flavor from accidental replacement. Use `--initial` during first-run tailoring or `--allow-flavor-change` when the user requests a correction to a saved flavor. Both flags validate without replacing the config; apply it only after `ok: true`, then sync. Setup does not launch an independent testing assessment unless requested.
+
+## Rollout planning
+
+Keep one feature in one brief across repositories and PRs. Plan the fewest safe deployments. A single deployment needs no rollout section. When sequencing matters, explain each boundary in the brief’s Rollout section. The independent reviewer tries combining releases and removing waits, checking for unsafe intermediate states, circular prerequisites and work that can proceed independently. Each wait identifies the blocked action and the evidence that releases it.
+
+Clarification requires no workbook. Once implementation starts, record the owner of each pending result and the action it blocks in the workbook. The operator owns deployments and production-activating merges. Each released revision goes through independent implementation signoff and [PR validation](external-review.md). Member and coordinator reviews require evidence when due and carry later obligations forward.
 
 ## Implementation Launch
 

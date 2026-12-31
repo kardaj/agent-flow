@@ -14,6 +14,14 @@ With no target, brief gate status checks the active Change Brief. Embedded activ
 
 With or without an explicit current target, both checks report `QUALITY_GATE_FRESH` after activation alone and `target_changed` after a body edit.
 
+## Implementation fingerprints
+
+Review the final filesystem directly, including relevant untracked files. A clean gate never requires staging or committing. The workspace fingerprint includes tracked files and non-ignored untracked files, excluding `changes/current/`, `changes/briefs/.gates/` and `.agent-flow/`. Queued review records stay excluded even if tracked or unignored. The active brief and explicit review target have separate hashes, so changing an explicitly targeted record still invalidates the gate.
+
+For submodules, include the indexed gitlink and checkout state. An initialized checkout contributes HEAD and recursive fingerprints of tracked and non-ignored untracked files, including nested submodules. Absent and empty uninitialized directories have distinct states retaining the indexed commit. Inspection errors, malformed Git paths or output, unmerged gitlinks, symlink gitlink paths and nonempty uninitialized directories prevent a clean gate and preserve the previous record.
+
+[Stealth records](storage-modes.md) remain machine-local and bind the selected execution, checkout HEAD and external configuration. Changes to the canonical brief require explicit reviewed adoption.
+
 ## Evidence for guarded completion
 
 Follow the [guarded completion procedure](storage-modes.md#guarded-agent-completion) to assess and close an active brief. Embedded guarded completion preserves the active gate records in `changes/done/<brief-id>/gates/`, including `brief-review.json` and `implementation-review.json`. The done archive also retains the completion receipt and the supporting documentation pass when present.

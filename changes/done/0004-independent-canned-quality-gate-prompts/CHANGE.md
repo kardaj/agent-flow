@@ -20,7 +20,7 @@ contact_surfaces:
 ## Request
 Fix GitHub issue `https://github.com/kardaj/agent-flow/issues/4`: the clarify and implement loops must require an independent read-only quality-gate reviewer and must use the configured canned review prompt as the review contract instead of allowing self-review or ad hoc review instructions.
 
-Also preserve the prompt-design philosophy already captured in `brainstorm/CLARIFIED.md` by moving the relevant prompt workflow principles into a standalone durable document, so generated prompts can stay concise and point to shared policy instead of duplicating long rationale.
+Also preserve the prompt-design philosophy already captured in [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md) by moving the relevant prompt workflow principles into a standalone durable document, so generated prompts can stay concise and point to shared policy instead of duplicating long rationale.
 
 ## Current Behavior
 Generated clarify and implement prompts say a quality gate is required before completion, and CLI commands print gate reminders, but the owner-agent instructions are underspecified about how to run the gate.
@@ -31,7 +31,7 @@ For clarification, the prompt says to "Run the read-only brief review gate" befo
 
 The rendered review prompts themselves are read-only and useful once invoked, but the owner-loop prompts leave enough room for agents to mark a gate clean after self-review or after a hand-written review scope. The issue examples show this happening in both implementation and clarification sessions.
 
-The prompt philosophy in `brainstorm/CLARIFIED.md` contains useful durable guidance, including keeping prompts composed from shared partials, pointing to mechanical commands instead of repeating fragile procedures, keeping rendered prompts visible under `prompts/`, and separating example/source prompts from overview text. That guidance is currently buried in a brainstorm artifact rather than available as a concise canonical project document.
+The prompt philosophy in [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md) contains useful durable guidance, including keeping prompts composed from shared partials, pointing to mechanical commands instead of repeating fragile procedures, keeping rendered prompts visible under `prompts/`, and separating example/source prompts from overview text. That guidance is currently buried in a brainstorm artifact rather than available as a concise canonical project document.
 
 ## Desired Behavior
 The generated clarify loop prompt must instruct the owner clarification agent that clarification completion requires a separate independent read-only brief-review agent using the configured canned brief review prompt path, currently `<project-root>/prompts/agent-flow-review-brief.md`, as the review contract, and the configured reviewer model and reasoning effort from `[quality_gate]`, currently `gpt-5.5` with high reasoning effort. The owner clarification agent must not substitute self-review, a lower-tier reviewer, or hand-written review instructions for the configured quality gate.
@@ -48,7 +48,7 @@ If the configured review agent, configured model/effort, or agent spawning mecha
 
 Generated prompts and project-local rendered prompts must stay in sync through durable config/templates and `.agent-flow/cli.sh sync`; generated prompt files must not be edited as the durable source of the behavior.
 
-Create a standalone durable prompt workflow philosophy document at `docs/prompt-workflow-philosophy.md`, extracted from the relevant sections of `brainstorm/CLARIFIED.md`. The document should be concise and should capture the principles needed by future prompt/config work: keep prompts simple, use shared partials and flavor-specific additions, prefer mechanical CLI commands over repeated procedural detail, keep generated prompts visible but derivable, and keep canned review prompts as the review authority.
+Create a standalone durable prompt workflow philosophy document at [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md), extracted from the relevant sections of [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md). The document should be concise and should capture the principles needed by future prompt/config work: keep prompts simple, use shared partials and flavor-specific additions, prefer mechanical CLI commands over repeated procedural detail, keep generated prompts visible but derivable, and keep canned review prompts as the review authority.
 
 The generated owner-loop prompts may link to this document or name it as policy context, but they must still contain the short mandatory operational rules needed to prevent self-review: independent reviewer, canned prompt path, wait for result, iterate on findings, and block on unavailable review capability.
 
@@ -63,7 +63,7 @@ The managed `AGENTS.md` rule says requests to change quality gates, prompts, or 
 
 Relevant tests are in `tests/test_workflow.py`, especially prompt rendering, config help, CLI launch prompt, gate status, and gate record behavior.
 
-Prompt-philosophy source material is in `brainstorm/CLARIFIED.md`, especially the sections covering prompt generation, clarify prompt contract, brief quality gate prompt contract, implementation prompt contract, and implementation quality gate prompt contract. The implementation should not require agents to depend on `brainstorm/` as the durable source for future workflow policy.
+Prompt-philosophy source material is in [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md), especially the sections covering prompt generation, clarify prompt contract, brief quality gate prompt contract, implementation prompt contract, and implementation quality gate prompt contract. The implementation should not require agents to depend on `brainstorm/` as the durable source for future workflow policy.
 
 ## Edge Cases
 If a user explicitly asks the owner loop to "run a quality gate" after previous work, the generated implement and clarify prompts should treat that as resuming the same independent review/fix loop, not as permission to self-review or only inspect `.agent-flow/cli.sh agent gate status`.
@@ -105,7 +105,7 @@ If the standalone prompt philosophy document and generated prompts disagree, the
 
 11. The package templates and rendered project prompts remain synchronized after `.agent-flow/cli.sh sync`; tests verify the durable template source or sync result, not only a hand-edited generated prompt.
 
-12. The implementation creates `docs/prompt-workflow-philosophy.md` by extracting the relevant prompt workflow principles from `brainstorm/CLARIFIED.md`, and the new document is concise enough to serve as durable policy rather than another long brainstorm dump.
+12. The implementation creates [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) by extracting the relevant prompt workflow principles from [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md), and the new document is concise enough to serve as durable policy rather than another long brainstorm dump.
 
 13. Generated prompt templates or config help reference the standalone prompt workflow philosophy document where useful, while keeping the mandatory quality-gate instructions short and directly actionable.
 
@@ -120,7 +120,7 @@ Do not make quality gates optional for clarify completion or implementation comp
 
 Do not edit generated prompts directly as the durable fix. Update package templates and sync-rendered outputs.
 
-Do not move the entire `brainstorm/CLARIFIED.md` file into docs or make generated prompts depend on reading a large brainstorm document.
+Do not move the entire [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md) file into docs or make generated prompts depend on reading a large brainstorm document.
 
 Do not remove the short mandatory quality-gate instructions from generated prompts in favor of only linking to external documentation.
 
@@ -136,9 +136,9 @@ Accepted assumption: `quality_gate.review_agent_model` and `quality_gate.review_
 
 Accepted assumption: `quality_gate.on_unavailable = "block"` applies when the configured model or reasoning effort cannot be used, not only when no review-agent mechanism exists.
 
-Accepted assumption: the standalone prompt philosophy document should be `docs/prompt-workflow-philosophy.md` because the repository does not currently have a docs directory and this path makes the document purpose explicit.
+Accepted assumption: the standalone prompt philosophy document should be [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) because the repository does not currently have a docs directory and this path makes the document purpose explicit.
 
-Accepted assumption: the standalone document should summarize and link back to `brainstorm/CLARIFIED.md` as source context, but should become the durable reference for future prompt/config work.
+Accepted assumption: the standalone document should summarize and link back to [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md) as source context, but should become the durable reference for future prompt/config work.
 
 Risk: Prompt-only enforcement cannot technically prevent a noncompliant external model from self-reviewing. The implementation should make the contract explicit and testable in rendered prompts, while mechanical freshness remains enforced by existing gate records.
 
@@ -153,7 +153,7 @@ Expose configured prompt paths and quality-gate settings in the prompt rendering
 
 Consider adding a small shared quality-gate prompt partial if it reduces duplication between clarify and implement without obscuring their different finding-resolution loops.
 
-Add `docs/prompt-workflow-philosophy.md` as the durable home for the prompt principles now embedded in `brainstorm/CLARIFIED.md`. Keep it short and structured around principles an implementation agent can apply when editing prompt templates or config.
+Add [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) as the durable home for the prompt principles now embedded in [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md). Keep it short and structured around principles an implementation agent can apply when editing prompt templates or config.
 
 Consider adding the new document to relevant durable config or generated help surfaces if that is the existing way project knowledge is exposed, but do not make this change depend on a broad canonical-doc redesign.
 
@@ -184,7 +184,7 @@ Package templates and synced rendered prompts include the new behavior without r
 
 Focused tests cover prompt rendering and CLI launch prompt behavior for both clarify and implement loops.
 
-The repository contains a standalone prompt workflow philosophy document extracted from `brainstorm/CLARIFIED.md`, and future prompt/config changes can cite that document instead of relying on brainstorm notes.
+The repository contains a standalone prompt workflow philosophy document extracted from [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md), and future prompt/config changes can cite that document instead of relying on brainstorm notes.
 
 Generated prompts remain concise: they include mandatory quality-gate mechanics directly and avoid duplicating long prompt-philosophy rationale.
 
@@ -201,6 +201,6 @@ Verify reviewer agents are not instructed to mark gates clean.
 
 Verify `.agent-flow/cli.sh sync` leaves rendered prompts aligned with package templates.
 
-Verify the new standalone prompt philosophy document is not just a wholesale copy of `brainstorm/CLARIFIED.md`.
+Verify the new standalone prompt philosophy document is not just a wholesale copy of [brainstorm/CLARIFIED.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/brainstorm/CLARIFIED.md).
 
 Verify generated prompts still contain the mandatory quality-gate instructions even if they link to the standalone philosophy document.

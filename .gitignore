@@ -28,5 +28,6 @@ venv/
 
 # agent-flow
 changes/current/
+changes/archived/**/CHANGE.md
 changes/briefs/.gates/
 experiments/

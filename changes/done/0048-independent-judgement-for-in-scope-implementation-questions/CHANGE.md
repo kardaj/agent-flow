@@ -39,7 +39,7 @@ Ask the operator directly about product behavior left open by the brief, contrad
 
 ## Context
 
-The [implementation workflow](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) already separates managed and ad hoc work, requires a disposition for PR comments and reserves unsettled behavior for the user. The workbook travels with the change and substantive edits affect sign-off. [Workflow policy](../../../docs/prompt-workflow-philosophy.md) separates the owner from independent reviewers.
+The [implementation workflow](../../../agent_flow/assets/templates/partials/implementation-workflow.md.j2) already separates managed and ad hoc work, requires a disposition for PR comments and reserves unsettled behavior for the user. The workbook travels with the change and substantive edits affect sign-off. [Workflow policy](../../../docs/prompt-authoring.md#preserve-independent-review) separates the owner from independent reviewers.
 
 ## Edge Cases
 

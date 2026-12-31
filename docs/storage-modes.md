@@ -4,6 +4,8 @@ Agent-flow supports embedded installations and stealth workflows with external w
 
 ## Embedded setup
 
+Doctor reports retired generated files matching `prompts/agent-flow-*.md` for separate, explicit cleanup. Configuration must never create, refresh or silently delete them.
+
 Both storage modes support [inline component context](monorepos.md) in the selected root configuration. Package roots, all [documentation-map paths](documentation-map.md#configuration) (including plans and usage examples) and testing checklists resolve against the source checkout even when configuration lives externally. Package directories share one repository-wide brief store and execution context. Scoped documentation layers are optional; component setup does not create package configs, instructions or workflow directories in the source checkout. Existing discovery and explicit storage-selection precedence are unchanged.
 
 Install agent-flow on PATH before working in either mode; repositories provide no CLI fallback. Embedded mode commits only configuration in agent-flow.config and Change Briefs under changes/. Its current-work state stays under changes/current/. Prompts and brief templates always come from the installed package.

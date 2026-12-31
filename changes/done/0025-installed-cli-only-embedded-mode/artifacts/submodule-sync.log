@@ -1,4 +1,0 @@
-Warning: could not refresh global agent-flow tool: cause: Operation not permitted (os error 1) at path "/Users/hassene/.local/share/uv/tools/.tmps35MYI"
-Synchronized agent-flow for agent-flow (python-lib).
-Local CLI: /Users/hassene/Projects/kardaj/agent-flow/.agent-flow/cli.sh
-Embedded artifact: /Users/hassene/Projects/kardaj/agent-flow/.agent-flow/agent-flow.pyz

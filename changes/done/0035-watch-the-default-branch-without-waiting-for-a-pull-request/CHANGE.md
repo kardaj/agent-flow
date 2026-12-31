@@ -108,7 +108,7 @@ Brief 0032 specified the watch around pull requests: `docs/external-review.md` r
 - In `_follow`, when there is no previous report and the first-head rule does not adopt the current remote head, seed the tracking baseline with that head so `_poll` waits for a different head.
 - In `_new_head`, let a default branch without a pull request read and settle checks from the time the head was found, and finish with `pull_request: null`; `_finish` and the stored previous report must accept a missing pull request.
 - Extend the test fakes for the default branch, local `HEAD` and working tree status.
-- Update `docs/external-review.md`, the watch paragraph of `docs/contact-surfaces.md`, the external review bullet of `docs/prompt-workflow-philosophy.md`, and the External Feedback section in `agent_flow/assets/templates/partials/implementation-workflow.md.j2`.
+- Update `docs/external-review.md`, the watch paragraph of `docs/contact-surfaces.md`, the external review bullet of [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md), and the External Feedback section in `agent_flow/assets/templates/partials/implementation-workflow.md.j2`.
 
 ## Acceptance Criteria
 
@@ -117,7 +117,7 @@ Brief 0032 specified the watch around pull requests: `docs/external-review.md` r
 - A first watch on any branch adopts the current remote head only when local `HEAD` equals it and the tree is clean, and otherwise waits for the next push.
 - The summary schema is unchanged; new GitHub and Git read failures surface as `watch_failed`.
 - Stderr shows the default-branch, waiting-for-push and pending-check lines.
-- `docs/external-review.md`, `docs/contact-surfaces.md`, `docs/prompt-workflow-philosophy.md` and the implementation prompt describe the default-branch outcome, the first-head rule and the loop ending for summaries without a pull request; tests cover the scenarios above, with outcomes that need waiting run in-process through `CliAdapters` with a simulated clock and every other system a real subprocess, and immediate outcomes and failures run through the installed CLI.
+- `docs/external-review.md`, `docs/contact-surfaces.md`, [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) and the implementation prompt describe the default-branch outcome, the first-head rule and the loop ending for summaries without a pull request; tests cover the scenarios above, with outcomes that need waiting run in-process through `CliAdapters` with a simulated clock and every other system a real subprocess, and immediate outcomes and failures run through the installed CLI.
 
 ## Review Checklist
 

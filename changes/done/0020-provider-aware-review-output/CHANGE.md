@@ -132,7 +132,7 @@ The change makes those existing review calls easier to invoke and inspect. Provi
 - Expose the new commands/options in package and regenerated embedded CLI installations; no additional script or provider SDK dependency.
 - Update durable package owner prompt templates to point to provider-aware wrapper commands and output options; regenerate project prompts through sync during implementation.
 - Preserve existing gate calls, prompt authority, legacy Codex reviewer model/effort settings, non-conflicting extra arguments, and owner launch behavior; review rejection of protected extra arguments is the explicit compatibility exception.
-- Preserve the owner prompts' existing independent read-only reviewer, configured canned prompt/model/effort, wait-and-iterate loop, no-self-review, separate clean-gate recording, and block-on-unavailability instructions required by `docs/prompt-workflow-philosophy.md`.
+- Preserve the owner prompts' existing independent read-only reviewer, configured canned prompt/model/effort, wait-and-iterate loop, no-self-review, separate clean-gate recording, and block-on-unavailability instructions required by [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md).
 - Document the installed-provider boundary compactly under `external_integrations`; this classification does not introduce an integration framework or change provider-owned hosted authentication/transport.
 
 ### tests
@@ -162,7 +162,7 @@ The existing gate wrapper already reads its prompt and sends it to Codex without
 
 The sampled session used separate Codex processes with local folder access and canned prompts, then inspected redirected logs. The repository's prompt philosophy likewise delegates judgment and exploration to an independent reviewer and prefers mechanical CLI invocation over repeated shell construction. Tests exercise installed workflow behavior through disposable projects and fake outside-world processes.
 
-Configured `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` are absent in this checkout; available canonical guidance includes `docs/testing.md`, `docs/prompt-workflow-philosophy.md`, and `docs/contact-surfaces.md`.
+Configured `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` are absent in this checkout; available canonical guidance includes `docs/testing.md`, [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md), and `docs/contact-surfaces.md`.
 
 ## Edge Cases
 

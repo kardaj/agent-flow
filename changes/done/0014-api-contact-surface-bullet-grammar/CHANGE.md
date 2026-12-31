@@ -165,7 +165,7 @@ PipelineCTL's data indexation brief is the motivating stress case. It contains a
 
 The repository's durable testing guidance favors workflow tests through throwaway project directories and compact fakes at outside-world boundaries. Because the API grammar has no outside-world parser dependency, most coverage can be ordinary Python unit tests plus focused CLI/workflow integration tests.
 
-Configured canonical docs `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` were not present when this brief was clarified on July 8, 2026. Available docs were `docs/testing.md` and `docs/prompt-workflow-philosophy.md`.
+Configured canonical docs `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` were not present when this brief was clarified on July 8, 2026. Available docs were `docs/testing.md` and [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md).
 
 ## Edge Cases
 

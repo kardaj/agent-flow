@@ -249,7 +249,7 @@ None.
 
 - PennyBird's first agent-flow change is `0001`, numbered independently of its `docs/features/` folders `001`–`030`.
 - Hashing every fingerprinted file on `mark-clean` and `gate status` is acceptable for repositories of PennyBird's size, as PennyBird's tool already does it.
-- The new prompt rules make rendered prompts longer. They follow `docs/prompt-workflow-philosophy.md` by stating short operational rules and leaving rationale to docs.
+- The new prompt rules make rendered prompts longer. They follow [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) by stating short operational rules and leaving rationale to docs.
 - Queued app-flavor briefs in other projects will need a `Current Behavior` section before they can start.
 - The pre-fix reproducer rule deliberately keeps PennyBird's exception: when a failing test is not practical, the workbook explains why. The user chose this over a strict rule with no exception.
 - This brief is written for the contact-surface rules of `0021-user-centered-contact-surfaces`, which lands first: `tests` is not a contact surface, and test coverage is specified in `Behavioral Test Scenarios`.
@@ -260,7 +260,7 @@ Build this in the order of the six parts, with each part's tests passing before 
 
 Add a read-only file-listing method to the existing Git adapter, returning tracked files and untracked, non-ignored files, and extend its fake to model a missing repository and a failing `git`. Add files under `.agent-flow/templates/` by walking that directory directly, since Git may ignore it. Hash listed files outside `changes/current/` and the rest of `.agent-flow/`, derive the aggregate from sorted path-and-hash pairs, and store both beside the target and active-brief hashes in the implementation gate record; `gate_status` compares them and falls back to the recorded target.
 
-State the fingerprint boundary in `docs/prompt-workflow-philosophy.md` beside the rule on reviewing the final filesystem state: fingerprinted are tracked files, untracked files Git does not ignore, and `.agent-flow/templates/` overrides; excluded are the current change directory, the rest of `.agent-flow/`, and other untracked ignored files.
+State the fingerprint boundary in [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) beside the rule on reviewing the final filesystem state: fingerprinted are tracked files, untracked files Git does not ignore, and `.agent-flow/templates/` overrides; excluded are the current change directory, the rest of `.agent-flow/`, and other untracked ignored files.
 
 Make sequence parsing accept any digit width in one shared helper used by allocation and validation. Make the three change paths constants, drop the retired settings from the config model and help, and report them as `setting_retired` through the mechanism `0021` adds for retired surfaces.
 

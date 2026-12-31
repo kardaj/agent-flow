@@ -1,5 +1,4 @@
 # User-level harness integration
-
 Agent-flow publishes its harness integration from the CLI:
 
 ```sh
@@ -23,7 +22,6 @@ A behavior rewrite publishes tool-independent contributor guidance under “Main
 
 The manifest exports exactly two self-contained skills, both with `invocation = "user"`: `clarify-brief` and `implement-brief`. Each runs `agent-flow agent discover`, stops without initializing an unconfigured repository, then enters its workflow with `agent-flow agent clarify` or `agent-flow agent implement`, passing the brief reference, request, or objective from the user's invocation. The user's current conversation follows the printed workflow. Storage selectors stay after `agent`. Root commands remain operator-only. The skills route to the CLI, which owns the workflow prompts. The skills bundle no scripts or installation paths.
 
-During managed implementation, the owner can ask the host to delegate a fresh, read-only Judgement Agent for an [in-scope engineering decision](prompt-workflow-philosophy.md#independent-judgement). The skill and CLI do not launch that child. The CLI supplies its instructions through `agent-flow agent prompt judgement`. If host delegation is unavailable, the owner escalates the question to the operator.
 
 `agent testing-review --flavor python-lib|python-backend|swift-app|web-app|typescript-backend` is available to agents without initialization; its root `testing-review` spelling remains operator-only. It launches the independent read-only assessment and returns validated JSON. `agent prompt testing-review --flavor web-app` renders the web app contract without launching a provider. See [testing practices review](testing-review.md).
 
@@ -40,6 +38,14 @@ During managed implementation, the owner can ask the host to delegate a fresh, r
 Agent-flow owns the names, descriptions, and bodies. Dotfiles selects the tool, imports the manifest through `harness_factory.exports.ManifestExport`, and renders each skill at the provider's supported discovery location. For Codex, `<skill-directory>/agents/openai.yaml` inside each skill sets `policy.allow_implicit_invocation: false`; for Claude, `<skill-directory>/SKILL.md` sets `disable-model-invocation: true`. The manifest has no always-loaded `instructions`, and the former `agent-flow instructions` export is removed. Neither workflow is selected implicitly during unrelated repository work.
 
 Before onboarding, review the exported wording, render a preview, and verify discovery with the installed Codex and Claude CLIs in isolated candidate homes. Obtain approval for any resulting generated `AGENTS.md` or `<user-instructions-directory>/CLAUDE.md` diff before applying it. Regenerate and deploy only after that approval. Older harnesses that cannot consume schema 4 must be upgraded, and harnesses that imported `agent-flow instructions` must drop that export.
+
+## Independent judgement
+
+During managed implementation, the owner resolves routine questions from existing evidence. If several engineering approaches satisfy the brief and the owner would otherwise interrupt the operator, consult a fresh, read-only Judgement Agent. This includes confirmed in-scope findings. Take unsettled product behavior, contradictions, scope changes and approvals to the operator. Ad hoc objectives skip this procedure.
+
+Run `agent-flow agent prompt judgement` to print the child instructions and [Engineering Principles](engineering-principles.md). The command starts no provider and changes no state. The host delegates in a fresh context. Supply the principles only to this child. If guidance or delegation is unavailable or the answer is unusable, escalate with alternatives and a recommendation.
+
+Record each consultation in a `judgement` workbook entry with the question, alternatives, child name or task label, any host or provider identifier, decision and rationale. For an unresolved or failed consultation, record any available identity, the outcome and escalation, then append the eventual resolution. Recover failed writes before finishing. Reuse decisions until evidence changes and report all outcomes at completion, including superseded decisions. Substantive workbook edits require renewed independent sign-off. Rendering instructions alone establishes neither consultation nor approval.
 
 ## Command policy
 

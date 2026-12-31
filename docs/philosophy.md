@@ -12,6 +12,6 @@ Agent-flow captures how its operator solves engineering problems and turns that 
 
 ## Where guidance belongs
 
-The [Engineering Principles](engineering-principles.md) capture the reasoning behind the workflow. The [prompt workflow policy](prompt-workflow-philosophy.md) describes how particular tasks work. Explicit permissions, review requirements and completion checks belong in the workflow that enforces them.
+The [Engineering Principles](engineering-principles.md) capture the reasoning behind the workflow. Use [Prompt authoring](prompt-authoring.md) when writing or changing templates. Keep permissions, review requirements and completion checks in the workflow that enforces them.
 
 Preserve behavior that works. Before changing a prompt, identify a concrete case where the current workflow falls short and test the smallest change that addresses it. For example, an unnecessary interruption during implementation is a reason to examine that decision point while preserving clarification and independent review.

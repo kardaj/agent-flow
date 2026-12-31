@@ -76,6 +76,8 @@ The standalone agent review returns `schema_version` 1, `status`, `summary` and 
 
 ## Reviews
 
+Keep enduring contracts, interfaces, error behavior, operating procedures, limitations and decision rationale in maintained guidance. Keep task progress, open work, session notes, debugging transcripts and one-off verification in briefs or workbooks. A migration plan may track pending steps, compatibility constraints and retirement conditions. When temporary detail obscures a contract, cite the passage and propose a specific cut, move or clarification. Preserve useful precision regardless of length.
+
 The Python backend behavior author checks applicable `behavior` authorities before editing. Before migration, the author checks scoped legacy candidates against the requested behavior and their contents. A missing or unreadable selected source stops authoring until the evidence is available. An unrelated component’s reference does not block the request. Without registered sources, the author can create the first reference at `docs/behaviors.md`. During consolidation, move in-scope service rules from guides to the behavior reference. Preserve registered paths with links to the replacement sections, keep procedures in place and report corrections outside the permitted pages. The independent reader assesses only the frozen draft and supplied review material.
 
 When a plan makes compatibility retirement conditional on consumer adoption, check evidence from downstream deployments or usage reports against the stated threshold. If the checkout cannot establish adoption, identify the missing evidence and keep retirement open. Shipping the replacement alone does not establish that consumers have switched.

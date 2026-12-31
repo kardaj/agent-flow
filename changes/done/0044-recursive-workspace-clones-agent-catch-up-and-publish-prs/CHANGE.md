@@ -65,7 +65,7 @@ Git push and PR creation can succeed independently. A warning can require creden
 
 ## High-Level Implementation Notes
 
-Use `--recurse-submodules` in the shared Git writer. Keep GitHub writes behind the existing adapter boundary and reuse exact-head lookup. Keep the agent-only follow-up separate from push error handling. Follow `docs/prompt-workflow-philosophy.md` on shared mechanical workflows. Update the implementation partial, command help and workspace guide so agents use the publication result, retry missing PRs through the same command and surface warnings before watch.
+Use `--recurse-submodules` in the shared Git writer. Keep GitHub writes behind the existing adapter boundary and reuse exact-head lookup. Keep the agent-only follow-up separate from push error handling. Follow [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) on shared mechanical workflows. Update the implementation partial, command help and workspace guide so agents use the publication result, retry missing PRs through the same command and surface warnings before watch.
 
 ## Acceptance Criteria
 

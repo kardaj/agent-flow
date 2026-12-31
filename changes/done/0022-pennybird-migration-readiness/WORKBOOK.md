@@ -34,7 +34,7 @@ Implemented the 0022 migration contract in the Git adapter, workflow/config/brie
 
 #### Canonical And Brief Alignment
 
-Read the active 0022 brief, `docs/prompt-workflow-philosophy.md`, `docs/contact-surfaces.md`, `docs/testing.md`, the existing workflow and prompt sources, and queued brief 0016. The user chose actionable check/handle requests during ongoing implementation and separate target hashing even for excluded paths. Investigation-only requests remain read-only under `AGENTS.md`. The independent brief reviewer reported `ready` with no findings (id `01a0e32e-d3e1-7c50-8197-3c5b7f43e189`); its gate is fresh. The implementation stays within the six requested parts and leaves PennyBird's external history untouched.
+Read the active 0022 brief, [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md), `docs/contact-surfaces.md`, `docs/testing.md`, the existing workflow and prompt sources, and queued brief 0016. The user chose actionable check/handle requests during ongoing implementation and separate target hashing even for excluded paths. Investigation-only requests remain read-only under `AGENTS.md`. The independent brief reviewer reported `ready` with no findings (id `01a0e32e-d3e1-7c50-8197-3c5b7f43e189`); its gate is fresh. The implementation stays within the six requested parts and leaves PennyBird's external history untouched.
 
 #### Tests And Verification
 

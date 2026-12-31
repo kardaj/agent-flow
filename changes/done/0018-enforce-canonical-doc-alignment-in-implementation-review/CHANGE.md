@@ -51,7 +51,7 @@ Findings about canonical alignment should be actionable and traceable. Each such
 - `<project-root>/prompts/agent-flow-review.md`
   - purpose: remain the visible generated implementation-review prompt for this repository.
   - generation: refresh through `.agent-flow/cli.sh sync`; do not edit the generated prompt directly.
-  - compatibility: keep the rendered prompt concise and directly actionable in accordance with `docs/prompt-workflow-philosophy.md`.
+  - compatibility: keep the rendered prompt concise and directly actionable in accordance with [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md).
 
 ### packaging
 
@@ -82,7 +82,7 @@ The current package review template tells the reviewer to assess the final works
 
 The effective prompt context already includes `canonical_docs`, populated from the merged project configuration. The change can therefore strengthen the default review contract without introducing a discovery command or a new configuration schema.
 
-`docs/prompt-workflow-philosophy.md` establishes that canned review prompts are the review authority, rendered prompts should remain concise, and durable behavior belongs in package templates and configuration rather than hand-edited generated files. `docs/testing.md` requires prompt-template changes to be verified through disposable project rendering or sync behavior and through the visible rendered output.
+[docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md) establishes that canned review prompts are the review authority, rendered prompts should remain concise, and durable behavior belongs in package templates and configuration rather than hand-edited generated files. `docs/testing.md` requires prompt-template changes to be verified through disposable project rendering or sync behavior and through the visible rendered output.
 
 ## Edge Cases
 

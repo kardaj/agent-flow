@@ -125,7 +125,7 @@ The prompt templates already have distinct authoring rules for `api` and `extern
 
 Configuration persists `surfaces.enabled`, and existing values overlay defaults. This makes an additive catalog change plus updated client defaults compatible with explicit existing configurations: new projects get the better default, while existing projects keep their selected surfaces unless a user changes them.
 
-Configured canonical docs `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` were absent during clarification on July 22, 2026. Available guidance was `docs/testing.md` and `docs/prompt-workflow-philosophy.md`.
+Configured canonical docs `<project-root>/ARCHITECTURE.md` and `<project-root>/docs/behaviors.md` were absent during clarification on July 22, 2026. Available guidance was `docs/testing.md` and [docs/prompt-workflow-philosophy.md](https://github.com/kardaj/agent-flow/blob/fafc55262c6a7091d09782f6d766d893346d2c9f/docs/prompt-workflow-philosophy.md).
 
 ## Edge Cases
 

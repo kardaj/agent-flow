@@ -1,9 +1,0 @@
-# Implementation override choices
-
-The user reports being stuck at `agent-flow implement 0004` with `Error: fresh ready brief quality gate is required before implementation`.
-
-User clarification, verbatim: "i want the choice to do it anyway, and archive the current brief". When asked whether archived work should remain unfinished or be marked done, the user selected "Preserve it as unfinished (Recommended)".
-
-Provide explicit interactive choices and flags to skip a missing or stale brief review and archive conflicting current work unfinished. Preserve canonical todo briefs and all attempt artifacts, keep validation and execution ownership checks, and never fabricate clean review evidence. Support both storage modes and the agent session entry point.
-
-Verification: the initial regression reproduced the reported hard refusal in `test_implement_offers_explicit_choice_to_skip_brief_review[missing-y\n-embedded]`. The first full run had 583 passed, 2 skipped, and one existing assertion that unreviewed implementation must always fail; the test now declines the explicit override and checks preservation. Final verification passed in the required order: `uv run --active ruff format --check agent_flow tests`, `uv run --active ruff check agent_flow tests`, `uv run --active mypy agent_flow`, and `uv run --active pytest tests` (586 passed, 2 skipped provider-contract checks). Output and exit status 0 are recorded in `implementation-override-checks.log` and `implementation-override-checks.exit`. Dependency metadata did not change, so `uv sync --python 3.12` was not required. The installed CLI was refreshed with `uv tool install --force --reinstall .`; the installed agent implementation help exposes both new flags. A direct root implementation help check was denied by the operator-only command policy; root behavior is covered by the passing subprocess suite.
